@@ -1109,8 +1109,10 @@ The GPS−UTC offset is not compiled in. `data/leapseconds.nif` is the shipped
 table (IERS Bulletin C, complete through 2026-06-30), embedded so the library
 works with no file present. `defaultLeapTable` is that table.
 `currentLeapTable` is the one every converter uses, the shipped one until
-`useLeapTable`. A key already read keeps the instant it was given: after
-replacing the table, re-read the keys.
+`useLeapTable`. Replacement waits for active table reads before freeing the
+previous installed copy. The shipped table and the current table remain
+available to application exit handlers. A key already read keeps the instant it was given.
+After replacing the table, re-read the keys.
 
 `checkedTo` is the last UTC date the list is known complete. After that day
 the converters still return the last offset, and `leapKnownAt` is false, so

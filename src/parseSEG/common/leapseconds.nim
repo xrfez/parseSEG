@@ -21,12 +21,14 @@
 ## `leapKnownAt` is false after `checkedTo`. Converters still return the last
 ## offset then, so a caller can warn without a different answer.
 ##
-## The swap is one release store of a pointer to an immutable copy
-## (`allocShared`, never freed). A reader acquire-loads that pointer and uses
-## the copy, so it cannot see a torn table and no `seq` is shared across
-## threads. Copies are not reclaimed: swapping in a loop leaks.
+## Readers hold the publication lock from loading the current pointer through
+## their last access to the immutable table. A replacement takes that same lock
+## before swapping the pointer and freeing the previous installed copy.
+## The shipped table is kept for `defaultLeapTable`. Both the shipped table
+## and the current table stay reachable through process exit so application
+## exit handlers can still read them.
 
-import std/atomics
+import std/locks
 import ./[niftext, years]
 
 const
@@ -245,7 +247,7 @@ proc withLeap*(t: LeapTable, date: LeapDate, step = 1): LeapTable =
     day: date.day,
     gpsMinusUtc: last.gpsMinusUtc + step)
 
-proc allocPublished(t: LeapTable): pointer =
+proc allocPublished(t: LeapTable): ptr Published =
   let n = t.entries.len
   let raw = allocShared0(sizeof(Published) + n * sizeof(LeapSecond))
   let p = cast[ptr Published](raw)
@@ -257,7 +259,7 @@ proc allocPublished(t: LeapTable): pointer =
     let ents = cast[ptr UncheckedArray[LeapSecond]](
       cast[uint](raw) + uint(sizeof(Published)))
     for i in 0 ..< n: ents[i] = t.entries[i]
-  raw
+  result = p
 
 proc entriesOf(p: ptr Published): ptr UncheckedArray[LeapSecond] {.inline.} =
   cast[ptr UncheckedArray[LeapSecond]](cast[uint](p) + uint(sizeof(Published)))
@@ -270,36 +272,45 @@ proc copyPublished(p: ptr Published): LeapTable =
     let ents = entriesOf(p)
     for i in 0 ..< n: result.entries[i] = ents[i]
 
-var defaultSlot: Atomic[pointer]
-var currentSlot: Atomic[pointer]
+var
+  # Both slots remain roots through process teardown. The shipped table is
+  # immutable after module initialization and can be read without the lock.
+  defaultSlot, currentSlot: ptr Published
+  currentLock: Lock
 
-proc loadSlot(slot: var Atomic[pointer]): ptr Published {.gcsafe.} =
-  {.cast(gcsafe).}:
-    result = cast[ptr Published](slot.load(moAcquire))
-  doAssert not result.isNil
+template withCurrentSlot(body: untyped) =
+  withLock currentLock:
+    body
 
 proc defaultLeapTable*(): LeapTable {.gcsafe, raises: [].} =
   ## The shipped table, parsed from the embedded `data/leapseconds.nif`.
   ## Not the table `useLeapTable` installed.
-  copyPublished(loadSlot(defaultSlot))
+  copyPublished(defaultSlot)
 
 proc currentLeapTable*(): LeapTable {.gcsafe, raises: [].} =
-  ## The table converters and readers use. The shipped table until
-  ## `useLeapTable`.
-  copyPublished(loadSlot(currentSlot))
+  ## A snapshot of the table converters and readers use. The shipped table
+  ## is current until `useLeapTable`.
+  withCurrentSlot:
+    result = copyPublished(currentSlot)
 
 proc useLeapTable*(t: LeapTable) =
   ## Makes `t` the table every converter and every reader uses from then on.
   ## Raises `ValueError` when `t` would not parse cleanly (no entries, a bad
   ## date, a step other than ±1, an offset outside −1000..1000, a first entry
   ## after 1980-01-06 or with an offset other than 0 or `LeapStartOffset`).
-  ## Keys already read keep the
-  ## instants they were given.
+  ## The previous installed copy is freed after all readers using it finish.
+  ## The shipped table remains available through `defaultLeapTable`.
+  ## Keys already read keep the instants they were given.
   var problems: seq[string] = @[]
   validate(t, problems)
   if problems.len > 0:
     raise newException(ValueError, problems[0])
-  currentSlot.store(allocPublished(t), moRelease)
+  let next = allocPublished(t)
+  withCurrentSlot:
+    let previous = currentSlot
+    currentSlot = next
+    if previous != defaultSlot:
+      deallocShared(previous)
 
 proc leapKnownAt*(utcUs: int64): bool {.gcsafe, raises: [].} =
   ## True when `utcUs` (UTC microseconds since 1970) falls on or before the
@@ -307,21 +318,22 @@ proc leapKnownAt*(utcUs: int64): bool {.gcsafe, raises: [].} =
   ## offset after that date; this is how a caller warns.
   var sec = utcUs div 1_000_000
   if utcUs mod 1_000_000 < 0: dec sec
-  let p = loadSlot(currentSlot)
-  sec < dateStart(p.year, p.month, p.day) + 86400
+  withCurrentSlot:
+    let p = currentSlot
+    result = sec < dateStart(p.year, p.month, p.day) + 86400
 
 proc leapOffsetAt*(unixSec: int64): int {.gcsafe, raises: [].} =
-  # GPS − UTC at POSIX second `unixSec`. Before the first entry, that
-  # entry's offset (the documented start covers every earlier instant).
-  # Not on the umbrella: converters call it; callers use `gpsMinusUtc`.
-  let p = loadSlot(currentSlot)
-  doAssert p.count > 0
-  result = entriesOf(p)[0].gpsMinusUtc
-  let ents = entriesOf(p)
-  for i in 0 ..< p.count:
-    if dateStart(ents[i].year, ents[i].month, ents[i].day) <= unixSec:
-      result = ents[i].gpsMinusUtc
-    else: break
+  ## GPS − UTC at POSIX second `unixSec`. The first entry's offset also
+  ## applies before that entry. Public converters expose this via `gpsMinusUtc`.
+  withCurrentSlot:
+    let p = currentSlot
+    doAssert p.count > 0
+    let ents = entriesOf(p)
+    result = ents[0].gpsMinusUtc
+    for i in 0 ..< p.count:
+      if dateStart(ents[i].year, ents[i].month, ents[i].day) <= unixSec:
+        result = ents[i].gpsMinusUtc
+      else: break
 
 const embeddedLeapNif = staticRead("../../../data/leapseconds.nif")
 
@@ -329,8 +341,8 @@ proc installDefault() =
   let parsed = parseLeapTable(embeddedLeapNif)
   doAssert parsed.problems.len == 0, (
     if parsed.problems.len > 0: parsed.problems[0] else: "")
-  let p = allocPublished(parsed.table)
-  defaultSlot.store(p, moRelease)
-  currentSlot.store(p, moRelease)
+  initLock(currentLock)
+  defaultSlot = allocPublished(parsed.table)
+  currentSlot = defaultSlot
 
 installDefault()

@@ -1,5 +1,7 @@
 ## Leap-second table as a .nif file a caller can replace.
 ## Under ASan, replacing a published table without freeing it leaks the old copy.
+## Omitting the leapKnownAt lock lets replacement free the table during the date lookup.
+## Freeing the shipped table on first replacement breaks later default-table reads.
 
 import std/[assertions, atomics, options, os, strutils, typedthreads]
 
@@ -37,6 +39,7 @@ var sawLong, sawShort, readerStarted: Atomic[int]
 var readerStop: Atomic[bool]
 
 proc reader() {.thread.} =
+  let boundary = daysFromCivil(2018, 1, 1) * 86400 * 1_000_000
   readerStarted.store(1, moRelease)
   while not readerStop.load(moAcquire):
     let t = currentLeapTable()
@@ -48,6 +51,8 @@ proc reader() {.thread.} =
     else:
       doAssert false, "torn leap table: " & $t.entries.len
     doAssert t.checkedTo == LeapDate(year: 2026, month: 6, day: 30)
+    doAssert leapKnownAt(boundary)
+    doAssert utcMinusGps(boundary) in [-18, -19]
 
 proc main*() =
   defer: useLeapTable(defaultLeapTable())
@@ -129,12 +134,15 @@ proc main*() =
       discard LeapTable().withLeap(LeapDate(year: 2018, month: 1, day: 1))
 
   block swap_is_one_consistent_table:
-    let added = defaultLeapTable().withLeap(LeapDate(year: 2018, month: 1, day: 1))
+    let shipped = defaultLeapTable()
+    let added = shipped.withLeap(LeapDate(year: 2018, month: 1, day: 1))
     useLeapTable(added)
-    doAssert currentLeapTable() == added
-    doAssert defaultLeapTable().entries[^1].gpsMinusUtc == 18
-    useLeapTable(defaultLeapTable())
-    doAssert currentLeapTable() == defaultLeapTable()
+    let snapshot = currentLeapTable()
+    doAssert snapshot == added
+    doAssert defaultLeapTable() == shipped, "replacement changed the shipped table"
+    useLeapTable(shipped)
+    doAssert currentLeapTable() == shipped
+    doAssert snapshot == added
     doAssertRaises(ValueError):
       useLeapTable(LeapTable())
     var th: Thread[void]
@@ -142,12 +150,14 @@ proc main*() =
     while readerStarted.load(moAcquire) == 0: discard
     var i = 0
     while sawShort.load(moAcquire) == 0 or sawLong.load(moAcquire) == 0:
-      useLeapTable(if i mod 2 == 0: added else: defaultLeapTable())
+      useLeapTable(if i mod 2 == 0: added else: shipped)
       inc i
       doAssert i < 1_000_000, "swap was not observed"
+    for swap in 0 ..< 4_096:
+      useLeapTable(if swap mod 2 == 0: added else: shipped)
     readerStop.store(true, moRelease)
     joinThread(th)
-    useLeapTable(defaultLeapTable())
+    useLeapTable(shipped)
 
   block conversion_follows_the_table:
     let added = defaultLeapTable().withLeap(LeapDate(year: 2018, month: 1, day: 1))
