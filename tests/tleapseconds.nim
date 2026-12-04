@@ -1,4 +1,5 @@
 ## Leap-second table as a .nif file a caller can replace.
+## Under ASan, replacing a published table without freeing it leaks the old copy.
 
 import std/[assertions, atomics, options, os, strutils, typedthreads]
 
