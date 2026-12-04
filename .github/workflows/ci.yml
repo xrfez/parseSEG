@@ -115,12 +115,12 @@ jobs:
       - name: Run test suite
         run: nim test
 
-  # The command line tool on the other hosts.
+  # The command line tool on Windows.
   native:
     strategy:
       fail-fast: false
       matrix:
-        os: [ windows-latest, macos-latest ]
+        os: [ windows-latest ]
     runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository

@@ -229,6 +229,8 @@ To use parseSEG well from generated code:
 
 ## Development
 
+CI builds the command line tool and runs the test suite on Linux and Windows.
+
 ```sh
 atlas rep atlas.lock   # fetch the pinned dependencies into deps/
 nim test               # the test suite, compiled once (nim testRelease: release and danger; nim asan: ASan/LSan)
