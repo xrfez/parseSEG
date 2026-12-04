@@ -1,6 +1,5 @@
 ## Leap-second table as a .nif file a caller can replace.
-## Under ASan, replacing a published table without freeing it leaks the old copy.
-## Omitting the leapKnownAt lock lets replacement free the table during the date lookup.
+## With retention removed, leak checking can find a replaced copy that lost its last root.
 ## Freeing the shipped table on first replacement breaks later default-table reads.
 
 import std/[assertions, atomics, options, os, strutils, typedthreads]
