@@ -1,10 +1,26 @@
 ## Leap-second table as a .nif file a caller can replace.
+## Windows compile regression reproduced by restoring assignments to stdout and stderr.
 
 import std/[assertions, atomics, options, os, strutils, typedthreads]
 
 import parseSEG
 import parseSEG/cli
 import parseSEG/common/years
+
+when defined(windows):
+  proc dup(fd: cint): cint {.importc: "_dup", cdecl, header: "<io.h>".}
+  proc dup2(src, dest: cint): cint {.importc: "_dup2", cdecl, header: "<io.h>".}
+  proc close(fd: cint): cint {.importc: "_close", cdecl, header: "<io.h>".}
+else:
+  from std/posix import close, dup, dup2
+
+proc checkedDescriptor(fd: cint): cint =
+  doAssert fd >= 0, "could not duplicate a CLI output descriptor"
+  fd
+
+proc replaceDescriptor(stream: File, fd: cint) =
+  stream.flushFile()
+  discard checkedDescriptor(dup2(fd, cint getFileHandle(stream)))
 
 const oldDays = [
   (1972, 6, 30), (1972, 12, 31), (1973, 12, 31), (1974, 12, 31), (1975, 12, 31),
@@ -215,16 +231,19 @@ proc main*() =
     useLeapTable(defaultLeapTable())
     proc capture(args: varargs[string]): tuple[output: string, code: int] =
       let path = getTempDir() / "leap-cli-out.txt"
-      let oldOut = stdout
-      let oldErr = stderr
-      var f = open(path, fmWrite)
-      stdout = f
-      stderr = f
-      result.code = run(@args)
-      flushFile(f)
-      f.close()
-      stdout = oldOut
-      stderr = oldErr
+      block:
+        let f = open(path, fmWrite)
+        defer: f.close()
+        # MinGW exposes stdout and stderr as macros. Redirect their descriptors.
+        let savedOut = checkedDescriptor(dup(cint getFileHandle(stdout)))
+        defer: discard close(savedOut)
+        let savedErr = checkedDescriptor(dup(cint getFileHandle(stderr)))
+        defer: discard close(savedErr)
+        replaceDescriptor(stdout, cint getFileHandle(f))
+        defer: replaceDescriptor(stdout, savedOut)
+        replaceDescriptor(stderr, cint getFileHandle(f))
+        defer: replaceDescriptor(stderr, savedErr)
+        result.code = run(@args)
       result.output = readFile(path)
     let shown = capture("leapseconds")
     doAssert shown.code == 0, shown.output
