@@ -1,10 +1,28 @@
 ## Leap-second table as a .nif file a caller can replace.
+## Windows compile regression reproduced by restoring assignments to stdout and stderr.
+## CLI capture collision reproduced by restoring the leap-cli-out.txt basename.
+## Invalid descriptor regression reproduced by removing the assertion in checkedDescriptor.
 
-import std/[assertions, atomics, options, os, strutils, typedthreads]
+import std/[assertions, atomics, options, os, strutils, tempfiles, typedthreads]
 
 import parseSEG
 import parseSEG/cli
 import parseSEG/common/years
+
+when defined(windows):
+  proc dup(fd: cint): cint {.importc: "_dup", cdecl, header: "<io.h>".}
+  proc dup2(src, dest: cint): cint {.importc: "_dup2", cdecl, header: "<io.h>".}
+  proc close(fd: cint): cint {.importc: "_close", cdecl, header: "<io.h>".}
+else:
+  from std/posix import close, dup, dup2
+
+proc checkedDescriptor(fd: cint): cint =
+  doAssert fd >= 0, "could not duplicate a CLI output descriptor"
+  fd
+
+proc replaceDescriptor(stream: File, fd: cint) =
+  stream.flushFile()
+  discard checkedDescriptor(dup2(fd, cint getFileHandle(stream)))
 
 const oldDays = [
   (1972, 6, 30), (1972, 12, 31), (1973, 12, 31), (1974, 12, 31), (1975, 12, 31),
@@ -211,28 +229,42 @@ proc main*() =
     doAssert not leapKnownAt(daysFromCivil(2018, 7, 1) * 86400 * 1_000_000)
     useLeapTable(defaultLeapTable())
 
+  block invalid_cli_descriptor:
+    doAssertRaises(AssertionDefect):
+      discard checkedDescriptor(-1)
+
   block cli_prints_and_checks:
     useLeapTable(defaultLeapTable())
+    let tempDir = createTempDir("parseseg-leapseconds-", "")
+    defer: removeDir(tempDir)
     proc capture(args: varargs[string]): tuple[output: string, code: int] =
-      let path = getTempDir() / "leap-cli-out.txt"
-      let oldOut = stdout
-      let oldErr = stderr
-      var f = open(path, fmWrite)
-      stdout = f
-      stderr = f
-      result.code = run(@args)
-      flushFile(f)
-      f.close()
-      stdout = oldOut
-      stderr = oldErr
+      let (f, path) = createTempFile("leap-cli-", ".txt", tempDir)
+      defer: removeFile(path)
+      block:
+        defer: f.close()
+        # MinGW exposes stdout and stderr as macros. Redirect their descriptors.
+        let savedOut = checkedDescriptor(dup(cint getFileHandle(stdout)))
+        defer: discard close(savedOut)
+        let savedErr = checkedDescriptor(dup(cint getFileHandle(stderr)))
+        defer: discard close(savedErr)
+        replaceDescriptor(stdout, cint getFileHandle(f))
+        defer: replaceDescriptor(stdout, savedOut)
+        replaceDescriptor(stderr, cint getFileHandle(f))
+        defer: replaceDescriptor(stderr, savedErr)
+        result.code = run(@args)
       result.output = readFile(path)
+    let otherCapture = tempDir / "leap-cli-out.txt"
+    writeFile(otherCapture, "another CLI capture")
     let shown = capture("leapseconds")
+    doAssert readFile(otherCapture) == "another CLI capture", "CLI capture replaced another file"
+    for _, path in walkDir(tempDir):
+      doAssert path == otherCapture, "CLI capture left a temporary file: " & path
     doAssert shown.code == 0, shown.output
     doAssert shown.output.find("checkedTo 2026 6 30") >= 0
     doAssert shown.output.find("(version 1)") >= 0
-    let missing = capture("leapseconds", "--file", getTempDir() / "no-such-leap.nif")
+    let missing = capture("leapseconds", "--file", tempDir / "no-such-leap.nif")
     doAssert missing.code == 2
-    let badPath = getTempDir() / "bad-leap.nif"
+    let badPath = tempDir / "bad-leap.nif"
     writeFile(badPath, "(leapSeconds)")
     let bad = capture("leapseconds", "--file", badPath)
     doAssert bad.code == 1
@@ -240,13 +272,13 @@ proc main*() =
     # `9223372036854775807 - (-9)` overflowed (OverflowDefect), which
     # `{.raises: [].}` and the CLI's `except CatchableError` do not catch.
     # Broken by restoring that subtraction.
-    let hugePath = getTempDir() / "huge-leap.nif"
+    let hugePath = tempDir / "huge-leap.nif"
     writeFile(hugePath, nif([(1972, 1, 1, LeapStartOffset),
       (1972, 7, 1, high(int))]))
     let huge = capture("leapseconds", "--file", hugePath)
     doAssert huge.code == 1, huge.output
     doAssert huge.output.find("outside -1000..1000") >= 0, huge.output
-    let goodPath = getTempDir() / "good-leap.nif"
+    let goodPath = tempDir / "good-leap.nif"
     writeFile(goodPath, leapTableNif(defaultLeapTable()))
     let good = capture("--file", goodPath, "leapseconds")
     doAssert good.code == 0, good.output
