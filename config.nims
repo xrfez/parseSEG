@@ -108,12 +108,11 @@ task testUnmapped, "Run the test suite with every file unmapped, in the read cac
     "tests/tester.nim"
 
 task asan, "Run the threaded tests under ASan/LSan (any leak or memory error fails)":
-  ## The tests whose worker or caller threads decode (15.1: a leak there once
-  ## came from exceptions destroyed on worker threads). Needs gcc or clang
+  ## Covers threaded decoding and leap-table replacement. Needs gcc or clang
   ## with libasan. Each test gets its own nimcache under nimcache/asan.
-  for t in ["tprefetch", "tsharedreads", "tcolumns", "tviewerreads", "tdiagnostics",
-      "ttracerows", "tprefetchrows", "tcutshort", "tcrossthread", "tunmapped", "tboundedclose",
-      "tgcsafe", "treadwait", "tcommitfail", "tinmemory", "tstanzas",
+  for t in ["tleapseconds", "tprefetch", "tsharedreads", "tcolumns", "tviewerreads",
+      "tdiagnostics", "ttracerows", "tprefetchrows", "tcutshort", "tcrossthread", "tunmapped",
+      "tboundedclose", "tgcsafe", "treadwait", "tcommitfail", "tinmemory", "tstanzas",
       "tvendormatch"]:
     selfExec "c -r --hints:off -d:useMalloc -d:noSignalHandler --debugger:native " &
       "--passC:-fsanitize=address " &
