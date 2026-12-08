@@ -78,8 +78,8 @@ type
     ## millions). Its tape is only compared as it is added (`tape`).
     fromChannel, toChannel: int64
     step: int64
-    fixed: int32               # X: the source; O: the receiver (in `RunStore.fixed`)
-    index: int16               # point index of `line`'s stations
+    fixed: int32 # X: the source; O: the receiver (in `RunStore.fixed`)
+    index: int16 # point index of `line`'s stations
     line, first, last: float64 # X: receiver line and points; O: source line and points
 
   RecordRuns = object
@@ -107,17 +107,17 @@ type
     ## a station's first ends with its last whole station, here and in every
     ## lookup.
     fromChannel*: int64 ## The channel of the first station.
-    toChannel*: int64   ## The last channel of the last station.
+    toChannel*: int64 ## The last channel of the last station.
     channelStep*: int64 ## Channels from one station to the next.
-    stations*: int      ## Stations in the run.
+    stations*: int ## Stations in the run.
     components*: int
       ## Channels per station: 1, or `channelStep` in a multi-component
       ## survey (`SurveyGeometry.multiComponent`).
-    fixed*: StationKey  ## X: the record's source; O: the gather's receiver.
-    line*: float64      ## The line of the run's stations (X: receivers; O: sources).
+    fixed*: StationKey ## X: the record's source; O: the gather's receiver.
+    line*: float64 ## The line of the run's stations (X: receivers; O: sources).
     firstPoint*, lastPoint*: float64 ## The points of the first and the last station.
     pointStep*: float64 ## Point increment per station: negative when descending, 0 for one.
-    index*: int16       ## The point index of the run's stations.
+    index*: int16 ## The point index of the run's stations.
 
   StationRecord = object
     index: int16
@@ -149,7 +149,7 @@ type
     runs: seq[Run]
     records: Table[int64, RecordRuns]
     fixed: seq[StationKey] # the runs' fixed stations, one entry per change from run to run
-    held, gaps: int        # runs held, and slots left behind by records moved
+    held, gaps: int # runs held, and slots left behind by records moved
     byStation: Table[StationKey, seq[StationRecord]]
       # (line, point, index 0) of a run's fixed station → its records
     lastStation: (StationKey, StationRecord) # the entry `byStation` was given last
@@ -198,12 +198,12 @@ type
   GeometryFields* = object
     ## Which joined values are written to a file (`writeGeometry`,
     ## `copyWithGeometry`, `convertWithGeometry`); all by default.
-    sourceXy* = true   ## Source X/Y.
+    sourceXy* = true ## Source X/Y.
     receiverXy* = true ## Receiver (group) X/Y.
     elevations* = true ## Source and receiver elevation.
-    midpoints* = true  ## Midpoint (SEG-Y CDP X/Y), with the coordinates.
-    offsets* = true    ## Source-receiver offset (SEG-Y), with the coordinates.
-    stations* = true   ## Source and receiver line, point and point index.
+    midpoints* = true ## Midpoint (SEG-Y CDP X/Y), with the coordinates.
+    offsets* = true ## Source-receiver offset (SEG-Y), with the coordinates.
+    stations* = true ## Source and receiver line, point and point index.
 
   StationRelation* = object
     ## The stations one channel of a field record (X) or one trace of a
@@ -213,22 +213,22 @@ type
 
   JoinMatch* = enum
     ## How `joinStations` matched a trace (see the module documentation).
-    jmStations = "by stations"         ## Both stations were in the header.
-    jmSource = "via the source"        ## Receiver from the X records of the source station.
-    jmReceiver = "via the receiver"    ## Source from the O gathers of the receiver station.
-    jmRecord = "by record number"      ## Record and channel (no station, or checked by one).
-    jmAmbiguous = "ambiguous"          ## The station's records disagree on the channel.
+    jmStations = "by stations"      ## Both stations were in the header.
+    jmSource = "via the source"     ## Receiver from the X records of the source station.
+    jmReceiver = "via the receiver" ## Source from the O gathers of the receiver station.
+    jmRecord = "by record number"   ## Record and channel (no station, or checked by one).
+    jmAmbiguous = "ambiguous"       ## The station's records disagree on the channel.
     jmConflict = "conflicting"
       ## The relation contradicts a header station, or the line or point the
       ## header has of one.
-    jmUnmatched = "unmatched"          ## No relation found.
-    jmAuxiliary = "auxiliary"          ## Not seismic: left alone.
+    jmUnmatched = "unmatched" ## No relation found.
+    jmAuxiliary = "auxiliary" ## Not seismic: left alone.
 
   JoinStats* = object
     ## What `applySurvey` did to a file's traces.
-    traces*: int                          ## Traces seen.
-    changed*: int                         ## Traces whose keys changed.
-    matches*: array[JoinMatch, int]       ## Traces by how they matched.
+    traces*: int                    ## Traces seen.
+    changed*: int                   ## Traces whose keys changed.
+    matches*: array[JoinMatch, int] ## Traces by how they matched.
     noSourceXy*, noReceiverXy*: int
       ## Seismic traces left without source / receiver coordinates (a
       ## station missing from the survey, or no station at all).
@@ -530,15 +530,30 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
 
 type Overlap = enum
   olNone      ## No earlier run of the record shares a channel range.
-  olSameFixed ## Only earlier runs of the same fixed station do (all are kept).
-  olOther     ## An earlier run of another fixed station does (it wins).
+  olSameFixed ## Shared channels were first covered by this station (all kept).
+  olOther     ## Another station is the first run covering a channel this run covers.
 
 func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
+  # olOther only when another station is the first run covering a channel this
+  # run covers. A reshoot that also meets another source is olSameFixed: the
+  # same station already covers those channels, so both listings are kept.
   result = olNone
+  var open = @[(run.fromChannel, run.toChannel)]
   for o in runs:
     if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel:
-      if s.fixedOf(o) != s.fixedOf(run): return olOther
-      result = olSameFixed
+      if s.fixedOf(o) != s.fixedOf(run):
+        for (a, b) in open:
+          if a <= o.toChannel and o.fromChannel <= b: return olOther
+      else:
+        result = olSameFixed
+        var next = newSeqOfCap[(int64, int64)](open.len + 1)
+        for (a, b) in open:
+          if b < o.fromChannel or a > o.toChannel:
+            next.add (a, b)
+          else:
+            if a < o.fromChannel: next.add (a, o.fromChannel - 1)
+            if b > o.toChannel: next.add (o.toChannel + 1, b)
+        open = next
 
 func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
   # The run that has `channel` (its place in the record): the first in file

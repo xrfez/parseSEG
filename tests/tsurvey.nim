@@ -500,7 +500,7 @@ proc main*() =
     let back = parseSps(text.text)
     doAssert back.log.len == 0 and spsText(back).text == text.text, "reads back byte-identical"
     var go: SurveyGeometry
-    go.addSps(back)                         # O records: receiver domain
+    go.addSps(back) # O records: receiver domain
     doAssert go.pairs(rdReceiver) == g.pairs(rdSource), "X → O → pairs equals X's pairs"
     var gathers: seq[int64]
     for r in go.records(rdReceiver): gathers.add r
@@ -521,7 +521,10 @@ proc main*() =
     # lend each other receivers: 21/201's channels stay its own, 22/201's
     # second listing on them is dropped; in record 3, 23/201 keeps both its
     # listings around 24/201's. (Failed when `owns` let any earlier run of
-    # the record take a channel: the derived O lost line 11.)
+    # the record take a channel: the derived O lost line 11. The reshoot of
+    # 23 also meets 24; its warning said "the earlier one wins" when
+    # `overlaps` returned olOther on any different-station range hit, though
+    # 23 is the first run on those channels and both listings are kept.)
     let x = [H00,
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "11.00", "101.00", "103.00", '1'),
@@ -554,6 +557,11 @@ proc main*() =
     doAssert g.log.count(sevWarning) == 4
     doAssert "same station" in g.log[0].msg and "earlier one wins" in g.log[1].msg,
       $g.log
+    # Record 3: 24 meets 23 ("earlier one wins"); the reshoot of 23 meets both,
+    # and 23 already covers those channels, so the warning keeps both.
+    doAssert "earlier one wins" in g.log[2].msg, $g.log
+    doAssert "same station" in g.log[3].msg and "earlier one wins" notin g.log[3].msg,
+      $g.log[3].msg
 
   # --------------------------------------------------------- review (10.4) ---
 
