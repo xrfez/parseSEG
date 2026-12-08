@@ -528,9 +528,17 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
   ## The runs of record `rr`, in file order.
   s.runs.toOpenArray(rr.first, rr.first + rr.count - 1)
 
-func overlaps(runs: openArray[Run], run: Run): bool =
+type Overlap = enum
+  olNone      ## No earlier run of the record shares a channel range.
+  olSameFixed ## Only earlier runs of the same fixed station do (all are kept).
+  olOther     ## An earlier run of another fixed station does (it wins).
+
+func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
+  result = olNone
   for o in runs:
-    if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel: return true
+    if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel:
+      if s.fixedOf(o) != s.fixedOf(run): return olOther
+      result = olSameFixed
 
 func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
   # The run that has `channel` (its place in the record): the first in file
@@ -549,11 +557,16 @@ func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
     if lo > 0 and s.runs[rr.first + lo - 1].covers(channel, multi): result = lo - 1
 
 func owns(s: RunStore, rr: RecordRuns, j: int, channel: int64, multi: bool): bool {.inline.} =
-  # Run `j` of the record covers `channel`, and no earlier run does.
-  if not s.runs[rr.first + j].covers(channel, multi): return false
+  # Run `j` of the record covers `channel`, and is of the fixed station of
+  # the first run that does: a station listed twice under one record (a
+  # reshoot after a counter reset) keeps every listing, and another station
+  # never takes its channels.
+  let run = s.runs[rr.first + j]
+  if not run.covers(channel, multi): return false
   if rr.scattered:
     for o in 0 ..< j:
-      if s.runs[rr.first + o].covers(channel, multi): return false
+      let earlier = s.runs[rr.first + o]
+      if earlier.covers(channel, multi): return s.fixedOf(earlier) == s.fixedOf(run)
   true
 
 proc compact(s: var RunStore) =
@@ -573,13 +586,13 @@ proc compact(s: var RunStore) =
   s.runs = move runs
   s.gaps = 0
 
-proc add(s: var RunStore, record: int64, run: sink Run): bool =
-  # Appends a run to `record`'s; true when it overlaps an earlier one.
+proc add(s: var RunStore, record: int64, run: sink Run): Overlap =
+  # Appends a run to `record`'s; says whether it overlaps an earlier one.
   # Whether the runs still ascend without sharing a channel is noted here,
   # once, so that lookups need not find out per channel: a record of
   # thousands of X rows was scanned from its first row for every channel.
   # (See `RunStore` for the moves and why they cost O(log n) a run.)
-  result = false
+  result = olNone
   var moved = false
   s.records.withValue(record, rr):
     if rr.count == rr.room and rr.first + rr.room != s.runs.len:
@@ -595,7 +608,7 @@ proc add(s: var RunStore, record: int64, run: sink Run): bool =
     if rr.count > 0 and (rr.scattered or
         run.fromChannel <= s.runs[rr.first + rr.count - 1].lastChannel(multi = true)):
       rr.scattered = true
-      result = s.runsOf(rr[]).overlaps(run)
+      result = s.overlaps(s.runsOf(rr[]), run)
     let stations = (run.toChannel - run.fromChannel) div run.step + 1
     rr.channels[false] += stations
     rr.channels[true] += stations * run.step
@@ -620,12 +633,16 @@ proc addRelation(g: var SurveyGeometry, domain: RelationDomain, file: string, i:
   template s: untyped = g.runs[domain]
   let fixed = stationKey(fixedLine, r.srcPoint, idx(r.srcIndex))
   if s.fixed.len == 0 or s.fixed[^1] != fixed: s.fixed.add fixed
-  if s.add(r.fieldRecord, Run(fromChannel: r.fromChannel, toChannel: r.toChannel,
-      step: r.channelIncrement, fixed: int32(s.fixed.high), line: line, first: r.fromReceiver,
-      last: r.toReceiver, index: idx(r.rcvIndex))):
+  let overlap = s.add(r.fieldRecord, Run(fromChannel: r.fromChannel, toChannel: r.toChannel,
+    step: r.channelIncrement, fixed: int32(s.fixed.high), line: line, first: r.fromReceiver,
+    last: r.toReceiver, index: idx(r.rcvIndex)))
+  if overlap != olNone:
+    let outcome = if overlap == olSameFixed:
+        " overlap an earlier record of the same station (a reshoot?); both are kept"
+      else:
+        " overlap an earlier record (different tapes or line sequences?); the earlier one wins"
     g.note(sevWarning, file, (if domain == rdSource: "field record " else: "gather ") &
-      $r.fieldRecord & ": channels " & $r.fromChannel & ".." & $r.toChannel &
-      " overlap an earlier record (different tapes or line sequences?); the earlier one wins", i)
+      $r.fieldRecord & ": channels " & $r.fromChannel & ".." & $r.toChannel & outcome, i)
   let entry = StationRecord(index: fixed.index, record: r.fieldRecord)
   let key = fixed.anyIndex
   if not s.hasLastStation or (key, entry) != s.lastStation:
@@ -788,10 +805,12 @@ iterator records*(g: SurveyGeometry, domain = rdSource): int64 =
 
 iterator relations*(g: SurveyGeometry, record: int64,
     domain = rdSource): tuple[channel: int64, relation: StationRelation] =
-  ## Every channel of `record` with its stations, run by run in file order;
-  ## a channel two runs cover is yielded once, for the earlier run (as
-  ## `relation` does). `relationRuns` gives the same run by run, without
-  ## the per-channel work.
+  ## Every channel of `record` with its stations, run by run in file order.
+  ## A channel several runs cover belongs to the fixed station (the source
+  ## in X) of the earliest of them, as in `relation`: another station's runs
+  ## never yield it, and each run of that station does (a station listed
+  ## twice under the record, as after a counter reset, keeps both spreads).
+  ## `relationRuns` gives the same run by run, without the per-channel work.
   template s: untyped = g.runs[domain]
   if record in s.records:
     let rr = s.records[record]
@@ -808,7 +827,8 @@ func relationsDisjoint*(g: SurveyGeometry, record: int64, domain = rdSource): bo
   ## (also true for a record without relations). Then `relationRuns` gives
   ## every channel of the record exactly once; otherwise some of its runs
   ## overlap or are out of order, and only `relations` and `relation` say
-  ## which run a shared channel belongs to (the earlier one).
+  ## which run a shared channel belongs to (the earlier one; `relations`
+  ## also yields it for later runs of that run's fixed station).
   record notin g.runs[domain].records or not g.runs[domain].records[record].scattered
 
 func station*(run: RelationRun, i: int): StationKey =
@@ -846,7 +866,9 @@ iterator relationRuns*(g: SurveyGeometry, record: int64, domain = rdSource): Rel
         index: run.index)
 
 proc expectedChannels*(g: SurveyGeometry, record: int64, domain = rdSource): int =
-  ## The number of channels (X) or traces (O) `record` has relations for.
+  ## The number of channels (X) or traces (O) `record` has relations for,
+  ## as `relations` yields them: a channel of a fixed station listed twice
+  ## under the record counts once for each listing.
   g.runs[domain].records.withValue(record, rr):
     if rr.scattered:
       for _ in g.relations(record, domain): inc result
@@ -1234,8 +1256,9 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
   ## receiver station, numbered from `firstGather` in receiver line, point
   ## order; its traces 1..n are the sources that recorded it, by source
   ## line and point, as runs along source lines; a repeated source point
-  ## (one X record per repeat) is one more trace, after the first ones, so
-  ## each X pair appears once. Components are not
+  ## (one X record per repeat, or one listed twice under one record) is one
+  ## more trace, after the first ones, so each X pair appears once (the
+  ## channels of the record as `relations` gives them). Components are not
   ## represented (one trace per source and receiver station). Write them with
   ## `writeSps` (records start with `recordType`: `O`, or `X` for software
   ## that expects X records in `.ops` files; `addSps(..., xDomain =

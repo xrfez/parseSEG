@@ -422,11 +422,13 @@ proc main*() =
     doAssert g.channelOf(151, stationKey(100, 103, 1)) == some(2'i64)
     doAssert g.channelOf(151, stationKey(100, 105, 1)).isNone
     doAssert g.channelOf(151, stationKey(101, 103, 1)).isNone
-    # Overlapping runs: a channel is yielded once, for the earlier run.
+    # Overlapping runs of two sources: a channel is yielded once, for the
+    # earlier run (one source listed twice keeps both: see
+    # one_source_listed_twice_under_one_record_keeps_both_spreads).
     var g3: SurveyGeometry
     g3.addSps(parseSps([H00,
       x21("T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-      x21("T1", 5, "1.00", "1.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
+      x21("T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
     var lines: seq[float64]
     for (c, rel) in g3.relations(5): lines.add rel.receiver.line
     doAssert lines == @[100.0, 100, 100, 100, 200, 200] and g3.log.count(sevWarning) == 1
@@ -511,6 +513,47 @@ proc main*() =
     doAssert gx.pairs(rdReceiver) == g.pairs(rdSource), "X-lettered O records, read as O"
 
     doAssertRaises(ValueError): discard g.receiverRelations(recordType = 'Z')
+
+  block one_source_listed_twice_under_one_record_keeps_both_spreads:
+    # Source 20/201 is listed twice as record 1 on channels 1-3 (a reshoot
+    # after a counter reset): receivers 10/101..103, then 11/101..103. Every
+    # path keeps both spreads. Two different sources sharing record 2 never
+    # lend each other receivers: 21/201's channels stay its own, 22/201's
+    # second listing on them is dropped; in record 3, 23/201 keeps both its
+    # listings around 24/201's. (Failed when `owns` let any earlier run of
+    # the record take a channel: the derived O lost line 11.)
+    let x = [H00,
+      x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
+      x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "11.00", "101.00", "103.00", '1'),
+      x21("T1", 2, "21.00", "201.00", '1', 1, 3, '1', "12.00", "101.00", "103.00", '1'),
+      x21("T1", 2, "22.00", "201.00", '1', 1, 3, '1', "12.00", "201.00", "203.00", '1'),
+      x21("T1", 3, "23.00", "201.00", '1', 1, 3, '1', "13.00", "101.00", "103.00", '1'),
+      x21("T1", 3, "24.00", "201.00", '1', 1, 3, '1', "14.00", "101.00", "103.00", '1'),
+      x21("T1", 3, "23.00", "201.00", '1', 1, 3, '1', "15.00", "101.00", "103.00", '1')]
+    var g: SurveyGeometry
+    g.addSps(parseSps(x.join("\n")))
+    var lines: seq[float64]
+    for (c, rel) in g.relations(1): lines.add rel.receiver.line
+    doAssert lines == @[10.0, 10, 10, 11, 11, 11], $lines
+    doAssert g.expectedChannels(1) == 6 and g.expectedChannels(2) == 3
+    lines.setLen 0
+    for (c, rel) in g.relations(3): lines.add rel.receiver.line
+    doAssert lines == @[13.0, 13, 13, 15, 15, 15], $lines
+    var record2: seq[StationRelation]
+    for (c, rel) in g.relations(2): record2.add rel
+    doAssert record2.len == 3 and record2[2].source == stationKey(21, 201, 1) and
+      record2[2].receiver == stationKey(12, 103, 1), $record2
+    let rels = g.receiverRelations()
+    var gathers: seq[(float64, float64, float64)] # receiver line, point; source line
+    for r in rels: gathers.add (r.srcLine, r.srcPoint, r.rcvLine)
+    doAssert gathers == @[(10.0, 101.0, 20.0), (10.0, 102.0, 20.0), (10.0, 103.0, 20.0),
+      (11.0, 101.0, 20.0), (11.0, 102.0, 20.0), (11.0, 103.0, 20.0),
+      (12.0, 101.0, 21.0), (12.0, 102.0, 21.0), (12.0, 103.0, 21.0),
+      (13.0, 101.0, 23.0), (13.0, 102.0, 23.0), (13.0, 103.0, 23.0),
+      (15.0, 101.0, 23.0), (15.0, 102.0, 23.0), (15.0, 103.0, 23.0)], $gathers
+    doAssert g.log.count(sevWarning) == 4
+    doAssert "same station" in g.log[0].msg and "earlier one wins" in g.log[1].msg,
+      $g.log
 
   # --------------------------------------------------------- review (10.4) ---
 
@@ -1336,9 +1379,11 @@ proc main*() =
 
   block relation_lookups_agree_with_a_scan_in_file_order:
     # A record whose runs ascend without sharing a channel is searched; any
-    # other is scanned in file order (a channel two runs cover belongs to the
-    # earlier one). Both must give what a plain scan of the X rows gives.
-    type Row = tuple[fromCh, toCh, step: int, line, first, last: float64]
+    # other is scanned in file order (`relation`: a channel two runs cover
+    # belongs to the earlier one; `relations`: unless both are of the same
+    # source, which keeps both). Both must give what a plain scan of the X
+    # rows gives.
+    type Row = tuple[fromCh, toCh, step: int, line, first, last, src: float64]
     proc model(rows: seq[Row], multi: bool, channel: int): (bool, float64, float64, int) =
       # The first row in file order that covers `channel`: found, line, point, component.
       for r in rows:
@@ -1373,7 +1418,7 @@ proc main*() =
         # is not a station's first).
         let short = if step > 1 and stations > 1 and next(4) == 0: 1 + next(step - 1) else: 0
         rows.add (start, start + (stations - 1) * step - short, step, float64(10 + j), first,
-          last)
+          last, 2.0 + float64(next(2)))
         ch = max(ch, start + stations * step) + next(3)
       if kind == 2:
         for j in countdown(rows.high, 1): swap rows[j], rows[next(j + 1)]
@@ -1382,35 +1427,35 @@ proc main*() =
         var x = initSpsRelation()
         (x.fieldRecord, x.fromChannel, x.toChannel, x.channelIncrement) =
           (9'i64, int64(r.fromCh), int64(r.toCh), r.step)
-        (x.srcLine, x.srcPoint, x.srcIndex) = (1.0, 2.0, 1)
+        (x.srcLine, x.srcPoint, x.srcIndex) = (1.0, r.src, 1)
         (x.rcvLine, x.fromReceiver, x.toReceiver, x.rcvIndex) = (r.line, r.first, r.last, 1)
         f.relations.add x
       for multi in [false, true]:
         var g = SurveyGeometry(multiComponent: multi)
         g.addSps(f)
-        var expected = 0
         var listed: seq[int64]
         for (c, rel) in g.relations(9): listed.add c
         var want: seq[int64]
         for j, r in rows: # the iterator goes run by run, in file order
           for c in r.fromCh .. r.toCh + r.step - 1:
             if model(@[r], multi, c)[0]:
-              var earlier = false
-              for o in 0 ..< j:
-                if model(@[rows[o]], multi, c)[0]: earlier = true
-              if not earlier: want.add int64(c)
+              # The first row covering `c` decides: its source's rows keep it.
+              var o = 0
+              while o < j and not model(@[rows[o]], multi, c)[0]: inc o
+              if o == j or rows[o].src == r.src: want.add int64(c)
         for c in 0 .. ch + 4:
           let m = model(rows, multi, c)
           let rel = g.relation(9, int64(c))
           doAssert rel.isSome == m[0], $trial & " channel " & $c
           if m[0]:
-            inc expected
             doAssert rel.get.receiver == stationKey(m[1], m[2], 1) and rel.get.component == m[3],
               $trial & " channel " & $c
-        doAssert g.expectedChannels(9) == expected, $trial & ": " & $g.expectedChannels(9)
+        doAssert g.expectedChannels(9) == want.len, $trial & ": " & $g.expectedChannels(9)
         doAssert listed == want, $trial
         doAssert kind >= 2 or g.relationsDisjoint(9), $trial
-        for (c, rel) in g.relations(9): doAssert g.relation(9, c).get == rel
+        for (c, rel) in g.relations(9):
+          let first = g.relation(9, c).get
+          doAssert first == rel or first.source == rel.source, $trial & " channel " & $c
 
   block relation_runs_walk_a_record_station_by_station:
     var g: SurveyGeometry
@@ -1460,11 +1505,12 @@ proc main*() =
       else:
         doAssert run.stations == 4 and run.pointStep == -0.5 and run.index == 2
     doAssert runs == 2
-    # Overlapping runs are yielded as the file gives them, and the record says so.
+    # Overlapping runs are yielded as the file gives them, and the record says
+    # so (two sources: a shared channel counts once).
     var g3: SurveyGeometry
     g3.addSps(parseSps([H00,
       x21("T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-      x21("T1", 5, "1.00", "1.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
+      x21("T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
     doAssert not g3.relationsDisjoint(5) and g3.expectedChannels(5) == 6
     var covered = 0
     for run in g3.relationRuns(5): covered += run.stations
