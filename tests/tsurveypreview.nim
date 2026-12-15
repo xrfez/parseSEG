@@ -26,7 +26,19 @@
 ## short line), with default options, a header block, picked columns and a
 ## forced kind, previews as `parseSps` reads it: its kind, each field's
 ## value and text, and each diagnostic of a field as the problem of the field
-## whose columns it names, and no other.
+## whose columns it names, and no other. `header_rows_table`: every built
+## input of {no title, "Line 3000", a title starting with R, S, X, O} x {no
+## H, H00 and H01, an H block with a blank line} x {by letter, a forced kind
+## on a letterless file} x {no station, the first, every station with a
+## warning} x {1.0, 2.1} x {R, S, X}: `parseSps` given the proposed header
+## rows keeps exactly the stations written, and `dataLines` is 3; a CSV,
+## ranges that fit no line and a file with no coordinates have no data
+## line. `header_rows_known_misses`: a first station with blank
+## coordinates, H26 rulers of digits under a forced kind, and a header
+## longer than `maxLines`, pinned with the answer they give.
+## `header_rows_table` failed on the rule "the first line taken as a point
+## or relation" (a title and H records under a forced kind, a title with R,
+## S, X or O by letter were taken as data).
 ##
 ## Seen failing, each guard of `previewSps` taken out alone: the column
 ## check (`bad_ranges_raise`), the `maxLines` bound (`lines_bounded`), the
@@ -543,6 +555,158 @@ proc preview_agrees_with_reader() =
     relationColumns: some(rc), readAs: sraRelation, revision: sps21))
   doAssert seen > 40 # the corpus has problems to compare
 
+proc station(kind: char, i, index: int, rev: SpsRevision): string =
+  ## Station `i` (0-2) of a kind: R or S with coordinates, X with channels;
+  ## `index` 0 gives it a field warning (X: a source index 0 and channels
+  ## 999..240, no run).
+  if kind == 'X':
+    var r = initSpsRelation()
+    r.fieldTape = "TAPE1"
+    (r.fieldRecord, r.srcIndex) = (7'i64 + i, index)
+    (r.srcLine, r.srcPoint) = (1000.0, 201.0 + float64(i))
+    r.fromChannel = if index == 0: 999 else: 1
+    r.toChannel = 240
+    (r.rcvLine, r.fromReceiver, r.toReceiver) = (3000.0, 100.0, 339.0)
+    encodeSps(r, rev)
+  else:
+    var p = initSpsPoint(if kind == 'R': pkReceiver else: pkSource)
+    (p.line, p.point, p.index) = (3000.0, 101.0 + float64(i), index)
+    p.code = "G1"
+    (p.easting, p.northing, p.elevation) = (400000.5 + 10 * float64(i), 6200000.5, 31.5)
+    p.dayOfYear = 123
+    (p.hour, p.minute, p.second) = (9, 15, 30)
+    encodeSps(p, rev)
+
+proc movedLeft(c: var (SpsPointColumns or SpsRelationColumns)) =
+  ## Every field one column to the left: the columns of a file without the
+  ## record letter.
+  for r in c.mitems:
+    if r.first > 0:
+      r.first -= 1
+      r.last -= 1
+
+proc kept(f: SpsFile, kind: char, rev: SpsRevision): bool =
+  ## `f` holds the three stations `station` writes, each with its
+  ## coordinates or channels, and nothing else.
+  if kind == 'X':
+    result = f.points.len == 0 and f.relations.len == 3
+    for i, r in f.relations:
+      result = result and r.fieldRecord == 7 + i and r.srcPoint == 201.0 + float64(i) and
+        r.toChannel == 240 and r.rcvLine == 3000.0
+  else:
+    let k = if kind == 'R': pkReceiver else: pkSource
+    result = f.relations.len == 0 and f.points.len == 3
+    for i, p in f.points:
+      result = result and p.kind == k and p.line == 3000.0 and
+        p.point == 101.0 + float64(i) and p.easting == 400000.5 + 10 * float64(i) and
+        p.northing == 6200000.5
+
+proc header_rows_table() =
+  # Every built input: a title (none, one with no record letter, ones that
+  # start with R, S, X and O), H records (none, H00 and H01, a block with a
+  # blank line), the kind by letter or forced on a letterless file, the
+  # first or every station with a warning, both revisions, R, S and X.
+  # parseSps given the proposed header rows keeps exactly the stations.
+  const titles = ["", "Line 3000", "Receivers of line 3000", "Sources of line 4000",
+    "X records of the north block", "Original survey, north block"]
+  var built = 0
+  for rev in [sps10, sps21]:
+    let h00 = if rev == sps10: H00v10 else: H00v21
+    let h01 = "H01 Description of survey area  north"
+    for title in titles:
+      for hs in [newSeq[string](), @[h00, h01], @[h00, "", h01]]:
+        for (kind, readAs) in [('R', sraReceivers), ('S', sraSources), ('X', sraRelation)]:
+          for letterless in [false, true]:
+            for warned in 0 .. 2: # none, the first, every station
+              var recs = newSeq[string]()
+              for i in 0 .. 2:
+                let index = if warned == 2 or (warned == 1 and i == 0): 0 else: 1
+                let s = station(kind, i, index, rev)
+                recs.add(if letterless: s[1 .. ^1] else: s)
+              var head = newSeq[string]()
+              if title.len > 0: head.add title
+              head.add hs
+              let text = lines(head & recs)
+              var opts = SpsOptions(revision: rev)
+              if letterless:
+                opts.readAs = readAs
+                var pc = specPointColumns(rev)
+                var rc = specRelationColumns(rev)
+                pc.movedLeft
+                rc.movedLeft
+                (opts.pointColumns, opts.relationColumns) = (some(pc), some(rc))
+              let p = previewSps(text, opts)
+              let what = $rev & " " & kind & " letterless " & $letterless & " warned " &
+                $warned & ": " & title & " / " & $hs.len & " H lines: header " &
+                $p.headerLines & ", data " & $p.dataLines
+              doAssert p.headerLines == head.len, what
+              doAssert p.dataLines == 3, what
+              opts.headerLines = p.headerLines
+              doAssert parseSps(text, "", opts).kept(kind, rev), what
+              inc built
+  doAssert built == 2 * 6 * 3 * 3 * 2 * 3
+  # No line is data: a CSV by letter and forced, a file whose easting and
+  # northing are one column right of the ranges, a file with no coordinates.
+  let csv = lines(["kind,line,point,easting,northing", "R,3000,101,400000.5,6200000.5",
+    "R,3000,102,400010.5,6200000.5"])
+  for rev in [sps10, sps21]:
+    for readAs in [sraLetter, sraReceivers]:
+      let p = previewSps(csv, SpsOptions(revision: rev, readAs: readAs))
+      doAssert p.dataLines == 0 and p.headerLines == 0, $p.dataLines
+  var moved = newSeq[string]()
+  var bare = @[H00v21]
+  for i in 0 .. 2:
+    let s = station('S', i, 1, sps21)
+    moved.add s[0 .. 45] & " " & s[46 .. 64] & s[66 .. ^1]
+    bare.add s[0 .. 45] & repeat(' ', 19) & s[65 .. ^1]
+  let shiftedOut = previewSps(lines(@["Sources of line 4000", H00v21] & moved))
+  doAssert shiftedOut.dataLines == 0 and shiftedOut.headerLines == 0
+  doAssert shiftedOut.unreadLines == 4 # the title and the three sources
+  let noCoordinates = previewSps(lines(bare))
+  doAssert noCoordinates.dataLines == 0 and noCoordinates.unreadLines == 3
+
+proc header_rows_known_misses() =
+  # What the rule gets wrong, pinned with the answer it gives. A first
+  # station whose coordinates are blank is proposed as a header row: the
+  # read passes it over and counts it, and keeps the stations with them.
+  var blank = station('R', 0, 1, sps21)
+  blank = blank[0 .. 45] & repeat(' ', 19) & blank[65 .. ^1]
+  let first = lines([H00v21, blank, station('R', 1, 1, sps21), station('R', 2, 1, sps21)])
+  let p = previewSps(first)
+  doAssert p.headerLines == 2 and p.dataLines == 2 and p.unreadLines == 1
+  doAssert parseSps(first).points.len == 3
+  doAssert parseSps(first, "", SpsOptions(headerLines: p.headerLines)).points.len == 2
+  # Under a forced kind an H26 ruler of digits holds a number in every
+  # needed column of Rev 1.0, so the proposal stops above it; 2.1 reads
+  # no number in its line columns.
+  let rulers = [H00v10, "H01 Description of survey area  north",
+    "H26 " & "5678901234".repeat(7) & "567890",
+    "H26          1         2         3         4         5         6         7",
+    "H26 a note on the receivers"]
+  for (rev, want) in [(sps10, 2), (sps21, 5)]:
+    var pc = specPointColumns(rev)
+    pc.movedLeft
+    var recs = @rulers
+    for i in 0 .. 2: recs.add station('R', i, 1, rev)[1 .. ^1]
+    let text = lines(recs)
+    var opts = SpsOptions(revision: rev, readAs: sraReceivers, pointColumns: some(pc))
+    let q = previewSps(text, opts)
+    doAssert q.headerLines == want, $rev & ": " & $q.headerLines
+    opts.headerLines = q.headerLines
+    doAssert parseSps(text, "", opts).points.len == 3 + rulers.len - want
+  # While the ranges fit no line (header_rows_table: shiftedOut) none is
+  # proposed: the box moves when the ranges come right.
+  # A header longer than `maxLines`: the preview holds no data line and is
+  # truncated, so a window previews further before it refuses.
+  var long = @[H00v21]
+  for i in 0 ..< 220: long.add "H26 survey notes, line " & $i
+  for i in 0 .. 2: long.add station('R', i, 1, sps21)
+  let head = lines(long)
+  let cut = previewSps(head)
+  doAssert cut.truncated and cut.dataLines == 0 and cut.headerLines == 0
+  let further = previewSps(head, maxLines = 400)
+  doAssert not further.truncated and further.dataLines == 3 and further.headerLines == 221
+
 proc main*() =
   points_and_relations()
   header_rows_detected()
@@ -554,5 +718,7 @@ proc main*() =
   bad_ranges_raise()
   warned_station_is_data()
   preview_agrees_with_reader()
+  header_rows_table()
+  header_rows_known_misses()
 
 when isMainModule: main()
