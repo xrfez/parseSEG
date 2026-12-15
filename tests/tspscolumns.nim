@@ -11,9 +11,11 @@
 ## (`parseSps`, `readSps` of a stream and of a path, `addSps(path)`), in
 ## each layout and revision; lines without a record letter read as the kind
 ## `readAs` says (points, relations) and `looksLikeSps` judges them so;
-## `headerLines` keeps non-H header lines raw; records read with the
-## caller's columns do not vote for the revision; ranges that fail `check`
-## are refused by every reader before it reads. The diagnostic of a bad
+## a forced kind reads every line below `headerLines` but `EOF` alone, also
+## line names starting with H or EOF; `headerLines` keeps non-H header
+## lines raw; records read with the caller's columns do not vote for the
+## revision; ranges that fail `check` are refused by every reader before it
+## reads. The diagnostic of a bad
 ## field carries its columns (`Location.column`, `lastColumn`; also in NIF).
 ##
 ## Seen failing: with plain arrays, a relation map could be assigned to a
@@ -25,8 +27,11 @@
 ## (`spec_ranges_read_as_defaults`); with each of the readers' guards taken
 ## out alone (the column check of `readRecords`, `readSps(path)` and
 ## `looksLikeSps`, the vote of specification columns only, the header
-## block, `readAs` before H, H and `EOF` lines, P1 lines in the sniff, the
+## block, `readAs` before H, `EOF` lines, P1 lines in the sniff, the
 ## writer's re-parse with the file's columns, the O letter of a relation);
+## with H and `EOF...` in column 1 still read as a header and the end
+## marker under a forced kind, with `EOF` alone not the end marker, and with
+## `EOF` and more taken for it (`forced_kind_reads_column_one`, `read_as_one_kind`);
 ## with the columns left out of the diagnostics, of `$`, of `toNif` and of
 ## `parseDiagnostics` (`diagnostics_carry_columns`).
 
@@ -302,7 +307,8 @@ proc read_as_one_kind() =
     pt(pkReceiver, 1234567, 104, 400050.5, 6200000).letterless] # a digit in column 1
   let pc = leftOf(specPointColumns(sps21))
   let opts = SpsOptions(revision: sps21, readAs: sraReceivers, pointColumns: some(pc))
-  let f = parseSps(lines(@[H00v21] & points & @["EOF"]), "r", opts)
+  let f = parseSps(lines(@[H00v21] & points & @["EOF"]), "r",
+    SpsOptions(revision: sps21, readAs: sraReceivers, pointColumns: some(pc), headerLines: 1))
   doAssert f.points.len == 3 and f.headers.len == 1 and f.others == @["EOF"], $f.others
   for i, p in f.points:
     doAssert p.kind == pkReceiver and p.point == float64(100 + 2 * i)
@@ -314,7 +320,7 @@ proc read_as_one_kind() =
   doAssert parseSps(lines(points), "r").points.len == 0
   # Relations without their letter; an O letter still makes an O record.
   let rels = @[rel(1, 2000, 3000).letterless, rel(2, 2002, 3001).letterless]
-  let ro = SpsOptions(readAs: sraRelation, relationColumns: some(leftOf(
+  let ro = SpsOptions(readAs: sraRelation, headerLines: 1, relationColumns: some(leftOf(
     specRelationColumns(sps21))))
   let x = parseSps(lines(@[H00v21] & rels), "x", ro)
   doAssert x.relations.len == 2 and x.relations[1].fieldRecord == 2 and
@@ -340,6 +346,42 @@ proc read_as_one_kind() =
   var g = initSurveyGeometry()
   g.addSps(dir / "letterless.x", ro)
   doAssert g.relationCount == 2 and g.relation(2, 1).isSome
+
+proc forced_kind_reads_column_one() =
+  # A letterless Rev 1.0 file a column to the left: line names that start
+  # with H or EOF are stations like the others when `readAs` gives the kind.
+  let names = ["HAUL1", "EOFS2", "LINE3", "CAMP4"]
+  var recs: seq[string] = @[]
+  for i, name in names:
+    recs.add pt(pkReceiver, NaN, float64(10 + i), 400000.5, 6200000.5, sps10, name).letterless
+  let pc = leftOf(specPointColumns(sps10))
+  doAssert check(pc, sraReceivers).len == 0
+  let opts = SpsOptions(revision: sps10, readAs: sraReceivers, pointColumns: some(pc))
+  let f = parseSps(lines(recs), "r", opts)
+  doAssert f.points.len == names.len and f.headers.len == 0 and f.log.len == 0, $f.log
+  for i, p in f.points:
+    doAssert p.lineName == names[i] and p.point == float64(10 + i), p.lineName
+  proc same(a, b: seq[SpsPoint]): bool =
+    # Line is NaN (a 1.0 name), so `==` of the objects never holds.
+    result = a.len == b.len
+    for i in 0 ..< min(a.len, b.len):
+      result = result and a[i].raw == b[i].raw and a[i].lineName == b[i].lineName
+  # The sniff judges them as the reader reads them.
+  doAssert looksLikeSps(newStringStream(lines(recs[0 .. 1])), opts = opts)
+  # Under one H00 line that `headerLines` names: one header, the same points.
+  var under = opts
+  under.headerLines = 1
+  let h = parseSps(lines(@[H00v10] & recs), "r", under)
+  doAssert h.headers.len == 1 and h.log.len == 0 and h.points.same(f.points), $h.log
+  # A line that is `EOF` and blanks still ends the file.
+  let eof = parseSps(lines(recs & @["EOF   "]), "r", opts)
+  doAssert eof.points.same(f.points) and eof.others == @["EOF   "] and eof.log.len == 0, $eof.log
+  # An H record below the header lines is a record of the kind, and says so.
+  let late = parseSps(lines(@[H00v10, "H01 Description of survey area  HAUL"] & recs), "r",
+    under)
+  doAssert late.headers.len == 1 and late.points.len == names.len + 1
+  doAssert late.log.has("not a number", sevWarning) and
+    late.log.has("no coordinates", sevWarning), $late.log
 
 proc header_lines_over_non_h_lines() =
   let recs = @["Survey export, receivers", H00v21, "line      point  idx",
@@ -439,6 +481,7 @@ proc main*() =
   spec_ranges_read_as_defaults()
   shifted_fields_read_with_ranges()
   read_as_one_kind()
+  forced_kind_reads_column_one()
   header_lines_over_non_h_lines()
   overlapping_ranges_refused()
   diagnostics_carry_columns()

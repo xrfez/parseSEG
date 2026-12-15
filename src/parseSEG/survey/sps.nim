@@ -253,16 +253,15 @@ type
       ## Where the fields of relation records stand; as `pointColumns`
       ## (`specRelationColumns`).
     headerLines*: Natural
-      ## 0 (the default): H records are header records wherever they stand.
-      ## n: the first n lines are the file's header: its H records are
-      ## parsed, its other lines are kept raw in `others` (an info diagnostic
-      ## counts them) and no line of it is read as data.
+      ## The first n lines are the file's header: its H records are parsed,
+      ## its other lines are kept raw in `others` (an info diagnostic counts
+      ## them) and no line of it is read as data. Below them (with the
+      ## default 0, everywhere) H records are header records with `sraLetter`.
     readAs*: SpsReadAs
       ## `sraLetter` (the default): column 1 says what a line is (H, R, S, X,
-      ## O, C). Else every data line is a record of that kind, whatever
-      ## column 1 holds (a relation is O when column 1 says O, else X): all
-      ## lines but blank ones, `EOF` ones, the `headerLines` and, with
-      ## `headerLines` 0, H records.
+      ## O, C). Else every line below the `headerLines` but blank ones and
+      ## `EOF` alone (the end marker) is a record of that kind, whatever
+      ## column 1 holds (a relation is O when column 1 says O, else X).
 
 func initSpsPoint*(kind = pkSource): SpsPoint =
   ## A point with every value missing (index 1).
@@ -941,12 +940,15 @@ func inHeaderBlock(line: openArray[char], index: int, opts: SpsOptions): bool {.
   # (`SpsOptions.headerLines`) that is not an H record.
   index < opts.headerLines and line[0] != 'H'
 
+func isEofAlone(line: openArray[char]): bool {.inline.} =
+  # `EOF` and blanks: the end marker of a file read with `SpsOptions.readAs`.
+  line.isEof and line.toOpenArray(3, line.high).allBlank
+
 func recordId(line: openArray[char], index: int, opts: SpsOptions): char {.inline.} =
   # What line `index` (0-based, not blank, not `inHeaderBlock`) is, as the
   # letter of its record type: its column 1, or with `opts.readAs` the kind
-  # every data line is.
-  if opts.readAs == sraLetter or index < opts.headerLines or
-      (line[0] == 'H' and opts.headerLines == 0) or line.isEof:
+  # every data line below the `headerLines` is (column 1 is not looked at).
+  if opts.readAs == sraLetter or index < opts.headerLines or line.isEofAlone:
     line[0]
   else:
     case opts.readAs

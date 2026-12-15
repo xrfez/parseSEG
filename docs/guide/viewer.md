@@ -842,12 +842,12 @@ ranges before reading any records.
 
 Pass the same `readAs` to `check` and `SpsOptions`. Only the default, `sraLetter`, reserves
 column 1 for the record letter and rejects ranges that include it. With `sraReceivers`,
-`sraSources` or `sraRelation`, every data line has the chosen kind and a field can start
-in column 1.
+`sraSources` or `sraRelation`, every line below the header but blank ones and `EOF` alone
+has the chosen kind, and a field can start in column 1.
 
 `headerLines` counts the lines at the top that form the header. The reader parses H
-records there and keeps the other lines raw. With the default of zero, the reader
-recognizes H records anywhere. Records read with the caller's columns
+records there and keeps the other lines raw. With `sraLetter`, the reader also
+recognizes H records below them. Records read with the caller's columns
 do not vote for the revision. H00 or the records left at the specification's columns
 decide it. Otherwise set `SpsOptions.revision`.
 
