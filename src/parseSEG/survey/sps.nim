@@ -4,15 +4,15 @@
 ## An SPS survey is a set of files that share one block of header (H)
 ## records: receiver points (R), source points (S), relations (X: field
 ## record and channel → source and receiver stations; O: the same layout in
-## the receiver domain, see `SpsRelation`) and, optionally, comments (C). `readSps` reads any of them (or a file mixing them) into one
-## `SpsFile`; `writeSps` writes the records back, column-exact.
+## the receiver domain, see `SpsRelation`) and, optionally, comments (C).
+## `readSps` reads any mix into one `SpsFile`. `writeSps` preserves column positions.
 ##
-## Reading never stops on a bad record: each problem is a diagnostic in
-## `SpsFile.log` (location `record` = 0-based line number; a field's
-## `column`..`lastColumn`), and the line is kept raw. Every record keeps its raw text, so an unedited record is
-## written back byte for byte (`SpsOptions.keepRaw = false` reads the values
-## only, in less memory). A file is read in chunks and each record parsed
-## where it lies: about 200 MB/s.
+## Reading continues after a bad record. Each diagnostic in `SpsFile.log`
+## gives the 0-based line number (`record`) and, for a field, its range
+## (`column`..`lastColumn`). Every record keeps its raw text, so an unedited
+## record is written back byte for byte. `SpsOptions.keepRaw = false` reads
+## only the values and uses less memory. The reader processes the file in
+## chunks and parses each record in place at about 200 MB/s.
 ##
 ## Decisions on the spec's open points (`docs/spec/sps.md` §11):
 ## - Rev 2.1 F10.2 fields without a `.` read as integers (`5646` = 5646.0);
@@ -199,7 +199,7 @@ type
     cpOverlap = "overlap"   ## Two fields share a column.
     cpMissing = "missing"   ## A field the reader needs is not in the file.
     cpInverted = "inverted" ## `last` before `first`.
-    cpOutside = "outside"   ## Past column 80, or in column 1 (the record letter).
+    cpOutside = "outside"   ## Past column 80 or in column 1 when `readAs = sraLetter`.
     cpWidth = "width"       ## Not the width the field's format has (time, instrument code).
 
   ColumnProblem* = object

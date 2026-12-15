@@ -835,15 +835,21 @@ doAssert sps.points.len == 1000 and not sps.log.isFatal
 A survey file that does not keep to the format (fields a column off, no record letter, a
 title above the H records) is read with the columns the user picks, starting from the
 specification's (`specPointColumns(rev)`, `specRelationColumns(rev)`: one `Columns`
-range, 1-based and inclusive, per field). `check` says what keeps a set of ranges from
-being read with (overlapping fields, a field the reader needs left out, a range inverted,
-past column 80 or in column 1, the record letter): an import window shows it, and a reader
-given such ranges raises `ValueError` before it reads anything. `headerLines` says how many
-lines at the top are the header (its H records are parsed, the other lines kept raw), and
-`readAs` that every data line is a receiver, a source or a relation, whatever column 1
-holds. The defaults read the file as the specification lays it out; records read with the
-caller's columns do not vote for the revision (H00, or the records left at the
-specification's columns, decide it; set `SpsOptions.revision` otherwise).
+range, 1-based and inclusive, per field). `check` reports overlapping fields, missing
+required fields, inverted ranges, ranges past column 80 and incorrect field widths.
+An import window can show these problems. The reader raises `ValueError` for invalid
+ranges before reading any records.
+
+Pass the same `readAs` to `check` and `SpsOptions`. Only the default, `sraLetter`, reserves
+column 1 for the record letter and rejects ranges that include it. With `sraReceivers`,
+`sraSources` or `sraRelation`, every data line has the chosen kind and a field can start
+in column 1.
+
+`headerLines` counts the lines at the top that form the header. The reader parses H
+records there and keeps the other lines raw. With the default of zero, the reader
+recognizes H records anywhere. Records read with the caller's columns
+do not vote for the revision. H00 or the records left at the specification's columns
+decide it. Otherwise set `SpsOptions.revision`.
 
 ```nim
 import std/[options, strutils]
