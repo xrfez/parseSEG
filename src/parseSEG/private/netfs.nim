@@ -95,6 +95,35 @@ func driveAnswer*(driveType, attributes, bus: uint32): NetworkAnswer =
   if result == naLocal and bus notin [BusTypeAta, BusTypeSata, BusTypeNvme, BusTypeSCM]:
     result = naUnknown
 
+type Hotplug* = enum
+  ## Windows: what `IOCTL_STORAGE_GET_HOTPLUG_INFO` says of a volume's device.
+  hpUnknown ## The query (or the bus query on the same handle) failed.
+  hpFixed   ## Neither the device nor its media can be hot-plugged.
+  hpMedia   ## Its media can be removed or hot-plugged.
+  hpDevice  ## The device can be hot-plugged.
+
+func driveAnswer*(driveType, attributes, bus: uint32, hotplug: Hotplug): NetworkAnswer =
+  ## Windows: the answer for mapping. Local only for a file that is no cloud
+  ## placeholder on a fixed drive (not a RAM disk) whose device can be
+  ## hot-plugged neither itself nor in its media (`hotplug` is `hpFixed`), on
+  ## a bus that is not a removable one; anything else is `naUnknown`.
+  ## `bus` is the raw STORAGE_BUS_TYPE, so later values count as well.
+  const
+    BusTypeUnknown = 0'u32
+    BusType1394 = 4'u32
+    BusTypeUsb = 7'u32
+    BusTypeSd = 12'u32
+    BusTypeMmc = 13'u32
+    BusTypeMaxReserved = 127'u32
+  # Unknown (0) and MaxReserved (127) or above are a bus query that gave no
+  # answer. Every other bus (RAID, SCSI and SAS, virtual disks among them)
+  # maps when its device says it cannot be unplugged.
+  result = driveAnswer(driveType, attributes)
+  if result == naLocal and (driveType != DriveFixed or hotplug != hpFixed or
+      bus in [BusTypeUnknown, BusType1394, BusTypeUsb, BusTypeSd, BusTypeMmc] or
+      bus >= BusTypeMaxReserved):
+    result = naUnknown
+
 func win32Path*(path: string): string =
   ## Windows: `path` without a ``\\?\`` or ``\\.\`` prefix, which
   ## `GetVolumePathNameW` does not take: ``\\?\UNC\server\share\x`` is

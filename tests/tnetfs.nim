@@ -18,6 +18,9 @@
 ## subst queried the wrong volume. Ignoring open, query or length failures
 ## used an invalid handle or trusted a partial reply. Omitting the close
 ## leaked a handle, and ignoring removable media mapped an external disk.
+## Ignoring the hot-plug answer mapped a Thunderbolt enclosure ("bus 1,
+## hpUnknown"); a bus check without USB, 1394, SD and MMC mapped a card
+## reader ("bus 4, hpFixed"), and taking any drive type a RAM disk.
 
 import std/[assertions, os, strutils]
 
@@ -62,6 +65,35 @@ proc main*() =
         doAssert driveAnswer(kind, 0, bus) == naLocal, "unmapped bus " & $bus
     doAssert driveAnswer(DriveFixed, AttrOffline, 7) == naNetwork
     doAssert driveAnswer(DriveRemote, InvalidAttributes, 0) == naNetwork
+
+  block buses_and_hotplug:
+    # Every STORAGE_BUS_TYPE (0-20, 127) and values beyond, with each hot-plug
+    # answer: only a fixed drive whose device cannot be unplugged, on a bus
+    # that is not USB (7), 1394 (4), SD (12) or MMC (13), maps.
+    const removable = [4'u32, 7, 12, 13]
+    const unanswered = [0'u32, 127, 128, high(uint32)]
+    var buses: seq[uint32] = @[]
+    for bus in 0'u32..20'u32: buses.add bus
+    buses.add [21'u32, 126, 127, 128, high(uint32)]
+    for bus in buses:
+      for plug in Hotplug:
+        let mapped = plug == hpFixed and bus notin removable and bus notin unanswered
+        let want = if mapped: naLocal else: naUnknown
+        let what = "bus " & $bus & ", " & $plug
+        doAssert driveAnswer(DriveFixed, 0x80, bus, plug) == want, what
+        doAssert driveAnswer(DriveRamdisk, 0x80, bus, plug) == naUnknown, "RAM disk " & what
+        for kind in [DriveRemovable, DriveCdrom, 0'u32, 1, 7]:
+          doAssert driveAnswer(kind, 0x80, bus, plug) == naUnknown, $kind & " " & what
+        doAssert driveAnswer(DriveRemote, 0x80, bus, plug) == naNetwork, "remote " & what
+        doAssert driveAnswer(DriveFixed, AttrOffline, bus, plug) == naNetwork,
+          "placeholder " & what
+        doAssert driveAnswer(DriveFixed, InvalidAttributes, bus, plug) == naUnknown,
+          "no attributes " & what
+    # RAID (8), SCSI (1) and SAS (10) disks that cannot be unplugged map; a
+    # Thunderbolt NVMe enclosure (17) or an eSATA bay (11) says it can.
+    for bus in [8'u32, 1, 10, 3, 11, 17]:
+      doAssert driveAnswer(DriveFixed, 0x20, bus, hpFixed) == naLocal, "internal " & $bus
+      doAssert driveAnswer(DriveFixed, 0x20, bus, hpDevice) == naUnknown, "hot-plug " & $bus
 
   block what_auto_does_with_an_answer:
     # Windows (no guard): only a local answer maps.
