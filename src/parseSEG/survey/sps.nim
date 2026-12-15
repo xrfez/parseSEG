@@ -998,6 +998,7 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   var tk = initProgressTicker(progress, total)
   var binary = 0          # binary lines passed by (`skipBinary`)
   var headerOthers = 0    # lines of the header block that are not H records
+  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter # column 1 says
   var junk = 0'i64        # bytes in a row that hold no record (`maxJunkBytes`)
   var junkFrom = -1'i64   # where that run started
   var stopped = false     # by the bound (`maxJunkBytes`)
@@ -1032,12 +1033,12 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
     elif line.len == 0 or line.allBlank:
       result.order.add SpsEntry(kind: seOther, at: result.others.len)
       result.others.add line.fieldText(0 .. line.high)
-    elif inHeaderBlock(line, lineNumber, opts):
+    elif not byLetter and inHeaderBlock(line, lineNumber, opts):
       inc headerOthers
       result.order.add SpsEntry(kind: seOther, at: result.others.len)
       result.others.add line.fieldText(0 .. line.high)
     else:
-      let id = recordId(line, lineNumber, opts)
+      let id = if byLetter: line[0] else: recordId(line, lineNumber, opts)
       case id
       of 'H':
         result.order.add SpsEntry(kind: seHeader, at: result.headers.len)

@@ -69,6 +69,30 @@ expected size are kept, so a data directory can be reused), and runs the suite. 
 directory defaults to `bench/data` (gitignored). Sections: `baseline index decode latency
 threads prefetch write`.
 
+## SPS reader: column ranges from the caller (2026-12-15)
+
+`bench/spsbench` writes Rev 2.1 receiver (R), source (S) and relation (X) files of 200 000
+records each through the library's encoder (`spsbench gen DIR`) and parses one with
+`parseSps` (`spsbench parse FILE default|spec`): with the default options, or with
+`SpsOptions.pointColumns` and `relationColumns` set to the specification's ranges. The
+ranges are resolved once per read into the table the record loop indexes; easting,
+northing, elevation, day and time, literals before, are read from it too. Built
+`-d:release --debuginfo:on --linedir:on`; instructions counted by cachegrind for the whole
+program (reading the 16 MB file and parsing it):
+
+| File | Before | After, default | After, ranges given |
+|---|---:|---:|---:|
+| R | 988 343 349 | 999 145 707 (+1.09%) | 999 152 264 (+1.09%) |
+| S | 988 343 349 | 999 145 707 (+1.09%) | 999 152 264 (+1.09%) |
+| X | 1 111 564 062 | 1 108 166 280 (-0.31%) | 1 108 172 837 (-0.31%) |
+
+The +54 instructions a point record are the field bounds now loaded at run time (`trimmed`
+on columns it no longer knows when compiled); the relation records read theirs from a
+table before too, copied for every record, and now read it where it is. `hyperfine --warmup 3
+--runs 10` on the shared machine: R 397 ± 96 ms before, 406 ± 252 ms after (default) and
+352 ± 140 ms (ranges); X 245 ± 20, 256 ± 17 and 294 ± 68 ms: the spread is larger than
+any difference.
+
 ## Changes of 2026-11-13: seek, IBM float, keys, gathers
 
 Six changes to the read path, each measured before and after on the same machine (shared
