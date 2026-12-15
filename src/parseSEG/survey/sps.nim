@@ -532,6 +532,18 @@ iterator pairs*[F](c: ColumnMap[F]): (F, Columns) =
   ## Each field and its range, in field order.
   for field, x in c.ranges: yield (field, x)
 
+iterator mitems*[F](c: var ColumnMap[F]): var Columns =
+  ## The ranges in field order, to edit in place. Use `check` after editing the map.
+  for x in c.ranges.mitems: yield x
+
+iterator mpairs*[F](c: var ColumnMap[F]): (F, var Columns) =
+  ## Each field and its range to edit in place, in field order.
+  for field, x in c.ranges.mpairs: yield (field, x)
+
+func len*[F](c: ColumnMap[F]): int {.inline.} =
+  ## The number of fields of the map: every value of `F`, in the file or not.
+  c.ranges.len
+
 func cols(first, last: int): Columns = Columns(first: first, last: last)
 
 const
@@ -578,6 +590,12 @@ func `$`*(c: Columns): string =
   if c.first == 0: "-"
   elif c.first == c.last: $c.first
   else: $c.first & "-" & $c.last
+
+func `$`*[F](c: ColumnMap[F]): string =
+  ## The ranges by field name: `line 2-11, point 12-21, ...` (`-`: not in the file).
+  for field, x in c.ranges:
+    if result.len > 0: result.add ", "
+    result.add $field & " " & $x
 
 func `$`*(p: ColumnProblem): string =
   ## The problem in words: `easting (columns 47-56) overlaps northing (columns 56-65)`.

@@ -19,10 +19,12 @@
 ## field carries its columns (`Location.column`, `lastColumn`; also in NIF).
 ##
 ## Seen failing: with plain arrays, a relation map could be assigned to a
-## point map; checking relation defaults as points rejected them
-## (`column_map_types`); with the specification's easting ending in column 54
-## (`defaults_read_as_before`); with each test of `check` taken out alone
-## (missing, inverted, outside, width, overlap: `check_finds_each_problem`);
+## point map; checking relation defaults as points rejected them; without
+## `len`, `mitems` and `mpairs` of a map it did not compile, and without its
+## `$` the text named the private field (`column_map_types`); with the
+## specification's easting ending in column 54 (`defaults_read_as_before`);
+## with each test of `check` taken out alone (missing, inverted, outside,
+## width, overlap: `check_finds_each_problem`);
 ## with the caller's relation columns replaced by 1.0's
 ## (`spec_ranges_read_as_defaults`); with each of the readers' guards taken
 ## out alone (the column check of `readRecords`, `readSps(path)` and
@@ -191,6 +193,20 @@ proc column_map_types() =
   for x in relations:
     width += x.last - x.first + 1
   doAssert width == SpsRecordColumns - 1
+  # A map offers what an array of ranges did, and says its ranges by field.
+  doAssert points.len == SpsPointField.high.ord + 1
+  doAssert relations.len == SpsRelationField.high.ord + 1
+  var moved = specPointColumns(sps21)
+  for c in moved.mitems: dec c.first
+  for f, c in moved.mpairs:
+    if f != pfLine: dec c.last
+  doAssert moved[pfLine] == Columns(first: 1, last: 11) and
+    moved[pfPoint] == Columns(first: 11, last: 20), $moved
+  let text = $specPointColumns(sps21)
+  doAssert text.startsWith("line 2-11, point 12-21, index 24, code 25-26, ") and
+    "ranges" notin text, text
+  doAssert ($specRelationColumns(sps21)).startsWith("fieldTape 2-7, fieldRecord 8-15, "),
+    $specRelationColumns(sps21)
 
 proc check_finds_each_problem() =
   var c = specPointColumns(sps21)
