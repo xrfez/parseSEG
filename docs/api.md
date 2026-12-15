@@ -332,8 +332,10 @@ fatal diagnostic.
 
 ## Diagnostics
 `DiagLog` (`len`, `[]`, `items`, `pairs`, `add`, `report`, `count(severity)`, `hasErrors`, `isFatal`, `toNif`, `writeNif`), `Diagnostic`,
-`Severity`, `DiagCode`, `Location`, and `readDiagnostics` / `parseDiagnostics` for NIF round
-trips. `recordException(log, loc, e, fatal = false)` turns a caught exception into a
+`Severity`, `DiagCode`, `Location` (`file`, `record`, `channelSet`, `trace`, `blockIndex`,
+`field`; `column` and `lastColumn`, 1-based and inclusive, for a field of a text record such
+as an SPS card, 0 when not known: `record 1204, columns 47-55, field R.easting`), and
+`readDiagnostics` / `parseDiagnostics` for NIF round trips. `recordException(log, loc, e, fatal = false)` turns a caught exception into a
 diagnostic, and `tryRecord(log, loc): body` runs `body` and records what it raises (false
 then). `tryRecordFatal(log, loc): body` is the same where a failure ends the read: the entry
 is `fatal` whatever was raised, which is how every reader that stops early has `isFatal`.

@@ -8,8 +8,8 @@
 ## `SpsFile`; `writeSps` writes the records back, column-exact.
 ##
 ## Reading never stops on a bad record: each problem is a diagnostic in
-## `SpsFile.log` (location `record` = 0-based line number), and the line is
-## kept raw. Every record keeps its raw text, so an unedited record is
+## `SpsFile.log` (location `record` = 0-based line number; a field's
+## `column`..`lastColumn`), and the line is kept raw. Every record keeps its raw text, so an unedited record is
 ## written back byte for byte (`SpsOptions.keepRaw = false` reads the values
 ## only, in less memory). A file is read in chunks and each record parsed
 ## where it lies: about 200 MB/s.
@@ -648,19 +648,22 @@ func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
     relations: if opts.relationColumns.isSome: slices(opts.relationColumns.get)
                else: relCols[rev])
 
+const noColumns = 0 .. 0 # a diagnostic of a whole record: no columns
+
 template problem(x: var Ctx, log: var DiagLog, sev: Severity, code: DiagCode, where,
-    msg: string) =
-  # A diagnostic for field `where` of the current record; `msg` is built
-  # only when it is logged.
+    msg: string, cols = noColumns) =
+  # A diagnostic for field `where`, in columns `cols`, of the current record;
+  # `msg` is built only when it is logged.
   if x.cap.admit(code, where):
-    log.report(sev, code, msg, x.offset, Location(file: x.name, record: x.index, field: where))
+    log.report(sev, code, msg, x.offset, Location(file: x.name, record: x.index, field: where,
+      column: cols.a, lastColumn: cols.b))
 
 # The field readers take the record as a view and a field as its columns,
 # and name it by a record letter and a suffix (`'R'`, `".easting"`), so a
 # good field costs no string: a padded copy of the columns and a label per
 # field were most of the parse.
 
-proc numberAt(x: var Ctx, log: var DiagLog, line: openArray[char], f: Slice[int],
+proc numberAt(x: var Ctx, log: var DiagLog, line: openArray[char], f, cols: Slice[int],
     kind: char, name: string, decimals: int, rev: SpsRevision): float64 =
   ## A real field, `f` being its `trimmed` columns; bad text is a warning and
   ## NaN. In Rev 2.1, `decimals` only applies in strict mode (else a value
@@ -673,18 +676,18 @@ proc numberAt(x: var Ctx, log: var DiagLog, line: openArray[char], f: Slice[int]
       if line[i] != '-': dashes = false
     if not dashes:
       x.problem(log, sevWarning, dcBadValue, kind & name,
-        "not a number: '" & line.fieldText(f) & "'")
+        "not a number: '" & line.fieldText(f) & "'", cols)
 
 proc numberField(x: var Ctx, log: var DiagLog, line: openArray[char], cols: Slice[int],
     kind: char, name: string, decimals: int, rev: SpsRevision): float64 {.inline.} =
-  x.numberAt(log, line, line.trimmed(cols.a, cols.b), kind, name, decimals, rev)
+  x.numberAt(log, line, line.trimmed(cols.a, cols.b), cols, kind, name, decimals, rev)
 
 proc intField(x: var Ctx, log: var DiagLog, line: openArray[char], cols: Slice[int],
     kind: char, name: string, default: int64): int64 =
   let f = line.trimmed(cols.a, cols.b)
   if not line.fortranInt(f, result):
     x.problem(log, sevWarning, dcBadValue, kind & name,
-      "not an integer: '" & line.fieldText(f) & "'")
+      "not an integer: '" & line.fieldText(f) & "'", cols)
     result = MissingInt
   elif result == MissingInt: result = default
 
@@ -701,7 +704,7 @@ proc nameField(x: var Ctx, log: var DiagLog, line: openArray[char], cols: Slice[
   if rev == sps10:
     if not line.fortranFloat(f, 0, value): value = NaN
   else:
-    value = x.numberAt(log, line, f, kind, name, 2, rev)
+    value = x.numberAt(log, line, f, cols, kind, name, 2, rev)
   text = if x.opts.keepNames or value.isNaN: line.fieldText(f) else: ""
 
 proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRevision,
@@ -713,9 +716,9 @@ proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRev
   x.nameField(log, line, cols[pfPoint], k, ".point", rev, result.pointName, result.point)
   # (a number read is a field given, also when its text is not kept: `keepNames`)
   if result.lineName.len == 0 and result.line.isNaN:
-    x.problem(log, sevWarning, dcBadValue, k & ".line", "no line")
+    x.problem(log, sevWarning, dcBadValue, k & ".line", "no line", cols[pfLine])
   if result.pointName.len == 0 and result.point.isNaN:
-    x.problem(log, sevWarning, dcBadValue, k & ".point", "no point")
+    x.problem(log, sevWarning, dcBadValue, k & ".point", "no point", cols[pfPoint])
   result.index = x.smallField(log, line, cols[pfIndex], k, ".index", 1)
   result.code = line.fieldText(line.trimmed(cols[pfCode].a, cols[pfCode].b))
   result.staticCorrection = x.numberField(log, line, cols[pfStatic], k, ".staticCorrection", 0, rev)
@@ -747,14 +750,17 @@ proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRev
     if valid:
       (result.hour, result.minute, result.second) = (parts[0], parts[1], parts[2])
       if result.hour > 23 or result.minute > 59 or result.second > 59:
-        x.problem(log, sevWarning, dcBadValue, k & ".time", "time out of range: " & t.join)
+        x.problem(log, sevWarning, dcBadValue, k & ".time", "time out of range: " & t.join,
+          cols[pfTime])
     else:
-      x.problem(log, sevWarning, dcBadValue, k & ".time", "not hhmmss: '" & t.join & "'")
+      x.problem(log, sevWarning, dcBadValue, k & ".time", "not hhmmss: '" & t.join & "'",
+        cols[pfTime])
   if result.index notin 1..9:
     x.problem(log, sevWarning, dcBadValue, k & ".index", "point index " & $result.index &
-      " is not 1-9")
+      " is not 1-9", cols[pfIndex])
   if result.easting.isNaN or result.northing.isNaN:
-    x.problem(log, sevWarning, dcBadValue, k & ".easting", "no coordinates")
+    x.problem(log, sevWarning, dcBadValue, k & ".easting", "no coordinates",
+      if result.easting.isNaN: cols[pfEasting] else: cols[pfNorthing])
   if keepRaw: result.raw = line.fieldText(0 .. line.high)
 
 proc parseRelation(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRevision,
@@ -784,16 +790,19 @@ proc parseRelation(x: var Ctx, log: var DiagLog, line: openArray[char], rev: Sps
     result.toReceiver)
   result.rcvIndex = x.smallField(log, line, cols[rfRcvIndex], k, ".rcvIndex", 1)
   if result.fieldRecord == MissingInt:
-    x.problem(log, sevWarning, dcBadValue, "X.fieldRecord", "no field record number")
+    x.problem(log, sevWarning, dcBadValue, "X.fieldRecord", "no field record number",
+      cols[rfRecord])
   if result.fromChannel == MissingInt or result.toChannel == MissingInt:
-    x.problem(log, sevWarning, dcBadValue, "X.fromChannel", "no channel range")
+    x.problem(log, sevWarning, dcBadValue, "X.fromChannel", "no channel range",
+      if result.fromChannel == MissingInt: cols[rfFromChannel] else: cols[rfToChannel])
   elif result.channelIncrement < 1:
     x.problem(log, sevWarning, dcBadValue, "X.channelIncrement", "channel increment " &
-      $result.channelIncrement & " is not 1-9")
+      $result.channelIncrement & " is not 1-9", cols[rfChannelIncrement])
   elif result.toChannel < result.fromChannel or
       (result.toChannel - result.fromChannel) mod result.channelIncrement != 0:
     x.problem(log, sevWarning, dcInconsistent, "X.toChannel", "channels " & $result.fromChannel &
-      ".." & $result.toChannel & " are not a run with increment " & $result.channelIncrement)
+      ".." & $result.toChannel & " are not a run with increment " & $result.channelIncrement,
+      cols[rfToChannel])
   if keepRaw: result.raw = line.fieldText(0 .. line.high)
 
 proc parseHeader(line: string): SpsHeader =
@@ -1051,13 +1060,13 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
         if not line.isEof:
           isJunk = true
           x.problem(result.log, sevWarning, dcBadValue, "recordId", "unknown record type '" &
-            line[0] & "'; kept raw")
+            line[0] & "'; kept raw", 1 .. 1)
         result.order.add SpsEntry(kind: seOther, at: result.others.len)
         result.others.add line.fieldText(0 .. line.high)
       if line.len > SpsRecordColumns and
           not line.toOpenArray(SpsRecordColumns, line.high).allBlank:
         x.problem(result.log, sevInfo, dcBadValue, "",
-          "record longer than 80 columns (" & $line.len & ")")
+          "record longer than 80 columns (" & $line.len & ")", SpsRecordColumns + 1 .. line.len)
       if not isJunk: junk = 0 # a record ends a run of junk
     if isJunk:
       if junk == 0: junkFrom = lineOffset

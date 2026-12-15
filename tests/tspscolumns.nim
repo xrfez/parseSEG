@@ -13,7 +13,8 @@
 ## `readAs` says (points, relations) and `looksLikeSps` judges them so;
 ## `headerLines` keeps non-H header lines raw; records read with the
 ## caller's columns do not vote for the revision; ranges that fail `check`
-## are refused by every reader before it reads.
+## are refused by every reader before it reads. The diagnostic of a bad
+## field carries its columns (`Location.column`, `lastColumn`; also in NIF).
 ##
 ## Seen failing: with the specification's easting ending in column 54
 ## (`defaults_read_as_before`); with each test of `check` taken out alone
@@ -23,7 +24,9 @@
 ## out alone (the column check of `readRecords`, `readSps(path)` and
 ## `looksLikeSps`, the vote of specification columns only, the header
 ## block, `readAs` before H, H and `EOF` lines, P1 lines in the sniff, the
-## writer's re-parse with the file's columns, the O letter of a relation).
+## writer's re-parse with the file's columns, the O letter of a relation);
+## with the columns left out of the diagnostics, of `$`, of `toNif` and of
+## `parseDiagnostics` (`diagnostics_carry_columns`).
 
 import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
@@ -375,6 +378,41 @@ proc overlapping_ranges_refused() =
     doAssert e.msg == "SpsOptions.relationColumns: rcvLine (columns 59-50): the last column " &
       "is before the first", e.msg
 
+proc diagnostics_carry_columns() =
+  # The diagnostic of a bad field says where the field stands: the
+  # specification's columns, or the caller's.
+  var channel = rel(4, 2000, 3000)
+  channel.putCol(39, " 1x4")
+  let f = parseSps(lines(badRecords() & @[channel]), "bad")
+  var seen: seq[string] = @[]
+  for d in f.log:
+    seen.add d.loc.field & " " & $d.loc.column & "-" & $d.loc.lastColumn
+  for want in ["R.easting 47-55", "R.time 75-80", "S.index 24-24", "X.fieldRecord 8-15",
+      "X.fromChannel 39-43", "recordId 1-1", " 81-86"]:
+    doAssert want in seen, want & " not in " & $seen
+  var e = -1
+  for i, d in f.log:
+    if d.loc.field == "R.easting" and d.msg.startsWith("not a number"): e = i
+  doAssert e >= 0 and $f.log[e].loc == "bad, record 1, columns 47-55, field R.easting",
+    $f.log[e].loc
+  # Kept in the NIF form of a log.
+  let back = parseDiagnostics(toNif(f.log))
+  doAssert back.len == f.log.len
+  for i in 0 ..< back.len:
+    doAssert back[i].loc == f.log[i].loc, $back[i]
+  # The caller's columns.
+  var easting = shifted(pt(pkReceiver, 3000, 100, 400000.5, 6200000.5))
+  easting.putCol(48, "  4x0000.")
+  let moved = parseSps(lines([H00v21, easting]), "moved",
+    SpsOptions(pointColumns: some(shiftedColumns(sps21))))
+  doAssert moved.log.len >= 1 and moved.log[0].loc.field == "R.easting" and
+    moved.log[0].loc.column == 48 and moved.log[0].loc.lastColumn == 56, $moved.log
+  doAssert "columns 48-56" in $moved.log[0]
+  # Diagnostics of no field have no columns.
+  doAssert parseSps("R\n", "r").log.len > 0
+  for d in parseSps("\x01\n", "b", SpsOptions(skipBinary: true)).log:
+    doAssert d.loc.column == 0 and d.loc.lastColumn == 0 and "column" notin $d.loc
+
 proc main*() =
   defaults_read_as_before()
   check_finds_each_problem()
@@ -383,5 +421,6 @@ proc main*() =
   read_as_one_kind()
   header_lines_over_non_h_lines()
   overlapping_ranges_refused()
+  diagnostics_carry_columns()
 
 when isMainModule: main()

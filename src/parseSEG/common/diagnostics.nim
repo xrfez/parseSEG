@@ -19,8 +19,8 @@
 ## ```
 ##
 ## Each entry is severity, code, message, then the optional children
-## (`file`, `offset`, `record`, `channelSet`, `trace`, `blockIndex`, `field`), which are
-## omitted when unknown.
+## (`file`, `offset`, `record`, `channelSet`, `trace`, `blockIndex`, `column` and
+## `lastColumn`, `field`), which are omitted when unknown.
 
 import std/strutils
 import errors, diagcodes, niftext
@@ -38,6 +38,9 @@ type
     trace*: int = -1       ## Trace index within the record.
     blockIndex*: int = -1  ## Header block index (e.g. general header N, trace header extension N).
     field*: string         ## Header field name, e.g. "GH1.formatCode".
+    column*, lastColumn*: int
+      ## The columns of a text record the problem is in, 1-based and
+      ## inclusive (an SPS field); 0 when not known.
 
   Diagnostic* = object
     ## One problem found while reading or writing.
@@ -53,7 +56,8 @@ type
     counts: array[Severity, int]
 
 func `$`*(loc: Location): string =
-  ## Human-readable location such as `record 0, trace 3, field GH1.format`.
+  ## Human-readable location such as `record 0, trace 3, field GH1.format`
+  ## or `record 1204, columns 47-55, field R.easting`.
   result = loc.file
   template part(name: string; value: int) =
     if value >= 0:
@@ -63,6 +67,10 @@ func `$`*(loc: Location): string =
   part "channel set", loc.channelSet
   part "trace", loc.trace
   part "block", loc.blockIndex
+  if loc.column > 0:
+    if result.len > 0: result.add ", "
+    result.add(if loc.lastColumn > loc.column: "columns " & $loc.column & "-" & $loc.lastColumn
+               else: "column " & $loc.column)
   if loc.field.len > 0:
     if result.len > 0: result.add ", "
     result.add "field " & loc.field
@@ -195,6 +203,9 @@ proc toNif*(log: DiagLog): string =
     child "channelSet", d.loc.channelSet
     child "trace", d.loc.trace
     child "blockIndex", d.loc.blockIndex
+    if d.loc.column > 0:
+      child "column", d.loc.column
+      child "lastColumn", d.loc.lastColumn
     child "field", d.loc.field
     result.add ')'
   result.add ')'
@@ -238,6 +249,8 @@ proc parseDiag(n: var NifIn): Diagnostic =
       of "channelSet": result.loc.channelSet = n.index(t.s)
       of "trace": result.loc.trace = n.index(t.s)
       of "blockIndex": result.loc.blockIndex = n.index(t.s)
+      of "column": result.loc.column = n.index(t.s)
+      of "lastColumn": result.loc.lastColumn = n.index(t.s)
       else: n.docError("unknown tag (" & t.s)
       n.expectClose("(" & t.s)
     else: n.docError("unexpected token in (diag")
