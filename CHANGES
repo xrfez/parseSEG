@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.23.1
+
+On Windows, the automatic file access maps a file only on a disk that says it
+cannot be unplugged. No name, signature or type of the public API changes;
+Linux and macOS behave as in 0.23.0.
 
 ### What changed in behaviour
 
@@ -15,6 +19,12 @@
   mounted in a folder or without a drive letter, and any disk whose bus or
   hot-plug query fails (under Wine, every disk). Explicit `faMapped` and
   `faUnmapped` choices are unchanged.
+
+### Not done
+
+- A guard that recovers from a failed read of a mapped file on Windows. A
+  file mapped on a fixed, not hot-pluggable disk that then goes away can
+  still end the program; only the choice of which disks to map is narrower.
 
 ## 0.23.0
 
