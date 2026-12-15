@@ -884,7 +884,9 @@ reader's own field readers, so what it shows is what the import gives. Each line
 `kind` (header line, H, point, relation, comment, other) and, for a point or relation, one
 `SpsPreviewField` per field: its `columns` (a band behind the text), its `text`, the
 `value` read and the `problem` the reader reports ("" when it reads). `reads(line)` tells
-which lines to mark; `unreadLines` of `dataLines` is the count to show. Nothing in the file
+which lines to mark (no field problem). `dataLines` counts points and relations, a field
+warning or not; `warnedLines` of those read with a warning; `unreadLines` counts lines the
+reader could not take as a record at all (an unknown type, binary data). Nothing in the file
 raises: a text that is no survey file gives lines of kind `slOther`. 200 lines take about
 a quarter of a millisecond, so the window can preview again on every edit.
 
@@ -892,18 +894,19 @@ When the user changes a range, the window calls `check(cols, opts.readAs)` first
 problem's `$` is the sentence that keeps Import disabled, and `previewSps` raises
 `ValueError` for the same ranges, as the readers do. Ranges that pass are previewed again.
 `headerLines` of the preview is the detected header: the lines above the first data line
-that reads, whatever `SpsOptions.headerLines` says. The window offers it in the Header rows
+(a point or a relation, a field warning or not), whatever `SpsOptions.headerLines` says;
+0 when the previewed lines hold no data line. The window offers it in the Header rows
 box. `headerOthers` counts the lines among them that are neither H records nor blank:
-the reader passes them over and says how many. Import is possible when `check` finds no
-problem and at least one line reads; lines that do not read are counted, not refused.
-The import reads with the same options.
+the reader passes them over and says how many. Import is refused only when no line reads
+as data (`dataLines == 0`), or when `check` finds a problem; a field warning is shown,
+not a reason to refuse. The import reads with the same options.
 
 ```nim
 import std/[options, strutils]
 import parseSEG
 
 # A title above the H00, and easting and northing one column right of the specification's.
-var lines = @["Sources of line 4000", "H00 SPS format version          SPS 2.1;"]
+var lines = @["Line 4000 sources", "H00 SPS format version          SPS 2.1;"]
 for i in 0 ..< 5:
   var p = initSpsPoint(pkSource)
   (p.line, p.point, p.easting, p.northing) = (4000.0, 100.0 + float64(i), 410000.5, 6300000.5)
@@ -913,7 +916,8 @@ let head = lines.join("\n") & "\n"   # what the window read of the file
 
 var opts = SpsOptions()
 var pv = previewSps(head, opts)
-doAssert pv.dataLines == 6 and pv.unreadLines == 6 # the title reads as a source too
+doAssert pv.dataLines == 5 and pv.warnedLines == 5 and pv.unreadLines == 1
+doAssert pv.headerLines == 2 # a warning on the first station does not hide the title
 doAssert pv.lines[2][pfNorthing].text == "5 6300000." # the band shows where it is wrong
 doAssert pv.lines[2][pfNorthing].problem.startsWith("not a number")
 
@@ -926,7 +930,7 @@ cols[pfElevation] = Columns(first: 67, last: 71)
 doAssert check(cols).len == 0
 opts.pointColumns = some(cols)
 pv = previewSps(head, opts)
-doAssert pv.unreadLines == 1 and pv.lines[2][pfEasting].value == 410000.5
+doAssert pv.warnedLines == 0 and pv.unreadLines == 1 and pv.lines[2][pfEasting].value == 410000.5
 doAssert pv.headerLines == 2 and pv.headerOthers == 1 # the title and the H00
 
 opts.headerLines = pv.headerLines # the Header rows box

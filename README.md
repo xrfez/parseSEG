@@ -176,7 +176,8 @@ To join survey geometry, see `readSps`, `SurveyGeometry` (with its grid unit fro
 For [custom SPS columns](docs/guide/viewer.md#survey-files-in-the-background), start with
 `specPointColumns` for R/S or `specRelationColumns` for X/O. The two maps have separate
 types, so the compiler catches a mix-up. `previewSps` gives the first lines of a file as the
-reader takes them, field by field, for [an import window](docs/guide/viewer.md#an-import-window-preview-pick-the-columns-read).
+reader takes them, field by field, and the header rows above the first data
+record (a field warning does not keep that record out), for [an import window](docs/guide/viewer.md#an-import-window-preview-pick-the-columns-read).
 
 ## Command line tool
 

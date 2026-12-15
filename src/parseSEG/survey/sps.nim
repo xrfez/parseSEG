@@ -34,9 +34,9 @@ export textrec, diagnostics, coordref
 
 type
   SpsRevision* = enum
-    spsAuto = "auto"  ## Detect (only as an option).
-    sps10 = "1.0"     ## SEG 1993 (original Shell format).
-    sps21 = "2.1"     ## Rev 2.1 (2006).
+    spsAuto = "auto" ## Detect (only as an option).
+    sps10 = "1.0"    ## SEG 1993 (original Shell format).
+    sps21 = "2.1"    ## Rev 2.1 (2006).
 
   SpsHeader* = object
     ## An H record: `code` is cols 2-4 trimmed (`"00"`, `"021"`, `"400"`).
@@ -54,11 +54,11 @@ type
     ## An R (receiver) or S (source) point record. Missing numbers are NaN,
     ## missing day/time parts -1.
     kind*: SpsPointKind
-    lineName*: string    ## The line field as text (trimmed).
-    pointName*: string   ## The point field as text (trimmed).
+    lineName*: string ## The line field as text (trimmed).
+    pointName*: string ## The point field as text (trimmed).
     line*, point*: float64 ## Numeric line and point; NaN for non-numeric 1.0 names.
-    index*: int          ## Point index 1-9 (blank reads as 1).
-    code*: string        ## Point code (A2, trimmed).
+    index*: int ## Point index 1-9 (blank reads as 1).
+    code*: string ## Point code (A2, trimmed).
     staticCorrection*: float64 ## ms.
     pointDepth*: float64
     seismicDatum*: float64
@@ -100,26 +100,26 @@ type
   GridUnit* = object
     ## The unit of an SPS survey's grid coordinates (easting, northing): H20
     ## and H201. Coordinates are never rescaled; this says what they are in.
-    name*: string          ## H20, as written (`feet`, `Metres`); "" when not given.
+    name*: string ## H20, as written (`feet`, `Metres`); "" when not given.
     metres*: float64 = NaN ## H201: metres per grid unit; NaN when not given.
 
   SpsFile* = object
     ## The records of one or more SPS files, in file order per kind.
-    name*: string         ## Path or name, for diagnostics.
+    name*: string                ## Path or name, for diagnostics.
     revision*: SpsRevision = sps21
       ## The layout of the records: `sps10` or `sps21` (a built file is 2.1
       ## unless it says otherwise; `spsAuto` counts as 2.1).
     revisionDeclared*: bool ## The revision came from H00.
     layout*: TextLayout
-    crlf*: bool           ## Lines ended in CR LF (the spec's disk layout).
+    crlf*: bool ## Lines ended in CR LF (the spec's disk layout).
     headers*: seq[SpsHeader]
-    points*: seq[SpsPoint]       ## R and S records.
+    points*: seq[SpsPoint] ## R and S records.
     relations*: seq[SpsRelation] ## X records.
-    comments*: seq[string]       ## C records (cols 2-80).
-    others*: seq[string]         ## Blank, `EOF` and unknown lines, kept raw.
-    options*: SpsOptions         ## How the file was read (decimals mode, revision).
-    finalNewline*: bool = true   ## The last line had a terminator.
-    order*: seq[SpsEntry]        ## Every record in file order, for writing.
+    comments*: seq[string] ## C records (cols 2-80).
+    others*: seq[string] ## Blank, `EOF` and unknown lines, kept raw.
+    options*: SpsOptions ## How the file was read (decimals mode, revision).
+    finalNewline*: bool = true ## The last line had a terminator.
+    order*: seq[SpsEntry] ## Every record in file order, for writing.
     log*: DiagLog
 
   SpsEntryKind* = enum
@@ -205,9 +205,9 @@ type
   ColumnProblem* = object
     ## One problem of column ranges (`check`); `$` says it in words.
     kind*: ColumnProblemKind
-    field*: string        ## The field's name (`easting`).
-    columns*: Columns     ## Its columns.
-    other*: string        ## `cpOverlap`: the field it shares a column with.
+    field*: string         ## The field's name (`easting`).
+    columns*: Columns      ## Its columns.
+    other*: string         ## `cpOverlap`: the field it shares a column with.
     otherColumns*: Columns ## `cpOverlap`: that field's columns.
 
   SpsOptions* = object
@@ -271,7 +271,8 @@ func initSpsPoint*(kind = pkSource): SpsPoint =
 
 func initSpsRelation*(): SpsRelation =
   ## A relation with every value missing (increments and indices 1).
-  SpsRelation(recordType: 'X', fieldRecord: MissingInt, recordIncrement: 1, instrumentCode: '1', srcLine: NaN,
+  SpsRelation(recordType: 'X', fieldRecord: MissingInt, recordIncrement: 1, instrumentCode: '1',
+    srcLine: NaN,
     srcPoint: NaN, srcIndex: 1, fromChannel: MissingInt, toChannel: MissingInt,
     channelIncrement: 1, rcvLine: NaN, fromReceiver: NaN, toReceiver: NaN, rcvIndex: 1)
 
@@ -674,11 +675,11 @@ type Ctx = object
   ## the first few of each code and field (`cap`).
   name: string
   offset: int64 ## Of the record in the stream.
-  index: int    ## 0-based record (line) number.
+  index: int ## 0-based record (line) number.
   opts: SpsOptions
   cap: RepeatCap
-  points: PointCols   ## The columns of point fields this read uses.
-  relations: RelCols  ## The columns of relation fields this read uses.
+  points: PointCols ## The columns of point fields this read uses.
+  relations: RelCols ## The columns of relation fields this read uses.
 
 func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
   # A read of revision `rev` (1.0 or 2.1) with `opts`: the columns resolved
@@ -979,7 +980,7 @@ type RevisionVote = object
   # The revision of a file read without `SpsOptions.revision`: its H00, else
   # the vote of its first data records read with the specification's columns.
   found: SpsRevision ## The H00's; `spsAuto` while none was seen.
-  score, seen: int   ## The sum of the votes (`layoutScore`) and their count.
+  score, seen: int ## The sum of the votes (`layoutScore`) and their count.
 
 const RevisionVotes = 50 # data records that decide the revision without H00
 
@@ -1066,13 +1067,13 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   var x = initCtx(name, opts, rev)
   let first = start # the stream offset `progress` counts from
   var tk = initProgressTicker(progress, total)
-  var binary = 0          # binary lines passed by (`skipBinary`)
-  var headerOthers = 0    # lines of the header block that are not H records
-  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter # column 1 says
-  var junk = 0'i64        # bytes in a row that hold no record (`maxJunkBytes`)
-  var junkFrom = -1'i64   # where that run started
-  var stopped = false     # by the bound (`maxJunkBytes`)
-  var cancelled = false   # by `progress`
+  var binary = 0 # binary lines passed by (`skipBinary`)
+  var headerOthers = 0 # lines of the header block that are not H records
+  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter       # column 1 says
+  var junk = 0'i64 # bytes in a row that hold no record (`maxJunkBytes`)
+  var junkFrom = -1'i64 # where that run started
+  var stopped = false # by the bound (`maxJunkBytes`)
+  var cancelled = false # by `progress`
   template ticked(lineOffset: int64, lineNumber: int): bool =
     # Progress before the record at `lineOffset` is taken; false (and a fatal
     # diagnostic) when it cancels, so the records kept are those before it.
@@ -1329,16 +1330,23 @@ type
     revisionDeclared*: bool ## An H00 among them says it.
     layout*: TextLayout
     headerLines*: int
-      ## Detected: the lines above the first data line that reads (H
-      ## records, a title, blank lines and comments alike), whatever
-      ## `SpsOptions.headerLines` says; 0 when no line reads. Proposed, not
-      ## applied: pass it as `headerLines` and preview again.
+      ## Detected: the lines above the first data line (a point or a
+      ## relation, a field warning or not: H records, a title, blank lines
+      ## and comments alike), whatever `SpsOptions.headerLines` says; 0 when
+      ## the previewed lines hold no data line (none are above one).
+      ## Proposed, not applied: pass it as `headerLines` and preview again.
     headerOthers*: int
       ## Of those detected header lines, the ones that are neither H records
       ## nor blank: a reader given `headerLines` passes them over and says
       ## how many.
-    dataLines*: int ## Lines read as points or relations.
-    unreadLines*: int ## Of those, the ones that do not read (`reads`).
+    dataLines*: int
+      ## Lines the reader takes as points or relations, a field warning or not.
+    warnedLines*: int
+      ## Of those, the ones that read with a field warning (`not reads`).
+    unreadLines*: int
+      ## Lines the reader could not take as a record at all (an unknown
+      ## record type, binary data). A field warning is not one of them
+      ## (`warnedLines`).
     truncated*: bool ## The file has more lines than were previewed.
     lines*: seq[SpsPreviewLine]
 
@@ -1356,7 +1364,8 @@ func `[]`*(l: SpsPreviewLine, f: SpsRelationField): lent SpsPreviewField =
   l.fields[ord(f)]
 
 func reads*(l: SpsPreviewLine): bool =
-  ## A point or relation line whose every field reads (no `problem`).
+  ## A point or relation whose every field reads (no `problem`). A warning
+  ## does not keep it out of `dataLines` or the detected header.
   result = l.kind in {slPoint, slRelation}
   for f in l.fields:
     if f.problem.len > 0: return false
@@ -1451,12 +1460,14 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   ## the vote of their data records, as `readSps`), the layout `s`'s (or
   ## `opts.layout` with `forceLayout`).
   ##
-  ## Nothing in the file raises: a line that does not read is counted
-  ## (`unreadLines`) and its fields say why; a text that is no survey file
-  ## gives lines of kind `slOther`. `headerLines` proposes the header: the
-  ## lines above the first data line that reads. Column ranges in `opts`
-  ## that fail `check` raise `ValueError`, as the readers do; an I/O error of
-  ## `s` raises.
+  ## Nothing in the file raises: a line the reader could not take as a
+  ## record at all is counted (`unreadLines`); a data line that reads with
+  ## a field warning is counted (`warnedLines`) and its fields say why. A
+  ## text that is no survey file gives lines of kind `slOther`.
+  ## `headerLines` proposes the header: the lines above the first data line
+  ## (a point or a relation, a field warning or not); 0 when the previewed
+  ## lines hold no data line. Column ranges in `opts` that fail `check`
+  ## raise `ValueError`, as the readers do; an I/O error of `s` raises.
   requireColumns(opts)
   result = SpsPreview()
   let start = s.getPosition
@@ -1480,19 +1491,22 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
     x.takeLine(l, rev)
     if l.kind in {slPoint, slRelation}:
       inc result.dataLines
-      if not l.reads: inc result.unreadLines
-  # The header proposed: the lines above the first that reads as data with no
-  # header block given (lines in the caller's block are read again so).
+      if not l.reads: inc result.warnedLines
+    elif l.kind == slOther and l.problem.len > 0:
+      inc result.unreadLines
+  # The header proposed: the lines above the first the reader takes as a
+  # point or a relation, a field warning or not, with no header block given
+  # (lines in the caller's block are read again so).
   var free = opts
   free.headerLines = 0
   var y = initCtx("", free, rev)
   for l in result.lines:
-    var reads = l.reads
+    var data = l.kind in {slPoint, slRelation}
     if l.number <= opts.headerLines:
       var again = SpsPreviewLine(number: l.number, text: l.text)
       y.takeLine(again, rev)
-      reads = again.reads
-    if reads:
+      data = again.kind in {slPoint, slRelation}
+    if data:
       result.headerLines = l.number - 1
       break
   free.headerLines = result.headerLines
@@ -1511,13 +1525,14 @@ proc previewSps*(text: string, opts = SpsOptions(), maxLines: Natural = 200): Sp
     (p.line, p.point, p.easting, p.northing) = (3000.0, 100.0, 400000.5, 6200000.5)
     let good = encodeSps(p, sps21)
     let bad = good[0 .. 46] & "x" & good[48 .. ^1] # column 48, in the easting
-    let pv = previewSps("Receivers of line 3000\n" & good & "\n" & bad & "\n",
+    let pv = previewSps("North block\n" & bad & "\n" & good & "\n",
       SpsOptions(revision: sps21))
-    doAssert pv.lines[0].kind == slPoint and not pv.lines[0].reads # the title, as an R
-    doAssert pv.headerLines == 1 and pv.headerOthers == 1 # what the header is
-    doAssert pv.lines[1][pfEasting].value == 400000.5
-    doAssert pv.lines[2][pfEasting].problem == "not a number: 'x00000.5'; no coordinates"
-    doAssert pv.dataLines == 3 and pv.unreadLines == 2
+    doAssert pv.lines[0].kind == slOther # a title, not a record
+    doAssert pv.headerLines == 1 and pv.headerOthers == 1
+    doAssert pv.lines[1].kind == slPoint and not pv.lines[1].reads # warned, still data
+    doAssert pv.lines[1][pfEasting].problem == "not a number: 'x00000.5'; no coordinates"
+    doAssert pv.lines[2][pfEasting].value == 400000.5
+    doAssert pv.dataLines == 2 and pv.warnedLines == 1 and pv.unreadLines == 1
   previewSps(newStringStream(text), opts, maxLines)
 
 # ------------------------------------------------------------------ writing --

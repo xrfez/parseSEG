@@ -6,8 +6,13 @@
 ## the revision comes from H00 or from the vote of the data records.
 ## `header_rows_detected`: a title, blank lines and H records above the data
 ## are the detected header rows, whatever `SpsOptions.headerLines` says; with
-## it given, the lines in it are header lines. `picked_columns_and_kind`: a
-## letterless file with moved fields reads with the caller's columns and
+## it given, the lines in it are header lines. `warned_station_is_data`: a
+## station with a field warning is a data line, so the lines above it are the
+## detected header; a file whose every station warns still proposes those
+## rows, and `unreadLines` stays 0 (`warnedLines` counts the warnings). With
+## no data line in the preview, 0 header rows are proposed.
+## `picked_columns_and_kind`: a letterless file with moved fields reads with
+## the caller's columns and
 ## kind. `short_lines_tabs_crlf`, `bad_fields_said`: a line shorter than a
 ## field, a tab, CR LF, a field that does not read (its text kept, its
 ## problem said, on every line however many) and the field a problem is
@@ -31,7 +36,11 @@
 ## (`header_rows_detected`), the per-line reset of the repeat cap
 ## (`bad_fields_said`), the attribution of a problem by its columns
 ## (`bad_fields_said`), the `EOF` test and the `skipBinary` test
-## (`not_survey_text`), the line kind test of `[]` (`bad_ranges_raise`); and
+## (`not_survey_text`), the line kind test of `[]` (`bad_ranges_raise`), the
+## data-line test of the detected header (kind, not `reads`:
+## `picked_columns_and_kind`), the `warnedLines` count and not counting a
+## field warning as unread (`header_rows_detected`), the unread count of a
+## line that is not a record (`header_rows_detected`); and
 ## `preview_agrees_with_reader` with the elevation given the easting's value,
 ## the last channel the first's, and problems given by name only.
 
@@ -142,15 +151,15 @@ proc points_and_relations() =
 proc header_rows_detected() =
   let data = [pt(pkReceiver, 3000, 101, 400000.5, 6200000.5),
     pt(pkReceiver, 3000, 102, 400010.5, 6200000.5)]
-  let text = lines(@["Survey of the north block", "", "C a comment", H00v21,
+  let text = lines(@["North block survey", "", "C a comment", H00v21,
     "H01 Description of survey area  north"] & @data)
   block detected:
     let p = previewSps(text)
-    # The title reads as an S that does not: it is counted, not refused.
-    doAssert p.lines[0].kind == slPoint and not p.lines[0].reads
+    # The title is not a record: unread, and above the first data line.
+    doAssert p.lines[0].kind == slOther and p.lines[0].problem.len > 0
     doAssert p.lines[1].kind == slOther and p.lines[2].kind == slComment
     doAssert p.headerLines == 5 and p.headerOthers == 2 # the title and the comment
-    doAssert p.dataLines == 3 and p.unreadLines == 1
+    doAssert p.dataLines == 2 and p.warnedLines == 0 and p.unreadLines == 1
   block given:
     for given in [2, 5, 6]:
       let p = previewSps(text, SpsOptions(headerLines: given))
@@ -162,8 +171,10 @@ proc header_rows_detected() =
         doAssert p.unreadLines == 0
       if given == 6: doAssert p.lines[5].kind == slHeaderLine # an R line in the block
   block none_reads:
+    # Both start with a record letter: points that warn, not unread lines.
     let p = previewSps(lines(["Survey of the north block", "R  broken"]))
-    doAssert p.headerLines == 0 and p.headerOthers == 0 and p.unreadLines == 2
+    doAssert p.headerLines == 0 and p.headerOthers == 0
+    doAssert p.dataLines == 2 and p.warnedLines == 2 and p.unreadLines == 0
 
 proc picked_columns_and_kind() =
   let cols = shiftedColumns()
@@ -175,12 +186,15 @@ proc picked_columns_and_kind() =
   block before_header:
     let p = previewSps(text, opts)
     doAssert p.lines[0].kind == slPoint and not p.lines[0].reads
-    doAssert p.headerLines == 1 and p.headerOthers == 1
+    # Forced kind: the title is a point, so nothing is above the first data line.
+    doAssert p.headerLines == 0 and p.headerOthers == 0
+    doAssert p.dataLines == 3 and p.warnedLines == 1 and p.unreadLines == 0
   block with_header:
     var o = opts
     o.headerLines = 1
     let p = previewSps(text, o)
-    doAssert p.lines[0].kind == slHeaderLine and p.headerLines == 1
+    # The line stays a header line; re-read, it is a point, so none are proposed.
+    doAssert p.lines[0].kind == slHeaderLine and p.headerLines == 0
     let l = p.lines[2]
     doAssert l.kind == slPoint and l.recordType == 'R' and l.reads
     doAssert l[pfLine].columns == Columns(first: 1, last: 10) and l[pfLine].value == 3000
@@ -229,7 +243,7 @@ proc bad_fields_said() =
     r[51] = 'x' # easting
     recs.add r
   let p = previewSps(lines(recs))
-  doAssert p.dataLines == 8 and p.unreadLines == 8
+  doAssert p.dataLines == 8 and p.warnedLines == 8 and p.unreadLines == 0
   for l in p.lines[1 .. ^1]:
     # More bad lines than the reader logs of a kind: each still says why.
     doAssert l[pfEasting].text == "4000x0.5" and l[pfEasting].value.isNaN
@@ -269,6 +283,7 @@ proc not_survey_text() =
   block other_text:
     let p = previewSps("name,easting,northing\n1,400000.5,6200000.5\n\nfoo bar\n")
     doAssert p.lines.len == 4 and p.dataLines == 0 and p.headerLines == 0
+    doAssert p.unreadLines == 3 and p.warnedLines == 0
     for l in p.lines:
       doAssert l.kind == slOther and l.recordType == ' ' and not l.reads
     doAssert p.lines[0].problem == "unknown record type 'n'; kept raw"
@@ -280,10 +295,106 @@ proc not_survey_text() =
     doAssert p.lines[2].kind == slOther and p.lines[2].fields.len == 0
     doAssert p.lines[2].problem.startsWith("binary data")
     doAssert p.lines[3].kind == slOther and p.lines[3].problem == ""
+    doAssert p.unreadLines == 1 and p.dataLines == 1 and p.warnedLines == 0
     doAssert previewSps(text).lines[2].kind == slPoint # read as what it starts like
   block byte_order_mark:
     let p = previewSps("\xEF\xBB\xBF" & lines([H00v21]))
     doAssert p.lines[0].kind == slHeader and p.revisionDeclared
+
+proc warned_station_is_data() =
+  # A line the reader takes as a point or a relation is a data line, a field
+  # warning or not. Header rows are the lines above the first such line.
+  # unreadLines is a line that is not a record at all, not a stored warning.
+  proc station(index: int, point: float64): string =
+    var p = initSpsPoint(pkReceiver)
+    (p.line, p.point, p.index) = (3000.0, point, index)
+    p.code = "G1"
+    p.staticCorrection = 3
+    p.pointDepth = 1.5
+    (p.easting, p.northing, p.elevation) = (400000.5, 6200000.5, 31.5)
+    p.dayOfYear = 123
+    (p.hour, p.minute, p.second) = (9, 15, 30)
+    encodeSps(p, sps21)
+
+  block index_zero_then_good:
+    # H00, a station with index 0, then two good stations.
+    let text = lines([H00v21, station(0, 101), station(1, 102), station(1, 103)])
+    let p = previewSps(newStringStream(text))
+    doAssert p.headerLines == 1, $p.headerLines
+    doAssert p.dataLines == 3 and p.warnedLines == 1 and p.unreadLines == 0
+    for i in 1 .. 3: doAssert p.lines[i].kind == slPoint
+    doAssert p.lines[1][pfIndex].value == 0 and not p.lines[1].reads
+    doAssert "point index 0 is not 1-9" in p.lines[1][pfIndex].problem
+    doAssert p.lines[2].reads and p.lines[3].reads
+    doAssert parseSps(text).points.len == 3
+    let kept = parseSps(text, "", SpsOptions(headerLines: p.headerLines))
+    doAssert kept.points.len == 3
+
+  block every_station_warns:
+    let recs = @[station(0, 101), station(0, 102), station(0, 103)]
+    let text = lines(@["", H00v21, "C a note"] & recs)
+    let p = previewSps(text)
+    doAssert p.headerLines == 3 and p.headerLines < p.lines.len, $p.headerLines
+    doAssert p.dataLines == 3 and p.warnedLines == 3 and p.unreadLines == 0
+    for i in 3 .. 5: doAssert p.lines[i].kind == slPoint and not p.lines[i].reads
+    doAssert parseSps(text).points.len == 3
+
+  block title_blanks_above_warned:
+    let text = lines(["North block survey", "", "", H00v21, station(0, 101),
+      station(1, 102)])
+    let p = previewSps(text)
+    doAssert p.headerLines == 4 and p.headerOthers == 1, $p.headerLines
+    doAssert p.lines[4].kind == slPoint and not p.lines[4].reads
+    doAssert p.dataLines == 2 and p.warnedLines == 1 and p.unreadLines == 1
+
+  block no_data_in_preview:
+    # No point or relation in the previewed lines: 0 header rows, not the
+    # line count. There is no first data line, so none are above one.
+    let head = lines(["North block", "", H00v21, "C only"])
+    let p = previewSps(head, maxLines = 4)
+    doAssert p.dataLines == 0 and p.warnedLines == 0 and p.headerLines == 0 and p.unreadLines == 1
+    let cut = previewSps(lines([H00v21, "C comment", station(1, 101)]), maxLines = 2)
+    doAssert cut.truncated and cut.dataLines == 0 and cut.headerLines == 0
+
+  block forced_kind_and_columns:
+    let cols = shiftedColumns()
+    proc letterless(index: int, point: float64): string =
+      var p = initSpsPoint(pkReceiver)
+      (p.line, p.point, p.index) = (3000.0, point, index)
+      p.code = "G1"
+      p.staticCorrection = 3
+      p.pointDepth = 1.5
+      (p.easting, p.northing, p.elevation) = (400000.5, 6200000.5, 31.5)
+      p.dayOfYear = 123
+      (p.hour, p.minute, p.second) = (9, 15, 30)
+      encodeSps(p, sps21).shifted
+    let text = lines(["", letterless(0, 101), letterless(1, 102), letterless(1, 103)])
+    let opts = SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21)
+    let p = previewSps(text, opts)
+    doAssert p.headerLines == 1, $p.headerLines
+    doAssert p.lines[1].kind == slPoint and not p.lines[1].reads
+    doAssert p.dataLines == 3 and p.warnedLines == 1 and p.unreadLines == 0
+    let spec = specPointColumns(sps21)
+    let picked = lines(["North block", H00v21, station(0, 101), station(1, 102)])
+    let q = previewSps(picked, SpsOptions(pointColumns: some(spec), revision: sps21))
+    doAssert q.headerLines == 2, $q.headerLines
+    doAssert q.lines[2].kind == slPoint and q.dataLines == 2 and q.unreadLines == 1
+    doAssert q.warnedLines == 1
+
+  block relation_warning:
+    var bad = rel(7, 201, 3000)
+    bad[48] = '0'
+    let text = lines([H00v21, bad, rel(8, 202, 3000)])
+    let p = previewSps(text)
+    doAssert p.headerLines == 1, $p.headerLines
+    doAssert p.lines[1].kind == slRelation and not p.lines[1].reads
+    doAssert p.dataLines == 2 and p.warnedLines == 1 and p.unreadLines == 0
+
+  block title_taken_as_point:
+    let text = lines(["Survey of the north block", H00v21, station(1, 101)])
+    let p = previewSps(text)
+    doAssert p.lines[0].kind == slPoint and p.headerLines == 0, $p.headerLines
+    doAssert p.dataLines == 2 and p.warnedLines == 1 and p.unreadLines == 0
 
 proc bad_ranges_raise() =
   var cols = specPointColumns(sps21)
@@ -441,6 +552,7 @@ proc main*() =
   lines_bounded()
   not_survey_text()
   bad_ranges_raise()
+  warned_station_is_data()
   preview_agrees_with_reader()
 
 when isMainModule: main()
