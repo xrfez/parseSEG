@@ -1340,17 +1340,20 @@ type
       ## nor blank: a reader given `headerLines` passes them over and says
       ## how many.
     dataLines*: int
-      ## Data lines: points whose line, point, easting and northing, and
-      ## relations whose field record, source line and point, first and last
-      ## channel, receiver line and first and last receiver all hold a value
-      ## (a number; in Rev 1.0 a line or point name may be any text). A
-      ## warning on another field does not matter.
+      ## Data lines: points whose easting and northing hold a value (a
+      ## number), whatever the line and point names hold, and relations
+      ## whose field record, source line and point, first and last channel,
+      ## receiver line and first and last receiver all hold a value (a
+      ## number; in Rev 1.0 a line or point name may be any text). A
+      ## warning on another field does not matter. The reader says what is
+      ## wrong with a name.
     warnedLines*: int
       ## Of the data lines, the ones with a field warning (`not reads`).
     unreadLines*: int
-      ## Record lines that are no data lines: points and relations with a
-      ## needed field blank or not a number, lines of an unknown record type
-      ## and binary data. H records, comments, blank lines and `EOF` are not.
+      ## Record lines that are no data lines: a point whose easting or
+      ## northing is blank or not a number, a relation with a needed field
+      ## blank or not a number, lines of an unknown record type and binary
+      ## data. H records, comments, blank lines and `EOF` are not.
     truncated*: bool ## The file has more lines than were previewed.
     lines*: seq[SpsPreviewLine]
 
@@ -1370,7 +1373,8 @@ func `[]`*(l: SpsPreviewLine, f: SpsRelationField): lent SpsPreviewField =
 func reads*(l: SpsPreviewLine): bool =
   ## A point or relation whose every field reads (no `problem`). A warning
   ## alone does not keep it out of `dataLines` or the detected header: a
-  ## needed field without a value does.
+  ## point whose easting or northing has no value does, and so does a
+  ## relation field the reader needs that has none.
   result = l.kind in {slPoint, slRelation}
   for f in l.fields:
     if f.problem.len > 0: return false
@@ -1385,11 +1389,13 @@ func holdValues[F](l: SpsPreviewLine, needed, names: set[F], rev: SpsRevision): 
   true
 
 func isData(l: SpsPreviewLine, rev: SpsRevision): bool =
-  # A data line: a point or relation whose fields that `check` demands
-  # columns for all hold values. The reader takes any line by its letter or
-  # the forced kind; this asks what the line holds.
+  # A data line: a point whose easting and northing hold values, whatever
+  # its line and point names hold (the reader says what is wrong with them),
+  # or a relation whose fields that `check` demands columns for all hold
+  # values. The reader takes any line by its letter or the forced kind; this
+  # asks what the line holds.
   case l.kind
-  of slPoint: l.holdValues(pointRequired, {pfLine, pfPoint}, rev)
+  of slPoint: l.holdValues({pfEasting, pfNorthing}, {}, rev)
   of slRelation:
     l.holdValues(relationRequired, {rfSrcLine, rfSrcPoint, rfRcvLine, rfFromReceiver,
       rfToReceiver}, rev)
@@ -1485,7 +1491,8 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   ## the vote of their data records, as `readSps`), the layout `s`'s (or
   ## `opts.layout` with `forceLayout`).
   ##
-  ## A data line is a point or relation whose needed fields all hold values
+  ## A data line is a point whose easting and northing hold values, whatever
+  ## its names hold, or a relation whose needed fields all hold values
   ## (`dataLines` says which). Nothing in the file raises: a data line with
   ## a field warning is counted (`warnedLines`), a record line that is no
   ## data line too (`unreadLines`), and their fields say why. A text that

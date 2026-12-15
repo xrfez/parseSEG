@@ -884,30 +884,33 @@ reader's own field readers, so what it shows is what the import gives. Each line
 `kind` (header line, H, point, relation, comment, other) and, for a point or relation, one
 `SpsPreviewField` per field: its `columns` (a band behind the text), its `text`, the
 `value` read and the `problem` the reader reports ("" when it reads). `reads(line)` tells
-which lines to mark (no field problem). A data line is a point whose line, point, easting
-and northing, or a relation whose field record, source line and point, channels, receiver
-line and receivers all hold a value (a number; in Rev 1.0 a line or point name may be any
-text): the fields `check` demands columns for. `dataLines` counts them, a warning on another
-field or not; `warnedLines` those of them with a field warning; `unreadLines` the record
-lines that are no data lines (a point or relation with a needed field blank or not a number,
-an unknown type, binary data). Nothing in the file raises: a text that is no survey file gives lines of kind `slOther`. 200 lines take about
-a quarter of a millisecond, so the window can preview again on every edit.
+which lines to mark (no field problem). A point line is data when its easting and northing
+hold values (a number), whatever its line and point names hold: the reader reads the names
+and says what is wrong with them. A relation line is data when its field record, source line
+and point, channels, receiver line and receivers all hold a value (a number; in Rev 1.0 a
+line or point name may be any text), the fields `check` demands columns for. `dataLines`
+counts them, a warning on another field or not; `warnedLines` those of them with a field
+warning; `unreadLines` the record lines that are no data lines (a point whose easting or
+northing is blank or not a number, a relation with a needed field blank or not a number, an
+unknown type, binary data). Nothing in the file raises: a text that is no survey file gives
+lines of kind `slOther`. 200 lines take about a quarter of a millisecond, so the window can
+preview again on every edit.
 
 When the user changes a range, the window calls `check(cols, opts.readAs)` first: each
 problem's `$` is the sentence that keeps Import disabled, and `previewSps` raises
 `ValueError` for the same ranges, as the readers do. Ranges that pass are previewed again.
 `headerLines` of the preview is the detected header: the lines above the first data line,
 whatever `SpsOptions.headerLines` says; 0 when the previewed lines hold no data line. A
-title or an H record the reader would take as a station is no data line, so it is proposed
-as a header row. The window offers it in the Header rows
+title (no coordinates) is no data line, so it is proposed as a header row, and so is an H
+record whose easting and northing do not hold values. The window offers it in the Header rows
 box. `headerOthers` counts the lines among them that are neither H records nor blank:
 the reader passes them over and says how many. The import reads with the same options.
 
 Import is refused only when `check` finds a problem or no previewed line is a data line
 (`dataLines == 0`); warned and unread lines are counted and shown, never a reason to refuse.
-With no data line the window says "No line holds a line, point, easting and northing (a
-relation: its record, source, channels and receivers): check the columns and the header
-rows", so a point file in which no station has coordinates is refused. While the preview is
+With no data line the window says "No line holds an easting and a northing (a relation: its
+record, source, channels and receivers): check the columns and the header rows", so a point
+file in which no station has coordinates is refused. While the preview is
 `truncated` and holds no data line, the header may be longer than `maxLines`: the window
 previews further (a larger `maxLines`, more of the file) before it refuses.
 
@@ -916,9 +919,9 @@ anything is read, and none loses a station that has a position:
 
 - A first station whose coordinates are blank or do not read is proposed as a header row;
   accepted, the read passes it over and counts it.
-- Under a forced kind, an H26 ruler of digits can hold a number in every needed column
-  (in Rev 1.0, where names are text; in 2.1 a ruler of tens in the specification's
-  columns), so the proposal stops above it; accepted, the ruler is read as a station.
+- Under a forced kind, an H26 ruler of digits can hold a number in the easting and northing
+  columns (the digit ruler does, in both revisions, letter column kept or not), so the
+  proposal stops above it; accepted, the ruler is read as a station.
 - While the ranges fit no line, nothing is proposed: the box moves when the ranges come
   right.
 

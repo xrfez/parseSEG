@@ -37,6 +37,10 @@
 ## line. `header_rows_known_misses`: a first station with blank
 ## coordinates, H26 rulers of digits under a forced kind, and a header
 ## longer than `maxLines`, pinned with the answer they give.
+## `point_coordinates_are_data`: a point whose easting and northing hold
+## values is a data line whatever its line and point names hold (L in the
+## name, or blank), for R and S. Failed first while those names had to hold
+## a value too: `p.headerLines == 1` R 1.0 line letter false: header 2.
 ## `header_rows_table` failed on the rule "the first line taken as a point
 ## or relation" (a title and H records under a forced kind, a title with R,
 ## S, X or O by letter were taken as data).
@@ -50,8 +54,8 @@
 ## (`bad_fields_said`), the attribution of a problem by its columns
 ## (`bad_fields_said`), the `EOF` test and the `skipBinary` test
 ## (`not_survey_text`), the line kind test of `[]` (`bad_ranges_raise`), the
-## data-line test of the counts (needed fields, not the kind:
-## `header_rows_detected`), of the detected header and of its second read
+## data-line test of the counts (a point needs easting and northing, not its
+## names: `header_rows_detected`), of the detected header and of its second read
 ## (`picked_columns_and_kind`), of a relation (`header_rows_table`), the 1.0
 ## name test of a needed field (`header_rows_known_misses`), the
 ## `warnedLines` count and not counting a
@@ -187,8 +191,8 @@ proc header_rows_detected() =
         doAssert p.unreadLines == 0
       if given == 6: doAssert p.lines[5].kind == slHeaderLine # an R line in the block
   block none_reads:
-    # Both start with a record letter: points with no line, point or
-    # coordinates, unread lines and no data.
+    # Both start with a record letter: points with no coordinates, unread
+    # lines and no data.
     let p = previewSps(lines(["Survey of the north block", "R  broken"]))
     doAssert p.headerLines == 0 and p.headerOthers == 0
     doAssert p.dataLines == 0 and p.warnedLines == 0 and p.unreadLines == 2
@@ -319,9 +323,10 @@ proc not_survey_text() =
     doAssert p.lines[0].kind == slHeader and p.revisionDeclared
 
 proc warned_station_is_data() =
-  # A point or relation whose needed fields hold values is a data line, a
-  # field warning or not. Header rows are the lines above the first such
-  # line. A warning on another field is counted in warnedLines, not unread.
+  # A point whose coordinates hold values is a data line, a field warning
+  # or not, and so is a relation whose needed fields do. Header rows are the
+  # lines above the first such line. A warning on another field is counted
+  # in warnedLines, not unread.
   proc station(index: int, point: float64): string =
     var p = initSpsPoint(pkReceiver)
     (p.line, p.point, p.index) = (3000.0, point, index)
@@ -681,15 +686,15 @@ proc header_rows_known_misses() =
   doAssert p.headerLines == 2 and p.dataLines == 2 and p.unreadLines == 1
   doAssert parseSps(first).points.len == 3
   doAssert parseSps(first, "", SpsOptions(headerLines: p.headerLines)).points.len == 2
-  # Under a forced kind an H26 ruler of digits can hold a number in every
-  # needed column, so the proposal stops above it: in Rev 1.0 both rulers
-  # (names are text), in 2.1 the ruler of tens when the letter column is
-  # kept (its line columns read "26"); 2.1 without it reads no number.
+  # Under a forced kind an H26 ruler whose easting and northing columns hold
+  # a number is data, so the proposal stops above the digit ruler: it holds
+  # numbers there in both revisions, letter column kept or not. Accepted,
+  # the rulers below it are read as stations. The note has no coordinates.
   let rulers = [H00v10, "H01 Description of survey area  north",
     "H26 " & "5678901234".repeat(7) & "567890",
     "H26          1         2         3         4         5         6         7",
     "H26 a note on the receivers"]
-  for (rev, moved, want) in [(sps10, true, 2), (sps21, true, 5), (sps21, false, 3)]:
+  for (rev, moved, want) in [(sps10, true, 2), (sps21, true, 2), (sps21, false, 2)]:
     var pc = specPointColumns(rev)
     if moved: pc.movedLeft
     var recs = @rulers
@@ -715,6 +720,52 @@ proc header_rows_known_misses() =
   let further = previewSps(head, maxLines = 400)
   doAssert not further.truncated and further.dataLines == 3 and further.headerLines == 221
 
+proc point_coordinates_are_data() =
+  # A point line is data when easting and northing hold values, whatever the
+  # line and point names hold. H00, then an R or S record with L in the name
+  # (column 2 for the line) or a blank name, coordinates 400000.5 and
+  # 6200000.5, then a good station: one header row, and parseSps with it
+  # keeps both stations, the first with its name's warning.
+  proc hurt(rec: string, rev: SpsRevision, field: SpsPointField, letter: bool): string =
+    let cols = specPointColumns(rev)[field]
+    result = rec
+    for i in cols.first - 1 .. min(cols.last - 1, result.high): result[i] = ' '
+    if letter: result[cols.first - 1] = 'L'
+
+  for kind in [pkReceiver, pkSource]:
+    let id = if kind == pkReceiver: 'R' else: 'S'
+    for rev in [sps10, sps21]:
+      let h00 = if rev == sps10: H00v10 else: H00v21
+      let good = pt(kind, 3000, 102, 400010.0, 6200000.5, rev)
+      let base = pt(kind, 3000, 101, 400000.5, 6200000.5, rev)
+      for field in [pfLine, pfPoint]:
+        for letter in [true, false]:
+          let text = lines([h00, hurt(base, rev, field, letter), good])
+          let p = previewSps(text)
+          let what = $id & " " & $rev & " " & $field & " letter " & $letter
+          doAssert p.headerLines == 1, what & ": header " & $p.headerLines
+          doAssert p.dataLines == 2 and p.unreadLines == 0, what & ": data " & $p.dataLines &
+            " unread " & $p.unreadLines
+          let nameWarns = not (rev == sps10 and letter)
+          doAssert p.warnedLines == (if nameWarns: 1 else: 0), what & ": warned " & $p.warnedLines
+          let l = p.lines[1]
+          doAssert l[pfEasting].value == 400000.5 and l[pfNorthing].value == 6200000.5, what
+          let want = if letter: "not a number: 'L'"
+                     elif field == pfLine: "no line"
+                     else: "no point"
+          if nameWarns: doAssert want in l[field].problem, what & ": " & l[field].problem
+          let f = parseSps(text, "", SpsOptions(headerLines: p.headerLines))
+          doAssert f.points.len == 2, what & ": points " & $f.points.len
+          doAssert f.points[0].kind == kind and f.points[0].easting == 400000.5 and
+            f.points[0].northing == 6200000.5, what
+          doAssert f.points[1].easting == 400010.0 and f.points[1].northing == 6200000.5, what
+          if nameWarns:
+            var said = false
+            let named = $id & "." & $field
+            for d in f.log:
+              if d.severity == sevWarning and want in d.msg and d.loc.field == named: said = true
+            doAssert said, what & ": " & $f.log
+
 proc main*() =
   points_and_relations()
   header_rows_detected()
@@ -728,5 +779,6 @@ proc main*() =
   preview_agrees_with_reader()
   header_rows_table()
   header_rows_known_misses()
+  point_coordinates_are_data()
 
 when isMainModule: main()
