@@ -902,9 +902,10 @@ problem's `$` is the sentence that keeps Import disabled, and `previewSps` raise
 `headerLines` of the preview is the detected header: the lines above the first data line,
 whatever `SpsOptions.headerLines` says; 0 when the previewed lines hold no data line. A
 title (no coordinates) is no data line, so it is proposed as a header row, and so is an H
-record whose easting and northing do not hold values. The window offers it in the Header rows
-box. `headerOthers` counts the lines among them that are neither H records nor blank:
-the reader passes them over and says how many. The import reads with the same options.
+record (under a forced kind: one whose easting and northing do not hold values). The window
+offers it in the Header rows box. `headerOthers` counts the lines among them that are
+neither H records nor blank: the reader passes them over and says how many. The import
+reads with the same options.
 
 Import is refused only when `check` finds a problem or no previewed line is a data line
 (`dataLines == 0`); warned and unread lines are counted and shown, never a reason to refuse.
