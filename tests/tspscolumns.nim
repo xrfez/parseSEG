@@ -16,7 +16,9 @@
 ## are refused by every reader before it reads. The diagnostic of a bad
 ## field carries its columns (`Location.column`, `lastColumn`; also in NIF).
 ##
-## Seen failing: with the specification's easting ending in column 54
+## Seen failing: with plain arrays, a relation map could be assigned to a
+## point map; checking relation defaults as points rejected them
+## (`column_map_types`); with the specification's easting ending in column 54
 ## (`defaults_read_as_before`); with each test of `check` taken out alone
 ## (missing, inverted, outside, width, overlap: `check_finds_each_problem`);
 ## with the caller's relation columns replaced by 1.0's
@@ -164,11 +166,28 @@ proc defaults_read_as_before() =
     let d = digest(parseSps(input.text, input.name, input.opts))
     doAssert before[i] == (input.name, d), input.name & ": " & $d
 
-proc check_finds_each_problem() =
-  for rev in [sps10, sps21]:
+proc column_map_types() =
+  var points = specPointColumns(sps21)
+  var relations = specRelationColumns(sps21)
+  doAssert not compiles(block: points = relations), "relation map accepted as point map"
+  doAssert not compiles(block: relations = points), "point map accepted as relation map"
+  doAssert not compiles(SpsOptions(pointColumns: some(relations)))
+  doAssert not compiles(SpsOptions(relationColumns: some(points)))
+  doAssert not compiles(points[rfTape])
+  doAssert not compiles(relations[pfLine])
+  for rev in [spsAuto, sps10, sps21]:
     doAssert check(specPointColumns(rev)).len == 0
     doAssert check(specRelationColumns(rev)).len == 0
   doAssert specPointColumns(spsAuto) == specPointColumns(sps21)
+  doAssert specRelationColumns(spsAuto) == specRelationColumns(sps21)
+  points[pfLine].first = 3
+  doAssert points[pfLine] == Columns(first: 3, last: 11)
+  var width = 0
+  for x in relations:
+    width += x.last - x.first + 1
+  doAssert width == SpsRecordColumns - 1
+
+proc check_finds_each_problem() =
   var c = specPointColumns(sps21)
   c[pfEasting] = Columns(first: 47, last: 56)
   let overlap = check(c)
@@ -273,7 +292,7 @@ proc shifted_fields_read_with_ranges() =
 proc letterless(rec: string): string = rec[1 .. ^1]
   ## `rec` without its record letter: every field a column to the left.
 
-proc leftOf[F](c: array[F, Columns]): array[F, Columns] =
+proc leftOf[T: SpsPointColumns | SpsRelationColumns](c: T): T =
   for f, x in c: result[f] = Columns(first: x.first - 1, last: x.last - 1)
 
 proc read_as_one_kind() =
@@ -415,6 +434,7 @@ proc diagnostics_carry_columns() =
 
 proc main*() =
   defaults_read_as_before()
+  column_map_types()
   check_finds_each_problem()
   spec_ranges_read_as_defaults()
   shifted_fields_read_with_ranges()

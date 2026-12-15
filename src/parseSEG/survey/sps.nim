@@ -178,10 +178,14 @@ type
     rfToReceiver = "toReceiver"
     rfRcvIndex = "rcvIndex"
 
-  SpsPointColumns* = array[SpsPointField, Columns]
-    ## Where each field of a point record stands (`specPointColumns`).
-  SpsRelationColumns* = array[SpsRelationField, Columns]
-    ## Where each field of a relation record stands (`specRelationColumns`).
+  # Arrays alone are interchangeable when their index enums have the same length.
+  ColumnMap[F: SpsPointField | SpsRelationField] = object
+    ranges: array[F, Columns]
+
+  SpsPointColumns* = ColumnMap[SpsPointField]
+    ## R and S ranges indexed by `SpsPointField`. Start with `specPointColumns`.
+  SpsRelationColumns* = ColumnMap[SpsRelationField]
+    ## X and O ranges indexed by `SpsRelationField`. Start with `specRelationColumns`.
 
   SpsReadAs* = enum
     ## What a data line is (`SpsOptions.readAs`).
@@ -509,10 +513,30 @@ func crs*(f: SpsFile): CoordinateReference =
 
 const SpsRecordColumns* = 80 ## The columns of an SPS record (a card).
 
+func `[]`*[F](c: ColumnMap[F], field: F): lent Columns {.inline.} =
+  ## The range of `field` in a point or relation map.
+  c.ranges[field]
+
+func `[]`*[F](c: var ColumnMap[F], field: F): var Columns {.inline.} =
+  ## Edit either endpoint of the range of `field` in place.
+  c.ranges[field]
+
+func `[]=`*[F](c: var ColumnMap[F], field: F, value: Columns) {.inline.} =
+  ## Set the range of `field`. Use `check` after editing the map.
+  c.ranges[field] = value
+
+iterator items*[F](c: ColumnMap[F]): Columns =
+  ## The ranges in field order, including absent fields.
+  for x in c.ranges: yield x
+
+iterator pairs*[F](c: ColumnMap[F]): (F, Columns) =
+  ## Each field and its range, in field order.
+  for field, x in c.ranges: yield (field, x)
+
 func cols(first, last: int): Columns = Columns(first: first, last: last)
 
 const
-  specPoint: array[sps10..sps21, SpsPointColumns] = [
+  specPoint: array[sps10..sps21, array[SpsPointField, Columns]] = [
     [pfLine: cols(2, 17), pfPoint: cols(18, 25), pfIndex: cols(26, 26), pfCode: cols(27, 28),
       pfStatic: cols(29, 32), pfDepth: cols(33, 36), pfDatum: cols(37, 40),
       pfUphole: cols(41, 42), pfWater: cols(43, 46), pfEasting: cols(47, 55),
@@ -523,7 +547,7 @@ const
       pfUphole: cols(39, 40), pfWater: cols(41, 46), pfEasting: cols(47, 55),
       pfNorthing: cols(56, 65), pfElevation: cols(66, 71), pfDay: cols(72, 74),
       pfTime: cols(75, 80)]]
-  specRelation: array[sps10..sps21, SpsRelationColumns] = [
+  specRelation: array[sps10..sps21, array[SpsRelationField, Columns]] = [
     [rfTape: cols(2, 7), rfRecord: cols(8, 11), rfRecordIncrement: cols(12, 12),
       rfInstrument: cols(13, 13), rfSrcLine: cols(14, 29), rfSrcPoint: cols(30, 37),
       rfSrcIndex: cols(38, 38), rfFromChannel: cols(39, 42), rfToChannel: cols(43, 46),
@@ -543,12 +567,12 @@ func specPointColumns*(rev: SpsRevision): SpsPointColumns =
   ## The columns the specification gives the fields of R and S records in
   ## revision `rev` (`spsAuto`: 2.1). Easting to time (47-80) are the same
   ## in both revisions.
-  specPoint[if rev == sps10: sps10 else: sps21]
+  SpsPointColumns(ranges: specPoint[if rev == sps10: sps10 else: sps21])
 
 func specRelationColumns*(rev: SpsRevision): SpsRelationColumns =
   ## The columns the specification gives the fields of X and O records in
   ## revision `rev` (`spsAuto`: 2.1).
-  specRelation[if rev == sps10: sps10 else: sps21]
+  SpsRelationColumns(ranges: specRelation[if rev == sps10: sps10 else: sps21])
 
 func `$`*(c: Columns): string =
   ## `47-55`, `24` for one column, `-` for a field not in the file.
@@ -593,8 +617,7 @@ func checkColumns[F: enum](c: array[F, Columns], required: set[F], width: openAr
         result.add ColumnProblem(kind: cpOverlap, field: $f, columns: c[f], other: $g,
           otherColumns: c[g])
 
-func check*[F: SpsPointField | SpsRelationField](c: array[F, Columns],
-    readAs = sraLetter): seq[ColumnProblem] =
+func check*[F](c: ColumnMap[F], readAs = sraLetter): seq[ColumnProblem] =
   ## The problems that keep a reader from reading records with columns `c`
   ## (`SpsPointColumns` or `SpsRelationColumns`): fields that overlap, a
   ## field the reader needs not in the file, a range whose last column is
@@ -604,8 +627,8 @@ func check*[F: SpsPointField | SpsRelationField](c: array[F, Columns],
   ## `@[]` when they can be read with. The fields a reader needs: the line,
   ## point, easting and northing of a point; the field record, source line
   ## and point, channels and receiver line and range of a relation.
-  when F is SpsPointField: checkColumns(c, pointRequired, [(pfTime, timeColumns)], readAs)
-  else: checkColumns(c, relationRequired, [(rfInstrument, 1)], readAs)
+  when F is SpsPointField: checkColumns(c.ranges, pointRequired, [(pfTime, timeColumns)], readAs)
+  else: checkColumns(c.ranges, relationRequired, [(rfInstrument, 1)], readAs)
 
 type
   PointCols = array[SpsPointField, Slice[int]]
@@ -644,8 +667,8 @@ func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
   # A read of revision `rev` (1.0 or 2.1) with `opts`: the columns resolved
   # once, so the record loop reads them as it reads the specification's.
   Ctx(name: name, opts: opts,
-    points: if opts.pointColumns.isSome: slices(opts.pointColumns.get) else: pointCols[rev],
-    relations: if opts.relationColumns.isSome: slices(opts.relationColumns.get)
+    points: if opts.pointColumns.isSome: slices(opts.pointColumns.get.ranges) else: pointCols[rev],
+    relations: if opts.relationColumns.isSome: slices(opts.relationColumns.get.ranges)
                else: relCols[rev])
 
 const noColumns = 0 .. 0 # a diagnostic of a whole record: no columns
