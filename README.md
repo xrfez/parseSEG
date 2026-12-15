@@ -175,7 +175,8 @@ A map that fails to load is skipped with a warning in `log`. `parseSEG vendormap
 To join survey geometry, see `readSps`, `SurveyGeometry` (with its grid unit from the SPS header), `applySurvey` and `writeGeometry` in the [conversion guide](docs/guide/conversion.md).
 For [custom SPS columns](docs/guide/viewer.md#survey-files-in-the-background), start with
 `specPointColumns` for R/S or `specRelationColumns` for X/O. The two maps have separate
-types, so the compiler catches a mix-up.
+types, so the compiler catches a mix-up. `previewSps` gives the first lines of a file as the
+reader takes them, field by field, for [an import window](docs/guide/viewer.md#an-import-window-preview-pick-the-columns-read).
 
 ## Command line tool
 

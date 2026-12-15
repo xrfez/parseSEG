@@ -19,7 +19,7 @@ records, channel sets, keys, gathers).
 | [A file cut short](#a-file-cut-short-while-it-is-open) | `cutShort`, `dcTruncated`, `SegTruncatedError` |
 | [Files on a network drive](#files-on-a-network-drive) | `OpenOptions.access`, `faAuto`, `faUnmapped`, `dcIo` |
 | [Files that live in memory](#files-that-live-in-memory) | `openSeismicBytes`, `openSeismicWriterBytes`, `finishBytes`, `inMemory` |
-| [Survey files](#survey-files-in-the-background) | `looksLikeSps`, `readSps(progress)`, `readP1(progress)`, `SpsOptions`, `specPointColumns`, `check` |
+| [Survey files](#survey-files-in-the-background) | `looksLikeSps`, `readSps(progress)`, `readP1(progress)`, `SpsOptions`, `specPointColumns`, `check`, `previewSps` |
 | [The header tab](#the-header-tab-and-the-textual-header) | `traceHeaders`, `copyBytes`, `textHeader` |
 | [Geometry](#geometry-time-and-annotation) | `traceKeys`, inline and crossline |
 | [Leap seconds](#leap-seconds-the-file-replacing-it-adding-one) | `useLeapTable`, `withLeap`, `leapKnownAt` |
@@ -873,6 +873,67 @@ doAssert f.others == @["Receivers of line 3000"]
 
 cols[pfEasting] = Columns(first: 48, last: 57)   # overlaps the northing
 doAssert $check(cols)[0] == "easting (columns 48-57) overlaps northing (columns 57-66)"
+```
+
+### An import window: preview, pick the columns, read
+
+An import window shows the first lines of the file as the reader will take them.
+`previewSps(head, opts)` reads the first `maxLines` (200) lines of the text the window read
+of the file (a few hundred KiB; a stream is read only that far and rewound), with the
+reader's own field readers, so what it shows is what the import gives. Each line has its
+`kind` (header line, H, point, relation, comment, other) and, for a point or relation, one
+`SpsPreviewField` per field: its `columns` (a band behind the text), its `text`, the
+`value` read and the `problem` the reader reports ("" when it reads). `reads(line)` tells
+which lines to mark; `unreadLines` of `dataLines` is the count to show. Nothing in the file
+raises: a text that is no survey file gives lines of kind `slOther`. 200 lines take about
+a quarter of a millisecond, so the window can preview again on every edit.
+
+When the user changes a range, the window calls `check(cols, opts.readAs)` first: each
+problem's `$` is the sentence that keeps Import disabled, and `previewSps` raises
+`ValueError` for the same ranges, as the readers do. Ranges that pass are previewed again.
+`headerLines` of the preview is the detected header: the lines above the first data line
+that reads, whatever `SpsOptions.headerLines` says. The window offers it in the Header rows
+box. `headerOthers` counts the lines among them that are neither H records nor blank:
+the reader passes them over and says how many. Import is possible when `check` finds no
+problem and at least one line reads; lines that do not read are counted, not refused.
+The import reads with the same options.
+
+```nim
+import std/[options, strutils]
+import parseSEG
+
+# A title above the H00, and easting and northing one column right of the specification's.
+var lines = @["Sources of line 4000", "H00 SPS format version          SPS 2.1;"]
+for i in 0 ..< 5:
+  var p = initSpsPoint(pkSource)
+  (p.line, p.point, p.easting, p.northing) = (4000.0, 100.0 + float64(i), 410000.5, 6300000.5)
+  let spec = encodeSps(p, sps21)
+  lines.add spec[0 .. 45] & " " & spec[46 .. 64] & spec[66 .. ^1]
+let head = lines.join("\n") & "\n"   # what the window read of the file
+
+var opts = SpsOptions()
+var pv = previewSps(head, opts)
+doAssert pv.dataLines == 6 and pv.unreadLines == 6 # the title reads as a source too
+doAssert pv.lines[2][pfNorthing].text == "5 6300000." # the band shows where it is wrong
+doAssert pv.lines[2][pfNorthing].problem.startsWith("not a number")
+
+# The user drags the easting one column right: it overlaps the northing until that moves.
+var cols = specPointColumns(sps21)
+cols[pfEasting] = Columns(first: 48, last: 56)
+doAssert $check(cols)[0] == "easting (columns 48-56) overlaps northing (columns 56-65)"
+cols[pfNorthing] = Columns(first: 57, last: 66)
+cols[pfElevation] = Columns(first: 67, last: 71)
+doAssert check(cols).len == 0
+opts.pointColumns = some(cols)
+pv = previewSps(head, opts)
+doAssert pv.unreadLines == 1 and pv.lines[2][pfEasting].value == 410000.5
+doAssert pv.headerLines == 2 and pv.headerOthers == 1 # the title and the H00
+
+opts.headerLines = pv.headerLines # the Header rows box
+pv = previewSps(head, opts)
+doAssert pv.lines[0].kind == slHeaderLine and pv.unreadLines == 0
+let f = parseSps(head, "sources.s", opts) # the import: readSps(path, opts, progress)
+doAssert f.points.len == 5 and f.points[4].northing == 6300000.5
 ```
 
 ### A large relation file: the map and the join
