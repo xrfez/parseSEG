@@ -1330,23 +1330,27 @@ type
     revisionDeclared*: bool ## An H00 among them says it.
     layout*: TextLayout
     headerLines*: int
-      ## Detected: the lines above the first data line (a point or a
-      ## relation, a field warning or not: H records, a title, blank lines
-      ## and comments alike), whatever `SpsOptions.headerLines` says; 0 when
-      ## the previewed lines hold no data line (none are above one).
-      ## Proposed, not applied: pass it as `headerLines` and preview again.
+      ## Detected: the lines above the first data line (H records, a
+      ## title, blank lines, comments and lines taken as points or
+      ## relations that are no data alike), whatever `SpsOptions.headerLines`
+      ## says; 0 when the previewed lines hold no data line. Proposed, not
+      ## applied: pass it as `headerLines` and preview again.
     headerOthers*: int
       ## Of those detected header lines, the ones that are neither H records
       ## nor blank: a reader given `headerLines` passes them over and says
       ## how many.
     dataLines*: int
-      ## Lines the reader takes as points or relations, a field warning or not.
+      ## Data lines: points whose line, point, easting and northing, and
+      ## relations whose field record, source line and point, first and last
+      ## channel, receiver line and first and last receiver all hold a value
+      ## (a number; in Rev 1.0 a line or point name may be any text). A
+      ## warning on another field does not matter.
     warnedLines*: int
-      ## Of those, the ones that read with a field warning (`not reads`).
+      ## Of the data lines, the ones with a field warning (`not reads`).
     unreadLines*: int
-      ## Lines the reader could not take as a record at all (an unknown
-      ## record type, binary data). A field warning is not one of them
-      ## (`warnedLines`).
+      ## Record lines that are no data lines: points and relations with a
+      ## needed field blank or not a number, lines of an unknown record type
+      ## and binary data. H records, comments, blank lines and `EOF` are not.
     truncated*: bool ## The file has more lines than were previewed.
     lines*: seq[SpsPreviewLine]
 
@@ -1365,10 +1369,31 @@ func `[]`*(l: SpsPreviewLine, f: SpsRelationField): lent SpsPreviewField =
 
 func reads*(l: SpsPreviewLine): bool =
   ## A point or relation whose every field reads (no `problem`). A warning
-  ## does not keep it out of `dataLines` or the detected header.
+  ## alone does not keep it out of `dataLines` or the detected header: a
+  ## needed field without a value does.
   result = l.kind in {slPoint, slRelation}
   for f in l.fields:
     if f.problem.len > 0: return false
+
+func holdValues[F](l: SpsPreviewLine, needed, names: set[F], rev: SpsRevision): bool =
+  # Every needed field holds a number, or a line or point name in Rev 1.0
+  # any text.
+  for f in needed:
+    let field = l.fields[ord(f)]
+    if field.value.isNaN and not (rev == sps10 and f in names and field.text.len > 0):
+      return false
+  true
+
+func isData(l: SpsPreviewLine, rev: SpsRevision): bool =
+  # A data line: a point or relation whose fields that `check` demands
+  # columns for all hold values. The reader takes any line by its letter or
+  # the forced kind; this asks what the line holds.
+  case l.kind
+  of slPoint: l.holdValues(pointRequired, {pfLine, pfPoint}, rev)
+  of slRelation:
+    l.holdValues(relationRequired, {rfSrcLine, rfSrcPoint, rfRcvLine, rfFromReceiver,
+      rfToReceiver}, rev)
+  else: false
 
 func number(v: int64): float64 {.inline.} =
   if v == MissingInt: NaN else: float64(v)
@@ -1460,14 +1485,14 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   ## the vote of their data records, as `readSps`), the layout `s`'s (or
   ## `opts.layout` with `forceLayout`).
   ##
-  ## Nothing in the file raises: a line the reader could not take as a
-  ## record at all is counted (`unreadLines`); a data line that reads with
-  ## a field warning is counted (`warnedLines`) and its fields say why. A
-  ## text that is no survey file gives lines of kind `slOther`.
-  ## `headerLines` proposes the header: the lines above the first data line
-  ## (a point or a relation, a field warning or not); 0 when the previewed
-  ## lines hold no data line. Column ranges in `opts` that fail `check`
-  ## raise `ValueError`, as the readers do; an I/O error of `s` raises.
+  ## A data line is a point or relation whose needed fields all hold values
+  ## (`dataLines` says which). Nothing in the file raises: a data line with
+  ## a field warning is counted (`warnedLines`), a record line that is no
+  ## data line too (`unreadLines`), and their fields say why. A text that
+  ## is no survey file gives lines of kind `slOther`. `headerLines` proposes
+  ## the header: the lines above the first data line; 0 when the previewed
+  ## lines hold none. Column ranges in `opts` that fail `check` raise
+  ## `ValueError`, as the readers do; an I/O error of `s` raises.
   requireColumns(opts)
   result = SpsPreview()
   let start = s.getPosition
@@ -1489,23 +1514,22 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   var x = initCtx("", opts, rev)
   for l in result.lines.mitems:
     x.takeLine(l, rev)
-    if l.kind in {slPoint, slRelation}:
+    if l.isData(rev):
       inc result.dataLines
       if not l.reads: inc result.warnedLines
-    elif l.kind == slOther and l.problem.len > 0:
+    elif l.kind in {slPoint, slRelation} or l.problem.len > 0:
       inc result.unreadLines
-  # The header proposed: the lines above the first the reader takes as a
-  # point or a relation, a field warning or not, with no header block given
-  # (lines in the caller's block are read again so).
+  # The header proposed: the lines above the first data line, with no
+  # header block given (lines in the caller's block are read again so).
   var free = opts
   free.headerLines = 0
   var y = initCtx("", free, rev)
   for l in result.lines:
-    var data = l.kind in {slPoint, slRelation}
+    var data = l.isData(rev)
     if l.number <= opts.headerLines:
       var again = SpsPreviewLine(number: l.number, text: l.text)
       y.takeLine(again, rev)
-      data = again.kind in {slPoint, slRelation}
+      data = again.isData(rev)
     if data:
       result.headerLines = l.number - 1
       break
@@ -1523,16 +1547,17 @@ proc previewSps*(text: string, opts = SpsOptions(), maxLines: Natural = 200): Sp
   runnableExamples:
     var p = initSpsPoint(pkReceiver)
     (p.line, p.point, p.easting, p.northing) = (3000.0, 100.0, 400000.5, 6200000.5)
-    let good = encodeSps(p, sps21)
-    let bad = good[0 .. 46] & "x" & good[48 .. ^1] # column 48, in the easting
-    let pv = previewSps("North block\n" & bad & "\n" & good & "\n",
+    p.index = 0
+    let warned = encodeSps(p, sps21)
+    # an x in column 48, in the easting:
+    let bad = warned[0 .. 46] & "x" & warned[48 .. ^1]
+    let pv = previewSps("Receivers of line 3000\n" & warned & "\n" & bad & "\n",
       SpsOptions(revision: sps21))
-    doAssert pv.lines[0].kind == slOther # a title, not a record
-    doAssert pv.headerLines == 1 and pv.headerOthers == 1
-    doAssert pv.lines[1].kind == slPoint and not pv.lines[1].reads # warned, still data
-    doAssert pv.lines[1][pfEasting].problem == "not a number: 'x00000.5'; no coordinates"
-    doAssert pv.lines[2][pfEasting].value == 400000.5
-    doAssert pv.dataLines == 2 and pv.warnedLines == 1 and pv.unreadLines == 1
+    doAssert pv.lines[0].kind == slPoint # the title, taken as an R: no line number
+    doAssert pv.headerLines == 1 and pv.headerOthers == 1 # what the header is
+    doAssert pv.lines[1][pfEasting].value == 400000.5 and not pv.lines[1].reads # index 0
+    doAssert pv.lines[2][pfEasting].problem == "not a number: 'x00000.5'; no coordinates"
+    doAssert pv.dataLines == 1 and pv.warnedLines == 1 and pv.unreadLines == 2
   previewSps(newStringStream(text), opts, maxLines)
 
 # ------------------------------------------------------------------ writing --
