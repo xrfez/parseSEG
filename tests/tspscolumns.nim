@@ -226,8 +226,9 @@ proc check_finds_each_problem() =
   doAssert kinds.len == 5, $kinds
   for (kind, field) in [(cpMissing, "northing"), (cpInverted, "elevation"),
       (cpOutside, "code"), (cpWidth, "time"), (cpOutside, "dayOfYear")]:
-    doAssert ColumnProblem(kind: kind, field: field, columns: c[parseEnum[SpsPointField](field)]) in
-      kinds, $kind & " " & field
+    let columns = c[parseEnum[SpsPointField](field)]
+    doAssert ColumnProblem(kind: kind, field: field, columns: columns) in kinds,
+      $kind & " " & field
   # Column 1 holds data when the kind is not given by a letter there.
   c = specPointColumns(sps21)
   c[pfLine] = Columns(first: 1, last: 11)

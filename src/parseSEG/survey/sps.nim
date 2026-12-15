@@ -761,7 +761,8 @@ proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRev
     x.problem(log, sevWarning, dcBadValue, k & ".point", "no point", cols[pfPoint])
   result.index = x.smallField(log, line, cols[pfIndex], k, ".index", 1)
   result.code = line.fieldText(line.trimmed(cols[pfCode].a, cols[pfCode].b))
-  result.staticCorrection = x.numberField(log, line, cols[pfStatic], k, ".staticCorrection", 0, rev)
+  result.staticCorrection = x.numberField(log, line, cols[pfStatic], k, ".staticCorrection", 0,
+    rev)
   result.pointDepth = x.numberField(log, line, cols[pfDepth], k, ".pointDepth", 1, rev)
   result.seismicDatum = x.numberField(log, line, cols[pfDatum], k, ".seismicDatum", 0, rev)
   result.upholeTime = x.numberField(log, line, cols[pfUphole], k, ".upholeTime", 0, rev)
