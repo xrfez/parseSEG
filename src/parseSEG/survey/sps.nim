@@ -34,9 +34,9 @@ export textrec, diagnostics, coordref
 
 type
   SpsRevision* = enum
-    spsAuto = "auto" ## Detect (only as an option).
-    sps10 = "1.0"    ## SEG 1993 (original Shell format).
-    sps21 = "2.1"    ## Rev 2.1 (2006).
+    spsAuto = "auto"  ## Detect (only as an option).
+    sps10 = "1.0"     ## SEG 1993 (original Shell format).
+    sps21 = "2.1"     ## Rev 2.1 (2006).
 
   SpsHeader* = object
     ## An H record: `code` is cols 2-4 trimmed (`"00"`, `"021"`, `"400"`).
@@ -54,11 +54,11 @@ type
     ## An R (receiver) or S (source) point record. Missing numbers are NaN,
     ## missing day/time parts -1.
     kind*: SpsPointKind
-    lineName*: string ## The line field as text (trimmed).
-    pointName*: string ## The point field as text (trimmed).
+    lineName*: string    ## The line field as text (trimmed).
+    pointName*: string   ## The point field as text (trimmed).
     line*, point*: float64 ## Numeric line and point; NaN for non-numeric 1.0 names.
-    index*: int ## Point index 1-9 (blank reads as 1).
-    code*: string ## Point code (A2, trimmed).
+    index*: int          ## Point index 1-9 (blank reads as 1).
+    code*: string        ## Point code (A2, trimmed).
     staticCorrection*: float64 ## ms.
     pointDepth*: float64
     seismicDatum*: float64
@@ -100,26 +100,26 @@ type
   GridUnit* = object
     ## The unit of an SPS survey's grid coordinates (easting, northing): H20
     ## and H201. Coordinates are never rescaled; this says what they are in.
-    name*: string ## H20, as written (`feet`, `Metres`); "" when not given.
+    name*: string          ## H20, as written (`feet`, `Metres`); "" when not given.
     metres*: float64 = NaN ## H201: metres per grid unit; NaN when not given.
 
   SpsFile* = object
     ## The records of one or more SPS files, in file order per kind.
-    name*: string                ## Path or name, for diagnostics.
+    name*: string         ## Path or name, for diagnostics.
     revision*: SpsRevision = sps21
       ## The layout of the records: `sps10` or `sps21` (a built file is 2.1
       ## unless it says otherwise; `spsAuto` counts as 2.1).
     revisionDeclared*: bool ## The revision came from H00.
     layout*: TextLayout
-    crlf*: bool ## Lines ended in CR LF (the spec's disk layout).
+    crlf*: bool           ## Lines ended in CR LF (the spec's disk layout).
     headers*: seq[SpsHeader]
-    points*: seq[SpsPoint] ## R and S records.
+    points*: seq[SpsPoint]       ## R and S records.
     relations*: seq[SpsRelation] ## X records.
-    comments*: seq[string] ## C records (cols 2-80).
-    others*: seq[string] ## Blank, `EOF` and unknown lines, kept raw.
-    options*: SpsOptions ## How the file was read (decimals mode, revision).
-    finalNewline*: bool = true ## The last line had a terminator.
-    order*: seq[SpsEntry] ## Every record in file order, for writing.
+    comments*: seq[string]       ## C records (cols 2-80).
+    others*: seq[string]         ## Blank, `EOF` and unknown lines, kept raw.
+    options*: SpsOptions         ## How the file was read (decimals mode, revision).
+    finalNewline*: bool = true   ## The last line had a terminator.
+    order*: seq[SpsEntry]        ## Every record in file order, for writing.
     log*: DiagLog
 
   SpsEntryKind* = enum
@@ -205,9 +205,9 @@ type
   ColumnProblem* = object
     ## One problem of column ranges (`check`); `$` says it in words.
     kind*: ColumnProblemKind
-    field*: string         ## The field's name (`easting`).
-    columns*: Columns      ## Its columns.
-    other*: string         ## `cpOverlap`: the field it shares a column with.
+    field*: string        ## The field's name (`easting`).
+    columns*: Columns     ## Its columns.
+    other*: string        ## `cpOverlap`: the field it shares a column with.
     otherColumns*: Columns ## `cpOverlap`: that field's columns.
 
   SpsOptions* = object
@@ -675,11 +675,11 @@ type Ctx = object
   ## the first few of each code and field (`cap`).
   name: string
   offset: int64 ## Of the record in the stream.
-  index: int ## 0-based record (line) number.
+  index: int    ## 0-based record (line) number.
   opts: SpsOptions
   cap: RepeatCap
-  points: PointCols ## The columns of point fields this read uses.
-  relations: RelCols ## The columns of relation fields this read uses.
+  points: PointCols   ## The columns of point fields this read uses.
+  relations: RelCols  ## The columns of relation fields this read uses.
 
 func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
   # A read of revision `rev` (1.0 or 2.1) with `opts`: the columns resolved
@@ -980,7 +980,7 @@ type RevisionVote = object
   # The revision of a file read without `SpsOptions.revision`: its H00, else
   # the vote of its first data records read with the specification's columns.
   found: SpsRevision ## The H00's; `spsAuto` while none was seen.
-  score, seen: int ## The sum of the votes (`layoutScore`) and their count.
+  score, seen: int   ## The sum of the votes (`layoutScore`) and their count.
 
 const RevisionVotes = 50 # data records that decide the revision without H00
 
@@ -1067,13 +1067,13 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   var x = initCtx(name, opts, rev)
   let first = start # the stream offset `progress` counts from
   var tk = initProgressTicker(progress, total)
-  var binary = 0 # binary lines passed by (`skipBinary`)
-  var headerOthers = 0 # lines of the header block that are not H records
-  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter       # column 1 says
-  var junk = 0'i64 # bytes in a row that hold no record (`maxJunkBytes`)
-  var junkFrom = -1'i64 # where that run started
-  var stopped = false # by the bound (`maxJunkBytes`)
-  var cancelled = false # by `progress`
+  var binary = 0          # binary lines passed by (`skipBinary`)
+  var headerOthers = 0    # lines of the header block that are not H records
+  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter # column 1 says
+  var junk = 0'i64        # bytes in a row that hold no record (`maxJunkBytes`)
+  var junkFrom = -1'i64   # where that run started
+  var stopped = false     # by the bound (`maxJunkBytes`)
+  var cancelled = false   # by `progress`
   template ticked(lineOffset: int64, lineNumber: int): bool =
     # Progress before the record at `lineOffset` is taken; false (and a fatal
     # diagnostic) when it cancels, so the records kept are those before it.
