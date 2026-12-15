@@ -901,9 +901,26 @@ whatever `SpsOptions.headerLines` says; 0 when the previewed lines hold no data 
 title or an H record the reader would take as a station is no data line, so it is proposed
 as a header row. The window offers it in the Header rows
 box. `headerOthers` counts the lines among them that are neither H records nor blank:
-the reader passes them over and says how many. Import is refused only when no line reads
-as data (`dataLines == 0`), or when `check` finds a problem; a field warning is shown,
-not a reason to refuse. The import reads with the same options.
+the reader passes them over and says how many. The import reads with the same options.
+
+Import is refused only when `check` finds a problem or no previewed line is a data line
+(`dataLines == 0`); warned and unread lines are counted and shown, never a reason to refuse.
+With no data line the window says "No line holds a line, point, easting and northing (a
+relation: its record, source, channels and receivers): check the columns and the header
+rows", so a point file in which no station has coordinates is refused. While the preview is
+`truncated` and holds no data line, the header may be longer than `maxLines`: the window
+previews further (a larger `maxLines`, more of the file) before it refuses.
+
+The rule misses three cases, each shown in the Header rows box and the dimmed lines before
+anything is read, and none loses a station that has a position:
+
+- A first station whose coordinates are blank or do not read is proposed as a header row;
+  accepted, the read passes it over and counts it.
+- Under a forced kind, an H26 ruler of digits can hold a number in every needed column
+  (in Rev 1.0, where names are text; in 2.1 a ruler of tens in the specification's
+  columns), so the proposal stops above it; accepted, the ruler is read as a station.
+- While the ranges fit no line, nothing is proposed: the box moves when the ranges come
+  right.
 
 ```nim
 import std/[options, strutils]

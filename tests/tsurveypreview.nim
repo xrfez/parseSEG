@@ -681,18 +681,21 @@ proc header_rows_known_misses() =
   doAssert p.headerLines == 2 and p.dataLines == 2 and p.unreadLines == 1
   doAssert parseSps(first).points.len == 3
   doAssert parseSps(first, "", SpsOptions(headerLines: p.headerLines)).points.len == 2
-  # Under a forced kind an H26 ruler of digits holds a number in every
-  # needed column of Rev 1.0, so the proposal stops above it; 2.1 reads
-  # no number in its line columns.
+  # Under a forced kind an H26 ruler of digits can hold a number in every
+  # needed column, so the proposal stops above it: in Rev 1.0 both rulers
+  # (names are text), in 2.1 the ruler of tens when the letter column is
+  # kept (its line columns read "26"); 2.1 without it reads no number.
   let rulers = [H00v10, "H01 Description of survey area  north",
     "H26 " & "5678901234".repeat(7) & "567890",
     "H26          1         2         3         4         5         6         7",
     "H26 a note on the receivers"]
-  for (rev, want) in [(sps10, 2), (sps21, 5)]:
+  for (rev, moved, want) in [(sps10, true, 2), (sps21, true, 5), (sps21, false, 3)]:
     var pc = specPointColumns(rev)
-    pc.movedLeft
+    if moved: pc.movedLeft
     var recs = @rulers
-    for i in 0 .. 2: recs.add station('R', i, 1, rev)[1 .. ^1]
+    for i in 0 .. 2:
+      let s = station('R', i, 1, rev)
+      recs.add(if moved: s[1 .. ^1] else: " " & s[1 .. ^1])
     let text = lines(recs)
     var opts = SpsOptions(revision: rev, readAs: sraReceivers, pointColumns: some(pc))
     let q = previewSps(text, opts)
