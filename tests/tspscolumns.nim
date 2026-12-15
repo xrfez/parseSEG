@@ -6,16 +6,30 @@
 ## with the default options and with the specification's ranges given, to
 ## exactly the values the reader gave before the options existed (a digest
 ## of every value, recorded then). `check_finds_each_problem`: `check` names
-## each kind of problem of column ranges.
+## each kind of problem of column ranges. Easting and northing a column to
+## the right read right with ranges and wrong without, by every reader
+## (`parseSps`, `readSps` of a stream and of a path, `addSps(path)`), in
+## each layout and revision; lines without a record letter read as the kind
+## `readAs` says (points, relations) and `looksLikeSps` judges them so;
+## `headerLines` keeps non-H header lines raw; records read with the
+## caller's columns do not vote for the revision; ranges that fail `check`
+## are refused by every reader before it reads.
 ##
 ## Seen failing: with the specification's easting ending in column 54
 ## (`defaults_read_as_before`); with each test of `check` taken out alone
-## (missing, inverted, outside, width, overlap: `check_finds_each_problem`).
+## (missing, inverted, outside, width, overlap: `check_finds_each_problem`);
+## with the caller's relation columns replaced by 1.0's
+## (`spec_ranges_read_as_defaults`); with each of the readers' guards taken
+## out alone (the column check of `readRecords`, `readSps(path)` and
+## `looksLikeSps`, the vote of specification columns only, the header
+## block, `readAs` before H, H and `EOF` lines, P1 lines in the sniff, the
+## writer's re-parse with the file's columns, the O letter of a relation).
 
-import std/[assertions, options, streams, strutils]
+import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
 import parseSEG/common/ebcdic
 import parseSEG/survey/cards # column helpers (internal)
+import ./utils/testutils
 
 const H00v21 = "H00 SPS format version          SPS 2.1;"
 const H00v10 = "H00 SPS format version          SPS001,12.10.90"
@@ -187,8 +201,187 @@ proc check_finds_each_problem() =
   doAssert ColumnProblem(kind: cpWidth, field: "instrumentCode",
     columns: Columns(first: 13, last: 14)) in rp
 
+proc spec_ranges_read_as_defaults() =
+  # The specification's columns given read as none given. A file without H00
+  # read with columns given has no records to vote for its revision (those
+  # read with the caller's columns do not vote): `vote10` is left out.
+  let inputs = corpus()
+  for i, input in inputs:
+    if input.name != "vote10":
+      let rev = parseSps(input.text, input.name, input.opts).revision
+      var opts = input.opts
+      opts.pointColumns = some(specPointColumns(rev))
+      opts.relationColumns = some(specRelationColumns(rev))
+      doAssert digest(parseSps(input.text, input.name, opts)) == before[i][1], input.name
+
+proc shifted(rec: string): string =
+  ## `rec` with its easting and northing one column to the right (into the
+  ## blank first column of the elevation).
+  rec[0 .. 45] & " " & rec[46 .. 64] & rec[66 .. ^1]
+
+proc shiftedColumns(rev: SpsRevision): SpsPointColumns =
+  result = specPointColumns(rev)
+  result[pfEasting] = Columns(first: 48, last: 56)
+  result[pfNorthing] = Columns(first: 57, last: 66)
+  result[pfElevation] = Columns(first: 67, last: 71)
+
+proc shifted_fields_read_with_ranges() =
+  for rev in [sps21, sps10]:
+    let h00 = if rev == sps21: H00v21 else: H00v10
+    let recs = @[h00, shifted(pt(pkReceiver, 3000, 100, 400000.5, 6200000.5, rev)),
+      shifted(pt(pkSource, 1000, 2000, 401000.5, 6201000.2, rev))]
+    let opts = SpsOptions(pointColumns: some(shiftedColumns(rev)))
+    var ebcdicText = ""
+    for b in encodeEbcdic(fixed(recs)): ebcdicText.add char(b)
+    let dir = scratchDir("tspscolumns")
+    writeFile(dir / "shifted.r", lines(recs))
+    for (how, text) in [("lines", lines(recs)), ("fixed80", fixed(recs)), ("ebcdic", ebcdicText)]:
+      let right = parseSps(text, how, opts)
+      let wrong = parseSps(text, how)
+      let fromStream = readSps(newStringStream(text), how, opts)
+      for f in [right, fromStream]:
+        doAssert f.revision == rev and f.points.len == 2, how
+        doAssert f.points[0].kind == pkReceiver and f.points[1].kind == pkSource
+        doAssert f.points[0].easting == 400000.5 and f.points[0].northing == 6200000.5, how
+        doAssert f.points[1].easting == 401000.5 and f.points[1].northing == 6201000.2, how
+        doAssert f.points[0].elevation == 31.5 and f.points[0].hour == 9, how
+        doAssert f.log.count(sevWarning) == 0, how & " " & $f.log
+      doAssert wrong.points[0].easting == 400000.0 and wrong.points[0].northing.isNaN, how
+      doAssert wrong.log.count(sevWarning) > 0
+    let path = readSps(dir / "shifted.r", opts)
+    doAssert path.points[0].easting == 400000.5 and path.points[1].northing == 6201000.2
+    doAssert readSps(dir / "shifted.r").points[0].northing.isNaN
+    # A geometry joins the stations where the caller's columns put them.
+    var g = initSurveyGeometry()
+    g.addSps(dir / "shifted.r", opts)
+    doAssert g.receiverCount == 1 and g.sourceCount == 1
+    let at = g.table.receivers[stationKey(3000, 100, 1)]
+    doAssert at.x == 400000.5 and at.y == 6200000.5
+    var wrongGeometry = initSurveyGeometry()
+    wrongGeometry.addSps(dir / "shifted.r")
+    doAssert wrongGeometry.receiverCount == 0
+    # Unchanged records are written back as read; an edited one in the
+    # specification's columns.
+    var edited = path
+    edited.points[1].easting = 401001.5
+    let back = spsText(edited).text.splitLines
+    doAssert back[1] == recs[1] and back[2] == pt(pkSource, 1000, 2000, 401001.5, 6201000.2, rev)
+
+proc letterless(rec: string): string = rec[1 .. ^1]
+  ## `rec` without its record letter: every field a column to the left.
+
+proc leftOf[F](c: array[F, Columns]): array[F, Columns] =
+  for f, x in c: result[f] = Columns(first: x.first - 1, last: x.last - 1)
+
+proc read_as_one_kind() =
+  # Lines with no record letter: the kind comes from `readAs`.
+  let points = @[pt(pkReceiver, 3000, 100, 400000.5, 6200000.5).letterless,
+    pt(pkReceiver, 3000, 102, 400025.5, 6200000).letterless,
+    pt(pkReceiver, 1234567, 104, 400050.5, 6200000).letterless] # a digit in column 1
+  let pc = leftOf(specPointColumns(sps21))
+  let opts = SpsOptions(revision: sps21, readAs: sraReceivers, pointColumns: some(pc))
+  let f = parseSps(lines(@[H00v21] & points & @["EOF"]), "r", opts)
+  doAssert f.points.len == 3 and f.headers.len == 1 and f.others == @["EOF"], $f.others
+  for i, p in f.points:
+    doAssert p.kind == pkReceiver and p.point == float64(100 + 2 * i)
+  doAssert f.points[0].line == 3000 and f.points[2].line == 1234567
+  doAssert f.points[0].easting == 400000.5 and f.log.len == 0, $f.log
+  doAssert parseSps(lines(points), "s", SpsOptions(readAs: sraSources,
+    pointColumns: some(pc))).points[0].kind == pkSource
+  # Without: no record is read.
+  doAssert parseSps(lines(points), "r").points.len == 0
+  # Relations without their letter; an O letter still makes an O record.
+  let rels = @[rel(1, 2000, 3000).letterless, rel(2, 2002, 3001).letterless]
+  let ro = SpsOptions(readAs: sraRelation, relationColumns: some(leftOf(
+    specRelationColumns(sps21))))
+  let x = parseSps(lines(@[H00v21] & rels), "x", ro)
+  doAssert x.relations.len == 2 and x.relations[1].fieldRecord == 2 and
+    x.relations[1].rcvLine == 3001 and x.relations[0].toReceiver == 339, $x.log
+  doAssert x.relations[0].recordType == 'X'
+  doAssert parseSps(rel(3, 2000, 3000, kind = 'O'), "o", SpsOptions(readAs: sraRelation)).
+    relations[0].recordType == 'O'
+  # The sniff judges the lines as the reader will read them.
+  doAssert looksLikeSps(newStringStream(lines(rels)), opts = ro)
+  doAssert not looksLikeSps(newStringStream(lines(rels)))
+  doAssert looksLikeSps(newStringStream(lines(points)), opts = opts)
+  doAssert not looksLikeSps(newStringStream(lines(points)))
+  # A P1 record (a blank, hemisphere letters in 35 and 45) stays P1 whatever
+  # `readAs` says.
+  var p1 = repeat(' ', 80)
+  p1.putCol(35, "N")
+  p1.putCol(45, "E")
+  p1.putCol(47, " 400000.5 6200000.5")
+  doAssert not looksLikeSps(newStringStream(lines([p1, p1])), opts = SpsOptions(
+    readAs: sraReceivers))
+  let dir = scratchDir("tspscolumns")
+  writeFile(dir / "letterless.x", lines(@[H00v21] & rels))
+  var g = initSurveyGeometry()
+  g.addSps(dir / "letterless.x", ro)
+  doAssert g.relationCount == 2 and g.relation(2, 1).isSome
+
+proc header_lines_over_non_h_lines() =
+  let recs = @["Survey export, receivers", H00v21, "line      point  idx",
+    pt(pkReceiver, 3000, 100, 400000.5, 6200000.5), pt(pkReceiver, 3000, 102, 400025.5, 6200000)]
+  let f = parseSps(lines(recs), "r", SpsOptions(headerLines: 3))
+  doAssert f.headers.len == 1 and f.revisionDeclared and f.points.len == 2
+  doAssert f.others == @["Survey export, receivers", "line      point  idx"]
+  doAssert f.order[0].kind == seOther and f.order[1].kind == seHeader and
+    f.order[2].kind == seOther and f.order[3].kind == sePoint
+  doAssert f.log.len == 1 and f.log.has("2 of the first 3 lines", sevInfo), $f.log
+  doAssert spsText(f).text == lines(recs)
+  # Without: the first line reads as a source point, the third is unknown.
+  let plain = parseSps(lines(recs), "r")
+  doAssert plain.points.len == 3 and plain.log.count(sevWarning) > 0
+  # The header block is not data: with `readAs` too.
+  let ro = parseSps(lines(recs), "r", SpsOptions(headerLines: 3, readAs: sraReceivers))
+  doAssert ro.points.len == 2 and ro.headers.len == 1
+  # After the block, H records stand where they are (`sraLetter`).
+  let late = parseSps(lines(recs & @["H26 a late header"]), "r", SpsOptions(headerLines: 3))
+  doAssert late.headers.len == 2
+  # Records read with the caller's columns do not vote for the revision.
+  let r10 = pt(pkReceiver, 3000, 100, 400000.5, 6200000.5, sps10, "L3000A")
+  let x10 = rel(1, 2000, 3000, sps10)
+  doAssert parseSps(lines([r10, x10]), "v").revision == sps10
+  doAssert parseSps(lines([r10, x10]), "v", SpsOptions(pointColumns: some(
+    specPointColumns(sps10)))).revision == sps10 # X votes
+  let none = parseSps(lines([r10, x10]), "v", SpsOptions(pointColumns: some(
+    specPointColumns(sps10)), relationColumns: some(specRelationColumns(sps10))))
+  doAssert none.revision == sps21 and none.log.has("no SPS revision in H00", sevWarning)
+
+proc overlapping_ranges_refused() =
+  var c = specPointColumns(sps21)
+  c[pfEasting] = Columns(first: 47, last: 56)
+  let opts = SpsOptions(pointColumns: some(c))
+  const said = "SpsOptions.pointColumns: easting (columns 47-56) overlaps northing (columns 56-65)"
+  template refused(body: untyped) =
+    try:
+      body
+      doAssert false, "not refused: " & astToStr(body)
+    except ValueError as e:
+      doAssert e.msg == said, e.msg
+  let text = lines(records21())
+  refused: discard parseSps(text, "r", opts)
+  refused: discard readSps(newStringStream(text), "r", opts)
+  refused: discard readSps(getTempDir() / "tspscolumns-none" / "missing.r", opts)
+  refused: discard looksLikeSps(newStringStream(text), opts = opts)
+  var g = initSurveyGeometry()
+  refused: g.addSps(getTempDir() / "tspscolumns-none" / "missing.r", opts)
+  var r = specRelationColumns(sps21)
+  r[rfRcvLine] = Columns(first: 59, last: 50)
+  try:
+    discard parseSps(text, "x", SpsOptions(relationColumns: some(r)))
+    doAssert false
+  except ValueError as e:
+    doAssert e.msg == "SpsOptions.relationColumns: rcvLine (columns 59-50): the last column " &
+      "is before the first", e.msg
+
 proc main*() =
   defaults_read_as_before()
   check_finds_each_problem()
+  spec_ranges_read_as_defaults()
+  shifted_fields_read_with_ranges()
+  read_as_one_kind()
+  header_lines_over_non_h_lines()
+  overlapping_ranges_refused()
 
 when isMainModule: main()

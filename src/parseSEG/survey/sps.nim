@@ -238,6 +238,27 @@ type
       ## a reader of the values (a join, a map) needs. A name that is not a
       ## number is kept either way. `writeSps` still writes unedited records
       ## (with `keepRaw`) back byte for byte.
+    pointColumns*: Option[SpsPointColumns]
+      ## Where the fields of point records stand, for a file that does not
+      ## keep to the format; none (the default): the specification's for the
+      ## file's revision (`specPointColumns`). Ranges that fail `check` raise
+      ## `ValueError` before anything is read. The revision still decides how
+      ## numbers read (1.0 names, 2.1 implied decimals); records read with
+      ## these columns do not vote for it (see `readSps`).
+    relationColumns*: Option[SpsRelationColumns]
+      ## Where the fields of relation records stand; as `pointColumns`
+      ## (`specRelationColumns`).
+    headerLines*: Natural
+      ## 0 (the default): H records are header records wherever they stand.
+      ## n: the first n lines are the file's header: its H records are
+      ## parsed, its other lines are kept raw in `others` (an info diagnostic
+      ## counts them) and no line of it is read as data.
+    readAs*: SpsReadAs
+      ## `sraLetter` (the default): column 1 says what a line is (H, R, S, X,
+      ## O, C). Else every data line is a record of that kind, whatever
+      ## column 1 holds (a relation is O when column 1 says O, else X): all
+      ## lines but blank ones, `EOF` ones, the `headerLines` and, with
+      ## `headerLines` 0, H records.
 
 func initSpsPoint*(kind = pkSource): SpsPoint =
   ## A point with every value missing (index 1).
@@ -616,6 +637,16 @@ type Ctx = object
   index: int    ## 0-based record (line) number.
   opts: SpsOptions
   cap: RepeatCap
+  points: PointCols   ## The columns of point fields this read uses.
+  relations: RelCols  ## The columns of relation fields this read uses.
+
+func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
+  # A read of revision `rev` (1.0 or 2.1) with `opts`: the columns resolved
+  # once, so the record loop reads them as it reads the specification's.
+  Ctx(name: name, opts: opts,
+    points: if opts.pointColumns.isSome: slices(opts.pointColumns.get) else: pointCols[rev],
+    relations: if opts.relationColumns.isSome: slices(opts.relationColumns.get)
+               else: relCols[rev])
 
 template problem(x: var Ctx, log: var DiagLog, sev: Severity, code: DiagCode, where,
     msg: string) =
@@ -674,10 +705,10 @@ proc nameField(x: var Ctx, log: var DiagLog, line: openArray[char], cols: Slice[
   text = if x.opts.keepNames or value.isNaN: line.fieldText(f) else: ""
 
 proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRevision,
-    keepRaw = true): SpsPoint =
-  let cols = pointCols[rev]
-  let k = line[0]
-  result = initSpsPoint(if k == 'R': pkReceiver else: pkSource)
+    kind: SpsPointKind, keepRaw = true): SpsPoint =
+  template cols: untyped = x.points
+  let k = if kind == pkReceiver: 'R' else: 'S'
+  result = initSpsPoint(kind)
   x.nameField(log, line, cols[pfLine], k, ".line", rev, result.lineName, result.line)
   x.nameField(log, line, cols[pfPoint], k, ".point", rev, result.pointName, result.point)
   # (a number read is a field given, also when its text is not kept: `keepNames`)
@@ -728,10 +759,10 @@ proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRev
 
 proc parseRelation(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRevision,
     keepRaw = true): SpsRelation =
-  let cols = relCols[rev]
+  template cols: untyped = x.relations
   const k = 'X' # O records are reported under the X names too
   result = initSpsRelation()
-  result.recordType = line[0]
+  result.recordType = if line[0] == 'O': 'O' else: 'X'
   result.fieldTape = line.fieldText(line.trimmed(cols[rfTape].a, cols[rfTape].b))
   result.fieldRecord = x.intField(log, line, cols[rfRecord], k, ".fieldRecord", MissingInt)
   result.recordIncrement = x.smallField(log, line, cols[rfRecordIncrement], k, ".recordIncrement",
@@ -814,7 +845,7 @@ func rightInt(line: string, first, last: int): bool =
     dec i
   true
 
-func layoutScore(line: string): int =
+func layoutScore(line: string, kind: char): int =
   ## 1 when a data record's columns fit the Rev 2.1 layout better, -1 for
   ## Rev 1.0, 0 when they fit both alike. Each layout has structural rules
   ## (where its fields end, which columns are blank, digits or letters), and
@@ -825,7 +856,7 @@ func layoutScore(line: string): int =
   template rule(v: var int, cond: bool) =
     if cond: inc v
   const digitOrBlank = Digits + {' '}
-  case line[0]
+  case kind
   of 'R', 'S':
     # 2.1: F10.2 line and point right-justified in 2-11 and 12-21, 22-23
     # blank, index 24, code 25-26, static I4 27-30.
@@ -870,11 +901,44 @@ func layoutScore(line: string): int =
   else: discard
   cmp(s21, s10)
 
+func isEof(line: openArray[char]): bool {.inline.} =
+  line.len >= 3 and line[0] == 'E' and line[1] == 'O' and line[2] == 'F'
+
+func inHeaderBlock(line: openArray[char], index: int, opts: SpsOptions): bool {.inline.} =
+  # Line `index` (0-based, not blank) is a line of the header block
+  # (`SpsOptions.headerLines`) that is not an H record.
+  index < opts.headerLines and line[0] != 'H'
+
+func recordId(line: openArray[char], index: int, opts: SpsOptions): char {.inline.} =
+  # What line `index` (0-based, not blank, not `inHeaderBlock`) is, as the
+  # letter of its record type: its column 1, or with `opts.readAs` the kind
+  # every data line is.
+  if opts.readAs == sraLetter or index < opts.headerLines or
+      (line[0] == 'H' and opts.headerLines == 0) or line.isEof:
+    line[0]
+  else:
+    case opts.readAs
+    of sraReceivers: 'R'
+    of sraSources: 'S'
+    of sraRelation, sraLetter: 'X'
+
+proc requireColumns(opts: SpsOptions) =
+  # Raises `ValueError` for column ranges a reader cannot read with.
+  var problems: seq[string] = @[]
+  if opts.pointColumns.isSome:
+    for p in check(opts.pointColumns.get, opts.readAs): problems.add "pointColumns: " & $p
+  if opts.relationColumns.isSome:
+    for p in check(opts.relationColumns.get, opts.readAs):
+      problems.add "relationColumns: " & $p
+  if problems.len > 0:
+    raise newException(ValueError, "SpsOptions." & problems.join("; SpsOptions."))
+
 proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
     progress: Progress, total: int64): SpsFile =
   # `readSps`; `expected` is about how many records the stream holds (0 if
   # unknown), to size the lists once; `total` its size in bytes (-1 if
   # unknown), for `progress`.
+  requireColumns(opts)
   result = SpsFile(name: name)
   skipBom(s)
   result.layout = if opts.forceLayout: opts.layout else: openLayout(s)
@@ -897,10 +961,16 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
           rev = rv
           result.revisionDeclared = true
           break
-        elif r.text[0] in {'R', 'S', 'X', 'O'}:
-          score += layoutScore(r.text)
-          inc seen
-          if seen >= 50: break
+        else:
+          # Records read with the caller's columns say nothing of the
+          # specification's layouts: they do not vote.
+          let id = if inHeaderBlock(r.text, r.index, opts): 'H'
+                   else: recordId(r.text, r.index, opts)
+          if (id in {'R', 'S'} and opts.pointColumns.isNone) or
+              (id in {'X', 'O'} and opts.relationColumns.isNone):
+            score += layoutScore(r.text, id)
+            inc seen
+            if seen >= 50: break
       inc scanned
       if scanned >= RevisionScan or r.offset - int64(start) >= RevisionScanBytes: break
     if rev == spsAuto:
@@ -914,10 +984,11 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   result.revision = rev
   result.options = opts
   result.options.revision = rev
-  var x = Ctx(name: name, opts: opts)
+  var x = initCtx(name, opts, rev)
   let first = start # the stream offset `progress` counts from
   var tk = initProgressTicker(progress, total)
   var binary = 0          # binary lines passed by (`skipBinary`)
+  var headerOthers = 0    # lines of the header block that are not H records
   var junk = 0'i64        # bytes in a row that hold no record (`maxJunkBytes`)
   var junkFrom = -1'i64   # where that run started
   var stopped = false     # by the bound (`maxJunkBytes`)
@@ -952,8 +1023,13 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
     elif line.len == 0 or line.allBlank:
       result.order.add SpsEntry(kind: seOther, at: result.others.len)
       result.others.add line.fieldText(0 .. line.high)
+    elif inHeaderBlock(line, lineNumber, opts):
+      inc headerOthers
+      result.order.add SpsEntry(kind: seOther, at: result.others.len)
+      result.others.add line.fieldText(0 .. line.high)
     else:
-      case line[0]
+      let id = recordId(line, lineNumber, opts)
+      case id
       of 'H':
         result.order.add SpsEntry(kind: seHeader, at: result.headers.len)
         result.headers.add parseHeader(line.fieldText(0 .. line.high))
@@ -961,7 +1037,8 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
         if result.points.len == 0 and expected > result.order.len:
           result.points = newSeqOfCap[SpsPoint](expected - result.order.len)
         result.order.add SpsEntry(kind: sePoint, at: result.points.len)
-        result.points.add x.parsePoint(result.log, line, rev, opts.keepRaw)
+        result.points.add x.parsePoint(result.log, line, rev,
+          if id == 'R': pkReceiver else: pkSource, opts.keepRaw)
       of 'X', 'O':
         if result.relations.len == 0 and expected > result.order.len:
           result.relations = newSeqOfCap[SpsRelation](expected - result.order.len)
@@ -971,13 +1048,14 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
         result.order.add SpsEntry(kind: seComment, at: result.comments.len)
         result.comments.add line.fieldText(1 .. line.high)
       else:
-        if not (line.len >= 3 and line[0] == 'E' and line[1] == 'O' and line[2] == 'F'):
+        if not line.isEof:
           isJunk = true
           x.problem(result.log, sevWarning, dcBadValue, "recordId", "unknown record type '" &
             line[0] & "'; kept raw")
         result.order.add SpsEntry(kind: seOther, at: result.others.len)
         result.others.add line.fieldText(0 .. line.high)
-      if line.len > 80 and not line.toOpenArray(80, line.high).allBlank:
+      if line.len > SpsRecordColumns and
+          not line.toOpenArray(SpsRecordColumns, line.high).allBlank:
         x.problem(result.log, sevInfo, dcBadValue, "",
           "record longer than 80 columns (" & $line.len & ")")
       if not isJunk: junk = 0 # a record ends a run of junk
@@ -1013,6 +1091,10 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   except IOError, OSError:
     result.log.report(sevFatal, dcIo, getCurrentExceptionMsg(), loc = Location(file: name))
   x.cap.summarize(result.log, name)
+  if headerOthers > 0:
+    result.log.report(sevInfo, dcUnknownBlock, $headerOthers & " of the first " &
+      $opts.headerLines & " lines (SpsOptions.headerLines) are not H records; kept raw",
+      loc = Location(file: name))
   if binary > 0:
     result.log.report(sevWarning, dcBadValue, (if binary == 1: "1 line holds" else: $binary &
       " lines hold") & " binary data (bytes no text holds); passed by", loc = Location(file: name))
@@ -1024,9 +1106,18 @@ proc readSps*(s: Stream, name = "", opts = SpsOptions(), progress: Progress = ni
   ## called about every MiB with the bytes read from `s` (its size is not
   ## known: -1) and once at the end; when it returns false the read stops,
   ## with the records read so far and a fatal `dcCancelled` in the log.
+  ##
+  ## `opts.pointColumns` and `relationColumns` read the fields where the
+  ## caller says, `headerLines` and `readAs` say which lines are header
+  ## lines and what kind the others are; the defaults read the file as the
+  ## specification lays it out. Column ranges that fail `check` raise
+  ## `ValueError` before anything is read. Without H00 the revision is
+  ## voted by the records read with the specification's columns only (ones
+  ## read with the caller's say nothing of its layouts); none: 2.1, with the
+  ## warning.
   readRecords(s, name, opts, expected = 0, progress, total = -1)
 
-proc looksLikeSps*(s: Stream, maxRecords = 200): bool =
+proc looksLikeSps*(s: Stream, maxRecords = 200, opts = SpsOptions()): bool =
   ## Whether `s` holds SPS rather than SEG P1 records, judged from the data
   ## records of its first `maxRecords` records: SPS point records have a
   ## record letter (R, S) and grid coordinates in columns 47-65, relation
@@ -1035,6 +1126,20 @@ proc looksLikeSps*(s: Stream, maxRecords = 200): bool =
   ## of either (SPS header records often fill more than 4 KiB) is SPS when
   ## an H00 record names SPS (`SPS 2.1`, `SPS001`, ...: what `readSps` takes
   ## the revision from). Rewinds `s`.
+  ##
+  ## `opts` judges the records as `readSps` would read them: the easting and
+  ## northing of `pointColumns`, the columns from `fromChannel` to
+  ## `toChannel` of `relationColumns`, no data in the `headerLines`, and the
+  ## kind `readAs` says (a line that has P1's hemisphere letters is still
+  ## P1); so a file whose fields the caller has placed is not refused for
+  ## not keeping to the specification's columns. Column ranges that fail
+  ## `check` raise `ValueError`.
+  requireColumns(opts)
+  let pc = opts.pointColumns.get(specPointColumns(sps21))
+  let rc = opts.relationColumns.get(specRelationColumns(sps21))
+  let (east, north) = (pc[pfEasting], pc[pfNorthing])
+  let channels = cols(min(rc[rfFromChannel].first, rc[rfToChannel].first),
+    max(rc[rfFromChannel].last, rc[rfToChannel].last))
   let start = s.getPosition
   skipBom(s)
   var sps, p1, n = 0
@@ -1042,18 +1147,24 @@ proc looksLikeSps*(s: Stream, maxRecords = 200): bool =
   for r in textRecords(s, openLayout(s)):
     let t = r.text
     if t.len > 0:
-      case t[0]
+      let isP1 = t[0] == ' ' and t.colChar(35) in {'N', 'S'} and t.colChar(45) in {'E', 'W'}
+      let id = if inHeaderBlock(t, r.index, opts): 'H'
+               elif isP1 and opts.readAs != sraLetter: ' '
+               else: recordId(t, r.index, opts)
+      case id
       of 'H':
         if declaredRevision(t)[0]: namesSps = true
       of 'R', 'S':
-        let (e, n) = (parseFortranFloat(t.col(47, 55), 1), parseFortranFloat(t.col(56, 65), 1))
+        let (e, n) = (parseFortranFloat(t.col(east.first, east.last), 1),
+          parseFortranFloat(t.col(north.first, north.last), 1))
         if e.isSome and n.isSome and not (e.get.isNaN or n.get.isNaN):
           inc sps
       of 'X', 'O':
-        if t.col(39, 48).strip.len > 0 and t.col(39, 48).strip.allCharsInSet(Digits + {' '}):
+        let c = t.col(channels.first, channels.last).strip
+        if c.len > 0 and c.allCharsInSet(Digits + {' '}):
           inc sps
       of ' ':
-        if t.colChar(35) in {'N', 'S'} and t.colChar(45) in {'E', 'W'}: inc p1
+        if isP1: inc p1
       else: discard
     inc n # records, not lines: an over-long line's pieces count each
     if n > maxRecords: break
@@ -1065,7 +1176,10 @@ proc readSps*(path: string, opts = SpsOptions(), progress: Progress = nil): SpsF
   ## that cannot be opened gives a fatal diagnostic and no records.
   ## `progress` is called about every MiB with the bytes read and the file's
   ## size, and once at the end; returning false stops the read, as for a
-  ## stream (a viewer reads large files in the background this way).
+  ## stream (a viewer reads large files in the background this way). Column
+  ## ranges in `opts` that fail `check` raise `ValueError`, before the file
+  ## is opened.
+  requireColumns(opts)
   let s = newFileStreamShared(path, fmRead)
   if s == nil:
     result = SpsFile(name: path)
@@ -1209,31 +1323,38 @@ proc encodeSps*(h: SpsHeader): string =
     if h.description.len > 28: raiseFormat("H" & h.code & ".description: more than 28 columns")
     result.add alignLeft(h.description, 28) & h.data
 
-func quietCtx(strict: bool): Ctx =
-  # Re-parses a record to compare it; its diagnostics are not made.
-  Ctx(opts: SpsOptions(strictImpliedDecimals: strict), cap: RepeatCap(quiet: true))
+func quietCtx(opts: SpsOptions, rev: SpsRevision): Ctx =
+  # Re-parses a record as the file was read (`opts`: decimals, columns) to
+  # compare it; its diagnostics are not made.
+  result = initCtx("", opts, rev)
+  result.cap.quiet = true
 
 func leaveOutName(name: var string, value: float64, like: string) {.inline.} =
   # A record read without its names (`keepNames = false`) has "" for the
   # text of a numeric field: its raw text then gives the same field.
   if like.len == 0 and not value.isNaN: name = ""
 
-proc pointLine(p: SpsPoint, rev, fileRev: SpsRevision, strict: bool): string =
-  ## The raw text when `p` is unchanged since it was read (its raw text
-  ## parses to the same values), else encoded.
-  if p.raw.len > 0 and rev == fileRev and p.raw[0] in {'R', 'S'}:
+proc pointLine(p: SpsPoint, rev, fileRev: SpsRevision, opts: SpsOptions): string =
+  ## The raw text when `p` is unchanged since it was read with `opts` (its
+  ## raw text parses to the same values), else encoded.
+  let kind = case opts.readAs
+    of sraReceivers: pkReceiver
+    of sraSources: pkSource
+    else: (if p.raw.len > 0 and p.raw[0] == 'R': pkReceiver else: pkSource)
+  if p.raw.len > 0 and rev == fileRev and
+      (p.raw[0] in {'R', 'S'} or opts.readAs in {sraReceivers, sraSources}):
     var scratch: DiagLog
-    var quiet = quietCtx(strict)
-    var read = quiet.parsePoint(scratch, p.raw, rev)
+    var quiet = quietCtx(opts, rev)
+    var read = quiet.parsePoint(scratch, p.raw, rev, kind)
     leaveOutName(read.lineName, read.line, p.lineName)
     leaveOutName(read.pointName, read.point, p.pointName)
     if sameValues(read, p): return p.raw
   encodeSps(p, rev)
 
-proc relationLine(r: SpsRelation, rev, fileRev: SpsRevision, strict: bool): string =
-  if r.raw.len > 0 and rev == fileRev and r.raw[0] in {'X', 'O'}:
+proc relationLine(r: SpsRelation, rev, fileRev: SpsRevision, opts: SpsOptions): string =
+  if r.raw.len > 0 and rev == fileRev and (r.raw[0] in {'X', 'O'} or opts.readAs == sraRelation):
     var scratch: DiagLog
-    var quiet = quietCtx(strict)
+    var quiet = quietCtx(opts, rev)
     var read = quiet.parseRelation(scratch, r.raw, rev)
     leaveOutName(read.srcLineName, read.srcLine, r.srcLineName)
     leaveOutName(read.srcPointName, read.srcPoint, r.srcPointName)
@@ -1259,7 +1380,6 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
   let fileRev = if f.revision == spsAuto: sps21 else: f.revision
   let rev = if opts.revision == spsAuto: fileRev else: opts.revision
   let nl = if opts.lineEnding.len > 0: opts.lineEnding elif f.crlf: "\r\n" else: "\n"
-  let strict = f.options.strictImpliedDecimals
   var lines: seq[string]
   var used: array[SpsEntryKind, int]
   proc fail(log: var DiagLog, i: int, msg: string) =
@@ -1287,8 +1407,8 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
           log.report(sevInfo, dcValidation, "H00 set to '" & h.data & "' for revision " & $rev,
             loc = Location(file: f.name, record: i))
         lines.add headerLine(h)
-      of sePoint: lines.add pointLine(f.points[e.at], rev, fileRev, strict)
-      of seRelation: lines.add relationLine(f.relations[e.at], rev, fileRev, strict)
+      of sePoint: lines.add pointLine(f.points[e.at], rev, fileRev, f.options)
+      of seRelation: lines.add relationLine(f.relations[e.at], rev, fileRev, f.options)
       of seComment:
         let t = "C" & f.comments[e.at]
         lines.add t

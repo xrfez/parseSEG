@@ -771,9 +771,12 @@ proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
     xDomain = relationDomainOf(path)) =
   ## Reads the SPS file (Rev 1.0 or 2.1) at `path` and adds it; its
   ## diagnostics go to `g.log`. `X` records of an `.ops` file are receiver
-  ## domain (O) by default. Raises `IOError` if it cannot be read. The
-  ## records are read without their text (`SpsOptions.keepRaw` and
-  ## `keepNames` are not used: nothing is written back from here).
+  ## domain (O) by default. Raises `IOError` if it cannot be read,
+  ## `ValueError` for column ranges in `opts` that fail `check`
+  ## (`SpsOptions.pointColumns`, `relationColumns`: the fields where the
+  ## caller says, as `readSps`). The records are read without their text
+  ## (`SpsOptions.keepRaw` and `keepNames` are not used: nothing is written
+  ## back from here).
   var o = opts
   o.keepRaw = false
   o.keepNames = false

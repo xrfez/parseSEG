@@ -19,7 +19,7 @@ records, channel sets, keys, gathers).
 | [A file cut short](#a-file-cut-short-while-it-is-open) | `cutShort`, `dcTruncated`, `SegTruncatedError` |
 | [Files on a network drive](#files-on-a-network-drive) | `OpenOptions.access`, `faAuto`, `faUnmapped`, `dcIo` |
 | [Files that live in memory](#files-that-live-in-memory) | `openSeismicBytes`, `openSeismicWriterBytes`, `finishBytes`, `inMemory` |
-| [Survey files](#survey-files-in-the-background) | `looksLikeSps`, `readSps(progress)`, `readP1(progress)`, `SpsOptions` |
+| [Survey files](#survey-files-in-the-background) | `looksLikeSps`, `readSps(progress)`, `readP1(progress)`, `SpsOptions`, `specPointColumns`, `check` |
 | [The header tab](#the-header-tab-and-the-textual-header) | `traceHeaders`, `copyBytes`, `textHeader` |
 | [Geometry](#geometry-time-and-annotation) | `traceKeys`, inline and crossline |
 | [Leap seconds](#leap-seconds-the-file-replacing-it-adding-one) | `useLeapTable`, `withLeap`, `leapKnownAt` |
@@ -831,6 +831,43 @@ doAssert sps.points.len == 1000 and not sps.log.isFatal
 - A "line" longer than 64 KiB (`MaxLineBytes`) is cut into records with a warning; its
   pieces keep the one line number (`TextRecord.index`, a diagnostic's `record`), so the
   lines after it are numbered as an editor numbers them.
+
+A survey file that does not keep to the format (fields a column off, no record letter, a
+title above the H records) is read with the columns the user picks, starting from the
+specification's (`specPointColumns(rev)`, `specRelationColumns(rev)`: one `Columns`
+range, 1-based and inclusive, per field). `check` says what keeps a set of ranges from
+being read with (overlapping fields, a field the reader needs left out, a range inverted,
+past column 80 or in column 1, the record letter): an import window shows it, and a reader
+given such ranges raises `ValueError` before it reads anything. `headerLines` says how many
+lines at the top are the header (its H records are parsed, the other lines kept raw), and
+`readAs` that every data line is a receiver, a source or a relation, whatever column 1
+holds. The defaults read the file as the specification lays it out; records read with the
+caller's columns do not vote for the revision (H00, or the records left at the
+specification's columns, decide it; set `SpsOptions.revision` otherwise).
+
+```nim
+import std/[options, strutils]
+import parseSEG
+
+var p = initSpsPoint(pkReceiver)
+(p.line, p.point, p.easting, p.northing) = (3000.0, 100.0, 400000.5, 6200000.5)
+let spec = encodeSps(p, sps21)
+# Easting and northing one column to the right of the specification's.
+let rec = spec[0 .. 45] & " " & spec[46 .. 64] & spec[66 .. ^1]
+var cols = specPointColumns(sps21)
+cols[pfEasting] = Columns(first: 48, last: 56)
+cols[pfNorthing] = Columns(first: 57, last: 66)
+cols[pfElevation] = Columns(first: 67, last: 71)
+doAssert check(cols).len == 0
+let text = "Receivers of line 3000\n" & rec & "\n"
+let f = parseSps(text, "shifted.r", SpsOptions(pointColumns: some(cols), headerLines: 1,
+  revision: sps21))
+doAssert f.points[0].easting == 400000.5 and f.points[0].northing == 6200000.5
+doAssert f.others == @["Receivers of line 3000"]
+
+cols[pfEasting] = Columns(first: 48, last: 57)   # overlaps the northing
+doAssert $check(cols)[0] == "easting (columns 48-57) overlaps northing (columns 57-66)"
+```
 
 ### A large relation file: the map and the join
 
