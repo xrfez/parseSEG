@@ -36,7 +36,7 @@ type NetworkAnswer* = enum
   naUnknown
     ## The OS could not tell (the call failed, or no probe here); on
     ## Windows also a drive that is neither fixed nor a RAM disk.
-  naLocal   ## A local file system.
+  naLocal ## A local file system.
   naNetwork ## A network (or user-space) file system, or a cloud placeholder.
 
 const mapsUnknown* = not defined(windows)
@@ -74,6 +74,26 @@ func driveAnswer*(driveType, attributes: uint32): NetworkAnswer =
   elif (attributes and (AttrOffline or AttrRecallOnOpen or AttrRecallOnDataAccess)) != 0:
     naNetwork
   else: naLocal
+
+func driveAnswer*(driveType, attributes, bus: uint32): NetworkAnswer =
+  ## Windows: a local drive qualifies for mapping only on a known internal bus.
+  ## Keep the raw STORAGE_BUS_TYPE number so future values are unknown too.
+  const
+    BusTypeAta = 3'u32
+    BusTypeSata = 11'u32
+    BusTypeNvme = 17'u32
+    BusTypeSCM = 18'u32
+  # Unmapped (BusType prefix omitted):
+  # Unknown (0), Max and MaxReserved (127) give no transport.
+  # Scsi (1), Atapi (2), Ssa (5), Fibre (6), iScsi (9), Sas (10) can be external.
+  # 1394 (4), Usb (7), Sd (12), Mmc (13) and Ufs (19) include removable devices.
+  # RAID (8) hides the member disks' buses behind a controller.
+  # Virtual (14) says nothing about the backing storage.
+  # FileBackedVirtual (15) can use a file on a removable drive.
+  # Spaces (16) can pool internal and external disks.
+  result = driveAnswer(driveType, attributes)
+  if result == naLocal and bus notin [BusTypeAta, BusTypeSata, BusTypeNvme, BusTypeSCM]:
+    result = naUnknown
 
 func win32Path*(path: string): string =
   ## Windows: `path` without a ``\\?\`` or ``\\.\`` prefix, which
@@ -227,7 +247,7 @@ elif defined(windows):
     $cast[WideCString](addr buf[0])
 
   proc volumeOfPath(path: string): string {.raises: [].} =
-    var volume = newSeq[Utf16Char](max(path.len + 2, 1024)) # UTF-16 units <= UTF-8 bytes
+    var volume = newSeq[Utf16Char](max(path.len + 2, 1024))         # UTF-16 units <= UTF-8 bytes
     if getVolumePathNameW(newWideCString(path), addr volume[0], uint32(volume.len)) == 0:
       return ""
     $cast[WideCString](addr volume[0])

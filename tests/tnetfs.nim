@@ -12,7 +12,8 @@
 ## directory on a mapped drive or a share, a `subst` drive onto a share, a
 ## placeholder); seen failing with the path given to `GetVolumePathNameW` as
 ## it is: "cwd Z:\: x.sgy: naLocal" (a relative path is taken as one on the
-## boot volume).
+## boot volume). Ignoring the bus mapped a fixed USB disk. Overriding a
+## network answer hid a cloud placeholder on USB.
 
 import std/[assertions, os, strutils]
 
@@ -26,7 +27,7 @@ import ./utils/testutils
 
 proc main*() =
   block drive_answers:
-    const normal = 0x80'u32  # FILE_ATTRIBUTE_NORMAL
+    const normal = 0x80'u32 # FILE_ATTRIBUTE_NORMAL
     const archive = 0x20'u32 # FILE_ATTRIBUTE_ARCHIVE
     for (kind, attrs, want, what) in [
         (DriveFixed, normal, naLocal, "fixed"),
@@ -46,6 +47,17 @@ proc main*() =
         (7'u32, normal, naUnknown, "a type of a later Windows")]:
       let got = driveAnswer(kind, attrs)
       doAssert got == want, what & ": " & $got
+      doAssert driveAnswer(kind, attrs, 11) == want, "SATA changed " & what
+
+  block storage_buses:
+    # STORAGE_BUS_TYPE numbers are independent of the implementation's names.
+    for kind in [DriveFixed, DriveRamdisk]:
+      for bus in [7'u32, 4, 12, 13, 0, 1, 2, 5, 6, 8, 9, 10, 14, 15, 16, 19, 20, 127, high(uint32)]:
+        doAssert driveAnswer(kind, 0, bus) == naUnknown, "mapped bus " & $bus
+      for bus in [3'u32, 11, 17, 18]:
+        doAssert driveAnswer(kind, 0, bus) == naLocal, "unmapped bus " & $bus
+    doAssert driveAnswer(DriveFixed, AttrOffline, 7) == naNetwork
+    doAssert driveAnswer(DriveRemote, InvalidAttributes, 0) == naNetwork
 
   block what_auto_does_with_an_answer:
     # Windows (no guard): only a local answer maps.
@@ -139,19 +151,19 @@ proc main*() =
         (r"C:\work", r"x.sgy", naLocal),
         (r"C:\work", r"C:\data\x.sgy", naLocal),
         (r"C:\work", r"\\?\C:\data\x.sgy", naLocal),
-        (r"Z:\", r"x.sgy", naNetwork),             # a relative path, cwd on a mapped drive
-        (r"Z:\proj", r"\data\x.sgy", naNetwork),  # rooted, cwd on a mapped drive
+        (r"Z:\", r"x.sgy", naNetwork), # a relative path, cwd on a mapped drive
+        (r"Z:\proj", r"\data\x.sgy", naNetwork), # rooted, cwd on a mapped drive
         (r"\\server\share\dir", r"x.sgy", naNetwork), # cwd on a share
         (r"\\server\share\dir", r"\data\x.sgy", naNetwork),
         (r"C:\work", r"Z:\x.sgy", naNetwork),
         (r"C:\work", r"\\server\share\x.sgy", naNetwork),
         (r"C:\work", r"\\?\UNC\server\share\x.sgy", naNetwork),
-        (r"C:\work", r"S:\x.sgy", naNetwork),     # subst onto a share
-        (r"C:\work", r"L:\x.sgy", naLocal),       # subst onto a local folder
-        (r"C:\work", r"E:\x.sgy", naUnknown),     # removable
-        (r"C:\work", r"Q:\x.sgy", naUnknown),     # no such drive
+        (r"C:\work", r"S:\x.sgy", naNetwork), # subst onto a share
+        (r"C:\work", r"L:\x.sgy", naLocal), # subst onto a local folder
+        (r"C:\work", r"E:\x.sgy", naUnknown), # removable
+        (r"C:\work", r"Q:\x.sgy", naUnknown), # no such drive
         (r"C:\work", r"online-only.sgy", naNetwork), # a placeholder
-        (r"Z:\", r"bad", naUnknown)]:              # not made absolute
+        (r"Z:\", r"bad", naUnknown)]: # not made absolute
       let got = windowsAnswer(path, windowsMachine(cwd))
       doAssert got == want, "cwd " & cwd & ": " & path & ": " & $got
       doAssert unmappedByDefault(got, mapUnknown = false) == (want != naLocal)
