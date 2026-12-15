@@ -15,7 +15,13 @@
 ## read only at its head and rewound. `not_survey_text`: an empty text, a
 ## text that is no survey file, `EOF`, binary lines, a byte order mark.
 ## `bad_ranges_raise`: ranges that fail `check` and a field asked of a line
-## of another kind raise `ValueError`.
+## of another kind raise `ValueError`. `preview_agrees_with_reader`: every
+## line of a corpus (Rev 1.0 and 2.1, R, S and X, bad fields of each kind,
+## a title, comments, blank, unknown, binary and `EOF` lines, CR LF, a tab, a
+## short line), with default options, a header block, picked columns and a
+## forced kind, previews as `parseSps` reads it: its kind, each field's
+## value and text, and each diagnostic of a field as the problem of the field
+## whose columns it names, and no other.
 ##
 ## Seen failing, each guard of `previewSps` taken out alone: the column
 ## check (`bad_ranges_raise`), the `maxLines` bound (`lines_bounded`), the
@@ -25,7 +31,9 @@
 ## (`header_rows_detected`), the per-line reset of the repeat cap
 ## (`bad_fields_said`), the attribution of a problem by its columns
 ## (`bad_fields_said`), the `EOF` test and the `skipBinary` test
-## (`not_survey_text`), the line kind test of `[]` (`bad_ranges_raise`).
+## (`not_survey_text`), the line kind test of `[]` (`bad_ranges_raise`); and
+## `preview_agrees_with_reader` with the elevation given the easting's value,
+## the last channel the first's, and problems given by name only.
 
 import std/[assertions, math, options, streams, strutils]
 import parseSEG
@@ -293,6 +301,137 @@ proc bad_ranges_raise() =
   doAssertRaises(ValueError): discard p.lines[0][pfEasting]
   doAssertRaises(ValueError): discard p.lines[1][rfRecord]
 
+func same(a, b: float64): bool = (a.isNaN and b.isNaN) or a == b
+
+func whole(v: int64): float64 = (if v == MissingInt: NaN else: float64(v))
+
+proc agree(text: string, opts = SpsOptions()): int =
+  ## Asserts that every line of `text` previews as `parseSps` reads it with
+  ## `opts`: the same kind of record, the same value and text of each field,
+  ## and each diagnostic of a field the problem of the field whose columns it
+  ## names, on its line, and no other problem. The problems seen.
+  let f = parseSps(text, "agree", opts)
+  let p = previewSps(text, opts, maxLines = 10_000)
+  doAssert not p.truncated and p.lines.len == f.order.len
+  doAssert p.revision == f.revision and p.revisionDeclared == f.revisionDeclared
+  doAssert p.layout == f.layout
+  for l in p.lines:
+    let e = f.order[l.number - 1]
+    case l.kind
+    of slPoint:
+      doAssert e.kind == sePoint
+      let r = f.points[e.at]
+      doAssert l.recordType == ($r.kind)[0]
+      let want = [pfLine: r.line, pfPoint: r.point, pfIndex: float64(r.index), pfCode: NaN,
+        pfStatic: r.staticCorrection, pfDepth: r.pointDepth, pfDatum: r.seismicDatum,
+        pfUphole: r.upholeTime, pfWater: r.waterDepth, pfEasting: r.easting,
+        pfNorthing: r.northing, pfElevation: r.elevation,
+        pfDay: (if r.dayOfYear == -1: NaN else: float64(r.dayOfYear)),
+        pfTime: (if r.hour < 0: NaN else: float64(r.hour * 10000 + r.minute * 100 + r.second))]
+      for field, v in want:
+        doAssert same(l[field].value, v), $l.number & " " & $field & " " & $l[field].value
+      doAssert l[pfLine].text == r.lineName and l[pfPoint].text == r.pointName
+      doAssert l[pfCode].text == r.code
+    of slRelation:
+      doAssert e.kind == seRelation
+      let r = f.relations[e.at]
+      doAssert l.recordType == r.recordType
+      let want = [rfTape: NaN, rfRecord: whole(r.fieldRecord),
+        rfRecordIncrement: float64(r.recordIncrement), rfInstrument: NaN, rfSrcLine: r.srcLine,
+        rfSrcPoint: r.srcPoint, rfSrcIndex: float64(r.srcIndex),
+        rfFromChannel: whole(r.fromChannel), rfToChannel: whole(r.toChannel),
+        rfChannelIncrement: float64(r.channelIncrement), rfRcvLine: r.rcvLine,
+        rfFromReceiver: r.fromReceiver, rfToReceiver: r.toReceiver,
+        rfRcvIndex: float64(r.rcvIndex)]
+      for field, v in want:
+        doAssert same(l[field].value, v), $l.number & " " & $field & " " & $l[field].value
+      doAssert l[rfTape].text == r.fieldTape and l[rfSrcLine].text == r.srcLineName
+      doAssert l[rfFromReceiver].text == r.fromReceiverName
+    of slHeader: doAssert e.kind == seHeader
+    of slComment: doAssert e.kind == seComment
+    of slHeaderLine, slOther: doAssert e.kind == seOther
+  var problems = 0
+  for d in f.log:
+    if '.' in d.loc.field: # a field's
+      var found = false
+      for field in p.lines[d.loc.record].fields:
+        if field.columns == Columns(first: d.loc.column, last: d.loc.lastColumn):
+          doAssert d.msg in field.problem.split("; "), d.msg & " | " & field.problem
+          found = true
+      doAssert found, d.msg
+      inc problems
+    elif d.loc.field in ["recordId", "line"]: # a line's
+      doAssert p.lines[d.loc.record].problem == d.msg
+  var said = 0
+  for l in p.lines:
+    for field in l.fields:
+      if field.problem.len > 0: said += field.problem.split("; ").len
+  doAssert said == problems # no field problem the reader does not have
+  problems
+
+proc preview_agrees_with_reader() =
+  # Records with bad fields of every kind; at most a few of each, so that
+  # the read logs them all.
+  let r = pt(pkReceiver, 3000, 101, 400000.5, 6200000.5)
+  var badEasting = r
+  badEasting[51] = 'x'
+  var badTime = r
+  badTime[76] = 'x'
+  var lateTime = r
+  lateTime[74 .. 75] = "25"
+  var badIndex = r
+  badIndex[23] = 'x'
+  var badDay = r
+  badDay[72] = '?'
+  var noLine = r
+  noLine[1 .. 10] = repeat(' ', 10)
+  let noNorth = pt(pkReceiver, 3000, 102, 400000.5, NaN)
+  var withTab = r
+  withTab[49] = '\t'
+  let points21 = lines([H00v21, "C receivers", r, badEasting, badTime, lateTime, badIndex,
+    badDay, noLine, noNorth, withTab, r[0 .. 59], "", "Qunknown", "EOF"])
+  var named = pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10)
+  named[1 .. 4] = "L12A"
+  var badSrc = pt(pkSource, 12, 8, 500000.0, 6000000.0, sps10)
+  badSrc[50] = '#'
+  let points10 = lines([pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10), named, badSrc],
+    "\r\n")
+  let x = rel(7, 201, 3000)
+  var noRecord = x
+  noRecord[7 .. 14] = repeat(' ', 8)
+  var backwards = x
+  backwards[38 .. 47] = "  240    1"
+  var zeroIncrement = x
+  zeroIncrement[48] = '0'
+  var badRcv = x
+  badRcv[55] = 'z'
+  let relations21 = lines([H00v21, x, noRecord, backwards, zeroIncrement, badRcv])
+  let relations10 = lines([H00v10, rel(7, 201, 3000, sps10), rel(8, 202, 3000, sps10)])
+  let titled = lines(["Survey of the north block", "", H00v21, r, badEasting])
+  var seen = 0
+  for text in [points21, points10, relations21, relations10, titled]:
+    seen += agree(text)
+    seen += agree(text, SpsOptions(headerLines: 3))
+    seen += agree(text, SpsOptions(skipBinary: true, keepNames: true))
+  doAssert agree(lines([H00v21, "R\0\0binary"]), SpsOptions(skipBinary: true)) == 0
+  # Picked columns and a forced kind.
+  let cols = shiftedColumns()
+  var o = SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21,
+    headerLines: 1)
+  let moved = lines(["Receivers of line 3000", r.shifted, badEasting.shifted,
+    noNorth.shifted, badTime.shifted])
+  seen += agree(moved, o)
+  o.headerLines = 0
+  seen += agree(moved, o) # the title read as a receiver that does not read
+  seen += agree(moved) # by the letter at the specification's columns: nothing fits
+  var rc = specRelationColumns(sps21)
+  for c in rc.mitems:
+    c.first -= 1
+    c.last -= 1
+  seen += agree(lines([x[1 .. ^1], backwards[1 .. ^1], "EOF"]), SpsOptions(
+    relationColumns: some(rc), readAs: sraRelation, revision: sps21))
+  doAssert seen > 40 # the corpus has problems to compare
+
 proc main*() =
   points_and_relations()
   header_rows_detected()
@@ -302,5 +441,6 @@ proc main*() =
   lines_bounded()
   not_survey_text()
   bad_ranges_raise()
+  preview_agrees_with_reader()
 
 when isMainModule: main()
