@@ -136,6 +136,76 @@ type
     kind*: SpsEntryKind
     at*: int
 
+  Columns* = object
+    ## Columns `first..last` of a record, 1-based and inclusive, as the
+    ## specification numbers them. `first` = 0: the field is not in the file
+    ## (it reads as missing).
+    first*, last*: int
+
+  SpsPointField* = enum
+    ## A field of an R or S record. The string values are the names the
+    ## reader's diagnostics give the field (`R.easting`).
+    pfLine = "line"
+    pfPoint = "point"
+    pfIndex = "index"
+    pfCode = "code"
+    pfStatic = "staticCorrection"
+    pfDepth = "pointDepth"
+    pfDatum = "seismicDatum"
+    pfUphole = "upholeTime"
+    pfWater = "waterDepth"
+    pfEasting = "easting"
+    pfNorthing = "northing"
+    pfElevation = "elevation"
+    pfDay = "dayOfYear"
+    pfTime = "time" ## hhmmss: six columns.
+
+  SpsRelationField* = enum
+    ## A field of an X or O record. The string values are the names the
+    ## reader's diagnostics give the field (`X.fieldRecord`).
+    rfTape = "fieldTape"
+    rfRecord = "fieldRecord"
+    rfRecordIncrement = "recordIncrement"
+    rfInstrument = "instrumentCode" ## One column.
+    rfSrcLine = "srcLine"
+    rfSrcPoint = "srcPoint"
+    rfSrcIndex = "srcIndex"
+    rfFromChannel = "fromChannel"
+    rfToChannel = "toChannel"
+    rfChannelIncrement = "channelIncrement"
+    rfRcvLine = "rcvLine"
+    rfFromReceiver = "fromReceiver"
+    rfToReceiver = "toReceiver"
+    rfRcvIndex = "rcvIndex"
+
+  SpsPointColumns* = array[SpsPointField, Columns]
+    ## Where each field of a point record stands (`specPointColumns`).
+  SpsRelationColumns* = array[SpsRelationField, Columns]
+    ## Where each field of a relation record stands (`specRelationColumns`).
+
+  SpsReadAs* = enum
+    ## What a data line is (`SpsOptions.readAs`).
+    sraLetter = "letter"       ## Its column 1 says: R, S, X or O.
+    sraReceivers = "receivers" ## A receiver point, whatever column 1 holds.
+    sraSources = "sources"     ## A source point, whatever column 1 holds.
+    sraRelation = "relation"   ## A relation (X; O when column 1 says O).
+
+  ColumnProblemKind* = enum
+    ## Why column ranges cannot be read with (`check`).
+    cpOverlap = "overlap"   ## Two fields share a column.
+    cpMissing = "missing"   ## A field the reader needs is not in the file.
+    cpInverted = "inverted" ## `last` before `first`.
+    cpOutside = "outside"   ## Past column 80, or in column 1 (the record letter).
+    cpWidth = "width"       ## Not the width the field's format has (time, instrument code).
+
+  ColumnProblem* = object
+    ## One problem of column ranges (`check`); `$` says it in words.
+    kind*: ColumnProblemKind
+    field*: string        ## The field's name (`easting`).
+    columns*: Columns     ## Its columns.
+    other*: string        ## `cpOverlap`: the field it shares a column with.
+    otherColumns*: Columns ## `cpOverlap`: that field's columns.
+
   SpsOptions* = object
     ## How `readSps` reads a file.
     revision*: SpsRevision = spsAuto ## Force a revision.
@@ -416,32 +486,125 @@ func crs*(f: SpsFile): CoordinateReference =
 
 # ------------------------------------------------------------- column maps --
 
-type
-  PointCols = object
-    line, point, index, code, statics, depth, datum, uphole, water: Slice[int]
+const SpsRecordColumns* = 80 ## The columns of an SPS record (a card).
 
-  RelCols = object
-    tape, rec, recInc, instr, srcLine, srcPoint, srcIndex, fromCh, toCh, chInc, rcvLine,
-      fromRcv, toRcv, rcvIndex: Slice[int]
+func cols(first, last: int): Columns = Columns(first: first, last: last)
 
 const
-  pointCols: array[sps10..sps21, PointCols] = [
-    PointCols(line: 2..17, point: 18..25, index: 26..26, code: 27..28, statics: 29..32,
-      depth: 33..36, datum: 37..40, uphole: 41..42, water: 43..46),
-    PointCols(line: 2..11, point: 12..21, index: 24..24, code: 25..26, statics: 27..30,
-      depth: 31..34, datum: 35..38, uphole: 39..40, water: 41..46)]
-  relCols: array[sps10..sps21, RelCols] = [
-    RelCols(tape: 2..7, rec: 8..11, recInc: 12..12, instr: 13..13, srcLine: 14..29,
-      srcPoint: 30..37, srcIndex: 38..38, fromCh: 39..42, toCh: 43..46, chInc: 47..47,
-      rcvLine: 48..63, fromRcv: 64..71, toRcv: 72..79, rcvIndex: 80..80),
-    RelCols(tape: 2..7, rec: 8..15, recInc: 16..16, instr: 17..17, srcLine: 18..27,
-      srcPoint: 28..37, srcIndex: 38..38, fromCh: 39..43, toCh: 44..48, chInc: 49..49,
-      rcvLine: 50..59, fromRcv: 60..69, toRcv: 70..79, rcvIndex: 80..80)]
-  # Columns 47-80 of point records are the same in both revisions.
-  eastingCols = 47..55
-  northingCols = 56..65
-  elevationCols = 66..71
-  dayCols = 72..74
+  specPoint: array[sps10..sps21, SpsPointColumns] = [
+    [pfLine: cols(2, 17), pfPoint: cols(18, 25), pfIndex: cols(26, 26), pfCode: cols(27, 28),
+      pfStatic: cols(29, 32), pfDepth: cols(33, 36), pfDatum: cols(37, 40),
+      pfUphole: cols(41, 42), pfWater: cols(43, 46), pfEasting: cols(47, 55),
+      pfNorthing: cols(56, 65), pfElevation: cols(66, 71), pfDay: cols(72, 74),
+      pfTime: cols(75, 80)],
+    [pfLine: cols(2, 11), pfPoint: cols(12, 21), pfIndex: cols(24, 24), pfCode: cols(25, 26),
+      pfStatic: cols(27, 30), pfDepth: cols(31, 34), pfDatum: cols(35, 38),
+      pfUphole: cols(39, 40), pfWater: cols(41, 46), pfEasting: cols(47, 55),
+      pfNorthing: cols(56, 65), pfElevation: cols(66, 71), pfDay: cols(72, 74),
+      pfTime: cols(75, 80)]]
+  specRelation: array[sps10..sps21, SpsRelationColumns] = [
+    [rfTape: cols(2, 7), rfRecord: cols(8, 11), rfRecordIncrement: cols(12, 12),
+      rfInstrument: cols(13, 13), rfSrcLine: cols(14, 29), rfSrcPoint: cols(30, 37),
+      rfSrcIndex: cols(38, 38), rfFromChannel: cols(39, 42), rfToChannel: cols(43, 46),
+      rfChannelIncrement: cols(47, 47), rfRcvLine: cols(48, 63), rfFromReceiver: cols(64, 71),
+      rfToReceiver: cols(72, 79), rfRcvIndex: cols(80, 80)],
+    [rfTape: cols(2, 7), rfRecord: cols(8, 15), rfRecordIncrement: cols(16, 16),
+      rfInstrument: cols(17, 17), rfSrcLine: cols(18, 27), rfSrcPoint: cols(28, 37),
+      rfSrcIndex: cols(38, 38), rfFromChannel: cols(39, 43), rfToChannel: cols(44, 48),
+      rfChannelIncrement: cols(49, 49), rfRcvLine: cols(50, 59), rfFromReceiver: cols(60, 69),
+      rfToReceiver: cols(70, 79), rfRcvIndex: cols(80, 80)]]
+  pointRequired = {pfLine, pfPoint, pfEasting, pfNorthing}
+  relationRequired = {rfRecord, rfSrcLine, rfSrcPoint, rfFromChannel, rfToChannel, rfRcvLine,
+    rfFromReceiver, rfToReceiver}
+  timeColumns = 6 # hhmmss
+
+func specPointColumns*(rev: SpsRevision): SpsPointColumns =
+  ## The columns the specification gives the fields of R and S records in
+  ## revision `rev` (`spsAuto`: 2.1). Easting to time (47-80) are the same
+  ## in both revisions.
+  specPoint[if rev == sps10: sps10 else: sps21]
+
+func specRelationColumns*(rev: SpsRevision): SpsRelationColumns =
+  ## The columns the specification gives the fields of X and O records in
+  ## revision `rev` (`spsAuto`: 2.1).
+  specRelation[if rev == sps10: sps10 else: sps21]
+
+func `$`*(c: Columns): string =
+  ## `47-55`, `24` for one column, `-` for a field not in the file.
+  if c.first == 0: "-"
+  elif c.first == c.last: $c.first
+  else: $c.first & "-" & $c.last
+
+func `$`*(p: ColumnProblem): string =
+  ## The problem in words: `easting (columns 47-56) overlaps northing (columns 56-65)`.
+  let at = p.field & " (columns " & $p.columns & ")"
+  case p.kind
+  of cpOverlap: at & " overlaps " & p.other & " (columns " & $p.otherColumns & ")"
+  of cpMissing: p.field & " is needed and not in the file"
+  of cpInverted: at & ": the last column is before the first"
+  of cpOutside: at & " reaches outside columns 1-" & $SpsRecordColumns &
+    " (column 1 is the record letter unless `readAs` says the kind)"
+  of cpWidth:
+    at & " is not " & (if p.field == $pfTime: $timeColumns else: "1") & " columns wide"
+
+func checkColumns[F: enum](c: array[F, Columns], required: set[F], width: openArray[(F, int)],
+    readAs: SpsReadAs): seq[ColumnProblem] =
+  # `check` of either kind of record: each field alone, then each pair that
+  # shares a column (fields that are in the file and not inverted).
+  result = @[]
+  let firstColumn = if readAs == sraLetter: 2 else: 1
+  var usable: set[F] = {}
+  for f, x in c:
+    if x.first == 0:
+      if f in required: result.add ColumnProblem(kind: cpMissing, field: $f, columns: x)
+    elif x.last < x.first:
+      result.add ColumnProblem(kind: cpInverted, field: $f, columns: x)
+    elif x.first < firstColumn or x.last > SpsRecordColumns:
+      result.add ColumnProblem(kind: cpOutside, field: $f, columns: x)
+    else:
+      usable.incl f
+      for (g, w) in width:
+        if g == f and x.last - x.first + 1 != w:
+          result.add ColumnProblem(kind: cpWidth, field: $f, columns: x)
+  for f in usable:
+    for g in usable:
+      if f < g and c[f].first <= c[g].last and c[g].first <= c[f].last:
+        result.add ColumnProblem(kind: cpOverlap, field: $f, columns: c[f], other: $g,
+          otherColumns: c[g])
+
+func check*[F: SpsPointField | SpsRelationField](c: array[F, Columns],
+    readAs = sraLetter): seq[ColumnProblem] =
+  ## The problems that keep a reader from reading records with columns `c`
+  ## (`SpsPointColumns` or `SpsRelationColumns`): fields that overlap, a
+  ## field the reader needs not in the file, a range whose last column is
+  ## before its first, a range past column 80 or in column 1 (the record
+  ## letter, unless `readAs` says the kind of every line), a field not as
+  ## wide as its format (time: six columns, hhmmss; instrument code: one).
+  ## `@[]` when they can be read with. The fields a reader needs: the line,
+  ## point, easting and northing of a point; the field record, source line
+  ## and point, channels and receiver line and range of a relation.
+  when F is SpsPointField: checkColumns(c, pointRequired, [(pfTime, timeColumns)], readAs)
+  else: checkColumns(c, relationRequired, [(rfInstrument, 1)], readAs)
+
+type
+  PointCols = array[SpsPointField, Slice[int]]
+    # The columns of each field as the record loop reads them; a field not
+    # in the file is `absent`.
+  RelCols = array[SpsRelationField, Slice[int]]
+
+const absent = (high(int) div 2) .. (high(int) div 2 - 1)
+  # A field not in the file: columns past the end of every line, so it reads
+  # as a blank field (no test per record).
+
+func slices[F: enum](c: array[F, Columns]): array[F, Slice[int]] =
+  for f, x in c:
+    result[f] = if x.first == 0: absent else: x.first .. x.last
+
+const
+  pointCols: array[sps10..sps21, PointCols] = [slices(specPoint[sps10]),
+    slices(specPoint[sps21])]
+  relCols: array[sps10..sps21, RelCols] = [slices(specRelation[sps10]),
+    slices(specRelation[sps21])]
 
 # ------------------------------------------------------------------ reading --
 
@@ -515,30 +678,30 @@ proc parsePoint(x: var Ctx, log: var DiagLog, line: openArray[char], rev: SpsRev
   let cols = pointCols[rev]
   let k = line[0]
   result = initSpsPoint(if k == 'R': pkReceiver else: pkSource)
-  x.nameField(log, line, cols.line, k, ".line", rev, result.lineName, result.line)
-  x.nameField(log, line, cols.point, k, ".point", rev, result.pointName, result.point)
+  x.nameField(log, line, cols[pfLine], k, ".line", rev, result.lineName, result.line)
+  x.nameField(log, line, cols[pfPoint], k, ".point", rev, result.pointName, result.point)
   # (a number read is a field given, also when its text is not kept: `keepNames`)
   if result.lineName.len == 0 and result.line.isNaN:
     x.problem(log, sevWarning, dcBadValue, k & ".line", "no line")
   if result.pointName.len == 0 and result.point.isNaN:
     x.problem(log, sevWarning, dcBadValue, k & ".point", "no point")
-  result.index = x.smallField(log, line, cols.index, k, ".index", 1)
-  result.code = line.fieldText(line.trimmed(cols.code.a, cols.code.b))
-  result.staticCorrection = x.numberField(log, line, cols.statics, k, ".staticCorrection", 0, rev)
-  result.pointDepth = x.numberField(log, line, cols.depth, k, ".pointDepth", 1, rev)
-  result.seismicDatum = x.numberField(log, line, cols.datum, k, ".seismicDatum", 0, rev)
-  result.upholeTime = x.numberField(log, line, cols.uphole, k, ".upholeTime", 0, rev)
+  result.index = x.smallField(log, line, cols[pfIndex], k, ".index", 1)
+  result.code = line.fieldText(line.trimmed(cols[pfCode].a, cols[pfCode].b))
+  result.staticCorrection = x.numberField(log, line, cols[pfStatic], k, ".staticCorrection", 0, rev)
+  result.pointDepth = x.numberField(log, line, cols[pfDepth], k, ".pointDepth", 1, rev)
+  result.seismicDatum = x.numberField(log, line, cols[pfDatum], k, ".seismicDatum", 0, rev)
+  result.upholeTime = x.numberField(log, line, cols[pfUphole], k, ".upholeTime", 0, rev)
   # 1.0 writes water depth as "99.9" or "999" (no implied decimal).
-  result.waterDepth = x.numberField(log, line, cols.water, k, ".waterDepth",
+  result.waterDepth = x.numberField(log, line, cols[pfWater], k, ".waterDepth",
     (if rev == sps10: 0 else: 1), rev)
-  result.easting = x.numberField(log, line, eastingCols, k, ".easting", 1, rev)
-  result.northing = x.numberField(log, line, northingCols, k, ".northing", 1, rev)
-  result.elevation = x.numberField(log, line, elevationCols, k, ".elevation", 1, rev)
-  result.dayOfYear = x.smallField(log, line, dayCols, k, ".dayOfYear", -1)
-  var t: array[6, char] # columns 75-80, blank past the end of the line
+  result.easting = x.numberField(log, line, cols[pfEasting], k, ".easting", 1, rev)
+  result.northing = x.numberField(log, line, cols[pfNorthing], k, ".northing", 1, rev)
+  result.elevation = x.numberField(log, line, cols[pfElevation], k, ".elevation", 1, rev)
+  result.dayOfYear = x.smallField(log, line, cols[pfDay], k, ".dayOfYear", -1)
+  var t: array[timeColumns, char] # blank past the end of the line
   var blank = true
-  for i in 0 .. 5:
-    t[i] = line.colChar(75 + i)
+  for i in 0 ..< timeColumns:
+    t[i] = line.colChar(cols[pfTime].a + i)
     if t[i] != ' ': blank = false
   if not blank:
     # 3I2: a blank stands for a leading zero (" 91530" is 09:15:30).
@@ -569,24 +732,26 @@ proc parseRelation(x: var Ctx, log: var DiagLog, line: openArray[char], rev: Sps
   const k = 'X' # O records are reported under the X names too
   result = initSpsRelation()
   result.recordType = line[0]
-  result.fieldTape = line.fieldText(line.trimmed(cols.tape.a, cols.tape.b))
-  result.fieldRecord = x.intField(log, line, cols.rec, k, ".fieldRecord", MissingInt)
-  result.recordIncrement = x.smallField(log, line, cols.recInc, k, ".recordIncrement", 1)
-  let ic = line.colChar(cols.instr.a)
+  result.fieldTape = line.fieldText(line.trimmed(cols[rfTape].a, cols[rfTape].b))
+  result.fieldRecord = x.intField(log, line, cols[rfRecord], k, ".fieldRecord", MissingInt)
+  result.recordIncrement = x.smallField(log, line, cols[rfRecordIncrement], k, ".recordIncrement",
+    1)
+  let ic = line.colChar(cols[rfInstrument].a)
   result.instrumentCode = if ic == ' ': '1' else: ic
-  x.nameField(log, line, cols.srcLine, k, ".srcLine", rev, result.srcLineName, result.srcLine)
-  x.nameField(log, line, cols.srcPoint, k, ".srcPoint", rev, result.srcPointName,
+  x.nameField(log, line, cols[rfSrcLine], k, ".srcLine", rev, result.srcLineName, result.srcLine)
+  x.nameField(log, line, cols[rfSrcPoint], k, ".srcPoint", rev, result.srcPointName,
     result.srcPoint)
-  result.srcIndex = x.smallField(log, line, cols.srcIndex, k, ".srcIndex", 1)
-  result.fromChannel = x.intField(log, line, cols.fromCh, k, ".fromChannel", MissingInt)
-  result.toChannel = x.intField(log, line, cols.toCh, k, ".toChannel", MissingInt)
-  result.channelIncrement = x.smallField(log, line, cols.chInc, k, ".channelIncrement", 1)
-  x.nameField(log, line, cols.rcvLine, k, ".rcvLine", rev, result.rcvLineName, result.rcvLine)
-  x.nameField(log, line, cols.fromRcv, k, ".fromReceiver", rev, result.fromReceiverName,
+  result.srcIndex = x.smallField(log, line, cols[rfSrcIndex], k, ".srcIndex", 1)
+  result.fromChannel = x.intField(log, line, cols[rfFromChannel], k, ".fromChannel", MissingInt)
+  result.toChannel = x.intField(log, line, cols[rfToChannel], k, ".toChannel", MissingInt)
+  result.channelIncrement = x.smallField(log, line, cols[rfChannelIncrement], k,
+    ".channelIncrement", 1)
+  x.nameField(log, line, cols[rfRcvLine], k, ".rcvLine", rev, result.rcvLineName, result.rcvLine)
+  x.nameField(log, line, cols[rfFromReceiver], k, ".fromReceiver", rev, result.fromReceiverName,
     result.fromReceiver)
-  x.nameField(log, line, cols.toRcv, k, ".toReceiver", rev, result.toReceiverName,
+  x.nameField(log, line, cols[rfToReceiver], k, ".toReceiver", rev, result.toReceiverName,
     result.toReceiver)
-  result.rcvIndex = x.smallField(log, line, cols.rcvIndex, k, ".rcvIndex", 1)
+  result.rcvIndex = x.smallField(log, line, cols[rfRcvIndex], k, ".rcvIndex", 1)
   if result.fieldRecord == MissingInt:
     x.problem(log, sevWarning, dcBadValue, "X.fieldRecord", "no field record number")
   if result.fromChannel == MissingInt or result.toChannel == MissingInt:
@@ -965,6 +1130,10 @@ proc checkTarget(rev: SpsRevision) =
   if rev notin {sps10, sps21}:
     raise newException(ValueError, "encode for SPS 1.0 or 2.1, not " & $rev)
 
+template put(text: var string, cols: array, f: enum, value: string) =
+  # `value` at the first column of field `f`.
+  text.putCol(cols[f].a, value)
+
 proc encodeSps*(p: SpsPoint, rev: SpsRevision): string =
   ## The 80-column text of `p` in revision `rev`; raises `SegFormatError`
   ## when a value does not fit its field, `ValueError` for `spsAuto`.
@@ -973,31 +1142,32 @@ proc encodeSps*(p: SpsPoint, rev: SpsRevision): string =
   let k = $p.kind
   result = repeat(' ', 80)
   result[0] = k[0]
-  result.putCol(cols.line.a, nameText(p.lineName, p.line, cols.line.len, rev, true, k & ".line"))
-  result.putCol(cols.point.a, nameText(p.pointName, p.point, cols.point.len, rev, false,
+  result.put(cols, pfLine, nameText(p.lineName, p.line, cols[pfLine].len, rev, true,
+    k & ".line"))
+  result.put(cols, pfPoint, nameText(p.pointName, p.point, cols[pfPoint].len, rev, false,
     k & ".point"))
-  result.putCol(cols.index.a, digit(p.index, k & ".index"))
+  result.put(cols, pfIndex, digit(p.index, k & ".index"))
   if p.code.len > 2: raiseFormat(k & ".code: more than 2 characters")
-  result.putCol(cols.code.a, alignLeft(p.code, 2))
-  result.putCol(cols.statics.a, whole(p.staticCorrection, cols.statics.len,
+  result.put(cols, pfCode, alignLeft(p.code, 2))
+  result.put(cols, pfStatic, whole(p.staticCorrection, cols[pfStatic].len,
     k & ".staticCorrection"))
-  result.putCol(cols.depth.a, fixed(p.pointDepth, cols.depth.len, 1, k & ".pointDepth"))
-  result.putCol(cols.datum.a, whole(p.seismicDatum, cols.datum.len, k & ".seismicDatum"))
-  result.putCol(cols.uphole.a, whole(p.upholeTime, cols.uphole.len, k & ".upholeTime"))
+  result.put(cols, pfDepth, fixed(p.pointDepth, cols[pfDepth].len, 1, k & ".pointDepth"))
+  result.put(cols, pfDatum, whole(p.seismicDatum, cols[pfDatum].len, k & ".seismicDatum"))
+  result.put(cols, pfUphole, whole(p.upholeTime, cols[pfUphole].len, k & ".upholeTime"))
   let water = if rev == sps10 and p.waterDepth == round(p.waterDepth) and
                   formatFixed(p.waterDepth, 4, 1).len == 0:
                 whole(p.waterDepth, 4, k & ".waterDepth") # 1.0: "999"
-              else: fixed(p.waterDepth, cols.water.len, 1, k & ".waterDepth")
-  result.putCol(cols.water.a, water)
-  result.putCol(eastingCols.a, fixed(p.easting, eastingCols.len, 1, k & ".easting"))
-  result.putCol(northingCols.a, fixed(p.northing, northingCols.len, 1, k & ".northing"))
-  result.putCol(elevationCols.a, fixed(p.elevation, elevationCols.len, 1, k & ".elevation"))
-  result.putCol(dayCols.a, whole(if p.dayOfYear < 0: NaN else: float64(p.dayOfYear), 3,
+              else: fixed(p.waterDepth, cols[pfWater].len, 1, k & ".waterDepth")
+  result.put(cols, pfWater, water)
+  result.put(cols, pfEasting, fixed(p.easting, cols[pfEasting].len, 1, k & ".easting"))
+  result.put(cols, pfNorthing, fixed(p.northing, cols[pfNorthing].len, 1, k & ".northing"))
+  result.put(cols, pfElevation, fixed(p.elevation, cols[pfElevation].len, 1, k & ".elevation"))
+  result.put(cols, pfDay, whole(if p.dayOfYear < 0: NaN else: float64(p.dayOfYear), 3,
     k & ".dayOfYear"))
   if p.hour >= 0:
     if p.hour > 99 or p.minute notin 0..99 or p.second notin 0..99:
       raiseFormat(k & ".time: not hhmmss")
-    result.putCol(75, align($p.hour, 2, '0') & align($p.minute, 2, '0') &
+    result.put(cols, pfTime, align($p.hour, 2, '0') & align($p.minute, 2, '0') &
       align($p.second, 2, '0'))
 
 proc encodeSps*(r: SpsRelation, rev: SpsRevision): string =
@@ -1007,31 +1177,28 @@ proc encodeSps*(r: SpsRelation, rev: SpsRevision): string =
   let cols = relCols[rev]
   if r.recordType notin {'X', 'O'}:
     raiseFormat("X.recordType: '" & $r.recordType & "' is not X or O")
+  template integer(v: int64, f: SpsRelationField): string =
+    fit(formatInt(v, cols[f].len), cols[f].len, "X." & $f)
+  template name(text: string, v: float64, f: SpsRelationField, left: bool): string =
+    nameText(text, v, cols[f].len, rev, left, "X." & $f)
   result = repeat(' ', 80)
   result[0] = r.recordType
-  result.putCol(cols.tape.a, alignLeft(fit(r.fieldTape & (if r.fieldTape.len == 0: " " else: ""),
-    cols.tape.len, "X.fieldTape"), cols.tape.len))
-  result.putCol(cols.rec.a, fit(formatInt(r.fieldRecord, cols.rec.len), cols.rec.len,
-    "X.fieldRecord"))
-  result.putCol(cols.recInc.a, digit(r.recordIncrement, "X.recordIncrement"))
-  result.putCol(cols.instr.a, $r.instrumentCode)
-  result.putCol(cols.srcLine.a, nameText(r.srcLineName, r.srcLine, cols.srcLine.len, rev, true,
-    "X.srcLine"))
-  result.putCol(cols.srcPoint.a, nameText(r.srcPointName, r.srcPoint, cols.srcPoint.len, rev,
-    false, "X.srcPoint"))
-  result.putCol(cols.srcIndex.a, digit(r.srcIndex, "X.srcIndex"))
-  result.putCol(cols.fromCh.a, fit(formatInt(r.fromChannel, cols.fromCh.len), cols.fromCh.len,
-    "X.fromChannel"))
-  result.putCol(cols.toCh.a, fit(formatInt(r.toChannel, cols.toCh.len), cols.toCh.len,
-    "X.toChannel"))
-  result.putCol(cols.chInc.a, digit(r.channelIncrement, "X.channelIncrement"))
-  result.putCol(cols.rcvLine.a, nameText(r.rcvLineName, r.rcvLine, cols.rcvLine.len, rev, true,
-    "X.rcvLine"))
-  result.putCol(cols.fromRcv.a, nameText(r.fromReceiverName, r.fromReceiver, cols.fromRcv.len,
-    rev, false, "X.fromReceiver"))
-  result.putCol(cols.toRcv.a, nameText(r.toReceiverName, r.toReceiver, cols.toRcv.len, rev,
-    false, "X.toReceiver"))
-  result.putCol(cols.rcvIndex.a, digit(r.rcvIndex, "X.rcvIndex"))
+  result.put(cols, rfTape, alignLeft(fit(r.fieldTape & (if r.fieldTape.len == 0: " " else: ""),
+    cols[rfTape].len, "X.fieldTape"), cols[rfTape].len))
+  result.put(cols, rfRecord, integer(r.fieldRecord, rfRecord))
+  result.put(cols, rfRecordIncrement, digit(r.recordIncrement, "X.recordIncrement"))
+  result.put(cols, rfInstrument, $r.instrumentCode)
+  result.put(cols, rfSrcLine, name(r.srcLineName, r.srcLine, rfSrcLine, true))
+  result.put(cols, rfSrcPoint, name(r.srcPointName, r.srcPoint, rfSrcPoint, false))
+  result.put(cols, rfSrcIndex, digit(r.srcIndex, "X.srcIndex"))
+  result.put(cols, rfFromChannel, integer(r.fromChannel, rfFromChannel))
+  result.put(cols, rfToChannel, integer(r.toChannel, rfToChannel))
+  result.put(cols, rfChannelIncrement, digit(r.channelIncrement, "X.channelIncrement"))
+  result.put(cols, rfRcvLine, name(r.rcvLineName, r.rcvLine, rfRcvLine, true))
+  result.put(cols, rfFromReceiver, name(r.fromReceiverName, r.fromReceiver, rfFromReceiver,
+    false))
+  result.put(cols, rfToReceiver, name(r.toReceiverName, r.toReceiver, rfToReceiver, false))
+  result.put(cols, rfRcvIndex, digit(r.rcvIndex, "X.rcvIndex"))
 
 proc encodeSps*(h: SpsHeader): string =
   ## The text of an H record (data past column 80 is kept).
