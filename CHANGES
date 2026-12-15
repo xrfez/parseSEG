@@ -1,0 +1,64 @@
+# Changes
+
+## 0.23.0
+
+A caller can read an SPS file whose fields are not in the specification's
+columns, force every data line to one kind, and preview the first lines as
+the reader will take them. With the default options a read returns the same
+records as 0.22.2.
+
+### New
+
+- `Columns` (1-based, inclusive; `first` 0: the field is not in the file),
+  `SpsPointField`, `SpsRelationField`, `SpsPointColumns` and
+  `SpsRelationColumns` (two types, so a point map is not a relation map),
+  `specPointColumns`, `specRelationColumns` and `SpsRecordColumns` (80).
+  Index a range with `[]` and `[]=`; iterate with `items`, `pairs`, `mitems`
+  and `mpairs`; `len` counts the fields; `$` gives the ranges by field name
+  (`line 2-11, point 12-21, ...`).
+- `check(columns, readAs = sraLetter)` lists what keeps the ranges from being
+  read, each a `ColumnProblem`: an overlap, a missing field, an inverted
+  range, a range past column 80 or in column 1 when `readAs` is `sraLetter`,
+  a time that is not 6 columns or an instrument code that is not 1. `$` is
+  the sentence. `@[]` when the ranges can be read. `SpsReadAs` is `sraLetter`,
+  `sraReceivers`, `sraSources` or `sraRelation`.
+- `SpsOptions.pointColumns` and `relationColumns` (none: the specification's
+  for the revision), `headerLines` and `readAs`. `parseSps`, `readSps` (a path
+  or a stream), `addSps(path)` and `looksLikeSps` take them. Ranges that fail
+  `check` raise `ValueError` before anything is read. With `readAs` naming the
+  kind, the header is exactly the first `headerLines` lines, and column 1 is
+  not a record letter below them. Records read with the caller's columns do
+  not vote for the revision.
+- `previewSps(text or stream, opts, maxLines = 200)` returns an `SpsPreview`
+  of the first lines as `readSps` takes them, field by field
+  (`SpsPreviewLine`, `SpsPreviewField`, `SpsLineKind`, `reads`). `headerLines`
+  of the preview is the lines above the first data line, whatever the option
+  says. `dataLines`, `warnedLines`, `unreadLines` and `headerOthers` count
+  them; `truncated` says more lines follow. A point line is data when its
+  easting and northing hold values, whatever its line and point names hold.
+  A relation line is data when the fields `check` demands all hold a value.
+  An H record read by its letter is never data; under a forced kind it is a
+  point only when its easting and northing hold values.
+- `Location.column` and `lastColumn`: the columns of a text field a
+  diagnostic is about (1-based, inclusive; 0 when not known).
+
+### What changed for callers
+
+- looksLikeSps takes an optional third parameter (opts); a call is unchanged;
+  code that stored it in a two-argument proc variable must name the new type.
+- A diagnostic of a bad SPS field names the columns it was read from (`$`
+  says `columns 47-55`; the NIF form keeps `column` and `lastColumn`),
+  including a file read with the default options, where those columns are the
+  specification's. A diagnostic with `column` 0 is unchanged.
+
+### What changed in behaviour
+
+- With the default options (`pointColumns` and `relationColumns` none,
+  `headerLines` 0, `readAs` `sraLetter`) a read returns the same records as
+  0.22.2, and an ordinary call is unchanged. Unedited records are still
+  written back byte for byte. The diagnostic text above is the exception.
+
+### Not done
+
+- A record edited after a read with picked columns is still written in the
+  specification's columns. Unedited records are written back as read.

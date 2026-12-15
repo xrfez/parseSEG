@@ -27,7 +27,7 @@ atlas use https://github.com/xrfez/parseSEG
 With Nimble, in your `.nimble` file:
 
 ```nim
-requires "https://github.com/xrfez/parseSEG >= 0.22.2"
+requires "https://github.com/xrfez/parseSEG >= 0.23.0"
 ```
 
 Releases are git tags (`v0.22.0`). Then:
