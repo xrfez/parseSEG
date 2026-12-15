@@ -573,13 +573,13 @@ network. When the share or its server fails, the fault either fails (a soft moun
 timeout, SMB on Linux by default) or waits until the server answers, for minutes or for
 ever (a hard mount, NFS's default). So parseSEG reads such files **unmapped** by default:
 `openSeismic` with `OpenOptions(access: faAuto)`, the default, reads a file that lies on a
-network file system with `pread` into its own cache, and maps any other.
+network file system into its own cache with `pread` (on Windows, `ReadFile` at an offset).
 
 ```nim
 import parseSEG
 
 var f = openSeismic("survey.sgy")              # faAuto: a share is read unmapped
-echo f.access                                  # faMapped on a local disk
+echo f.access                                  # faMapped or faUnmapped
 var g = openSeismic("survey.sgy", opts = OpenOptions(access: faUnmapped))
 var log: DiagLog
 discard g.readTraces(0 ..< g.len, log)         # a failed read: rows with dcIo, no signal
@@ -591,16 +591,20 @@ How `faAuto` decides: Linux asks `statfs` for the file system's type (NFS, SMB/C
 Coda, NCP, Ceph, 9P, Lustre, GPFS, OCFS2, GFS2 and FUSE: sshfs, rclone, gvfs mounts,
 s3fs, virtiofs); macOS and the BSDs take a file system without `MNT_LOCAL`, or of type
 nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS cannot tell, the file is
-mapped there: the guard turns a failed read into failed calls. Windows has no such guard
-(a failed read of a map is an in-page error that ends the program), so there `faAuto`
-maps only a file on a fixed drive or a RAM disk (`GetDriveTypeW` of the volume of the
-path made absolute, so a relative path counts where the current directory lies; a
-`subst` drive by the folder it stands for; `\\?\` and `\\?\UNC\` paths too) that is no
-cloud placeholder (a synced file whose data is fetched on access); a mapped network
-drive, a `\\server\share` path, a removable drive, a CD-ROM, and a path the probe cannot
-place are read unmapped. Name `faMapped` or `faUnmapped` to choose; `f.access` says what
-an open used. A program built with `-d:parseSegUnmapped` opens every file unmapped
-unless it says otherwise.
+mapped there: the guard turns a failed read into failed calls.
+
+On **Windows**, `faAuto` maps a file only on a fixed drive or RAM disk with a direct
+drive letter, nonremovable media and a known internal bus (ATA, SATA, NVMe or storage
+class memory), because a failed read of a mapped file can end the program and parseSEG
+cannot recover it. A USB disk can report itself as fixed, so parseSEG also asks the
+volume for its bus type. It reads USB disks, FireWire drives, SD and MMC cards, network
+shares and cloud placeholders unmapped. The same applies to `subst` drives, volumes
+mounted in folders and files whose volume or bus cannot be identified. The check uses
+the absolute path, so a relative path follows the current directory.
+
+Choose `faMapped` or `faUnmapped` to override the check. `f.access` says what an open used.
+A program built with `-d:parseSegUnmapped` opens every file unmapped unless it says
+otherwise.
 
 What each gives:
 
@@ -636,8 +640,8 @@ disk. Unmapped is slower where the network is not the cost: data already in this
 machine's cache (on a local disk, warm: a random trace 32 µs against 0.4 µs, a window of
 10 000 traces 8.8 ms against 1.8 ms, a header listing 67 µs against 4 µs; decoding a file
 that fits the cache 9 to 11 GB/s against 14 to 15) and a share with no bandwidth limit and
-long round trips. So local files stay mapped (`faAuto`), and a file on a share is read
-unmapped: a failure there is an ordinary failed read, at about the cost of a map.
+long round trips. So `faAuto` keeps internal disks mapped when it can. On a share it uses
+unmapped reads, so a failure is an ordinary failed read at about the cost of a map.
 
 What a viewer may rely on, mapped or not:
 

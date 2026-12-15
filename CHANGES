@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+### What changed in behaviour
+
+- On Windows, `faAuto` now reads USB disks and volumes without a known
+  internal bus unmapped, even when Windows reports a fixed drive. If the
+  drive is unplugged, a failed read of a mapped file can end the program.
+  Explicit `faMapped` and `faUnmapped` choices are unchanged.
+
 ## 0.23.0
 
 A caller can read an SPS file whose fields are not in the specification's
