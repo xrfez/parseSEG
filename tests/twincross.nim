@@ -9,7 +9,7 @@
 ## joined by `/` again (the include held `\cpu.h`; zig: file not found).
 ## Zig also compiles the Windows system calls of `faAuto` (`private/netfs`:
 ## `GetVolumePathNameW`, `GetDriveTypeW`, `QueryDosDeviceW`,
-## `GetFileAttributesW`), of unmapped reads (`private/readcache`) and of the
+## `GetFileAttributesW`, `DeviceIoControl`), of unmapped reads (`private/readcache`) and of the
 ## shared open and map (`private/sharedfile`, `private/filemap`:
 ## `CreateFileW`, `CreateFileMappingW`, `MapViewOfFile`, `_open_osfhandle`)
 ## against the real `windows.h`.

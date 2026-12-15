@@ -39,8 +39,9 @@ type
       ## read the bytes and divisors the map names. An index cache is not used when a
       ## map has a layout (the keys it holds were read without it).
     access*: FileAccess = DefaultAccess
-      ## How the file's bytes are reached: `faAuto` (the default) reads a
-      ## file on a network file system unmapped and maps any other;
+      ## How the file's bytes are reached. `faAuto` (the default) reads
+      ## network files unmapped. On Windows it also reads USB drives and
+      ## volumes without a known internal bus unmapped (see `FileAccess`).
       ## `faMapped` maps it; `faUnmapped` reads it with `pread` into
       ## parseSEG's own cache, where a failed read fails its call and the
       ## next call tries again (see `FileAccess`). `SeismicFile.access` says

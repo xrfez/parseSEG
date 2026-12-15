@@ -1,8 +1,8 @@
 ## How `faAuto` decides, as far as it can be checked on any OS: the Windows
 ## rule is pure functions of what the system calls answer (`GetDriveTypeW`,
-## `GetFileAttributesW`, `QueryDosDeviceW`) and of the path, tested here as
+## `GetFileAttributesW`, `QueryDosDeviceW`, `DeviceIoControl`) and of the path, tested as
 ## tables; twincross compiles the calls for Windows. On Windows a file is
-## mapped only on a fixed drive or a RAM disk and when it is no cloud
+## mapped only on an internal fixed drive or RAM disk when it is no cloud
 ## placeholder, since nothing there takes a failed read of a map (an in-page
 ## error ends the program); elsewhere an answer the OS cannot give still
 ## maps (the `SIGBUS` guard takes a failed read). Seen failing with
@@ -14,6 +14,10 @@
 ## it is: "cwd Z:\: x.sgy: naLocal" (a relative path is taken as one on the
 ## boot volume). Ignoring the bus mapped a fixed USB disk. Overriding a
 ## network answer hid a cloud placeholder on USB.
+## Without the volume query a USB disk mapped. Accepting a folder or a
+## subst queried the wrong volume. Ignoring open, query or length failures
+## used an invalid handle or trusted a partial reply. Omitting the close
+## leaked a handle, and ignoring removable media mapped an external disk.
 
 import std/[assertions, os, strutils]
 
@@ -126,25 +130,37 @@ proc main*() =
       elif p.startsWith("\\"): root(cwd).substr(0, root(cwd).len - 2) & p # rooted: cwd's volume
       else: cwd & "\\" & p
     result.volumeOf = proc (p: string): string =
-      if p.startsWith("\\\\?\\") or p.startsWith("\\\\.\\"): "" # not taken
+      if p.startsWith(r"C:\mount\"): r"C:\mount\"
+      elif p.startsWith(r"\\?\Volume{abc}\"): r"\\?\Volume{abc}\"
+      elif p.startsWith("\\\\?\\") or p.startsWith("\\\\.\\"): "" # not taken
       elif root(p).len == 0: "C:\\" # no volume: the boot volume
       else: root(p)
     result.driveType = proc (r: string): uint32 =
       case r.toUpperAscii
-      of "C:\\", "L:\\", "S:\\": DriveFixed
+      of r"C:\", r"L:\", r"S:\", r"U:\", r"D:\", r"C:\MOUNT\", r"\\?\VOLUME{ABC}\": DriveFixed
       of "E:\\": DriveRemovable
       of "Z:\\": DriveRemote
       of "\\\\SERVER\\SHARE\\": DriveRemote
       else: 1'u32 # DRIVE_NO_ROOT_DIR
     result.dosDevice = proc (d: string): string =
       case d.toUpperAscii
-      of "C:", "E:": "\\Device\\HarddiskVolume3"
+      of "C:", "E:", "U:": "\\Device\\HarddiskVolume3"
       of "Z:": "\\Device\\LanmanRedirector\\;Z:000000000001a2b3\\server\\share"
       of "S:": "\\??\\UNC\\server\\share\\proj"
       of "L:": "\\??\\C:\\data"
       else: ""
     result.attributes = proc (p: string): uint32 =
       if p.endsWith("online-only.sgy"): 0x20'u32 or AttrRecallOnDataAccess else: 0x80'u32
+    result.openVolume = proc (device: string): int =
+      case device
+      of r"\\.\C:": 1
+      of r"\\.\U:": 2
+      else:
+        doAssert false, "unexpected volume " & device
+        -1
+    result.queryStorage = proc (handle: int): StorageReply =
+      StorageReply(ok: true, returned: 100, size: 100, bus: (if handle == 1: 17'u32 else: 7'u32))
+    result.closeVolume = proc (handle: int) = discard
 
   block the_windows_probe:
     for (cwd, path, want) in [
@@ -159,7 +175,11 @@ proc main*() =
         (r"C:\work", r"\\server\share\x.sgy", naNetwork),
         (r"C:\work", r"\\?\UNC\server\share\x.sgy", naNetwork),
         (r"C:\work", r"S:\x.sgy", naNetwork), # subst onto a share
-        (r"C:\work", r"L:\x.sgy", naLocal), # subst onto a local folder
+        (r"C:\work", r"U:\x.sgy", naUnknown), # fixed USB disk
+        (r"C:\work", r"L:\x.sgy", naUnknown), # subst onto a local folder
+        (r"C:\work", r"C:\mount\x.sgy", naUnknown),
+        (r"C:\work", r"\\?\Volume{abc}\x.sgy", naUnknown),
+        (r"C:\work", r"D:\x.sgy", naUnknown), # QueryDosDevice failed
         (r"C:\work", r"E:\x.sgy", naUnknown), # removable
         (r"C:\work", r"Q:\x.sgy", naUnknown), # no such drive
         (r"C:\work", r"online-only.sgy", naNetwork), # a placeholder
@@ -168,10 +188,46 @@ proc main*() =
       doAssert got == want, "cwd " & cwd & ": " & path & ": " & $got
       doAssert unmappedByDefault(got, mapUnknown = false) == (want != naLocal)
 
+  block volume_query:
+    var calls = windowsMachine(r"C:\work")
+    var opens, queries, closes = 0
+    var handle = -1
+    var reply = StorageReply(ok: true, returned: 64, size: 64, bus: 11)
+    calls.openVolume = proc (device: string): int =
+      inc opens
+      handle
+    calls.queryStorage = proc (h: int): StorageReply =
+      doAssert h == 42, "queried invalid handle"
+      inc queries
+      reply
+    calls.closeVolume = proc (h: int) =
+      doAssert h == 42, "closed invalid handle"
+      inc closes
+    for path in [r"L:\x", r"C:\mount\x", r"\\?\Volume{abc}\x", r"D:\x", r"E:\x",
+        r"Z:\x", "online-only.sgy"]:
+      discard windowsAnswer(path, calls)
+      doAssert opens == 0, "queried " & path
+    doAssert windowsAnswer("x", calls) == naUnknown, "open failed"
+    doAssert opens == 1 and queries == 0 and closes == 0
+    handle = 42
+    for (ok, returned, size, removable, want, what) in [
+        (false, 64'u32, 64'u32, false, naUnknown, "query failed"),
+        (true, 31'u32, 64'u32, false, naUnknown, "short reply"),
+        (true, 64'u32, 31'u32, false, naUnknown, "short descriptor"),
+        (true, 64'u32, 64'u32, true, naUnknown, "removable media"),
+        (true, 64'u32, 64'u32, false, naLocal, "internal SATA")]:
+      reply = StorageReply(ok: ok, returned: returned, size: size, bus: 11, removable: removable)
+      doAssert windowsAnswer("x", calls) == want, what
+      doAssert queries == opens - 1 and closes == queries, "volume handle leaked"
+
   block resolve_on_this_os:
     let local = demoDir() / "survey.sgy"
     doAssert resolveAccess(local, faMapped) == faMapped
     doAssert resolveAccess(local, faUnmapped) == faUnmapped
+    when defined(windows):
+      let answer = onNetworkFileSystem(local)
+      doAssert resolveAccess(local, faAuto) == (if answer == naLocal: faMapped else: faUnmapped)
+      doAssert resolveAccess(local / "none", faAuto) == faUnmapped
     when defined(linux):
       # A local disk maps; a path the OS cannot place (statfs fails) maps too:
       # the guard takes a failed read (unchanged from 0.12.0).

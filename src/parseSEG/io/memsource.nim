@@ -46,19 +46,17 @@ type
     ## How a file's bytes are reached (`OpenOptions.access`,
     ## `openMemFileSource`).
     faAuto
-      ## Unmapped where the file lies on a network file system (NFS,
-      ## SMB/CIFS, AFS, 9P, FUSE and the like on Linux; not `MNT_LOCAL` on
-      ## macOS; a remote drive or UNC path on Windows), mapped elsewhere.
-      ## When the OS cannot tell: mapped on Linux and macOS (the guard takes
-      ## a failed read), unmapped on Windows, which maps only files on a
-      ## fixed drive or a RAM disk that are no cloud placeholders (a failed
-      ## read of a map there ends the program).
+      ## Reads network files unmapped. Linux and macOS map other files,
+      ## including those the OS cannot place. On Windows a failed read of
+      ## a map ends the program, so only a fixed drive or RAM disk with a
+      ## direct drive letter and a known internal bus qualifies. USB disks,
+      ## cloud placeholders and unknown volumes are read unmapped.
     faMapped
       ## Memory-mapped: the OS pages the file in on demand, and reads are
       ## as fast as memory once it is cached. A read the OS cannot do (a
       ## share gone) faults; the guard turns that into failed reads for as
       ## long as the file stays open (`readFailed`), and a read that waits on
-      ## a hung share waits inside the fault.
+      ## a hung share waits inside the fault. Windows has no such guard.
     faUnmapped
       ## Read with `pread` into parseSEG's own cache (64 MiB a file, in
       ## 64 KiB blocks; reads ahead up to 16 MiB while reads go forward, and a
@@ -92,11 +90,9 @@ const DefaultAccess* = when defined(parseSegUnmapped): faUnmapped else: faAuto
   ## says otherwise; `nim testUnmapped` runs the suite so).
 
 proc resolveAccess*(path: string, access: FileAccess): FileAccess =
-  ## `access`, with `faAuto` resolved for `path`: `faUnmapped` on a network
-  ## file system, `faMapped` elsewhere; when the OS cannot tell, `faMapped`
-  ## on Linux and macOS and `faUnmapped` on Windows (one `statfs`; on
-  ## Windows `GetVolumePathNameW`, `GetDriveTypeW`, `QueryDosDeviceW` and
-  ## `GetFileAttributesW`).
+  ## Resolves `faAuto` for `path` using the file system type or, on Windows,
+  ## the drive, file attributes and storage bus (see `FileAccess`).
+  ## An explicit choice passes through unchanged.
   if access != faAuto: access
   elif unmappedByDefault(onNetworkFileSystem(path)): faUnmapped
   else: faMapped

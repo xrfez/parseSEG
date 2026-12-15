@@ -12,22 +12,22 @@
 ## - Windows: local only on a fixed drive or a RAM disk (`GetDriveTypeW` of
 ##   the volume, `GetVolumePathNameW`, of the path made absolute,
 ##   `GetFullPathNameW`, after a ``\\?\`` or ``\\?\UNC\`` prefix is taken off;
-##   a `subst` drive by the folder it stands for, `QueryDosDeviceW`), and
-##   the file no cloud placeholder (an offline or recall-on-access
-##   attribute: a sync provider fetches its data on a read). A path the OS
-##   cannot make absolute is `naUnknown`.
+##   a `subst` drive by its folder, `QueryDosDeviceW`). Mapping also needs
+##   a direct drive letter, a known internal storage bus and nonremovable
+##   media (`IOCTL_STORAGE_QUERY_PROPERTY`). A path the OS cannot make
+##   absolute is `naUnknown`.
 ##   A remote drive, a UNC path, a drive letter a network redirector serves
-##   and a placeholder are network; a removable drive, a CD-ROM, a drive of
-##   no known type, and a probe that fails are `naUnknown`.
+##   and a cloud placeholder (offline or recalled on access) count as network
+##   storage. A removable drive, a CD-ROM and an inconclusive probe are `naUnknown`.
 ##
 ## `faAuto` reads unmapped on a network file system, and also when the
 ## answer is `naUnknown` where no guard takes a failed read of a map
 ## (`unmappedByDefault`): on Windows, such a read is an in-page error that
-## ends the program, so only a file known to lie on a local fixed disk is
+## ends the program, so only a file known to lie on an internal drive is
 ## mapped there. Elsewhere the `SIGBUS` guard turns it into a failed read,
 ## and a file the OS cannot place is mapped.
 ##
-## A few system calls; they ask the path, not an open descriptor.
+## The probe takes a path. On Windows it briefly opens the volume device.
 
 import std/strutils
 
@@ -35,7 +35,7 @@ type NetworkAnswer* = enum
   ## What `onNetworkFileSystem` found.
   naUnknown
     ## The OS could not tell (the call failed, or no probe here); on
-    ## Windows also a drive that is neither fixed nor a RAM disk.
+    ## Windows also a drive the OS cannot identify as internal.
   naLocal ## A local file system.
   naNetwork ## A network (or user-space) file system, or a cloud placeholder.
 
@@ -130,11 +130,17 @@ func substTarget*(device: string): string =
     "\\\\" & rest.substr(4)
   else: rest
 
+type StorageReply* = object
+  ## The parts of a STORAGE_DEVICE_DESCRIPTOR used to decide whether to map.
+  ok*: bool                ## DeviceIoControl succeeded.
+  returned*, size*: uint32 ## Bytes returned and descriptor size in bytes.
+  bus*: uint32             ## Raw STORAGE_BUS_TYPE.
+  removable*: bool         ## The device reports removable media.
+
 type WinCalls* = object
   ## Windows: the system calls the probe makes, as procs, so that the probe
   ## (`windowsAnswer`) can be checked with made-up answers on any OS. Each
-  ## returns "" (or `InvalidAttributes`, or 0 for `driveType`) when the call
-  ## fails.
+  ## path query returns "" (or `InvalidAttributes`, or 0 for `driveType`) on failure.
   fullPath*: proc (path: string): string {.closure, gcsafe, raises: [].}
     ## `GetFullPathNameW`: `path` made absolute against the current
     ## directory (a drive's or a share's).
@@ -144,8 +150,11 @@ type WinCalls* = object
   dosDevice*: proc (drive: string): string {.closure, gcsafe, raises: [].}
     ## `QueryDosDeviceW` of a drive (`Z:`): the first of its device names.
   attributes*: proc (path: string): uint32 {.closure, gcsafe, raises: [].} ## `GetFileAttributesW`.
+  openVolume*: proc (device: string): int {.closure, gcsafe, raises: [].} ## Handle or -1.
+  queryStorage*: proc (handle: int): StorageReply {.closure, gcsafe, raises: [].} ## Device query.
+  closeVolume*: proc (handle: int) {.closure, gcsafe, raises: [].} ## Close a volume handle.
 
-proc volumeType(calls: WinCalls, full: string, depth: int): uint32 =
+proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): uint32 =
   # The drive type of the volume of `full` (an absolute path), a `subst`
   # drive's by its folder, `DriveRemote` for a letter a redirector serves;
   # 0 (`DRIVE_UNKNOWN`) when a call fails.
@@ -158,7 +167,22 @@ proc volumeType(calls: WinCalls, full: string, depth: int): uint32 =
     let target = substTarget(d)
     if target.len > 0:
       let t = calls.fullPath(target)
-      return if t.len == 0: 0'u32 else: volumeType(calls, t, depth + 1)
+      return if t.len == 0: 0'u32 else: volumeType(calls, t, depth + 1, drive)
+    # Only a direct drive letter identifies a volume we can query. In
+    # particular, a subst folder may itself contain a mounted volume.
+    if depth == 0 and d.len > 0 and root[0] in Letters and root[2] == '\\':
+      drive = root.substr(0, 1)
+
+proc volumeBus(calls: WinCalls, drive: string): uint32 {.raises: [].} =
+  # BusTypeUnknown (0) on any failure. BusType ends at byte 32 of
+  # STORAGE_DEVICE_DESCRIPTOR, before the variable-length data.
+  const busEnd = 32'u32
+  let handle = calls.openVolume(r"\\.\" & drive)
+  if handle == -1: return 0
+  defer: calls.closeVolume(handle)
+  let reply = calls.queryStorage(handle)
+  if reply.ok and min(reply.returned, reply.size) >= busEnd and not reply.removable:
+    result = reply.bus
 
 proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
   ## Windows: where `path` lies, from what `calls` answer (see the module
@@ -168,8 +192,13 @@ proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
   ## directory is on a share. When it cannot be made absolute: `naUnknown`.
   let full = calls.fullPath(path)
   if full.len == 0: return naUnknown
-  let kind = volumeType(calls, full, 0)
-  driveAnswer(kind, if kind == DriveRemote: 0'u32 else: calls.attributes(path))
+  var drive: string
+  let kind = volumeType(calls, full, 0, drive)
+  let attrs = if kind == DriveRemote: 0'u32 else: calls.attributes(path)
+  var bus = 0'u32
+  if drive.len > 0 and driveAnswer(kind, attrs) == naLocal:
+    bus = calls.volumeBus(drive)
+  driveAnswer(kind, attrs, bus)
 
 when defined(linux):
   type StatFs {.importc: "struct statfs", header: "<sys/vfs.h>".} = object
@@ -223,6 +252,22 @@ elif defined(macosx) or defined(freebsd) or defined(openbsd) or defined(netbsd):
     else: naLocal
 
 elif defined(windows):
+  from std/winlean import createFileW, closeHandle, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_SHARE_DELETE, OPEN_EXISTING
+
+  type
+    StorageQuery {.importc: "STORAGE_PROPERTY_QUERY", header: "<winioctl.h>".} = object
+    DeviceDescriptor {.importc: "STORAGE_DEVICE_DESCRIPTOR", header: "<winioctl.h>".} = object
+      size {.importc: "Size".}: uint32
+      bus {.importc: "BusType".}: uint32
+      removable {.importc: "RemovableMedia".}: uint8
+
+  var queryProperty {.importc: "IOCTL_STORAGE_QUERY_PROPERTY", header: "<winioctl.h>".}: uint32
+
+  proc deviceIoControl(handle: pointer, code: uint32, input: pointer, inputSize: uint32,
+    output: pointer, outputSize: uint32, returned: ptr culong, overlapped: pointer): int32 {.
+    stdcall, importc: "DeviceIoControl", header: "<windows.h>".}
+
   proc getFullPathNameW(name: WideCString, len: uint32, buffer: ptr Utf16Char,
     filePart: pointer): uint32 {.stdcall, importc: "GetFullPathNameW", header: "<windows.h>".}
   proc getVolumePathNameW(fileName: WideCString, volume: ptr Utf16Char, len: uint32): int32 {.
@@ -262,10 +307,31 @@ elif defined(windows):
 
   proc attributesOf(path: string): uint32 {.raises: [].} = getFileAttributesW(newWideCString(path))
 
+  proc openVolume(device: string): int {.raises: [].} =
+    # No data access or elevated privileges needed for a property query.
+    createFileW(newWideCString(device), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
+      FILE_SHARE_DELETE, nil, OPEN_EXISTING, 0, 0)
+
+  proc queryStorage(handle: int): StorageReply {.raises: [].} =
+    # A zeroed query selects StorageDeviceProperty and PropertyStandardQuery.
+    # Leave room for the strings trailing the fixed descriptor.
+    var query: StorageQuery
+    var buffer: array[1024, uint32]
+    var returned: culong
+    let ok = deviceIoControl(cast[pointer](handle), queryProperty, addr query,
+      uint32(sizeof(query)), addr buffer, uint32(sizeof(buffer)), addr returned, nil)
+    let descriptor = cast[ptr DeviceDescriptor](addr buffer)
+    result = StorageReply(ok: ok != 0, returned: uint32(returned), size: descriptor.size,
+      bus: descriptor.bus, removable: descriptor.removable != 0)
+
+  proc closeVolume(handle: int) {.raises: [].} =
+    discard closeHandle(handle)
+
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =
     ## Where `path` lies (see the module documentation).
     windowsAnswer(path, WinCalls(fullPath: fullPathOf, volumeOf: volumeOfPath,
-      driveType: driveTypeOf, dosDevice: dosDeviceOf, attributes: attributesOf))
+      driveType: driveTypeOf, dosDevice: dosDeviceOf, attributes: attributesOf,
+      openVolume: openVolume, queryStorage: queryStorage, closeVolume: closeVolume))
 
 else:
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =
