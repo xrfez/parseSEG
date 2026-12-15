@@ -593,14 +593,25 @@ s3fs, virtiofs); macOS and the BSDs take a file system without `MNT_LOCAL`, or o
 nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS cannot tell, the file is
 mapped there: the guard turns a failed read into failed calls.
 
-On **Windows**, `faAuto` maps a file only on a fixed drive or RAM disk with a direct
-drive letter, nonremovable media and a known internal bus (ATA, SATA, NVMe or storage
-class memory), because a failed read of a mapped file can end the program and parseSEG
-cannot recover it. A USB disk can report itself as fixed, so parseSEG also asks the
-volume for its bus type. It reads USB disks, FireWire drives, SD and MMC cards, network
-shares and cloud placeholders unmapped. The same applies to `subst` drives, volumes
-mounted in folders and files whose volume or bus cannot be identified. The check uses
-the absolute path, so a relative path follows the current directory.
+On **Windows**, a failed read of a mapped file can end the program and parseSEG cannot
+recover it, so `faAuto` maps a file only on a disk that cannot be unplugged while the
+file is open: a fixed drive with a direct drive letter whose device says that neither it
+nor its media can be hot-plugged, on a bus other than USB, FireWire, SD or MMC. A USB
+disk can report itself as fixed, so parseSEG asks the volume's device for its bus and
+whether it can be hot-plugged. Internal SATA and NVMe disks map, and so do RAID (Intel
+RST), SCSI and SAS disks and a virtual machine's disks that say they cannot be unplugged.
+These read unmapped:
+
+- USB disks and card readers (SD, MMC), whatever they say of hot-plugging;
+- disks that can be hot-plugged: Thunderbolt and USB4 enclosures, eSATA and hot-swap bays;
+- RAM disks (a drive Windows reports as one; a RAM disk that reports a fixed drive maps
+  only when it answers both queries as an internal disk would), `subst` drives, volumes
+  mounted in a folder or without a drive letter;
+- any disk whose bus or hot-plug query fails (Wine 8 does not answer the hot-plug query, so
+  under Wine every file reads unmapped);
+- network shares and cloud placeholders.
+
+The check uses the absolute path, so a relative path follows the current directory.
 
 Choose `faMapped` or `faUnmapped` to override the check. `f.access` says what an open used.
 A program built with `-d:parseSegUnmapped` opens every file unmapped unless it says

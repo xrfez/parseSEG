@@ -48,9 +48,11 @@ type
     faAuto
       ## Reads network files unmapped. Linux and macOS map other files,
       ## including those the OS cannot place. On Windows a failed read of
-      ## a map ends the program, so only a fixed drive or RAM disk with a
-      ## direct drive letter and a known internal bus qualifies. USB disks,
-      ## cloud placeholders and unknown volumes are read unmapped.
+      ## a map ends the program, so only a fixed drive with a direct drive
+      ## letter whose device cannot be hot-plugged, on a bus other than USB,
+      ## FireWire, SD or MMC, qualifies. USB and hot-pluggable disks, RAM
+      ## disks, cloud placeholders and volumes the OS cannot query are read
+      ## unmapped.
     faMapped
       ## Memory-mapped: the OS pages the file in on demand, and reads are
       ## as fast as memory once it is cached. A read the OS cannot do (a

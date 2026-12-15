@@ -4,10 +4,17 @@
 
 ### What changed in behaviour
 
-- On Windows, `faAuto` now reads USB disks and volumes without a known
-  internal bus unmapped, even when Windows reports a fixed drive. If the
-  drive is unplugged, a failed read of a mapped file can end the program.
-  Explicit `faMapped` and `faUnmapped` choices are unchanged.
+- On Windows, `faAuto` now maps a file only on a fixed drive whose device
+  says that neither it nor its media can be hot-plugged, on a bus other
+  than USB, FireWire, SD or MMC: if a disk is unplugged, a failed read of a
+  mapped file can end the program. Internal SATA and NVMe disks, and RAID,
+  SCSI and SAS disks (Intel RST, virtual machines) that say so, still map.
+  These now read unmapped, even when Windows reports a fixed drive: USB
+  disks and card readers, hot-pluggable disks (Thunderbolt and USB4
+  enclosures, eSATA and hot-swap bays), RAM disks, `subst` drives, volumes
+  mounted in a folder or without a drive letter, and any disk whose bus or
+  hot-plug query fails (under Wine, every disk). Explicit `faMapped` and
+  `faUnmapped` choices are unchanged.
 
 ## 0.23.0
 

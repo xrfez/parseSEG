@@ -330,7 +330,7 @@ elif defined(windows):
     $cast[WideCString](addr buf[0])
 
   proc volumeOfPath(path: string): string {.raises: [].} =
-    var volume = newSeq[Utf16Char](max(path.len + 2, 1024))         # UTF-16 units <= UTF-8 bytes
+    var volume = newSeq[Utf16Char](max(path.len + 2, 1024)) # UTF-16 units <= UTF-8 bytes
     if getVolumePathNameW(newWideCString(path), addr volume[0], uint32(volume.len)) == 0:
       return ""
     $cast[WideCString](addr volume[0])
