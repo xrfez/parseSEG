@@ -30,7 +30,7 @@ With Nimble, in your `.nimble` file:
 requires "https://github.com/xrfez/parseSEG >= 0.23.0"
 ```
 
-Releases are git tags (`v0.22.0`). Then:
+Releases are git tags (`v0.23.0`). Then:
 
 ```nim
 import parseSEG   # the whole public API
