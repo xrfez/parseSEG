@@ -13,9 +13,12 @@
 ##   the volume, `GetVolumePathNameW`, of the path made absolute,
 ##   `GetFullPathNameW`, after a ``\\?\`` or ``\\?\UNC\`` prefix is taken off;
 ##   a `subst` drive by its folder, `QueryDosDeviceW`). Mapping also needs
-##   a direct drive letter, a known internal storage bus and nonremovable
-##   media (`IOCTL_STORAGE_QUERY_PROPERTY`). A path the OS cannot make
-##   absolute is `naUnknown`.
+##   a fixed drive (no RAM disk) with a direct drive letter whose device
+##   says that neither it nor its media can be hot-plugged
+##   (`IOCTL_STORAGE_GET_HOTPLUG_INFO`), on a bus other than USB, 1394, SD
+##   and MMC (`IOCTL_STORAGE_QUERY_PROPERTY`): RAID, SCSI and SAS disks
+##   map, a Thunderbolt enclosure or an eSATA bay does not. A query that
+##   fails gives `naUnknown`, as does a path the OS cannot make absolute.
 ##   A remote drive, a UNC path, a drive letter a network redirector serves
 ##   and a cloud placeholder (offline or recalled on access) count as network
 ##   storage. A removable drive, a CD-ROM and an inconclusive probe are `naUnknown`.
@@ -23,8 +26,8 @@
 ## `faAuto` reads unmapped on a network file system, and also when the
 ## answer is `naUnknown` where no guard takes a failed read of a map
 ## (`unmappedByDefault`): on Windows, such a read is an in-page error that
-## ends the program, so only a file known to lie on an internal drive is
-## mapped there. Elsewhere the `SIGBUS` guard turns it into a failed read,
+## ends the program, so only a file known to lie on a disk that cannot be
+## unplugged is mapped there. Elsewhere the `SIGBUS` guard turns it into a failed read,
 ## and a file the OS cannot place is mapped.
 ##
 ## The probe takes a path. On Windows it briefly opens the volume device.
@@ -74,26 +77,6 @@ func driveAnswer*(driveType, attributes: uint32): NetworkAnswer =
   elif (attributes and (AttrOffline or AttrRecallOnOpen or AttrRecallOnDataAccess)) != 0:
     naNetwork
   else: naLocal
-
-func driveAnswer*(driveType, attributes, bus: uint32): NetworkAnswer =
-  ## Windows: a local drive qualifies for mapping only on a known internal bus.
-  ## Keep the raw STORAGE_BUS_TYPE number so future values are unknown too.
-  const
-    BusTypeAta = 3'u32
-    BusTypeSata = 11'u32
-    BusTypeNvme = 17'u32
-    BusTypeSCM = 18'u32
-  # Unmapped (BusType prefix omitted):
-  # Unknown (0), Max and MaxReserved (127) give no transport.
-  # Scsi (1), Atapi (2), Ssa (5), Fibre (6), iScsi (9), Sas (10) can be external.
-  # 1394 (4), Usb (7), Sd (12), Mmc (13) and Ufs (19) include removable devices.
-  # RAID (8) hides the member disks' buses behind a controller.
-  # Virtual (14) says nothing about the backing storage.
-  # FileBackedVirtual (15) can use a file on a removable drive.
-  # Spaces (16) can pool internal and external disks.
-  result = driveAnswer(driveType, attributes)
-  if result == naLocal and bus notin [BusTypeAta, BusTypeSata, BusTypeNvme, BusTypeSCM]:
-    result = naUnknown
 
 type Hotplug* = enum
   ## Windows: what `IOCTL_STORAGE_GET_HOTPLUG_INFO` says of a volume's device.
@@ -166,6 +149,12 @@ type StorageReply* = object
   bus*: uint32             ## Raw STORAGE_BUS_TYPE.
   removable*: bool         ## The device reports removable media.
 
+type HotplugReply* = object
+  ## The parts of a STORAGE_HOTPLUG_INFO used to decide whether to map.
+  ok*: bool                ## DeviceIoControl succeeded.
+  returned*, size*: uint32 ## Bytes returned and the structure's size in bytes.
+  mediaRemovable*, mediaHotplug*, deviceHotplug*: bool
+
 type WinCalls* = object
   ## Windows: the system calls the probe makes, as procs, so that the probe
   ## (`windowsAnswer`) can be checked with made-up answers on any OS. Each
@@ -181,6 +170,8 @@ type WinCalls* = object
   attributes*: proc (path: string): uint32 {.closure, gcsafe, raises: [].} ## `GetFileAttributesW`.
   openVolume*: proc (device: string): int {.closure, gcsafe, raises: [].} ## Handle or -1.
   queryStorage*: proc (handle: int): StorageReply {.closure, gcsafe, raises: [].} ## Device query.
+  queryHotplug*: proc (handle: int): HotplugReply {.closure, gcsafe, raises: [].}
+    ## Hot-plug query, on the handle of the device query.
   closeVolume*: proc (handle: int) {.closure, gcsafe, raises: [].} ## Close a volume handle.
 
 proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): uint32 =
@@ -202,16 +193,27 @@ proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): u
     if depth == 0 and d.len > 0 and root[0] in Letters and root[2] == '\\':
       drive = root.substr(0, 1)
 
-proc volumeBus(calls: WinCalls, drive: string): uint32 {.raises: [].} =
-  # BusTypeUnknown (0) on any failure. BusType ends at byte 32 of
-  # STORAGE_DEVICE_DESCRIPTOR, before the variable-length data.
-  const busEnd = 32'u32
+proc volumeDevice(calls: WinCalls, drive: string, bus: var uint32): Hotplug {.raises: [].} =
+  # What the device of a drive (`Z:`) says of hot-plugging, and its `bus`;
+  # `hpUnknown` (and `bus` untouched) when the volume cannot be opened or
+  # either query fails. BusType ends at byte 32 of STORAGE_DEVICE_DESCRIPTOR,
+  # before the variable-length data; DeviceHotplug at byte 7 of
+  # STORAGE_HOTPLUG_INFO.
+  const
+    busEnd = 32'u32
+    hotplugEnd = 7'u32
   let handle = calls.openVolume(r"\\.\" & drive)
-  if handle == -1: return 0
+  if handle == -1: return hpUnknown
   defer: calls.closeVolume(handle)
   let reply = calls.queryStorage(handle)
-  if reply.ok and min(reply.returned, reply.size) >= busEnd and not reply.removable:
-    result = reply.bus
+  if not reply.ok or min(reply.returned, reply.size) < busEnd: return hpUnknown
+  let plug = calls.queryHotplug(handle)
+  if not plug.ok or min(plug.returned, plug.size) < hotplugEnd: return hpUnknown
+  bus = reply.bus
+  result =
+    if plug.deviceHotplug: hpDevice
+    elif plug.mediaHotplug or plug.mediaRemovable or reply.removable: hpMedia
+    else: hpFixed
 
 proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
   ## Windows: where `path` lies, from what `calls` answer (see the module
@@ -225,9 +227,10 @@ proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
   let kind = volumeType(calls, full, 0, drive)
   let attrs = if kind == DriveRemote: 0'u32 else: calls.attributes(path)
   var bus = 0'u32
+  var plug = hpUnknown
   if drive.len > 0 and driveAnswer(kind, attrs) == naLocal:
-    bus = calls.volumeBus(drive)
-  driveAnswer(kind, attrs, bus)
+    plug = calls.volumeDevice(drive, bus)
+  driveAnswer(kind, attrs, bus, plug)
 
 when defined(linux):
   type StatFs {.importc: "struct statfs", header: "<sys/vfs.h>".} = object
@@ -290,8 +293,14 @@ elif defined(windows):
       size {.importc: "Size".}: uint32
       bus {.importc: "BusType".}: uint32
       removable {.importc: "RemovableMedia".}: uint8
+    HotplugInfo {.importc: "STORAGE_HOTPLUG_INFO", header: "<winioctl.h>".} = object
+      size {.importc: "Size".}: uint32
+      mediaRemovable {.importc: "MediaRemovable".}: uint8
+      mediaHotplug {.importc: "MediaHotplug".}: uint8
+      deviceHotplug {.importc: "DeviceHotplug".}: uint8
 
   var queryProperty {.importc: "IOCTL_STORAGE_QUERY_PROPERTY", header: "<winioctl.h>".}: uint32
+  var getHotplugInfo {.importc: "IOCTL_STORAGE_GET_HOTPLUG_INFO", header: "<winioctl.h>".}: uint32
 
   proc deviceIoControl(handle: pointer, code: uint32, input: pointer, inputSize: uint32,
     output: pointer, outputSize: uint32, returned: ptr culong, overlapped: pointer): int32 {.
@@ -353,6 +362,16 @@ elif defined(windows):
     result = StorageReply(ok: ok != 0, returned: uint32(returned), size: descriptor.size,
       bus: descriptor.bus, removable: descriptor.removable != 0)
 
+  proc queryHotplug(handle: int): HotplugReply {.raises: [].} =
+    # No input; FILE_ANY_ACCESS, so the zero-access volume handle serves.
+    var info: HotplugInfo
+    var returned: culong
+    let ok = deviceIoControl(cast[pointer](handle), getHotplugInfo, nil, 0, addr info,
+      uint32(sizeof(info)), addr returned, nil)
+    HotplugReply(ok: ok != 0, returned: uint32(returned), size: info.size,
+      mediaRemovable: info.mediaRemovable != 0, mediaHotplug: info.mediaHotplug != 0,
+      deviceHotplug: info.deviceHotplug != 0)
+
   proc closeVolume(handle: int) {.raises: [].} =
     discard closeHandle(handle)
 
@@ -360,7 +379,8 @@ elif defined(windows):
     ## Where `path` lies (see the module documentation).
     windowsAnswer(path, WinCalls(fullPath: fullPathOf, volumeOf: volumeOfPath,
       driveType: driveTypeOf, dosDevice: dosDeviceOf, attributes: attributesOf,
-      openVolume: openVolume, queryStorage: queryStorage, closeVolume: closeVolume))
+      openVolume: openVolume, queryStorage: queryStorage, queryHotplug: queryHotplug,
+      closeVolume: closeVolume))
 
 else:
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =

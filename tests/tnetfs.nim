@@ -2,7 +2,7 @@
 ## rule is pure functions of what the system calls answer (`GetDriveTypeW`,
 ## `GetFileAttributesW`, `QueryDosDeviceW`, `DeviceIoControl`) and of the path, tested as
 ## tables; twincross compiles the calls for Windows. On Windows a file is
-## mapped only on an internal fixed drive or RAM disk when it is no cloud
+## mapped only on a fixed drive that cannot be unplugged when it is no cloud
 ## placeholder, since nothing there takes a failed read of a map (an in-page
 ## error ends the program); elsewhere an answer the OS cannot give still
 ## maps (the `SIGBUS` guard takes a failed read). Seen failing with
@@ -21,6 +21,8 @@
 ## Ignoring the hot-plug answer mapped a Thunderbolt enclosure ("bus 1,
 ## hpUnknown"); a bus check without USB, 1394, SD and MMC mapped a card
 ## reader ("bus 4, hpFixed"), and taking any drive type a RAM disk.
+## Without the hot-plug query a Thunderbolt enclosure mapped ("T:\x.sgy:
+## naLocal"); ignoring its failure or length trusted a partial reply.
 
 import std/[assertions, os, strutils]
 
@@ -54,17 +56,6 @@ proc main*() =
         (7'u32, normal, naUnknown, "a type of a later Windows")]:
       let got = driveAnswer(kind, attrs)
       doAssert got == want, what & ": " & $got
-      doAssert driveAnswer(kind, attrs, 11) == want, "SATA changed " & what
-
-  block storage_buses:
-    # STORAGE_BUS_TYPE numbers are independent of the implementation's names.
-    for kind in [DriveFixed, DriveRamdisk]:
-      for bus in [7'u32, 4, 12, 13, 0, 1, 2, 5, 6, 8, 9, 10, 14, 15, 16, 19, 20, 127, high(uint32)]:
-        doAssert driveAnswer(kind, 0, bus) == naUnknown, "mapped bus " & $bus
-      for bus in [3'u32, 11, 17, 18]:
-        doAssert driveAnswer(kind, 0, bus) == naLocal, "unmapped bus " & $bus
-    doAssert driveAnswer(DriveFixed, AttrOffline, 7) == naNetwork
-    doAssert driveAnswer(DriveRemote, InvalidAttributes, 0) == naNetwork
 
   block buses_and_hotplug:
     # Every STORAGE_BUS_TYPE (0-20, 127) and values beyond, with each hot-plug
@@ -143,8 +134,10 @@ proc main*() =
 
   proc windowsMachine(cwd: string): WinCalls =
     ## A made-up Windows machine whose current directory is `cwd` (a drive's,
-    ## `C:\work`, or a share's, `\\server\share\dir`). Drives: C: fixed, E:
-    ## removable, Z: mapped to `\\server\share` (remote), S: a `subst` of
+    ## `C:\work`, or a share's, `\\server\share\dir`). Drives: C: fixed
+    ## (NVMe), R: RAID, V: a VM's SCSI disk, T: a Thunderbolt NVMe enclosure,
+    ## B: an eSATA bay, U: a USB disk and K: a card reader that say they cannot
+    ## be unplugged, M: a RAM disk, E: removable, Z: mapped to `\\server\share` (remote), S: a `subst` of
     ## `\\server\share\proj` that the drive type calls fixed (the worst case),
     ## L: a `subst` of `C:\data`. `GetVolumePathNameW` gives the boot volume for
     ## a path without a volume, as Microsoft documents. A path "bad" cannot be
@@ -169,29 +162,34 @@ proc main*() =
       else: root(p)
     result.driveType = proc (r: string): uint32 =
       case r.toUpperAscii
-      of r"C:\", r"L:\", r"S:\", r"U:\", r"D:\", r"C:\MOUNT\", r"\\?\VOLUME{ABC}\": DriveFixed
+      of r"C:\", r"L:\", r"S:\", r"U:\", r"D:\", r"R:\", r"V:\", r"T:\", r"B:\", r"K:\",
+          r"C:\MOUNT\", r"\\?\VOLUME{ABC}\": DriveFixed
+      of "M:\\": DriveRamdisk
       of "E:\\": DriveRemovable
       of "Z:\\": DriveRemote
       of "\\\\SERVER\\SHARE\\": DriveRemote
       else: 1'u32 # DRIVE_NO_ROOT_DIR
     result.dosDevice = proc (d: string): string =
       case d.toUpperAscii
-      of "C:", "E:", "U:": "\\Device\\HarddiskVolume3"
+      of "C:", "E:", "U:", "R:", "V:", "T:", "B:", "K:", "M:": "\\Device\\HarddiskVolume3"
       of "Z:": "\\Device\\LanmanRedirector\\;Z:000000000001a2b3\\server\\share"
       of "S:": "\\??\\UNC\\server\\share\\proj"
       of "L:": "\\??\\C:\\data"
       else: ""
     result.attributes = proc (p: string): uint32 =
       if p.endsWith("online-only.sgy"): 0x20'u32 or AttrRecallOnDataAccess else: 0x80'u32
+    const devices = "CRVTBUKM" # handle 1 is C:
+    const buses = [17'u32, 8, 1, 17, 11, 7, 12, 14]
     result.openVolume = proc (device: string): int =
-      case device
-      of r"\\.\C:": 1
-      of r"\\.\U:": 2
-      else:
-        doAssert false, "unexpected volume " & device
-        -1
+      let i = devices.find(device[^2])
+      doAssert device.len == 6 and device.startsWith(r"\\.\") and i >= 0,
+        "unexpected volume " & device
+      i + 1
     result.queryStorage = proc (handle: int): StorageReply =
-      StorageReply(ok: true, returned: 100, size: 100, bus: (if handle == 1: 17'u32 else: 7'u32))
+      StorageReply(ok: true, returned: 100, size: 100, bus: buses[handle - 1])
+    result.queryHotplug = proc (handle: int): HotplugReply =
+      HotplugReply(ok: true, returned: 8, size: 8, deviceHotplug: devices[handle - 1] == 'T',
+        mediaHotplug: devices[handle - 1] == 'B')
     result.closeVolume = proc (handle: int) = discard
 
   block the_windows_probe:
@@ -207,7 +205,13 @@ proc main*() =
         (r"C:\work", r"\\server\share\x.sgy", naNetwork),
         (r"C:\work", r"\\?\UNC\server\share\x.sgy", naNetwork),
         (r"C:\work", r"S:\x.sgy", naNetwork), # subst onto a share
+        (r"C:\work", r"R:\x.sgy", naLocal), # RAID (Intel RST)
+        (r"C:\work", r"V:\x.sgy", naLocal), # a VM's SCSI disk
+        (r"C:\work", r"T:\x.sgy", naUnknown), # Thunderbolt: device hot-plug
+        (r"C:\work", r"B:\x.sgy", naUnknown), # eSATA bay: media hot-plug
         (r"C:\work", r"U:\x.sgy", naUnknown), # fixed USB disk
+        (r"C:\work", r"K:\x.sgy", naUnknown), # SD card reader
+        (r"C:\work", r"M:\x.sgy", naUnknown), # RAM disk
         (r"C:\work", r"L:\x.sgy", naUnknown), # subst onto a local folder
         (r"C:\work", r"C:\mount\x.sgy", naUnknown),
         (r"C:\work", r"\\?\Volume{abc}\x.sgy", naUnknown),
@@ -222,9 +226,10 @@ proc main*() =
 
   block volume_query:
     var calls = windowsMachine(r"C:\work")
-    var opens, queries, closes = 0
+    var opens, queries, plugQueries, closes = 0
     var handle = -1
     var reply = StorageReply(ok: true, returned: 64, size: 64, bus: 11)
+    var plug = HotplugReply(ok: true, returned: 8, size: 8)
     calls.openVolume = proc (device: string): int =
       inc opens
       handle
@@ -232,6 +237,10 @@ proc main*() =
       doAssert h == 42, "queried invalid handle"
       inc queries
       reply
+    calls.queryHotplug = proc (h: int): HotplugReply =
+      doAssert h == 42, "asked hot-plug of invalid handle"
+      inc plugQueries
+      plug
     calls.closeVolume = proc (h: int) =
       doAssert h == 42, "closed invalid handle"
       inc closes
@@ -240,7 +249,7 @@ proc main*() =
       discard windowsAnswer(path, calls)
       doAssert opens == 0, "queried " & path
     doAssert windowsAnswer("x", calls) == naUnknown, "open failed"
-    doAssert opens == 1 and queries == 0 and closes == 0
+    doAssert opens == 1 and queries == 0 and plugQueries == 0 and closes == 0
     handle = 42
     for (ok, returned, size, removable, want, what) in [
         (false, 64'u32, 64'u32, false, naUnknown, "query failed"),
@@ -249,8 +258,24 @@ proc main*() =
         (true, 64'u32, 64'u32, true, naUnknown, "removable media"),
         (true, 64'u32, 64'u32, false, naLocal, "internal SATA")]:
       reply = StorageReply(ok: ok, returned: returned, size: size, bus: 11, removable: removable)
+      let asked = plugQueries
       doAssert windowsAnswer("x", calls) == want, what
       doAssert queries == opens - 1 and closes == queries, "volume handle leaked"
+      doAssert (plugQueries > asked) == (ok and min(returned, size) >= 32), "hot-plug " & what
+    for (plugOk, returned, size, removable, media, device, want, what) in [
+        (false, 8'u32, 8'u32, false, false, false, naUnknown, "hot-plug query failed"),
+        (true, 6'u32, 8'u32, false, false, false, naUnknown, "short hot-plug reply"),
+        (true, 8'u32, 6'u32, false, false, false, naUnknown, "short hot-plug info"),
+        (true, 8'u32, 8'u32, true, false, false, naUnknown, "media removable"),
+        (true, 8'u32, 8'u32, false, true, false, naUnknown, "media hot-plug"),
+        (true, 8'u32, 8'u32, false, false, true, naUnknown, "device hot-plug"),
+        (true, 7'u32, 7'u32, false, false, false, naLocal, "not hot-pluggable")]:
+      plug = HotplugReply(ok: plugOk, returned: returned, size: size, mediaRemovable: removable,
+        mediaHotplug: media, deviceHotplug: device)
+      let asked = plugQueries
+      doAssert windowsAnswer("x", calls) == want, what
+      doAssert plugQueries == asked + 1, "hot-plug not asked: " & what
+      doAssert queries == opens - 1 and closes == queries, "volume handle leaked: " & what
 
   block resolve_on_this_os:
     let local = demoDir() / "survey.sgy"
