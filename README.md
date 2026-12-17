@@ -181,8 +181,10 @@ For [custom SPS columns](docs/guide/viewer.md#survey-files-in-the-background), s
 types, so the compiler catches a mix-up. `previewSps` gives the first lines of a file as the
 reader takes them, field by field, and the header rows above the first data
 line (a point whose easting and northing hold values, or a relation whose needed fields do), for [an import window](docs/guide/viewer.md#an-import-window-preview-pick-the-columns-read).
-`writeSps` preserves unchanged records read with custom columns and reports an error for each
-edited record read with those columns.
+`writeSps` preserves unchanged records read with custom columns. A picked-columns
+read can be written only with its raw text: an edited record, one added after the
+read, one whose raw text was dropped by `keepRaw: false`, or a write to another
+revision, is an error naming that case.
 
 ## Command line tool
 

@@ -38,6 +38,11 @@
 ## `parseDiagnostics` (`diagnostics_carry_columns`).
 ## With either writer refusal removed, the matching edited record was encoded
 ## in the specification's columns (`edited_point_refused`, `edited_relation_refused`).
+## With the one "edited" line left in place, an unedited picked-columns read
+## written to the other revision, one read with `keepRaw` false, and a record
+## appended after the read each said "edited", and two refusals on a revision
+## change both named output line 1 (`another_revision_refused`,
+## `keepraw_false_refused`, `added_record_refused`).
 
 import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
@@ -309,6 +314,104 @@ proc shifted_fields_read_with_ranges() =
     let back = spsText(path)
     doAssert back.log.len == 0 and back.text == lines(recs), "unchanged points are written raw"
 
+proc another_revision_refused() =
+  # Unedited records of a picked-columns read, written to the other revision.
+  # The line names that case, not "edited", and each later diagnostic names
+  # its own output line (a refused record still advances the counter).
+  let recs = @[H00v21, pt(pkReceiver, 3000, 100, 400000.5, 6200000.5),
+    pt(pkSource, 1000, 2000, 401000.5, 6201000.2), rel(1, 2000, 3000)]
+  let text = lines(recs)
+  let opts = SpsOptions(pointColumns: some(specPointColumns(sps21)),
+    relationColumns: some(specRelationColumns(sps21)))
+  let f = parseSps(text, "rev.sps", opts)
+  doAssert f.points[0].raw.len > 0 and f.points[0].easting == 400000.5
+  let back = spsText(f, SpsWriteOptions(revision: sps10))
+  doAssert back.text.len == 0, "a revision change of a picked-columns read writes nothing"
+  doAssert back.log.has("point record 1 written to another revision", sevError), $back.log
+  doAssert back.log.has("point record 2 written to another revision", sevError), $back.log
+  doAssert back.log.has("relation record 1 written to another revision", sevError), $back.log
+  for d in back.log:
+    if d.severity == sevError: doAssert "edited" notin d.msg, $d
+  doAssert back.log[0].severity == sevInfo and back.log[0].loc.record == 0, $back.log[0]
+  doAssert back.log[1].loc.record == 1 and back.log[2].loc.record == 2 and
+    back.log[3].loc.record == 3, $back.log
+  let lenient = spsText(f, SpsWriteOptions(revision: sps10, lenient: true))
+  doAssert lenient.text.len == 0 and lenient.log.count(sevError) == 3, $lenient.log
+  var edited = parseSps(text, "rev.sps", opts)
+  edited.points[0].easting = 1.5
+  let both = spsText(edited, SpsWriteOptions(revision: sps10))
+  doAssert both.log.has("point record 1 written to another revision", sevError), $both.log
+  doAssert "edited" notin both.log[1].msg, $both.log[1]
+  let plain = spsText(parseSps(text, "plain.sps"), SpsWriteOptions(revision: sps10))
+  doAssert plain.log.count(sevError) == 0 and plain.text.len > 0,
+    "a default-columns read is still written to the other revision"
+  let relOnly = parseSps(text, "relonly.sps",
+    SpsOptions(relationColumns: some(specRelationColumns(sps21))))
+  let relBack = spsText(relOnly, SpsWriteOptions(revision: sps10))
+  doAssert relBack.text.len == 0 and
+    relBack.log.has("relation record 1 written to another revision", sevError), $relBack.log
+  doAssert not relBack.log.has("point record", sevError), $relBack.log
+  let ptOnly = parseSps(text, "ptonly.sps",
+    SpsOptions(pointColumns: some(specPointColumns(sps21))))
+  let ptBack = spsText(ptOnly, SpsWriteOptions(revision: sps10))
+  doAssert ptBack.log.has("point record 1 written to another revision", sevError) and
+    not ptBack.log.has("relation record", sevError), $ptBack.log
+
+proc keepraw_false_refused() =
+  # A picked-columns read with keepRaw false has no raw text. The line says
+  # the raw was dropped, not that the record was edited. Two refusals name
+  # different output lines.
+  let recs = @[H00v21, pt(pkReceiver, 3000, 100, 400000.5, 6200000.5),
+    pt(pkSource, 1000, 2000, 401000.5, 6201000.2), rel(1, 2000, 3000)]
+  let text = lines(recs)
+  let opts = SpsOptions(pointColumns: some(specPointColumns(sps21)),
+    relationColumns: some(specRelationColumns(sps21)), keepRaw: false)
+  let f = parseSps(text, "noraw.sps", opts)
+  doAssert f.points[0].raw.len == 0 and f.relations[0].raw.len == 0
+  doAssert f.points[0].easting == 400000.5
+  let back = spsText(f)
+  doAssert back.text.len == 0, "keepRaw false on a picked-columns read writes nothing"
+  doAssert back.log.has("point record 1 raw dropped by keepRaw false", sevError), $back.log
+  doAssert back.log.has("point record 2 raw dropped by keepRaw false", sevError), $back.log
+  doAssert back.log.has("relation record 1 raw dropped by keepRaw false", sevError), $back.log
+  for d in back.log:
+    if d.severity == sevError: doAssert "edited" notin d.msg, $d
+  doAssert back.log[0].loc.record == 1 and back.log[1].loc.record == 2 and
+    back.log[2].loc.record == 3, $back.log
+  let bare = spsText(parseSps(text, "bare.sps", SpsOptions(keepRaw: false)))
+  doAssert bare.log.count(sevError) == 0 and bare.text.len > 0,
+    "a default-columns read with keepRaw false is still written"
+
+proc added_record_refused() =
+  # A record appended after a picked-columns read was never read. The line
+  # names it added, by its own number, not by the output line and not as edited.
+  let text = lines([H00v21, "C a note", pt(pkReceiver, 3000, 100, 400000.5, 6200000.5),
+    pt(pkSource, 1000, 2000, 401000.5, 6201000.2)])
+  var f = parseSps(text, "added.s", SpsOptions(pointColumns: some(specPointColumns(sps21))))
+  doAssert f.points.len == 2 and f.points[0].raw.len > 0
+  let same = spsText(f)
+  doAssert same.log.len == 0 and same.text == text, "unedited records with raw text stay raw"
+  var q = f.points[0]
+  q.raw = ""
+  q.point = 999
+  f.points.add q
+  let back = spsText(f)
+  doAssert back.text.len == 0, "an added record refuses the write"
+  doAssert back.log.len == 1 and back.log.has(
+    "point record 3 added after a read with its own columns", sevError), $back.log
+  doAssert "edited" notin back.log[0].msg, $back.log[0]
+  doAssert back.log[0].loc.record == 4, $back.log[0]
+  var x = parseSps(lines([H00v21, rel(1, 2000, 3000)]), "added.x",
+    SpsOptions(relationColumns: some(specRelationColumns(sps21))))
+  var extra = x.relations[0]
+  extra.raw = ""
+  extra.fieldRecord = 9
+  x.relations.add extra
+  let xb = spsText(x)
+  doAssert xb.text.len == 0 and xb.log.has(
+    "relation record 2 added after a read with its own columns", sevError), $xb.log
+  doAssert "edited" notin xb.log[0].msg and xb.log[0].loc.record == 2, $xb.log[0]
+
 proc edited_point_refused() =
   var cols = specPointColumns(sps21)
   cols[pfEasting] = Columns(first: 60, last: 69)
@@ -538,6 +641,9 @@ proc main*() =
   check_finds_each_problem()
   spec_ranges_read_as_defaults()
   shifted_fields_read_with_ranges()
+  another_revision_refused()
+  keepraw_false_refused()
+  added_record_refused()
   edited_point_refused()
   edited_relation_refused()
   read_as_one_kind()

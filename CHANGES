@@ -103,5 +103,5 @@ records as 0.22.2.
 
 ### Not done
 
-- A record edited after a read with picked columns is still written in the
-  specification's columns. Unedited records are written back as read.
+- A picked-columns read is written only from its raw text (same revision,
+  unedited). Writing it in the columns it was read with is not done.

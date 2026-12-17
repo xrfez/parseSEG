@@ -6,7 +6,8 @@
 ## record and channel → source and receiver stations; O: the same layout in
 ## the receiver domain, see `SpsRelation`) and, optionally, comments (C).
 ## `readSps` reads any mix into one `SpsFile`. `writeSps` preserves raw records
-## and encodes edits to standard-column records.
+## and encodes edits to standard-column records. A picked-columns read can be
+## written only with its raw text.
 ##
 ## Reading continues after a bad record. Each diagnostic in `SpsFile.log`
 ## gives the 0-based line number (`record`) and, for a field, its range
@@ -35,9 +36,9 @@ export textrec, diagnostics, coordref
 
 type
   SpsRevision* = enum
-    spsAuto = "auto"  ## Detect (only as an option).
-    sps10 = "1.0"     ## SEG 1993 (original Shell format).
-    sps21 = "2.1"     ## Rev 2.1 (2006).
+    spsAuto = "auto" ## Detect (only as an option).
+    sps10 = "1.0"    ## SEG 1993 (original Shell format).
+    sps21 = "2.1"    ## Rev 2.1 (2006).
 
   SpsHeader* = object
     ## An H record: `code` is cols 2-4 trimmed (`"00"`, `"021"`, `"400"`).
@@ -55,11 +56,11 @@ type
     ## An R (receiver) or S (source) point record. Missing numbers are NaN,
     ## missing day/time parts -1.
     kind*: SpsPointKind
-    lineName*: string    ## The line field as text (trimmed).
-    pointName*: string   ## The point field as text (trimmed).
+    lineName*: string ## The line field as text (trimmed).
+    pointName*: string ## The point field as text (trimmed).
     line*, point*: float64 ## Numeric line and point; NaN for non-numeric 1.0 names.
-    index*: int          ## Point index 1-9 (blank reads as 1).
-    code*: string        ## Point code (A2, trimmed).
+    index*: int ## Point index 1-9 (blank reads as 1).
+    code*: string ## Point code (A2, trimmed).
     staticCorrection*: float64 ## ms.
     pointDepth*: float64
     seismicDatum*: float64
@@ -101,26 +102,26 @@ type
   GridUnit* = object
     ## The unit of an SPS survey's grid coordinates (easting, northing): H20
     ## and H201. Coordinates are never rescaled; this says what they are in.
-    name*: string          ## H20, as written (`feet`, `Metres`); "" when not given.
+    name*: string ## H20, as written (`feet`, `Metres`); "" when not given.
     metres*: float64 = NaN ## H201: metres per grid unit; NaN when not given.
 
   SpsFile* = object
     ## The records of one or more SPS files, in file order per kind.
-    name*: string         ## Path or name, for diagnostics.
+    name*: string                ## Path or name, for diagnostics.
     revision*: SpsRevision = sps21
       ## The layout of the records: `sps10` or `sps21` (a built file is 2.1
       ## unless it says otherwise; `spsAuto` counts as 2.1).
     revisionDeclared*: bool ## The revision came from H00.
     layout*: TextLayout
-    crlf*: bool           ## Lines ended in CR LF (the spec's disk layout).
+    crlf*: bool ## Lines ended in CR LF (the spec's disk layout).
     headers*: seq[SpsHeader]
-    points*: seq[SpsPoint]       ## R and S records.
+    points*: seq[SpsPoint] ## R and S records.
     relations*: seq[SpsRelation] ## X records.
-    comments*: seq[string]       ## C records (cols 2-80).
-    others*: seq[string]         ## Blank, `EOF` and unknown lines, kept raw.
-    options*: SpsOptions         ## How the file was read (decimals mode, revision).
-    finalNewline*: bool = true   ## The last line had a terminator.
-    order*: seq[SpsEntry]        ## Every record in file order, for writing.
+    comments*: seq[string] ## C records (cols 2-80).
+    others*: seq[string] ## Blank, `EOF` and unknown lines, kept raw.
+    options*: SpsOptions ## How the file was read (decimals mode, revision).
+    finalNewline*: bool = true ## The last line had a terminator.
+    order*: seq[SpsEntry] ## Every record in file order, for writing.
     log*: DiagLog
 
   SpsEntryKind* = enum
@@ -206,9 +207,9 @@ type
   ColumnProblem* = object
     ## One problem of column ranges (`check`); `$` says it in words.
     kind*: ColumnProblemKind
-    field*: string        ## The field's name (`easting`).
-    columns*: Columns     ## Its columns.
-    other*: string        ## `cpOverlap`: the field it shares a column with.
+    field*: string         ## The field's name (`easting`).
+    columns*: Columns      ## Its columns.
+    other*: string         ## `cpOverlap`: the field it shares a column with.
     otherColumns*: Columns ## `cpOverlap`: that field's columns.
 
   SpsOptions* = object
@@ -221,8 +222,10 @@ type
       ## Keep the text of every R, S, X and O record (`raw`), so that
       ## `writeSps` writes unedited records back byte for byte. Without it a
       ## read takes about half the memory, and the writer can encode records
-      ## read with standard columns from their values. `SurveyGeometry.addSps(path)`
-      ## reads that way.
+      ## read with standard columns from their values. A picked-columns read
+      ## (`pointColumns` or `relationColumns`) can be written only with its
+      ## raw text, so `keepRaw: false` refuses that write.
+      ## `SurveyGeometry.addSps(path)` reads that way.
     skipBinary*: bool
       ## Pass by lines that hold bytes no text holds (a NUL or another
       ## control character but tab, form feed and CR, or DEL; bytes above 127
@@ -250,10 +253,12 @@ type
       ## file's revision (`specPointColumns`). Ranges that fail `check` raise
       ## `ValueError` before anything is read. The revision still decides how
       ## numbers read (1.0 names, 2.1 implied decimals); records read with
-      ## these columns do not vote for it (see `readSps`).
+      ## these columns do not vote for it (see `readSps`). A file read with
+      ## these columns can be written only with its raw text.
     relationColumns*: Option[SpsRelationColumns]
       ## Where the fields of relation records stand; as `pointColumns`
-      ## (`specRelationColumns`).
+      ## (`specRelationColumns`). A file read with these columns can be
+      ## written only with its raw text.
     headerLines*: Natural
       ## The first n lines are the file's header: its H records are parsed,
       ## its other lines are kept raw in `others` (an info diagnostic counts
@@ -677,11 +682,11 @@ type Ctx = object
   ## the first few of each code and field (`cap`).
   name: string
   offset: int64 ## Of the record in the stream.
-  index: int    ## 0-based record (line) number.
+  index: int ## 0-based record (line) number.
   opts: SpsOptions
   cap: RepeatCap
-  points: PointCols   ## The columns of point fields this read uses.
-  relations: RelCols  ## The columns of relation fields this read uses.
+  points: PointCols ## The columns of point fields this read uses.
+  relations: RelCols ## The columns of relation fields this read uses.
 
 func initCtx(name: string, opts: SpsOptions, rev: SpsRevision): Ctx =
   # A read of revision `rev` (1.0 or 2.1) with `opts`: the columns resolved
@@ -982,7 +987,7 @@ type RevisionVote = object
   # The revision of a file read without `SpsOptions.revision`: its H00, else
   # the vote of its first data records read with the specification's columns.
   found: SpsRevision ## The H00's; `spsAuto` while none was seen.
-  score, seen: int   ## The sum of the votes (`layoutScore`) and their count.
+  score, seen: int ## The sum of the votes (`layoutScore`) and their count.
 
 const RevisionVotes = 50 # data records that decide the revision without H00
 
@@ -1069,13 +1074,13 @@ proc readRecords(s: Stream, name: string, opts: SpsOptions, expected: int,
   var x = initCtx(name, opts, rev)
   let first = start # the stream offset `progress` counts from
   var tk = initProgressTicker(progress, total)
-  var binary = 0          # binary lines passed by (`skipBinary`)
-  var headerOthers = 0    # lines of the header block that are not H records
-  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter # column 1 says
-  var junk = 0'i64        # bytes in a row that hold no record (`maxJunkBytes`)
-  var junkFrom = -1'i64   # where that run started
-  var stopped = false     # by the bound (`maxJunkBytes`)
-  var cancelled = false   # by `progress`
+  var binary = 0 # binary lines passed by (`skipBinary`)
+  var headerOthers = 0 # lines of the header block that are not H records
+  let byLetter = opts.headerLines == 0 and opts.readAs == sraLetter       # column 1 says
+  var junk = 0'i64 # bytes in a row that hold no record (`maxJunkBytes`)
+  var junkFrom = -1'i64 # where that run started
+  var stopped = false # by the bound (`maxJunkBytes`)
+  var cancelled = false # by `progress`
   template ticked(lineOffset: int64, lineNumber: int): bool =
     # Progress before the record at `lineOffset` is taken; false (and a fatal
     # diagnostic) when it cancels, so the records kept are those before it.
@@ -1733,28 +1738,41 @@ proc headerLine(h: SpsHeader): string =
   if h.raw.len > 0 and h.raw[0] == 'H' and sameValues(parseHeader(h.raw), h): h.raw
   else: encodeSps(h)
 
+func ownColumnsWhy(rawLen: int, keepRaw, otherRev: bool): string =
+  # First match: the line says which case left no raw text to write.
+  if otherRev: "written to another revision after a read with its own columns"
+  elif not keepRaw: "raw dropped by keepRaw false after a read with its own columns"
+  elif rawLen == 0: "added after a read with its own columns"
+  else: "edited after a read with its own columns"
+
 proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
   ## Writes `f` to `s`: records in file order (`f.order`), then any records
   ## added to the lists since. Records are validated first: a value that does
   ## not fit its field is an error, and nothing is written unless
   ## `opts.lenient` (then the record is written as read, or skipped if it
-  ## has no raw text). Unchanged records are written byte for byte. Point and
-  ## relation records read with custom columns require unchanged raw text in
-  ## the original revision. A record requiring re-encoding gives one error,
-  ## even in lenient mode, and the write produces no output. Output is always
-  ## text lines (fixed 80-byte or EBCDIC input comes back as lines).
-  ## A file built by hand is written like one that was read; its records are
-  ## Rev 2.1 unless `f.revision` says 1.0.
+  ## has no raw text). Unchanged records are written byte for byte. A
+  ## picked-columns read (`pointColumns` or `relationColumns`) can be written
+  ## only with its raw text. An edited record, one added after the read, one
+  ## whose raw text was dropped by `keepRaw: false`, or a write to another
+  ## revision, each gives one error naming the record and which of these it
+  ## is (the first that applies), and nothing is written, even in lenient
+  ## mode. Output is always text lines (fixed 80-byte or EBCDIC input comes
+  ## back as lines). A file built by hand is written like one that was read;
+  ## its records are Rev 2.1 unless `f.revision` says 1.0.
   let fileRev = if f.revision == spsAuto: sps21 else: f.revision
   let rev = if opts.revision == spsAuto: fileRev else: opts.revision
   let nl = if opts.lineEnding.len > 0: opts.lineEnding elif f.crlf: "\r\n" else: "\n"
   var lines: seq[string]
   var used: array[SpsEntryKind, int]
+  # Advances for a refused record too, so a later diagnostic does not name
+  # the line of the first refusal.
+  var outLine = 0
   proc fail(log: var DiagLog, i: int, msg: string) =
     log.report(if opts.lenient: sevWarning else: sevError, dcValidation, msg,
       loc = Location(file: f.name, record: i))
   proc emit(log: var DiagLog, e: SpsEntry) =
-    let i = lines.len
+    let i = outLine
+    inc outLine
     let size = case e.kind
       of seHeader: f.headers.len
       of sePoint: f.points.len
@@ -1780,8 +1798,8 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
         let raw = pointRaw(p, rev, fileRev, f.options)
         if raw.len > 0: lines.add raw
         elif f.options.pointColumns.isSome:
-          log.report(sevError, dcValidation,
-            "point record " & $(e.at + 1) & " edited after a read with its own columns",
+          log.report(sevError, dcValidation, "point record " & $(e.at + 1) & " " &
+            ownColumnsWhy(p.raw.len, f.options.keepRaw, rev != fileRev),
             loc = Location(file: f.name, record: i))
         else: lines.add encodeSps(p, rev)
       of seRelation:
@@ -1789,8 +1807,8 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
         let raw = relationRaw(r, rev, fileRev, f.options)
         if raw.len > 0: lines.add raw
         elif f.options.relationColumns.isSome:
-          log.report(sevError, dcValidation,
-            "relation record " & $(e.at + 1) & " edited after a read with its own columns",
+          log.report(sevError, dcValidation, "relation record " & $(e.at + 1) & " " &
+            ownColumnsWhy(r.raw.len, f.options.keepRaw, rev != fileRev),
             loc = Location(file: f.name, record: i))
         else: lines.add encodeSps(r, rev)
       of seComment:
@@ -1820,7 +1838,7 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
 proc writeSps*(f: SpsFile, path: string, opts = SpsWriteOptions()): DiagLog =
   ## Writes `f` to `path` through a temporary file next to it, renamed on
   ## success. Validation errors leave the destination untouched. This includes
-  ## edits to point or relation records read with custom columns.
+  ## a picked-columns record with no raw text to write.
   let tmp = createTempFor(path, result)
   let s = if tmp.len > 0: newFileStream(tmp, fmWrite) else: nil
   if s == nil:
