@@ -223,9 +223,10 @@ type
       ## Keep the text of every R, S, X and O record (`raw`), so that
       ## `writeSps` writes unedited records back byte for byte. Without it a
       ## read takes about half the memory, and the writer can encode records
-      ## read with standard columns from their values. A picked-columns read
-      ## (`pointColumns` or `relationColumns`) can be written only with its
-      ## raw text, so `keepRaw: false` refuses that write.
+      ## read with standard columns from their values. A record of the kind
+      ## whose columns were set (`pointColumns` for points, `relationColumns`
+      ## for relations) is written only from its raw text, so `keepRaw: false`
+      ## refuses only records of that kind.
       ## `SurveyGeometry.addSps(path)` reads that way.
     skipBinary*: bool
       ## Pass by lines that hold bytes no text holds (a NUL or another

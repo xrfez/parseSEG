@@ -38,10 +38,12 @@
 ## `parseDiagnostics` (`diagnostics_carry_columns`).
 ## With either writer refusal removed, the matching edited record was encoded
 ## in the specification's columns (`edited_point_refused`, `edited_relation_refused`).
-## With the old history-specific refusal message left in place, the sentence
-## assertions fail for picked-columns refusals
-## assertions fail (`another_revision_refused`, `keepraw_false_refused`,
-## `added_record_refused`, `edited_point_refused`, `edited_relation_refused`).
+## With a history word left in the refusal, the line is not the one sentence:
+## "<kind> record <n> cannot be written from its raw text (none, changed
+## values, or another revision); a record read with its own columns is
+## written only from its raw text" (`another_revision_refused`,
+## `keepraw_false_refused`, `added_record_refused`, `edited_point_refused`,
+## `edited_relation_refused`).
 
 import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
@@ -326,7 +328,8 @@ proc another_revision_refused() =
   doAssert f.points[0].raw.len > 0 and f.points[0].easting == 400000.5
   let back = spsText(f, SpsWriteOptions(revision: sps10))
   doAssert back.text.len == 0, "a revision change of a picked-columns read writes nothing"
-  const refusal = "cannot be written from its raw text (none, changed values, or another revision); " &
+  const refusal = "cannot be written from its raw text " &
+    "(none, changed values, or another revision); " &
     "a record read with its own columns is written only from its raw text"
   doAssert back.log.has("point record 1 " & refusal, sevError), $back.log
   doAssert back.log.has("point record 2 " & refusal, sevError), $back.log
@@ -359,9 +362,9 @@ proc another_revision_refused() =
     not ptBack.log.has("relation record", sevError), $ptBack.log
 
 proc keepraw_false_refused() =
-  # A picked-columns read with keepRaw false has no raw text. The line says
-  # the raw was dropped, not that the record was edited. Two refusals name
-  # different output lines.
+  # A picked-columns read with keepRaw false has no raw text. The line is
+  # the one sentence (none, changed values, or another revision), not a
+  # note that the raw was dropped. Two refusals name different output lines.
   let recs = @[H00v21, pt(pkReceiver, 3000, 100, 400000.5, 6200000.5),
     pt(pkSource, 1000, 2000, 401000.5, 6201000.2), rel(1, 2000, 3000)]
   let text = lines(recs)
@@ -372,7 +375,8 @@ proc keepraw_false_refused() =
   doAssert f.points[0].easting == 400000.5
   let back = spsText(f)
   doAssert back.text.len == 0, "keepRaw false on a picked-columns read writes nothing"
-  const refusal = "cannot be written from its raw text (none, changed values, or another revision); " &
+  const refusal = "cannot be written from its raw text " &
+    "(none, changed values, or another revision); " &
     "a record read with its own columns is written only from its raw text"
   doAssert back.log.has("point record 1 " & refusal, sevError), $back.log
   doAssert back.log.has("point record 2 " & refusal, sevError), $back.log
@@ -387,7 +391,8 @@ proc keepraw_false_refused() =
 
 proc added_record_refused() =
   # A record appended after a picked-columns read was never read. The line
-  # names it added, by its own number, not by the output line and not as edited.
+  # is the one sentence, naming the list index ("point record 3"), not
+  # "added". `loc.record` is the output line.
   let text = lines([H00v21, "C a note", pt(pkReceiver, 3000, 100, 400000.5, 6200000.5),
     pt(pkSource, 1000, 2000, 401000.5, 6201000.2)])
   var f = parseSps(text, "added.s", SpsOptions(pointColumns: some(specPointColumns(sps21))))
@@ -401,7 +406,8 @@ proc added_record_refused() =
   let back = spsText(f)
   doAssert back.text.len == 0, "an added record refuses the write"
   doAssert back.log.len == 1 and back.log.has(
-    "point record 3 cannot be written from its raw text (none, changed values, or another revision); " &
+    "point record 3 cannot be written from its raw text " &
+      "(none, changed values, or another revision); " &
       "a record read with its own columns is written only from its raw text", sevError), $back.log
   doAssert "edited" notin back.log[0].msg, $back.log[0]
   doAssert back.log[0].loc.record == 4, $back.log[0]
@@ -413,7 +419,8 @@ proc added_record_refused() =
   x.relations.add extra
   let xb = spsText(x)
   doAssert xb.text.len == 0 and xb.log.has(
-    "relation record 2 cannot be written from its raw text (none, changed values, or another revision); " &
+    "relation record 2 cannot be written from its raw text " &
+      "(none, changed values, or another revision); " &
       "a record read with its own columns is written only from its raw text", sevError), $xb.log
   doAssert "edited" notin xb.log[0].msg and xb.log[0].loc.record == 2, $xb.log[0]
 
