@@ -1,6 +1,12 @@
 # Changes
 
-## Unreleased
+## 0.24.0
+
+A new read gives the keys a file's trace headers hold, from the file already open, even when other keys were stored for it. Nothing else of the public API changes.
+
+### Added
+
+- `headerKeysInto(f, traces, dst)` (a list of traces or a `Slice[int]`): decodes the trace keys from the held file's headers (the map, the handle kept open when the file is read unmapped, the demultiplexed copy of a multiplexed SEG-D, or the bytes of a file opened from memory), whatever keys are stored for it; it never opens the path again, so a file renamed or replaced after the open still gives its own keys. A file cut short raises `SegTruncatedError`; a bad selection or a `dst` of the wrong length raises `ValueError`.
 
 ### What changed in behaviour
 
