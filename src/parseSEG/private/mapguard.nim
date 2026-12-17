@@ -25,8 +25,14 @@
 ## atomics are the C compiler's builtins) and these system calls only:
 ## `fstat`, `sigaction` and `raise`, which POSIX lists as async-signal-safe,
 ## and `mmap`, which it does not list but which is a plain system call on
-## Linux and macOS. Windows refuses to cut a mapped file, so nothing is
-## registered there.
+## Linux and macOS.
+##
+## Windows refuses to cut a mapped file, but a view's read can still fail
+## (an in-page error: a disk or a share gone). Every view is registered
+## there too, with its file's handle, the `state` of its range and the
+## status of a failed read; no handler is installed, so such a read ends
+## the process. `unguard` returns how the range is to be released, read
+## after its wait, and the close does that.
 ##
 ## The OS gives zeros, not a fault, for the bytes between a new end and the
 ## end of its page: a read of those alone is not seen as cut until some read
@@ -43,31 +49,55 @@
 import std/atomics
 when defined(posix):
   import std/[locks, posix]
+elif defined(windows):
+  import std/[locks, monotimes, times, winlean]
 
 const
-  mapsTracked* = defined(posix) and not defined(nimscript)
-    ## Maps are registered with their descriptor and cut on this platform.
-  mapsGuarded* = mapsTracked and not defined(parseSegNoMapGuard)
-    ## The `SIGBUS` handler guards the registered maps (not with
-    ## `-d:parseSegNoMapGuard`).
+  mapsTracked* = (defined(posix) or defined(windows)) and not defined(nimscript)
+    ## Maps are registered with their file (POSIX: its descriptor; Windows:
+    ## its handle) on this platform.
+  mapsGuarded* = mapsTracked and not defined(windows) and not defined(parseSegNoMapGuard)
+    ## The `SIGBUS` handler guards the registered maps (POSIX, not with
+    ## `-d:parseSegNoMapGuard`). Windows installs no handler.
 
 type
+  MapFile* = (when defined(windows): Handle else: cint)
+    ## The mapped file as the OS knows it: a descriptor (POSIX), a handle (Windows).
+
+  ViewState* = enum
+    ## What a map's range holds. A fault handler inside the slot is what
+    ## moves a view from `vsLive`; Windows installs none, so its views stay
+    ## `vsLive`, as every POSIX map does.
+    vsLive ## the map as it was mapped
+    vsReplacing ## a handler is replacing the view: unmapped, its range not yet reserved
+    vsZeroed ## the handler reserved the view's range: memory of its own (zeros)
+    vsLost ## another allocation took the range before the handler reserved it
+
+  MapRelease* = enum
+    ## How a map is released once `unguard` let go of it.
+    mrUnmap ## unmap it (and close its file)
+    mrFree  ## its range is the guard's own memory (`vsZeroed`): free that, close the file
+    mrLeave ## leave the range and the file as they are, for good
+
   GuardSlot = object
-    used: bool           # taken; read and changed under `guardLock`
-    span: uint           # bytes of the map, rounded up to whole pages
-    fd: cint             # the mapped file's descriptor, for its size
-    writable: bool       # the map is writable: the zero pages are too
-    cut: Atomic[int64]   # bytes still in the file; high(int64) until a cut is seen
-    failed: Atomic[bool] # a fault was a read that failed (an I/O error), not a shorter file
+    used: bool               # taken; read and changed under `guardLock`
+    span: uint               # bytes of the map, rounded up to whole pages
+    fd: MapFile              # the mapped file, for its size
+    writable: bool           # the map is writable: the zero pages are too
+    cut: Atomic[int64]       # bytes still in the file; high(int64) until a cut is seen
+    failed: Atomic[bool]     # a fault was a read that failed (an I/O error), not a shorter file
+    state: Atomic[ViewState] # what the range holds; set by a handler inside the slot
+    status: Atomic[uint32]   # Windows: the NTSTATUS of a failed read; 0 until one
     base: Atomic[uint]
       # the map's address, a generation in its low (page offset) bits; 0
       # while the slot is free: a slot reused for a map at the same address
       # has another value
-    busy: Atomic[int32]  # handlers inside the slot; `unguard` waits for none
-    gen: uint            # the generation of the last map; under `guardLock`
+    busy: Atomic[int32] # handlers inside the slot; `unguard` waits for none
+    gen: uint # the generation of the last map; under `guardLock`
 
   MapGuard* = ptr GuardSlot
-    ## A registered map (nil: not guarded: an empty file, Windows).
+    ## A registered map (nil: not registered: an empty file, a platform
+    ## that tracks no maps).
 
 const SlotsPerBlock = 64
 
@@ -78,12 +108,27 @@ type
 
 when mapsTracked:
   var
-    guardLock: Lock          # guards `used`, adding blocks and the installation
-    installed: bool          # under `guardLock`
-    firstBlock: SlotBlock    # the handler walks the blocks from here
+    guardLock: Lock       # guards `used`, adding blocks and the installation
+    installed: bool       # under `guardLock`
+    firstBlock: SlotBlock # the handler walks the blocks from here
     pageMask: uint
 
   initLock(guardLock)
+
+  when defined(windows):
+    type SystemInfo {.importc: "SYSTEM_INFO", header: "<windows.h>".} = object
+      dwPageSize: uint32
+
+    proc getSystemInfo(info: ptr SystemInfo) {.stdcall, importc: "GetSystemInfo",
+      header: "<windows.h>".}
+
+  proc pageSize(): uint =
+    when defined(windows):
+      var info: SystemInfo
+      getSystemInfo(addr info)
+      uint(info.dwPageSize)
+    else:
+      uint(sysconf(SC_PAGESIZE))
 
 when mapsGuarded:
   import std/oserrors
@@ -98,7 +143,7 @@ static void parsesegGuardHook(void) {
 }
 """.}
     proc parsesegGuardHook() {.importc, nodecl.}
-  var previous: Sigaction    # the SIGBUS action before ours
+  var previous: Sigaction # the SIGBUS action before ours
   var errnoVar {.importc: "errno", header: "<errno.h>".}: cint
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>".}
   proc c_sigaction(sig: cint, act, old: ptr Sigaction): cint {.
@@ -136,7 +181,39 @@ when mapsTracked:
     while cut < cur and not atomicCas(p, addr cur, cut, true, atomicSeqCst, atomicRelaxed):
       discard
 
+  proc countIn(s: ptr GuardSlot, raw: uint): bool {.inline, raises: [].} =
+    # A handler that found its address in the slot whose `base` was `raw`:
+    # counted in, then the slot checked again. Either `unguard` sees this
+    # handler and waits, or this handler sees the slot cleared (or reused:
+    # another generation), counts out (false) and leaves it alone.
+    let busy = cast[ptr int32](addr s.busy)
+    discard atomicAdd(busy, 1, atomicSeqCst)
+    result = atomicLoad(cast[ptr uint](addr s.base), atomicSeqCst) == raw
+    if not result: discard atomicAdd(busy, -1, atomicSeqCst)
+
+  proc countOut(s: ptr GuardSlot) {.inline, raises: [].} =
+    discard atomicAdd(cast[ptr int32](addr s.busy), -1, atomicSeqCst)
+
   {.pop.}
+
+  when defined(parseSegGuardTestHook):
+    proc slotBase*(g: MapGuard): uint =
+      ## Tests: the slot's `base` as a handler loads it before it counts in.
+      g.base.load(moAcquire)
+
+    proc enterSlot*(g: MapGuard, raw: uint): bool =
+      ## Tests: counts into the slot of `g` as a handler that loaded `raw`
+      ## from it (`slotBase`) does; false when the slot was let go
+      ## (`unguard`) or reused since. `leaveSlot` counts out.
+      raw != 0 and g.countIn(raw)
+
+    proc leaveSlot*(g: MapGuard) =
+      ## Tests: counts out of the slot of `g` (after `enterSlot`).
+      g.countOut()
+
+    proc setGuardState*(g: MapGuard, state: ViewState) =
+      ## Tests: sets what the range of `g` holds, as a handler inside its slot would.
+      g.state.store(state, moRelease)
 
 when mapsGuarded:
   {.push stackTrace: off, lineTrace: off, checks: off.}
@@ -184,13 +261,7 @@ when mapsGuarded:
           let raw = atomicLoad(cast[ptr uint](addr s.base), atomicAcquire)
           let base = raw and not pageMask
           if raw != 0 and a >= base and a - base < s.span:
-            # Counted in, then the slot checked again: either `unguard` sees
-            # this handler and waits, or this handler sees the slot cleared
-            # (or reused: another generation) and leaves it alone.
-            let busy = cast[ptr int32](addr s.busy)
-            discard atomicAdd(busy, 1, atomicSeqCst)
-            if atomicLoad(cast[ptr uint](addr s.base), atomicSeqCst) != raw:
-              discard atomicAdd(busy, -1, atomicSeqCst)
+            if not s.countIn(raw):
               b = nil
               break
             when defined(parseSegGuardTestHook): parsesegGuardHook()
@@ -207,11 +278,11 @@ when mapsGuarded:
             let prot = if s.writable: PROT_READ or PROT_WRITE else: PROT_READ
             let mapped = mmap(cast[pointer](base + page), int(s.span - page), prot,
               MAP_PRIVATE or MAP_ANONYMOUS or MAP_FIXED, -1, 0) != MAP_FAILED
-            discard atomicAdd(busy, -1, atomicSeqCst)
+            s.countOut()
             if mapped:
               errnoVar = saved
               return # the faulting access runs again, over zeros
-            b = nil  # could not map: the fault ends the process as before
+            b = nil # could not map: the fault ends the process as before
             break
         if b != nil: b = cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
     errnoVar = saved
@@ -230,17 +301,18 @@ when mapsGuarded:
     if c_sigaction(SIGBUS, addr act, nil) != 0: raiseOSError(osLastError(), "sigaction")
     installed = true
 
-proc guardMap*(mem: pointer, len: int, fd: cint, writable: bool): MapGuard =
+proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool): MapGuard =
   ## Registers the map `mem[0 ..< len]` of the open file `fd`, which stays
-  ## open until `unguard`. nil where maps are not guarded, or for an empty
+  ## open until `unguard`. nil where maps are not tracked, or for an empty
   ## map. Raises `OSError` if the handler cannot be installed. With
-  ## `-d:parseSegNoMapGuard` the map gets its slot (its cut, its descriptor)
-  ## but no handler: a fault in it ends the program.
+  ## `-d:parseSegNoMapGuard`, and on Windows, the map gets its slot (its
+  ## cut, its file, its `vsLive` state) but no handler: a fault in it ends
+  ## the program.
   when mapsTracked:
     if mem == nil or len <= 0: return nil
     acquire(guardLock)
     try:
-      if pageMask == 0: pageMask = uint(sysconf(SC_PAGESIZE)) - 1
+      if pageMask == 0: pageMask = pageSize() - 1
       when mapsGuarded:
         if not installed: install()
       var b = addr firstBlock
@@ -261,6 +333,8 @@ proc guardMap*(mem: pointer, len: int, fd: cint, writable: bool): MapGuard =
       result.writable = writable
       result.cut.store(high(int64), moRelaxed)
       result.failed.store(false, moRelaxed)
+      result.state.store(vsLive, moRelaxed)
+      result.status.store(0, moRelaxed)
       result.busy.store(0, moRelaxed)
       result.gen = (result.gen + 1) and pageMask
       # Last: the handler may see it now. A map's address is page aligned, so
@@ -274,24 +348,41 @@ proc guardMap*(mem: pointer, len: int, fd: cint, writable: bool): MapGuard =
 const UnguardWaitMs* = when defined(parseSegGuardTestHook): 200 else: 2000
   ## How long `unguard` waits for a handler inside the slot.
 
-proc unguard*(g: MapGuard): bool {.discardable.} =
-  ## Unregisters a map, before it is unmapped (nil: nothing to do), and waits
-  ## for a handler still inside its slot (a fault racing the close of the
-  ## file) to leave it. True when the map may be unmapped; false when a
-  ## handler did not leave within `UnguardWaitMs` (stopped in `fstat` on a
-  ## hung share): then leave it mapped, and its descriptor open, for good:
-  ## the slot is never reused. A fault in the map after this call ends the
-  ## process.
-  result = true
+func release(state: ViewState): MapRelease =
+  case state
+  of vsLive: mrUnmap
+  of vsZeroed: mrFree
+  of vsReplacing, vsLost: mrLeave # not ours to release
+
+proc unguard*(g: MapGuard): MapRelease =
+  ## Unregisters a map, before it is released (nil: nothing to do, `mrUnmap`),
+  ## waits for a handler still inside its slot (a fault racing the close of
+  ## the file) to leave it, and returns how the caller releases the map:
+  ## `mrUnmap` as mapped; `mrFree` when a handler replaced the view with
+  ## memory of its own (Windows); `mrLeave` when the range is not this
+  ## map's any more (Windows), or when a handler did not leave within
+  ## `UnguardWaitMs` (stopped in `fstat` on a hung share): then the map and
+  ## its file stay as they are for good, and that slot is never reused. A
+  ## fault in the map after this call ends the process.
+  result = mrUnmap
   when mapsTracked:
     if g == nil: return
     g.base.store(0, moSequentiallyConsistent)
-    var waited = 0
+    when defined(windows):
+      let deadline = getMonoTime() + initDuration(milliseconds = UnguardWaitMs)
+    else:
+      var waited = 0
     while g.busy.load(moSequentiallyConsistent) != 0:
-      if waited >= UnguardWaitMs * 10: return false # the slot stays `used`
-      var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 100_000)
-      discard nanosleep(ts, ts)
-      inc waited
+      when defined(windows):
+        if getMonoTime() >= deadline: return mrLeave # the slot stays `used`
+        sleep(1)
+      else:
+        if waited >= UnguardWaitMs * 10: return mrLeave # the slot stays `used`
+        var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 100_000)
+        discard nanosleep(ts, ts)
+        inc waited
+    # Read after the wait: no handler is inside the slot, none comes in now.
+    result = release(g.state.load(moAcquire))
     acquire(guardLock)
     g.used = false
     release(guardLock)
@@ -332,8 +423,9 @@ proc freeTrackSlot*(g: MapGuard) {.raises: [].} =
 
 proc guardedFileSize*(g: MapGuard): int64 {.raises: [].} =
   ## The file's size now (`fstat` of its descriptor, about 0.5 µs), -1 when
-  ## it cannot be had or the map is not guarded.
-  when mapsTracked:
+  ## it cannot be had or the map is not tracked, and on Windows (where a
+  ## mapped file cannot be cut).
+  when mapsTracked and defined(posix):
     if g == nil: return -1
     var st: Stat
     if fstat(g.fd, st) == 0: int64(st.st_size) else: -1

@@ -277,10 +277,16 @@ method close*(s: MemFileSource) {.raises: [CatchableError].} =
     s.owned = @[]
     s.mapped = false
   elif s.mapped:
-    # Before the unmap: a fault in it now is no longer ours. A handler that
-    # does not leave the slot keeps the map, and its descriptor, mapped for
-    # good (it would map zero pages over whatever came there next).
-    if unguard(s.guard): s.mf.close()
+    # Unregistered before the release: a fault in it now is no longer ours.
+    # `unguard` says how to release it: a range a handler replaced is freed;
+    # one a handler did not leave (it would map zero pages over whatever came
+    # there next) or that is no longer this map's is left, with its file.
+    case unguard(s.guard)
+    of mrUnmap: s.mf.close()
+    of mrFree:
+      when defined(windows): s.mf.close(replaced = true)
+      else: s.mf.close() # POSIX: zero pages over a map go with its unmap
+    of mrLeave: discard
     s.guard = nil
     s.mapped = false
   s.size = 0

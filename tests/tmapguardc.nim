@@ -108,7 +108,7 @@ proc main*() =
 
     echo "tmapguardc: ok (no handler: -d:parseSegNoMapGuard)"
   else:
-    let handler = ["onBus", "chain", "lowerCut", "sentByTheKernel"]
+    let handler = ["onBus", "chain", "lowerCut", "countIn", "countOut", "sentByTheKernel"]
 
     let allowed = toHashSet(["__atomic_load_n", "__atomic_store_n", "__atomic_compare_exchange_n",
       "__atomic_add_fetch",

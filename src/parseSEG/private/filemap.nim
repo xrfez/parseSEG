@@ -50,6 +50,11 @@ when defined(windows):
   proc getFileSizeEx(h: Handle, size: ptr LargeInteger): int32 {.stdcall,
     dynlib: "kernel32", importc: "GetFileSizeEx".}
 
+  const MemRelease = 0x8000'u32
+
+  proc virtualFree(a: pointer, size: csize_t, kind: uint32): int32 {.stdcall,
+    importc: "VirtualFree", header: "<windows.h>".}
+
   proc openFileMap*(path: string; writable: bool): FileMap {.
       raises: [OSError, IOError].} =
     ## Opens and maps `path` (read-only unless `writable`). An empty file maps
@@ -124,12 +129,16 @@ when defined(windows):
         if last != OSErrorCode(ERROR_LOCK_VIOLATION): break
       raiseOSError(last, "error flushing mapping")
 
-  proc close*(m: var FileMap) {.raises: [OSError].} =
-    ## Unmaps the view and closes the file. Both are released even when the
-    ## unmap fails (then the first error is raised after).
+  proc close*(m: var FileMap; replaced = false) {.raises: [OSError].} =
+    ## Unmaps the view and closes the file. `replaced`: the view's range is
+    ## no longer the view but memory reserved in its place (`private/mapguard`,
+    ## `mrFree`), released with `VirtualFree`. Both are released even when the
+    ## first fails (then the first error is raised after).
     var err = OSErrorCode(0)
     if m.mem != nil:
-      if unmapViewOfFile(m.mem) == 0: err = osLastError()
+      let freed = if replaced: virtualFree(m.mem, 0, MemRelease) != 0
+        else: unmapViewOfFile(m.mem) != 0
+      if not freed: err = osLastError()
       m.mem = nil
     if m.handle != INVALID_HANDLE_VALUE:
       if closeHandle(m.handle) == 0 and err == OSErrorCode(0): err = osLastError()
