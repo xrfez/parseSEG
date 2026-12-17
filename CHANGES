@@ -8,6 +8,8 @@
   a symbolic link by where it leads: one into a network share now reads
   unmapped, as does one whose target Windows cannot name. Other paths are
   checked as in 0.23.1.
+- On Windows, `faAuto` reads a file on an iSCSI disk unmapped, as on a
+  network share.
 
 ## 0.23.1
 

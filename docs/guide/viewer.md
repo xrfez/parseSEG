@@ -609,7 +609,7 @@ These read unmapped:
   mounted in a folder or without a drive letter;
 - any disk whose bus or hot-plug query fails (Wine 8 does not answer the hot-plug query, so
   under Wine every file reads unmapped);
-- network shares and cloud placeholders.
+- network shares, iSCSI disks (a network serves their blocks) and cloud placeholders.
 
 The check uses the absolute path, so a relative path follows the current directory. A
 path through a directory junction or a symbolic link is checked by where it leads: one into

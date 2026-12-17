@@ -21,7 +21,8 @@
 ##   fails gives `naUnknown`, as does a path the OS cannot make absolute.
 ##   A remote drive, a UNC path, a drive letter a network redirector serves
 ##   and a cloud placeholder (offline or recalled on access) count as network
-##   storage. A removable drive, a CD-ROM and an inconclusive probe are `naUnknown`.
+##   storage, and so is an iSCSI disk. A removable drive, a CD-ROM and an
+##   inconclusive probe are `naUnknown`.
 ##   A local path through a directory junction or a symbolic link is placed
 ##   again by its final target (`GetFinalPathNameByHandleW`): one into a share
 ##   is network storage, and one whose target cannot be found is `naUnknown`.
@@ -92,12 +93,14 @@ func driveAnswer*(driveType, attributes, bus: uint32, hotplug: Hotplug): Network
   ## Windows: the answer for mapping. Local only for a file that is no cloud
   ## placeholder on a fixed drive (not a RAM disk) whose device can be
   ## hot-plugged neither itself nor in its media (`hotplug` is `hpFixed`), on
-  ## a bus that is not a removable one; anything else is `naUnknown`.
+  ## a bus that is not a removable one; anything else is `naUnknown`. A fixed
+  ## iSCSI disk is network storage: a network serves its blocks.
   ## `bus` is the raw STORAGE_BUS_TYPE, so later values count as well.
   const
     BusTypeUnknown = 0'u32
     BusType1394 = 4'u32
     BusTypeUsb = 7'u32
+    BusTypeIscsi = 9'u32
     BusTypeSd = 12'u32
     BusTypeMmc = 13'u32
     BusTypeMaxReserved = 127'u32
@@ -105,7 +108,9 @@ func driveAnswer*(driveType, attributes, bus: uint32, hotplug: Hotplug): Network
   # answer. Every other bus (RAID, SCSI and SAS, virtual disks among them)
   # maps when its device says it cannot be unplugged.
   result = driveAnswer(driveType, attributes)
-  if result == naLocal and (driveType != DriveFixed or hotplug != hpFixed or
+  if result == naLocal and driveType == DriveFixed and bus == BusTypeIscsi:
+    result = naNetwork
+  elif result == naLocal and (driveType != DriveFixed or hotplug != hpFixed or
       bus in [BusTypeUnknown, BusType1394, BusTypeUsb, BusTypeSd, BusTypeMmc] or
       bus >= BusTypeMaxReserved):
     result = naUnknown

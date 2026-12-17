@@ -28,7 +28,9 @@
 ## as given ("cwd C:\work: j\x.sgy: naLocal"); with a target that cannot be
 ## found taken as no link ("gone\x.sgy: naLocal"); resolving any answer, not
 ## only a local one, mapped a subst ("L:\x.sgy: naLocal"); and placing a path
-## that is no link twice opened its volume twice.
+## that is no link twice opened its volume twice. An iSCSI disk (bus 9) is
+## network storage: seen failing with it taken as any internal bus ("bus 9,
+## hpUnknown"), and with the rule on any drive type ("RAM disk bus 9").
 
 import std/[assertions, os, strutils]
 
@@ -66,7 +68,8 @@ proc main*() =
   block buses_and_hotplug:
     # Every STORAGE_BUS_TYPE (0-20, 127) and values beyond, with each hot-plug
     # answer: only a fixed drive whose device cannot be unplugged, on a bus
-    # that is not USB (7), 1394 (4), SD (12) or MMC (13), maps.
+    # that is not USB (7), 1394 (4), SD (12) or MMC (13), maps. A fixed
+    # iSCSI disk (9), whatever its hot-plug answer, is network storage.
     const removable = [4'u32, 7, 12, 13]
     const unanswered = [0'u32, 127, 128, high(uint32)]
     var buses: seq[uint32] = @[]
@@ -75,7 +78,7 @@ proc main*() =
     for bus in buses:
       for plug in Hotplug:
         let mapped = plug == hpFixed and bus notin removable and bus notin unanswered
-        let want = if mapped: naLocal else: naUnknown
+        let want = if bus == 9: naNetwork elif mapped: naLocal else: naUnknown
         let what = "bus " & $bus & ", " & $plug
         doAssert driveAnswer(DriveFixed, 0x80, bus, plug) == want, what
         doAssert driveAnswer(DriveRamdisk, 0x80, bus, plug) == naUnknown, "RAM disk " & what
@@ -143,7 +146,7 @@ proc main*() =
     ## `C:\work`, or a share's, `\\server\share\dir`). Drives: C: fixed
     ## (NVMe), R: RAID, V: a VM's SCSI disk, T: a Thunderbolt NVMe enclosure,
     ## B: an eSATA bay, U: a USB disk and K: a card reader that say they cannot
-    ## be unplugged, M: a RAM disk, E: removable, Z: mapped to `\\server\share` (remote), S: a `subst` of
+    ## be unplugged, I: an iSCSI disk, M: a RAM disk, E: removable, Z: mapped to `\\server\share` (remote), S: a `subst` of
     ## `\\server\share\proj` that the drive type calls fixed (the worst case),
     ## L: a `subst` of `C:\data`. `GetVolumePathNameW` gives the boot volume for
     ## a path without a volume, as Microsoft documents. A path "bad" cannot be
@@ -168,7 +171,7 @@ proc main*() =
       else: root(p)
     result.driveType = proc (r: string): uint32 =
       case r.toUpperAscii
-      of r"C:\", r"L:\", r"S:\", r"U:\", r"D:\", r"R:\", r"V:\", r"T:\", r"B:\", r"K:\",
+      of r"C:\", r"L:\", r"S:\", r"U:\", r"D:\", r"R:\", r"V:\", r"T:\", r"B:\", r"K:\", r"I:\",
           r"C:\MOUNT\", r"\\?\VOLUME{ABC}\": DriveFixed
       of "M:\\": DriveRamdisk
       of "E:\\": DriveRemovable
@@ -177,15 +180,15 @@ proc main*() =
       else: 1'u32 # DRIVE_NO_ROOT_DIR
     result.dosDevice = proc (d: string): string =
       case d.toUpperAscii
-      of "C:", "E:", "U:", "R:", "V:", "T:", "B:", "K:", "M:": "\\Device\\HarddiskVolume3"
+      of "C:", "E:", "U:", "R:", "V:", "T:", "B:", "K:", "M:", "I:": "\\Device\\HarddiskVolume3"
       of "Z:": "\\Device\\LanmanRedirector\\;Z:000000000001a2b3\\server\\share"
       of "S:": "\\??\\UNC\\server\\share\\proj"
       of "L:": "\\??\\C:\\data"
       else: ""
     result.attributes = proc (p: string): uint32 =
       if p.endsWith("online-only.sgy"): 0x20'u32 or AttrRecallOnDataAccess else: 0x80'u32
-    const devices = "CRVTBUKM" # handle 1 is C:
-    const buses = [17'u32, 8, 1, 17, 11, 7, 12, 14]
+    const devices = "CRVTBUKMI" # handle 1 is C:
+    const buses = [17'u32, 8, 1, 17, 11, 7, 12, 14, 9]
     result.openVolume = proc (device: string): int =
       let i = devices.find(device[^2])
       doAssert device.len == 6 and device.startsWith(r"\\.\") and i >= 0,
@@ -199,13 +202,14 @@ proc main*() =
     result.closeVolume = proc (handle: int) = discard
     result.finalPath = proc (p: string): string =
       # Links on C:: `j` a junction and `link` a symbolic link onto the share,
-      # `usb` a junction onto U:, `self` one onto C:\data, `gone` one whose
+      # `usb` a junction onto U:, `iscsi` onto I:, `self` onto C:\data, `gone` one whose
       # target cannot be found; `x-link.sgy` a file link onto the share.
       # Any other path gives itself (with `\\?\`), a subst drive its folder's,
       # a volume without a letter none.
       const links = [(r"C:\work\j\", r"\\server\share\proj\"),
         (r"C:\work\link\", r"\\server\share\"), (r"C:\work\usb\", r"U:\data\"),
         (r"C:\work\self\", r"C:\data\"), (r"C:\work\gone\", ""),
+        (r"C:\work\iscsi\", r"I:\"),
         (r"C:\work\x-link.sgy", r"\\server\share\x.sgy")]
       var final = win32Path(p)
       for (link, target) in links:
@@ -236,6 +240,8 @@ proc main*() =
         (r"C:\work", r"B:\x.sgy", naUnknown), # eSATA bay: media hot-plug
         (r"C:\work", r"U:\x.sgy", naUnknown), # fixed USB disk
         (r"C:\work", r"K:\x.sgy", naUnknown), # SD card reader
+        (r"C:\work", r"I:\x.sgy", naNetwork), # an iSCSI disk
+        (r"C:\work", r"iscsi\x.sgy", naNetwork), # a junction onto it
         (r"C:\work", r"M:\x.sgy", naUnknown), # RAM disk
         (r"C:\work", r"L:\x.sgy", naUnknown), # subst onto a local folder
         (r"C:\work", r"C:\mount\x.sgy", naUnknown),
