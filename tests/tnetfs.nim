@@ -31,6 +31,12 @@
 ## that is no link twice opened its volume twice. An iSCSI disk (bus 9) is
 ## network storage: seen failing with it taken as any internal bus ("bus 9,
 ## hpUnknown"), and with the rule on any drive type ("RAM disk bus 9").
+## Dropping the bus when the hot-plug query failed or answered short left an
+## iSCSI disk unknown ("iSCSI, hot-plug ok false"); `finalPathVia` seen
+## failing with the invalid-handle check removed ("named invalid handle"),
+## the buffer retry removed ("buffer retry"), the close removed ("closed 0"),
+## and `windowsAnswer` with a case-sensitive comparison of the final path
+## ("a case-only variant: volume opened 2 times").
 
 import std/[assertions, os, strutils]
 
@@ -146,8 +152,8 @@ proc main*() =
     ## `C:\work`, or a share's, `\\server\share\dir`). Drives: C: fixed
     ## (NVMe), R: RAID, V: a VM's SCSI disk, T: a Thunderbolt NVMe enclosure,
     ## B: an eSATA bay, U: a USB disk and K: a card reader that say they cannot
-    ## be unplugged, I: an iSCSI disk, M: a RAM disk, E: removable, Z: mapped to `\\server\share` (remote), S: a `subst` of
-    ## `\\server\share\proj` that the drive type calls fixed (the worst case),
+    ## be unplugged, I: an iSCSI disk, M: a RAM disk, E: removable, Z: mapped
+    ## to `\\server\share` (remote), S: a `subst` of `\\server\share\proj` that the drive type calls fixed (the worst case),
     ## L: a `subst` of `C:\data`. `GetVolumePathNameW` gives the boot volume for
     ## a path without a volume, as Microsoft documents. A path "bad" cannot be
     ## made absolute.
@@ -278,6 +284,49 @@ proc main*() =
     doAssert windowsAnswer(r"self\x.sgy", calls) == naLocal
     doAssert opens == 3, "a junction onto the same disk: volume opened " & $(opens - 1) & " times"
 
+  block final_target_case:
+    # Windows normalizes the case of the final path: a path that is no link
+    # comes back as a case-only variant and is still placed once.
+    var calls = windowsMachine(r"C:\work")
+    var opens = 0
+    let open = calls.openVolume
+    let final = calls.finalPath
+    calls.openVolume = proc (device: string): int =
+      inc opens
+      open(device)
+    calls.finalPath = proc (p: string): string = final(p).toUpperAscii
+    doAssert windowsAnswer(r"C:\data\x.sgy", calls) == naLocal
+    doAssert opens == 1, "a case-only variant: volume opened " & $opens & " times"
+
+  block final_path_handle:
+    var opened, named, closed = 0
+    var handle = -1
+    var needed = 0'u32 # what the first call answers: 0 fails, else the size needed
+    var calls = FinalPathCalls()
+    calls.open = proc (path: string): int =
+      inc opened
+      handle
+    calls.name = proc (h: int, size: int, text: var string): uint32 =
+      doAssert h == 7, "named invalid handle"
+      inc named
+      if needed == 0: return 0
+      if size <= int(needed): return needed # too small: the size needed
+      text = r"\\?\C:\x"
+      uint32(text.len)
+    calls.close = proc (h: int) =
+      doAssert h == 7, "closed invalid handle"
+      inc closed
+    doAssert finalPathVia("x", calls) == "" and opened == 1 and named == 0 and closed == 0,
+      "invalid handle"
+    handle = 7
+    doAssert finalPathVia("x", calls) == "" and named == 1 and closed == 1, "name failed"
+    needed = 5000
+    doAssert finalPathVia("x", calls) == r"\\?\C:\x", "buffer retry"
+    doAssert named == 3 and closed == 2, "retry: named " & $named & ", closed " & $closed
+    calls.name = proc (h: int, size: int, text: var string): uint32 = uint32(size + 5)
+    doAssert finalPathVia("x", calls) == "", "still too small after the retry"
+    doAssert closed == 3, "closed " & $closed
+
   block volume_query:
     var calls = windowsMachine(r"C:\work")
     var opens, queries, plugQueries, closes = 0
@@ -316,6 +365,12 @@ proc main*() =
       doAssert windowsAnswer("x", calls) == want, what
       doAssert queries == opens - 1 and closes == queries, "volume handle leaked"
       doAssert (plugQueries > asked) == (ok and min(returned, size) >= 32), "hot-plug " & what
+    # An iSCSI disk is network storage whatever its hot-plug query says.
+    reply = StorageReply(ok: true, returned: 64, size: 64, bus: 9)
+    for (plugOk, returned) in [(false, 8'u32), (true, 6'u32), (true, 8'u32)]:
+      plug = HotplugReply(ok: plugOk, returned: returned, size: 8)
+      doAssert windowsAnswer("x", calls) == naNetwork, "iSCSI, hot-plug ok " & $plugOk
+    reply = StorageReply(ok: true, returned: 64, size: 64, bus: 11)
     for (plugOk, returned, size, removable, media, device, want, what) in [
         (false, 8'u32, 8'u32, false, false, false, naUnknown, "hot-plug query failed"),
         (true, 6'u32, 8'u32, false, false, false, naUnknown, "short hot-plug reply"),

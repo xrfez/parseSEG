@@ -207,8 +207,8 @@ proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): u
 
 proc volumeDevice(calls: WinCalls, drive: string, bus: var uint32): Hotplug {.raises: [].} =
   # What the device of a drive (`Z:`) says of hot-plugging, and its `bus`;
-  # `hpUnknown` (and `bus` untouched) when the volume cannot be opened or
-  # either query fails. BusType ends at byte 32 of STORAGE_DEVICE_DESCRIPTOR,
+  # `hpUnknown` when the volume cannot be opened or either query fails, with
+  # `bus` set whenever the device query answered in full. BusType ends at byte 32 of STORAGE_DEVICE_DESCRIPTOR,
   # before the variable-length data; DeviceHotplug at byte 7 of
   # STORAGE_HOTPLUG_INFO.
   const
@@ -219,13 +219,39 @@ proc volumeDevice(calls: WinCalls, drive: string, bus: var uint32): Hotplug {.ra
   defer: calls.closeVolume(handle)
   let reply = calls.queryStorage(handle)
   if not reply.ok or min(reply.returned, reply.size) < busEnd: return hpUnknown
+  bus = reply.bus # known before the hot-plug query: an iSCSI disk is network storage
   let plug = calls.queryHotplug(handle)
   if not plug.ok or min(plug.returned, plug.size) < hotplugEnd: return hpUnknown
-  bus = reply.bus
   result =
     if plug.deviceHotplug: hpDevice
     elif plug.mediaHotplug or plug.mediaRemovable or reply.removable: hpMedia
     else: hpFixed
+
+type FinalPathCalls* = object
+  ## Windows: the handle calls of the final-path lookup (`finalPathVia`), as
+  ## procs, so that its guards can be checked with made-up answers on any OS.
+  open*: proc (path: string): int {.closure, gcsafe, raises: [].}
+    ## `CreateFileW` of `path` with no access and its links followed: the
+    ## handle, or -1.
+  name*: proc (handle: int, size: int, text: var string): uint32 {.closure, gcsafe, raises: [].}
+    ## `GetFinalPathNameByHandleW` into a buffer of `size` units: the length
+    ## written, or the size needed when `size` is too small, or 0 on failure;
+    ## `text` holds what was written.
+  close*: proc (handle: int) {.closure, gcsafe, raises: [].} ## `CloseHandle`.
+
+proc finalPathVia*(path: string, calls: FinalPathCalls): string {.raises: [].} =
+  ## Windows: the final path of `path` by `calls`; "" when it cannot be
+  ## opened or named. The handle is closed once when it was opened. The size
+  ## needed is returned when the buffer is too small, so a second call fits.
+  let handle = calls.open(path)
+  if handle == -1: return ""
+  defer: calls.close(handle)
+  var size = max(path.len + 2, 1024)
+  var n = calls.name(handle, size, result)
+  if n >= uint32(size):
+    size = int(n) + 1
+    n = calls.name(handle, size, result)
+  if n == 0 or n >= uint32(size): result = ""
 
 proc placeAnswer(calls: WinCalls, full, path: string): NetworkAnswer =
   # Where the absolute path `full` lies, by its volume and the attributes of
@@ -403,22 +429,23 @@ elif defined(windows):
   proc closeVolume(handle: int) {.raises: [].} =
     discard closeHandle(handle)
 
-  proc finalPathOf(path: string): string {.raises: [].} =
-    # `GetFinalPathNameByHandleW` (normalized, with a drive letter) of `path`
-    # opened with no access and its links followed; a directory opens with
-    # FILE_FLAG_BACKUP_SEMANTICS. The size needed is returned when the buffer
-    # is too small, so a second call fits.
+  proc openFinal(path: string): int {.raises: [].} =
+    # A directory opens with FILE_FLAG_BACKUP_SEMANTICS.
     let handle = createFileW(newWideCString(path), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
       FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
-    if handle == INVALID_HANDLE_VALUE: return ""
-    defer: discard closeHandle(handle)
-    var buf = newSeq[Utf16Char](max(path.len + 2, 1024))
-    var n = getFinalPathNameByHandleW(cast[pointer](handle), addr buf[0], uint32(buf.len), 0)
-    if n >= uint32(buf.len):
-      buf.setLen(int(n) + 1)
-      n = getFinalPathNameByHandleW(cast[pointer](handle), addr buf[0], uint32(buf.len), 0)
-    if n == 0 or n >= uint32(buf.len): return ""
-    $cast[WideCString](addr buf[0])
+    if handle == INVALID_HANDLE_VALUE: -1 else: int(handle)
+
+  proc nameFinal(handle: int, size: int, text: var string): uint32 {.raises: [].} =
+    var buf = newSeq[Utf16Char](size)
+    result = getFinalPathNameByHandleW(cast[pointer](handle), addr buf[0], uint32(size), 0)
+    if result > 0 and result < uint32(size): text = $cast[WideCString](addr buf[0])
+
+  proc closeFinal(handle: int) {.raises: [].} =
+    discard closeHandle(handle)
+
+  proc finalPathOf(path: string): string {.raises: [].} =
+    # `GetFinalPathNameByHandleW` (normalized, with a drive letter) of `path`.
+    finalPathVia(path, FinalPathCalls(open: openFinal, name: nameFinal, close: closeFinal))
 
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =
     ## Where `path` lies (see the module documentation).
