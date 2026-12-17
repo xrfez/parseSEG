@@ -62,6 +62,7 @@ export traceindex.SeismicFile, traceindex.openSeismic, traceindex.close, tracein
   traceindex.path, traceindex.fromCache, traceindex.demuxPath, traceindex.len,
   traceindex.kind, traceindex.log, traceindex.recordCount, traceindex.maxSamples,
   traceindex.traceEntry, traceindex.hasKeys, traceindex.traceKeys, traceindex.traceKeysInto,
+  traceindex.headerKeysInto,
   traceindex.startTimeMs, traceindex.startTimeMsInto, traceindex.recordTimeZeroUs,
   traceindex.traceOrientation,
   traceindex.recordOrientation,

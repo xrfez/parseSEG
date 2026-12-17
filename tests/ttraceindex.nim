@@ -1,7 +1,16 @@
 ## Trace index, memory-mapped range reads (task 6.1) and the headers-only
 ## reads (task 6.5), on the sample files, tape images and damaged input.
+##
+## Header keys: seen failing when both `headerKeysInto` overloads delegated
+## to `traceKeysInto` and copied the changed keys, and when the slice overload
+## reopened the path after replacement.
 
 import std/[assertions, os, strutils]
+when defined(posix):
+  import std/posix
+
+from parseSEG import finishBytes, headerKeysInto, openSeismicWriterBytes,
+  SegyOutputOptions, writeTrace
 
 import parseSEG/common/errors
 
@@ -35,6 +44,15 @@ proc indexOf(src: RecordSource, kind: SeismicKind): TraceIndex =
   try: result = buildIndex(src, kind)
   finally: src.close()
 
+proc headerKeysSegy(x: float64): seq[byte] =
+  var w = openSeismicWriterBytes(SegyOutputOptions())
+  for i in 0..1:
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), 2000.0, tsLive)
+    (k.srcX, k.srcY) = (x + float64(i), 2000.0)
+    w.writeTrace(k, [1'f32, 2])
+  w.finishBytes()
+
 type CountingSource = ref object of RecordSource
   inner: RecordSource
   copied, seeked: int64
@@ -55,6 +73,89 @@ method seekForward(s: CountingSource; n: int64): int64 {.raises: [CatchableError
 
 proc main*() =
   let tmp = scratchDir("parseseg_ttraceindex")
+
+  block header_keys_on_disk:
+    let path = tmp / "header_keys.sgy"
+    writeBytes(path, headerKeysSegy(1000))
+    for access in [faMapped, faUnmapped]:
+      var f = openSeismic(path, keys = true, opts = OpenOptions(access: access))
+      doAssert f.access == access and f.len == 2
+      f.mindex.keys[0].srcX = 3000
+      f.mindex.keys[1].srcX = 3001
+      var dst: array[3, TraceKeys]
+      f.headerKeysInto([1, 0, 1], dst)
+      doAssert dst[0].srcX == 1001 and dst[1].srcX == 1000 and dst[2].srcX == 1001,
+        "header keys in list order with " & $access
+      f.headerKeysInto(0..1, dst.toOpenArray(0, 1))
+      doAssert dst[0].srcX == 1000 and dst[1].srcX == 1001,
+        "header keys in slice order with " & $access
+      f.traceKeysInto(0..1, dst.toOpenArray(0, 1))
+      doAssert dst[0].srcX == 3000 and dst[1].srcX == 3001, "stored keys are still visible"
+      f.close()
+
+  when defined(linux):
+    block header_keys_after_path_replacement:
+      for access in [faMapped, faUnmapped]:
+        let path = tmp / ($access & ".sgy")
+        writeBytes(path, headerKeysSegy(1000))
+        var f = openSeismic(path, keys = true, opts = OpenOptions(access: access))
+        f.mindex.keys[0].srcX = 3000
+        moveFile(path, path & ".moved")
+        writeBytes(path, headerKeysSegy(9000))
+        var replacement = openSeismic(path, keys = true)
+        doAssert replacement.traceKeys(0).srcX == 9000
+        var dst: array[1, TraceKeys]
+        f.headerKeysInto(0..0, dst)
+        doAssert dst[0].srcX == 1000, "header keys from the held file with " & $access
+        replacement.close()
+        f.close()
+
+  block header_keys_in_memory:
+    var f = openSeismicBytes(headerKeysSegy(1000), tmp / "no_file.sgy", keys = true)
+    doAssert f.inMemory
+    f.mindex.keys[1].srcX = 3001
+    var dst: array[1, TraceKeys]
+    f.headerKeysInto([1], dst)
+    doAssert dst[0].srcX == 1001, "header keys from the held bytes"
+    doAssert not fileExists(f.path)
+    f.close()
+
+  block header_keys_seg2:
+    var f = openSeismic(demoDir() / "line.sg2", keys = true)
+    doAssert f.kind == skSeg2
+    f.mindex.keys[1].rcvX = 3001
+    var dst: array[1, TraceKeys]
+    f.headerKeysInto(1..1, dst)
+    doAssert dst[0].rcvX == 2, "header keys from the SEG-2 descriptor"
+    f.close()
+
+  block header_keys_arguments:
+    var f = openSeismicBytes(headerKeysSegy(1000), "keys")
+    var dst: array[1, TraceKeys]
+    var empty: array[0, TraceKeys]
+    doAssertRaises(ValueError): f.headerKeysInto([0], empty)
+    doAssertRaises(ValueError): f.headerKeysInto(0..0, empty)
+    doAssertRaises(ValueError): f.headerKeysInto([f.len], dst)
+    doAssertRaises(ValueError): f.headerKeysInto(f.len + 1 .. f.len, empty)
+    f.headerKeysInto(f.len ..< f.len, empty)
+    f.close()
+    f.headerKeysInto([], empty)
+    try:
+      f.headerKeysInto([0], dst)
+      doAssert false, "expected ValueError for the closed file"
+    except ValueError as e:
+      doAssert e.msg == "the file is closed", e.msg
+
+  when defined(posix):
+    block header_keys_after_a_known_cut:
+      let path = tmp / "cut_keys.sgy"
+      copyFile(demoDir() / "survey.sgy", path)
+      var f = openSeismic(path, keys = true, opts = OpenOptions(access: faMapped))
+      doAssert truncate(path.cstring, Off(f.traceEntry(f.len - 1).offset)) == 0
+      doAssert f.cutShort
+      var dst: array[1, TraceKeys]
+      doAssertRaises(SegTruncatedError): f.headerKeysInto(0..0, dst)
+      f.close()
 
   sampleBlock detect_kind:
     for n in segdFiles:
@@ -132,10 +233,12 @@ proc main*() =
   sampleBlock headers_only_reads:
     for n in segdFiles:
       let full = readSegd(exampleDir / n)
-      for h in [readSegdHeaders(exampleDir / n), (block:
-          segdToTape(full, tmp / "h.tap")
-          var src: RecordSource = openTapeImageSource(tmp / "h.tap")
-          try: readSegd(src, headersOnly = true) finally: src.close())]:
+      let diskHeaders = readSegdHeaders(exampleDir / n)
+      let tapeHeaders = block:
+        segdToTape(full, tmp / "h.tap")
+        var src: RecordSource = openTapeImageSource(tmp / "h.tap")
+        try: readSegd(src, headersOnly = true) finally: src.close()
+      for h in [diskHeaders, tapeHeaders]:
         doAssert h.records.len == full.records.len and h.log.len == full.log.len
         for r in 0..<full.records.len:
           doAssert h.records[r].traces.len == full.records[r].traces.len

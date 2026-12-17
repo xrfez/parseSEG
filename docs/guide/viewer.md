@@ -13,7 +13,7 @@ records, channel sets, keys, gathers).
 | [The navigation tree](#the-navigation-tree) | `summary`, `gathers`, `channelSets`, `componentGroupIds`, `crs` |
 | [Read what is on screen](#read-what-is-on-screen) | `readTraces`, `readTracesInto`, sample windows |
 | [Sorted views](#sorted-views) | `sortTraces`, `sortOrder` |
-| [Header columns and keys on demand](#header-columns-and-keys-on-demand) | `traceFieldColumn`, `traceKeys(traces)` |
+| [Header columns and keys on demand](#header-columns-and-keys-on-demand) | `traceFieldColumn`, `traceKeys(traces)`, `headerKeysInto` |
 | [Read ahead](#read-ahead-without-blocking-the-ui) | `newPrefetcher`, `tryNext`, `seek`, `nextInto`, `recycle` |
 | [Other programs and an open file](#other-programs-and-a-file-that-is-open) | Windows sharing, `faUnmapped`, appends, renames, deletes |
 | [A file cut short](#a-file-cut-short-while-it-is-open) | `cutShort`, `dcTruncated`, `SegTruncatedError` |
@@ -286,7 +286,9 @@ f.close()
 ```
 
 Keys made on demand are the file's own geometry: geometry joined with `applySurvey` or
-`applyGeometry` lives only in stored keys.
+`applyGeometry` lives only in stored keys. Use `f.headerKeysInto(traces, dst)` to read
+the file's own keys even after a join. It decodes from the open file or buffer without
+opening the path, and raises `SegTruncatedError` if the file is found cut short.
 
 When the user first asks for geometry of the whole file, `ensureKeys` builds the stored keys
 (as `keys = true` would, with progress and cancel). `keysRevision` goes up whenever stored

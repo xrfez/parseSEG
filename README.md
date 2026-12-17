@@ -93,6 +93,9 @@ for row in f.traceHeaders(3): echo row.field, " = ", row.value, " @", row.offset
 
 `fieldNames(hbSegyTrace)` lists the field names of a header block. The `parseSEG dump` command below shows them for a real file.
 
+Use `f.headerKeysInto(traces, dst)` to read the file's own keys into a buffer after
+applying survey geometry. It reads the headers from the open file without reopening its path.
+
 ### Large files: read ahead, threads, index cache
 
 ```nim

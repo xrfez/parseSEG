@@ -55,7 +55,7 @@ type
     ## decodes defers the unmap to the prefetcher's `close`.
     src: MemFileSource
     tempPath: string ## A demultiplexed copy to delete with the map ("" if none).
-    pins: int        ## Live `MapPin`s (prefetchers); read and changed under `mapLock`.
+    pins: int ## Live `MapPin`s (prefetchers); read and changed under `mapLock`.
     parkedEntries: seq[TraceEntry]
       ## The index tables of a file destroyed while pinned: the prefetchers
       ## read them through raw pointers, so they live as long as the map.
@@ -142,15 +142,15 @@ type
       ## `traceKeysInto` or `startTimeMs` call). Read-only after that, so any
       ## number of threads may read keys. A call checks that it still fits
       ## `index.segy` (`planFits`) and resolves its own otherwise.
-    path: string      ## See `path`.
+    path: string ## See `path`.
     demuxPath: string ## See `demuxPath`.
-    map: MapRef       ## nil once closed.
-    stamp: FileStamp  ## The file as opened, for `saveIndex`.
-    memId: int        ## See `inMemory`: 0 for a disk file, else unique to the open.
-    openNo: int       ## See `openId`: unique to the open, disk or memory.
-    walkLog: int      ## Entries of `index.log` the walk (or the cache) made.
-    twos: bool        ## Opened with `twosComplement8015`.
-    cached: bool      ## See `fromCache`.
+    map: MapRef ## nil once closed.
+    stamp: FileStamp ## The file as opened, for `saveIndex`.
+    memId: int ## See `inMemory`: 0 for a disk file, else unique to the open.
+    openNo: int ## See `openId`: unique to the open, disk or memory.
+    walkLog: int ## Entries of `index.log` the walk (or the cache) made.
+    twos: bool ## Opened with `twosComplement8015`.
+    cached: bool ## See `fromCache`.
 
 func index*(f: SeismicFile): lent TraceIndex {.inline.} =
   ## The file's trace index, read-only: the entries, keys, the standard's
@@ -638,8 +638,8 @@ proc remapWritable*(f: var SeismicFile) =
     raise newException(ValueError, f.path & " holds multiplexed SEG-D, which cannot be " &
       "edited in place; convert it to a demultiplexed file first (`parseseg convert " &
       "--to=segd`, `convertSegdRevision`) and edit that")
-  let src = openMemFileSource(f.path, writable = true, access = f.access) # before the ref
-    # (as in `openMapped`), the way the file was opened
+  # As in `openMapped`, open the source before the ref and keep the file's access mode.
+  let src = openMemFileSource(f.path, writable = true, access = f.access)
   let m = MapRef(src: src) # unmapped on a raise
   if m.src.size != f.map.src.size:
     raise newException(ValueError, f.path & " changed size since it was opened (" &
@@ -850,7 +850,7 @@ proc flush*(f: SeismicFile) =
 
 type
   KeyReader = object
-    # Per-call state of `traceKeysInto`: buffers reused across traces.
+    # Per-call state for decoding header keys: buffers reused across traces.
     own: GeometryReader ## SEG-Y: a plan made for this call (`useOwn`).
     useOwn: bool
       ## The file's plan (`gr`) does not fit its SEG-Y description any more
@@ -950,13 +950,13 @@ proc keysOf(f: SeismicFile, r: var KeyReader, mem: ptr UncheckedArray[byte], siz
     traceKeys(ix.seg2, t)
   of skUnknown: initTraceKeys() # no traces
 
-template keysLoop(f: SeismicFile, dst: var openArray[TraceKeys], count: int,
+proc checkKeysLength(count, dstLen: int) {.inline.} =
+  if dstLen != count:
+    raise newException(ValueError, "need " & $count & " keys, got " & $dstLen)
+
+template decodeKeysLoop(f: SeismicFile, dst: var openArray[TraceKeys], count: int,
     traceAt: untyped) =
-  if dst.len != count:
-    raise newException(ValueError, "need " & $count & " keys, got " & $dst.len)
-  if f.hasKeys:
-    for k in 0 ..< count: dst[k] = f.idx.keys[traceAt(k)]
-  elif count > 0:
+  if count > 0:
     f.requireOpen()
     f.requireUncutFirst()
     let mem = f.unsafeMemory
@@ -983,12 +983,21 @@ template keysLoop(f: SeismicFile, dst: var openArray[TraceKeys], count: int,
         dst[k] = f.keysOf(r, mem, size, traceAt(k))
     f.requireUncut()
 
+template keysLoop(f: SeismicFile, dst: var openArray[TraceKeys], count: int,
+    traceAt: untyped) =
+  checkKeysLength(count, dst.len)
+  if f.hasKeys:
+    for k in 0 ..< count: dst[k] = f.idx.keys[traceAt(k)]
+  else:
+    decodeKeysLoop(f, dst, count, traceAt)
+
 proc traceKeysInto*(f: SeismicFile, traces: openArray[int], dst: var openArray[TraceKeys]) =
   ## The keys of each trace of `traces` into `dst` (`dst.len == traces.len`).
   ## A file opened with `keys = true` copies its stored keys (with any
   ## `applyGeometry` or `applySurvey` changes); otherwise the keys are made
-  ## on demand from the mapped headers, exactly as `openSeismic(keys = true)`
-  ## makes them (the file's own geometry: survey changes are not applied).
+  ## on demand from the held file's headers, as `openSeismic(keys = true)`
+  ## makes them. Use `headerKeysInto` to decode the headers regardless of
+  ## stored keys.
   ## On demand costs about what the index walk spends per trace, but only for
   ## the traces asked for. Raises `ValueError` for a trace out of range, a
   ## closed file or a `dst` of the wrong length, and on demand
@@ -1004,6 +1013,29 @@ proc traceKeysInto*(f: SeismicFile, traces: Slice[int], dst: var openArray[Trace
   checkSpan(traces, f.len)
   template at(k: int): int = traces.a + k
   keysLoop(f, dst, spanLen(traces), at)
+
+proc headerKeysInto*(f: SeismicFile, traces: openArray[int], dst: var openArray[TraceKeys]) =
+  ## Decodes each selected trace's keys from the held file's headers into
+  ## `dst` (`dst.len == traces.len`), regardless of stored keys. Reads the
+  ## map, unmapped handle, demultiplexed copy or held bytes without opening
+  ## the path. Raises `ValueError` for a trace out of range, a closed file
+  ## with a nonempty selection or a buffer of the wrong length. Raises
+  ## `SegTruncatedError` for a file found cut short (`cutShort`).
+  for i in traces:
+    f.requireTrace(i)
+  checkKeysLength(traces.len, dst.len)
+  template at(k: int): int = traces[k]
+  decodeKeysLoop(f, dst, traces.len, at)
+
+proc headerKeysInto*(f: SeismicFile, traces: Slice[int], dst: var openArray[TraceKeys]) =
+  ## Decodes a range of trace headers from the held file without opening the
+  ## path, as the list overload does. An empty range must start in `0 .. f.len`.
+  ## Raises `SegTruncatedError` for a file found cut short.
+  checkSpan(traces, f.len)
+  let count = spanLen(traces)
+  checkKeysLength(count, dst.len)
+  template at(k: int): int = traces.a + k
+  decodeKeysLoop(f, dst, count, at)
 
 proc ensureKeys*(f: var SeismicFile, progress: Progress = nil) =
   ## Builds the stored keys of a file opened without them, exactly as
@@ -1291,8 +1323,8 @@ proc recordOrientation*(f: SeismicFile, record: int): Option[SegdOrientation] =
 
 const
   BlockTypeSensorInfo = 0x41'u8
-  SerialFirst = 13   # 0-based: byte 14 of the Sensor Info block
-  SerialLast = 30    # 0-based: byte 31
+  SerialFirst = 13 # 0-based: byte 14 of the Sensor Info block
+  SerialLast = 30  # 0-based: byte 31
 
 proc firstSensorSerial(area: openArray[byte]): Option[string] =
   # The serial of the first Sensor Info block: bytes 14-31, trimmed of blanks
@@ -1476,7 +1508,7 @@ template decodeLoop(f: SeismicFile, count: int, sel: ptr UncheckedArray[int], po
         fail(rowAt(k), k, i, e, why)
     when failedRows isnot typeof(nil):
       var rows = move failedRows[] # sorted through a local: `failedRows[].sort()`
-      rows.sort()                  # makes C that does not compile (Nim 2.4.2)
+      rows.sort() # makes C that does not compile (Nim 2.4.2)
       failedRows[] = move rows
   failed
 
@@ -1672,7 +1704,8 @@ proc readTracesInto*[T: SampleType](f: SeismicFile, traces: openArray[int],
   f.advise(traces, dst.shape[1], 0)
   template trace(k: int): int = traces[k]
   template rowOf(k: int): ptr UncheckedArray[T] = rowPtr(dst, row + k)
-  decodeLoop(f, traces.len, selOf(traces), 0, trace, rowOf, dst.shape[1], 0, log, T, addr failedRows)
+  decodeLoop(f, traces.len, selOf(traces), 0, trace, rowOf, dst.shape[1], 0, log, T,
+      addr failedRows)
 
 proc readTracesInto*[T: SampleType](f: SeismicFile, traces: Slice[int], samples: Slice[int],
     dst: var Tensor[T], failedRows: var seq[int], row = 0): int =
@@ -1689,7 +1722,8 @@ proc readTracesInto*[T: SampleType](f: SeismicFile, traces: Slice[int], samples:
   f.advise(traces, dst.shape[1], samples.a)
   template trace(k: int): int = traces.a + k
   template rowOf(k: int): ptr UncheckedArray[T] = rowPtr(dst, row + k)
-  decodeLoop(f, count, nil, traces.a, trace, rowOf, dst.shape[1], samples.a, log, T, addr failedRows)
+  decodeLoop(f, count, nil, traces.a, trace, rowOf, dst.shape[1], samples.a, log, T,
+      addr failedRows)
 
 proc readTracesInto*[T: SampleType](f: SeismicFile, traces: openArray[int],
     samples: Slice[int], dst: var Tensor[T], failedRows: var seq[int], row = 0): int =
@@ -1704,7 +1738,8 @@ proc readTracesInto*[T: SampleType](f: SeismicFile, traces: openArray[int],
   f.advise(traces, dst.shape[1], samples.a)
   template trace(k: int): int = traces[k]
   template rowOf(k: int): ptr UncheckedArray[T] = rowPtr(dst, row + k)
-  decodeLoop(f, traces.len, selOf(traces), 0, trace, rowOf, dst.shape[1], samples.a, log, T, addr failedRows)
+  decodeLoop(f, traces.len, selOf(traces), 0, trace, rowOf, dst.shape[1], samples.a, log, T,
+      addr failedRows)
 
 func maxSamples*(f: SeismicFile, traces: Slice[int]): int =
   ## Largest sample count in the trace range (0 when empty). Raises

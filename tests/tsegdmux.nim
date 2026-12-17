@@ -3,6 +3,7 @@
 ## copy, and `openSeismic` on a multiplexed file. There is no real
 ## multiplexed sample file, so every record here is built by `muxRecord`,
 ## which writes the bytes the spec describes (`segd_rev0.md` §2.3, §3.6, §5).
+## Header keys seen failing when `headerKeysInto` copied the changed stored keys.
 
 import std/[assertions, os, math, options]
 
@@ -32,14 +33,14 @@ type
 
   MuxSpec = object
     code: int
-    sets: seq[seq[MuxSet]]    ## Channel sets per scan type.
-    scans: seq[int]           ## Scans per scan type.
-    window: seq[int]          ## Scans the channel set windows announce (default: `scans`).
-    bsi16: int                ## Base scan interval in 1/16 ms.
-    bytesPerScan: int         ## GH#1 bytes 20-22; -1 = computed.
-    twiFrom: int              ## First scan with TWI = 1; -1 = never.
-    dpToggles: bool           ## Toggle DP at each new scan type.
-    cutLastScan: int          ## Bytes cut off the last scan.
+    sets: seq[seq[MuxSet]] ## Channel sets per scan type.
+    scans: seq[int]        ## Scans per scan type.
+    window: seq[int]       ## Scans the channel set windows announce (default: `scans`).
+    bsi16: int             ## Base scan interval in 1/16 ms.
+    bytesPerScan: int      ## GH#1 bytes 20-22; -1 = computed.
+    twiFrom: int           ## First scan with TWI = 1; -1 = never.
+    dpToggles: bool        ## Toggle DP at each new scan type.
+    cutLastScan: int       ## Bytes cut off the last scan.
 
 func initSpec(code: int, sets: seq[seq[MuxSet]], scans: seq[int]): MuxSpec =
   MuxSpec(code: code, sets: sets, scans: scans, window: scans, bsi16: 32, bytesPerScan: -1,
@@ -343,7 +344,7 @@ proc main*() =
     let body = s.muxRecord
     let hb = s.headerBlock.len
     var head = body[0 ..< hb]
-    head[24] = 2      # S/B
+    head[24] = 2 # S/B
     head[23] = head[23] or 1 # S/BX = 1
     let stride = s.layoutBytes(0)
     let sink = openTapeImageSink(tmp / "gap.tap")
@@ -475,6 +476,12 @@ proc main*() =
     doAssert sel[1, 8] == 0 # trace 1 has 8 samples, padded
     let k = f.traceKeys(6)
     doAssert k.record == 12 and k.channel == 3
+    f.mindex.keys[6].channel = 99
+    var headerKeys: array[1, TraceKeys]
+    f.headerKeysInto([6], headerKeys)
+    doAssert headerKeys[0].record == 12 and headerKeys[0].channel == 3,
+      "header keys from the demultiplexed copy"
+    f.mindex.keys[6] = k
     # Keys on demand (14.3a) come from the demultiplexed copy's headers too.
     var plain = openSeismic(tmp / "m15.sgd", opts = OpenOptions(demuxDir: dir))
     doAssert not plain.hasKeys and $plain.traceKeys(0..11) == $f.traceKeys(0..11)
