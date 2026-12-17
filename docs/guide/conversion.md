@@ -238,7 +238,10 @@ doAssert go.recordsAt(stationKey(10, 104, 1), rdReceiver) == @[1'i64]
   for the whole file (`P1Options.angleUnit`, by default decided from its first records).
   `readSps` keeps the text of every record for the byte-exact write-back;
   `SpsOptions(keepRaw: false)` reads the values only (`g.addSps(path)` does).
-  A picked-columns read can be written only with its raw text.
+  A point record read with `pointColumns` or relation record read with
+  `relationColumns` is written only from its raw text; if it cannot, the whole
+  write is withheld, including in lenient mode. A kind read with the standard
+  columns is written in those columns.
 - A station that a survey file gives twice is reported in `g.log`; the later coordinates are
   used.
 

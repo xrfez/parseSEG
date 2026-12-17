@@ -6,8 +6,9 @@
 ## record and channel → source and receiver stations; O: the same layout in
 ## the receiver domain, see `SpsRelation`) and, optionally, comments (C).
 ## `readSps` reads any mix into one `SpsFile`. `writeSps` preserves raw records
-## and encodes edits to standard-column records. A picked-columns read can be
-## written only with its raw text.
+## and encodes edits to standard-column records. A record of a kind read with
+## the caller's columns is written only from its raw text; otherwise the
+## whole write is withheld.
 ##
 ## Reading continues after a bad record. Each diagnostic in `SpsFile.log`
 ## gives the 0-based line number (`record`) and, for a field, its range
@@ -253,12 +254,13 @@ type
       ## file's revision (`specPointColumns`). Ranges that fail `check` raise
       ## `ValueError` before anything is read. The revision still decides how
       ## numbers read (1.0 names, 2.1 implied decimals); records read with
-      ## these columns do not vote for it (see `readSps`). A file read with
-      ## these columns can be written only with its raw text.
+      ## these columns do not vote for it (see `readSps`). A point record of
+      ## this kind can be written only from its raw text; otherwise the whole
+      ## write is withheld.
     relationColumns*: Option[SpsRelationColumns]
       ## Where the fields of relation records stand; as `pointColumns`
-      ## (`specRelationColumns`). A file read with these columns can be
-      ## written only with its raw text.
+      ## (`specRelationColumns`). A relation record of this kind can be
+      ## written only from its raw text; otherwise the whole write is withheld.
     headerLines*: Natural
       ## The first n lines are the file's header: its H records are parsed,
       ## its other lines are kept raw in `others` (an info diagnostic counts
@@ -1738,26 +1740,20 @@ proc headerLine(h: SpsHeader): string =
   if h.raw.len > 0 and h.raw[0] == 'H' and sameValues(parseHeader(h.raw), h): h.raw
   else: encodeSps(h)
 
-func ownColumnsWhy(rawLen: int, keepRaw, otherRev: bool): string =
-  # First match: the line says which case left no raw text to write.
-  if otherRev: "written to another revision after a read with its own columns"
-  elif not keepRaw: "raw dropped by keepRaw false after a read with its own columns"
-  elif rawLen == 0: "added after a read with its own columns"
-  else: "edited after a read with its own columns"
-
 proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
   ## Writes `f` to `s`: records in file order (`f.order`), then any records
   ## added to the lists since. Records are validated first: a value that does
   ## not fit its field is an error, and nothing is written unless
   ## `opts.lenient` (then the record is written as read, or skipped if it
   ## has no raw text). Unchanged records are written byte for byte. A
-  ## picked-columns read (`pointColumns` or `relationColumns`) can be written
-  ## only with its raw text. An edited record, one added after the read, one
-  ## whose raw text was dropped by `keepRaw: false`, or a write to another
-  ## revision, each gives one error naming the record and which of these it
-  ## is (the first that applies), and nothing is written, even in lenient
-  ## mode. Output is always text lines (fixed 80-byte or EBCDIC input comes
-  ## back as lines). A file built by hand is written like one that was read;
+  ## point record read with `pointColumns` or relation record read with
+  ## `relationColumns` can be written only from its raw text. If it cannot,
+  ## the diagnostic says "<kind> record <n> cannot be written from its raw
+  ## text (none, changed values, or another revision); a record read with its
+  ## own columns is written only from its raw text". The whole write is
+  ## withheld, even in lenient mode. Output is always text lines (fixed 80-byte
+  ## or EBCDIC input comes back as lines). A file built by hand is written
+  ## like one that was read;
   ## its records are Rev 2.1 unless `f.revision` says 1.0.
   let fileRev = if f.revision == spsAuto: sps21 else: f.revision
   let rev = if opts.revision == spsAuto: fileRev else: opts.revision
@@ -1798,8 +1794,9 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
         let raw = pointRaw(p, rev, fileRev, f.options)
         if raw.len > 0: lines.add raw
         elif f.options.pointColumns.isSome:
-          log.report(sevError, dcValidation, "point record " & $(e.at + 1) & " " &
-            ownColumnsWhy(p.raw.len, f.options.keepRaw, rev != fileRev),
+          log.report(sevError, dcValidation, "point record " & $(e.at + 1) &
+            " cannot be written from its raw text (none, changed values, or another revision); " &
+            "a record read with its own columns is written only from its raw text",
             loc = Location(file: f.name, record: i))
         else: lines.add encodeSps(p, rev)
       of seRelation:
@@ -1807,8 +1804,9 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
         let raw = relationRaw(r, rev, fileRev, f.options)
         if raw.len > 0: lines.add raw
         elif f.options.relationColumns.isSome:
-          log.report(sevError, dcValidation, "relation record " & $(e.at + 1) & " " &
-            ownColumnsWhy(r.raw.len, f.options.keepRaw, rev != fileRev),
+          log.report(sevError, dcValidation, "relation record " & $(e.at + 1) &
+            " cannot be written from its raw text (none, changed values, or another revision); " &
+            "a record read with its own columns is written only from its raw text",
             loc = Location(file: f.name, record: i))
         else: lines.add encodeSps(r, rev)
       of seComment:

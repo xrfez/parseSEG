@@ -38,11 +38,10 @@
 ## `parseDiagnostics` (`diagnostics_carry_columns`).
 ## With either writer refusal removed, the matching edited record was encoded
 ## in the specification's columns (`edited_point_refused`, `edited_relation_refused`).
-## With the one "edited" line left in place, an unedited picked-columns read
-## written to the other revision, one read with `keepRaw` false, and a record
-## appended after the read each said "edited", and two refusals on a revision
-## change both named output line 1 (`another_revision_refused`,
-## `keepraw_false_refused`, `added_record_refused`).
+## With the old history-specific refusal message left in place, the sentence
+## assertions fail for picked-columns refusals
+## assertions fail (`another_revision_refused`, `keepraw_false_refused`,
+## `added_record_refused`, `edited_point_refused`, `edited_relation_refused`).
 
 import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
@@ -327,9 +326,11 @@ proc another_revision_refused() =
   doAssert f.points[0].raw.len > 0 and f.points[0].easting == 400000.5
   let back = spsText(f, SpsWriteOptions(revision: sps10))
   doAssert back.text.len == 0, "a revision change of a picked-columns read writes nothing"
-  doAssert back.log.has("point record 1 written to another revision", sevError), $back.log
-  doAssert back.log.has("point record 2 written to another revision", sevError), $back.log
-  doAssert back.log.has("relation record 1 written to another revision", sevError), $back.log
+  const refusal = "cannot be written from its raw text (none, changed values, or another revision); " &
+    "a record read with its own columns is written only from its raw text"
+  doAssert back.log.has("point record 1 " & refusal, sevError), $back.log
+  doAssert back.log.has("point record 2 " & refusal, sevError), $back.log
+  doAssert back.log.has("relation record 1 " & refusal, sevError), $back.log
   for d in back.log:
     if d.severity == sevError: doAssert "edited" notin d.msg, $d
   doAssert back.log[0].severity == sevInfo and back.log[0].loc.record == 0, $back.log[0]
@@ -340,7 +341,7 @@ proc another_revision_refused() =
   var edited = parseSps(text, "rev.sps", opts)
   edited.points[0].easting = 1.5
   let both = spsText(edited, SpsWriteOptions(revision: sps10))
-  doAssert both.log.has("point record 1 written to another revision", sevError), $both.log
+  doAssert both.log.has("point record 1 " & refusal, sevError), $both.log
   doAssert "edited" notin both.log[1].msg, $both.log[1]
   let plain = spsText(parseSps(text, "plain.sps"), SpsWriteOptions(revision: sps10))
   doAssert plain.log.count(sevError) == 0 and plain.text.len > 0,
@@ -349,12 +350,12 @@ proc another_revision_refused() =
     SpsOptions(relationColumns: some(specRelationColumns(sps21))))
   let relBack = spsText(relOnly, SpsWriteOptions(revision: sps10))
   doAssert relBack.text.len == 0 and
-    relBack.log.has("relation record 1 written to another revision", sevError), $relBack.log
+    relBack.log.has("relation record 1 " & refusal, sevError), $relBack.log
   doAssert not relBack.log.has("point record", sevError), $relBack.log
   let ptOnly = parseSps(text, "ptonly.sps",
     SpsOptions(pointColumns: some(specPointColumns(sps21))))
   let ptBack = spsText(ptOnly, SpsWriteOptions(revision: sps10))
-  doAssert ptBack.log.has("point record 1 written to another revision", sevError) and
+  doAssert ptBack.log.has("point record 1 " & refusal, sevError) and
     not ptBack.log.has("relation record", sevError), $ptBack.log
 
 proc keepraw_false_refused() =
@@ -371,9 +372,11 @@ proc keepraw_false_refused() =
   doAssert f.points[0].easting == 400000.5
   let back = spsText(f)
   doAssert back.text.len == 0, "keepRaw false on a picked-columns read writes nothing"
-  doAssert back.log.has("point record 1 raw dropped by keepRaw false", sevError), $back.log
-  doAssert back.log.has("point record 2 raw dropped by keepRaw false", sevError), $back.log
-  doAssert back.log.has("relation record 1 raw dropped by keepRaw false", sevError), $back.log
+  const refusal = "cannot be written from its raw text (none, changed values, or another revision); " &
+    "a record read with its own columns is written only from its raw text"
+  doAssert back.log.has("point record 1 " & refusal, sevError), $back.log
+  doAssert back.log.has("point record 2 " & refusal, sevError), $back.log
+  doAssert back.log.has("relation record 1 " & refusal, sevError), $back.log
   for d in back.log:
     if d.severity == sevError: doAssert "edited" notin d.msg, $d
   doAssert back.log[0].loc.record == 1 and back.log[1].loc.record == 2 and
@@ -398,7 +401,8 @@ proc added_record_refused() =
   let back = spsText(f)
   doAssert back.text.len == 0, "an added record refuses the write"
   doAssert back.log.len == 1 and back.log.has(
-    "point record 3 added after a read with its own columns", sevError), $back.log
+    "point record 3 cannot be written from its raw text (none, changed values, or another revision); " &
+      "a record read with its own columns is written only from its raw text", sevError), $back.log
   doAssert "edited" notin back.log[0].msg, $back.log[0]
   doAssert back.log[0].loc.record == 4, $back.log[0]
   var x = parseSps(lines([H00v21, rel(1, 2000, 3000)]), "added.x",
@@ -409,7 +413,8 @@ proc added_record_refused() =
   x.relations.add extra
   let xb = spsText(x)
   doAssert xb.text.len == 0 and xb.log.has(
-    "relation record 2 added after a read with its own columns", sevError), $xb.log
+    "relation record 2 cannot be written from its raw text (none, changed values, or another revision); " &
+      "a record read with its own columns is written only from its raw text", sevError), $xb.log
   doAssert "edited" notin xb.log[0].msg and xb.log[0].loc.record == 2, $xb.log[0]
 
 proc edited_point_refused() =
@@ -426,7 +431,9 @@ proc edited_point_refused() =
   f.points[0].easting = 123456.5
   let s = newStringStream()
   let log = writeSps(f, s)
-  doAssert log.len == 1 and log.has("point record 1 edited after a read with its own columns",
+  doAssert log.len == 1 and log.has("point record 1 cannot be written from its raw text " &
+    "(none, changed values, or another revision); a record read with its own columns is written " &
+    "only from its raw text",
     sevError) and s.data.len == 0, "edited custom-column point must give one error and no output"
 
 proc edited_relation_refused() =
@@ -444,7 +451,9 @@ proc edited_relation_refused() =
   f.relations[0].toChannel = 241
   let opts = SpsWriteOptions(lenient: true)
   let back = spsText(f, opts)
-  const reason = "relation record 1 edited after a read with its own columns"
+  const reason = "relation record 1 cannot be written from its raw text " &
+    "(none, changed values, or another revision); a record read with its own columns is written " &
+    "only from its raw text"
   doAssert back.log.len == 1 and back.log.has(reason, sevError) and back.text.len == 0,
     "edited custom-column relation must give one error and no output in lenient mode"
   let dir = scratchDir("tspscolumns_writer")
