@@ -5,7 +5,8 @@
 ## records: receiver points (R), source points (S), relations (X: field
 ## record and channel → source and receiver stations; O: the same layout in
 ## the receiver domain, see `SpsRelation`) and, optionally, comments (C).
-## `readSps` reads any mix into one `SpsFile`. `writeSps` preserves column positions.
+## `readSps` reads any mix into one `SpsFile`. `writeSps` preserves raw records
+## and encodes edits to standard-column records.
 ##
 ## Reading continues after a bad record. Each diagnostic in `SpsFile.log`
 ## gives the 0-based line number (`record`) and, for a field, its range
@@ -219,8 +220,9 @@ type
     keepRaw*: bool = true
       ## Keep the text of every R, S, X and O record (`raw`), so that
       ## `writeSps` writes unedited records back byte for byte. Without it a
-      ## read takes about half the memory, and written records are encoded
-      ## from their values; `SurveyGeometry.addSps(path)` reads that way.
+      ## read takes about half the memory, and the writer can encode records
+      ## read with standard columns from their values. `SurveyGeometry.addSps(path)`
+      ## reads that way.
     skipBinary*: bool
       ## Pass by lines that hold bytes no text holds (a NUL or another
       ## control character but tab, form feed and CR, or DEL; bytes above 127
@@ -1700,9 +1702,8 @@ func leaveOutName(name: var string, value: float64, like: string) {.inline.} =
   # text of a numeric field: its raw text then gives the same field.
   if like.len == 0 and not value.isNaN: name = ""
 
-proc pointLine(p: SpsPoint, rev, fileRev: SpsRevision, opts: SpsOptions): string =
-  ## The raw text when `p` is unchanged since it was read with `opts` (its
-  ## raw text parses to the same values), else encoded.
+proc pointRaw(p: SpsPoint, rev, fileRev: SpsRevision, opts: SpsOptions): string =
+  # Raw text is reusable when it parses to the same values in the target revision.
   let kind = case opts.readAs
     of sraReceivers: pkReceiver
     of sraSources: pkSource
@@ -1715,9 +1716,8 @@ proc pointLine(p: SpsPoint, rev, fileRev: SpsRevision, opts: SpsOptions): string
     leaveOutName(read.lineName, read.line, p.lineName)
     leaveOutName(read.pointName, read.point, p.pointName)
     if sameValues(read, p): return p.raw
-  encodeSps(p, rev)
 
-proc relationLine(r: SpsRelation, rev, fileRev: SpsRevision, opts: SpsOptions): string =
+proc relationRaw(r: SpsRelation, rev, fileRev: SpsRevision, opts: SpsOptions): string =
   if r.raw.len > 0 and rev == fileRev and (r.raw[0] in {'X', 'O'} or opts.readAs == sraRelation):
     var scratch: DiagLog
     var quiet = quietCtx(opts, rev)
@@ -1728,7 +1728,6 @@ proc relationLine(r: SpsRelation, rev, fileRev: SpsRevision, opts: SpsOptions): 
     leaveOutName(read.fromReceiverName, read.fromReceiver, r.fromReceiverName)
     leaveOutName(read.toReceiverName, read.toReceiver, r.toReceiverName)
     if sameValues(read, r): return r.raw
-  encodeSps(r, rev)
 
 proc headerLine(h: SpsHeader): string =
   if h.raw.len > 0 and h.raw[0] == 'H' and sameValues(parseHeader(h.raw), h): h.raw
@@ -1739,8 +1738,11 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
   ## added to the lists since. Records are validated first: a value that does
   ## not fit its field is an error, and nothing is written unless
   ## `opts.lenient` (then the record is written as read, or skipped if it
-  ## has no raw text). Unchanged records are written byte for byte. Output is
-  ## always text lines (fixed 80-byte or EBCDIC input comes back as lines).
+  ## has no raw text). Unchanged records are written byte for byte. Point and
+  ## relation records read with custom columns require unchanged raw text in
+  ## the original revision. A record requiring re-encoding gives one error,
+  ## even in lenient mode, and the write produces no output. Output is always
+  ## text lines (fixed 80-byte or EBCDIC input comes back as lines).
   ## A file built by hand is written like one that was read; its records are
   ## Rev 2.1 unless `f.revision` says 1.0.
   let fileRev = if f.revision == spsAuto: sps21 else: f.revision
@@ -1773,8 +1775,24 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
           log.report(sevInfo, dcValidation, "H00 set to '" & h.data & "' for revision " & $rev,
             loc = Location(file: f.name, record: i))
         lines.add headerLine(h)
-      of sePoint: lines.add pointLine(f.points[e.at], rev, fileRev, f.options)
-      of seRelation: lines.add relationLine(f.relations[e.at], rev, fileRev, f.options)
+      of sePoint:
+        let p = f.points[e.at]
+        let raw = pointRaw(p, rev, fileRev, f.options)
+        if raw.len > 0: lines.add raw
+        elif f.options.pointColumns.isSome:
+          log.report(sevError, dcValidation,
+            "point record " & $(e.at + 1) & " edited after a read with its own columns",
+            loc = Location(file: f.name, record: i))
+        else: lines.add encodeSps(p, rev)
+      of seRelation:
+        let r = f.relations[e.at]
+        let raw = relationRaw(r, rev, fileRev, f.options)
+        if raw.len > 0: lines.add raw
+        elif f.options.relationColumns.isSome:
+          log.report(sevError, dcValidation,
+            "relation record " & $(e.at + 1) & " edited after a read with its own columns",
+            loc = Location(file: f.name, record: i))
+        else: lines.add encodeSps(r, rev)
       of seComment:
         let t = "C" & f.comments[e.at]
         lines.add t
@@ -1800,9 +1818,9 @@ proc writeSps*(f: SpsFile, s: Stream, opts = SpsWriteOptions()): DiagLog =
       if i < lines.len - 1 or f.finalNewline: s.write nl
 
 proc writeSps*(f: SpsFile, path: string, opts = SpsWriteOptions()): DiagLog =
-  ## Writes `f` to `path` through a new temporary file next to it, renamed on
-  ## success; on
-  ## validation errors nothing is written.
+  ## Writes `f` to `path` through a temporary file next to it, renamed on
+  ## success. Validation errors leave the destination untouched. This includes
+  ## edits to point or relation records read with custom columns.
   let tmp = createTempFor(path, result)
   let s = if tmp.len > 0: newFileStream(tmp, fmWrite) else: nil
   if s == nil:

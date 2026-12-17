@@ -36,6 +36,8 @@
 ## `EOF` and more taken for it (`forced_kind_reads_column_one`, `read_as_one_kind`);
 ## with the columns left out of the diagnostics, of `$`, of `toNif` and of
 ## `parseDiagnostics` (`diagnostics_carry_columns`).
+## With either writer refusal removed, the matching edited record was encoded
+## in the specification's columns (`edited_point_refused`, `edited_relation_refused`).
 
 import std/[assertions, options, os, streams, strutils, tables]
 import parseSEG
@@ -304,12 +306,51 @@ proc shifted_fields_read_with_ranges() =
     var wrongGeometry = initSurveyGeometry()
     wrongGeometry.addSps(dir / "shifted.r")
     doAssert wrongGeometry.receiverCount == 0
-    # Unchanged records are written back as read; an edited one in the
-    # specification's columns.
-    var edited = path
-    edited.points[1].easting = 401001.5
-    let back = spsText(edited).text.splitLines
-    doAssert back[1] == recs[1] and back[2] == pt(pkSource, 1000, 2000, 401001.5, 6201000.2, rev)
+    let back = spsText(path)
+    doAssert back.log.len == 0 and back.text == lines(recs), "unchanged points are written raw"
+
+proc edited_point_refused() =
+  var cols = specPointColumns(sps21)
+  cols[pfEasting] = Columns(first: 60, last: 69)
+  cols[pfNorthing] = Columns(first: 70, last: 79)
+  for field in [pfElevation, pfDay, pfTime]: cols[field] = Columns()
+  var raw = pt(pkSource, 1000, 2000, 123456.0, 6200000.0)
+  raw.putCol(47, repeat(' ', 34))
+  raw.putCol(60, "123456.0".align(10) & "6200000.0".align(10))
+  let opts = SpsOptions(pointColumns: some(cols))
+  var f = readSps(newStringStream(lines([H00v21, raw])), "shifted.s", opts)
+  doAssert f.points[0].easting == 123456.0 and f.points[0].northing == 6200000.0
+  f.points[0].easting = 123456.5
+  let s = newStringStream()
+  let log = writeSps(f, s)
+  doAssert log.len == 1 and log.has("point record 1 edited after a read with its own columns",
+    sevError) and s.data.len == 0, "edited custom-column point must give one error and no output"
+
+proc edited_relation_refused() =
+  var cols = specRelationColumns(sps21)
+  let fromChannel = cols[rfFromChannel]
+  cols[rfFromChannel] = cols[rfToChannel]
+  cols[rfToChannel] = fromChannel
+  var raw = rel(1, 2000, 3000)
+  raw.putCol(39, align("240", 5) & align("1", 5))
+  let text = lines([H00v21, raw])
+  var f = parseSps(text, "shifted.x", SpsOptions(relationColumns: some(cols)))
+  doAssert f.relations[0].fromChannel == 1 and f.relations[0].toChannel == 240
+  let unchanged = spsText(f)
+  doAssert unchanged.log.len == 0 and unchanged.text == text, "unchanged relations are written raw"
+  f.relations[0].toChannel = 241
+  let opts = SpsWriteOptions(lenient: true)
+  let back = spsText(f, opts)
+  const reason = "relation record 1 edited after a read with its own columns"
+  doAssert back.log.len == 1 and back.log.has(reason, sevError) and back.text.len == 0,
+    "edited custom-column relation must give one error and no output in lenient mode"
+  let dir = scratchDir("tspscolumns_writer")
+  defer: removeDir(dir)
+  let output = dir / "existing.x"
+  writeFile(output, text)
+  let log = writeSps(f, output, opts)
+  doAssert log.len == 1 and log.has(reason, sevError) and readFile(output) == text,
+    "a refused write must preserve the destination"
 
 proc letterless(rec: string): string = rec[1 .. ^1]
   ## `rec` without its record letter: every field a column to the left.
@@ -497,6 +538,8 @@ proc main*() =
   check_finds_each_problem()
   spec_ranges_read_as_defaults()
   shifted_fields_read_with_ranges()
+  edited_point_refused()
+  edited_relation_refused()
   read_as_one_kind()
   forced_kind_reads_column_one()
   header_lines_over_non_h_lines()
