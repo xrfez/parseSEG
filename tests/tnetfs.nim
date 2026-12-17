@@ -23,6 +23,12 @@
 ## reader ("bus 4, hpFixed"), and taking any drive type a RAM disk.
 ## Without the hot-plug query a Thunderbolt enclosure mapped ("T:\x.sgy:
 ## naLocal"); ignoring its failure or length trusted a partial reply.
+## A directory junction or symbolic link (`finalPath`, GetFinalPathNameByHandleW)
+## is placed by its final target: seen failing with the volume of the path
+## as given ("cwd C:\work: j\x.sgy: naLocal"); with a target that cannot be
+## found taken as no link ("gone\x.sgy: naLocal"); resolving any answer, not
+## only a local one, mapped a subst ("L:\x.sgy: naLocal"); and placing a path
+## that is no link twice opened its volume twice.
 
 import std/[assertions, os, strutils]
 
@@ -191,6 +197,25 @@ proc main*() =
       HotplugReply(ok: true, returned: 8, size: 8, deviceHotplug: devices[handle - 1] == 'T',
         mediaHotplug: devices[handle - 1] == 'B')
     result.closeVolume = proc (handle: int) = discard
+    result.finalPath = proc (p: string): string =
+      # Links on C:: `j` a junction and `link` a symbolic link onto the share,
+      # `usb` a junction onto U:, `self` one onto C:\data, `gone` one whose
+      # target cannot be found; `x-link.sgy` a file link onto the share.
+      # Any other path gives itself (with `\\?\`), a subst drive its folder's,
+      # a volume without a letter none.
+      const links = [(r"C:\work\j\", r"\\server\share\proj\"),
+        (r"C:\work\link\", r"\\server\share\"), (r"C:\work\usb\", r"U:\data\"),
+        (r"C:\work\self\", r"C:\data\"), (r"C:\work\gone\", ""),
+        (r"C:\work\x-link.sgy", r"\\server\share\x.sgy")]
+      var final = win32Path(p)
+      for (link, target) in links:
+        if final.toUpperAscii.startsWith(link.toUpperAscii):
+          final = if target.len == 0: "" else: target & final.substr(link.len)
+      if final.toUpperAscii.startsWith(r"L:\"): final = r"C:\data" & final.substr(2)
+      elif final.toUpperAscii.startsWith(r"S:\"): final = r"\\server\share\proj" & final.substr(2)
+      if final.len == 0 or final.startsWith(r"\\?\Volume"): ""
+      elif final.startsWith("\\\\"): r"\\?\UNC\" & final.substr(2)
+      else: r"\\?\" & final
 
   block the_windows_probe:
     for (cwd, path, want) in [
@@ -219,10 +244,33 @@ proc main*() =
         (r"C:\work", r"E:\x.sgy", naUnknown), # removable
         (r"C:\work", r"Q:\x.sgy", naUnknown), # no such drive
         (r"C:\work", r"online-only.sgy", naNetwork), # a placeholder
-        (r"Z:\", r"bad", naUnknown)]: # not made absolute
+        (r"Z:\", r"bad", naUnknown), # not made absolute
+        (r"C:\work", r"j\x.sgy", naNetwork), # a junction onto the share
+        (r"C:\work", r"C:\work\J\x.sgy", naNetwork),
+        (r"C:\work\j", r"x.sgy", naNetwork), # cwd inside the junction
+        (r"C:\work", r"\\?\C:\work\j\x.sgy", naNetwork),
+        (r"C:\work", r"link\x.sgy", naNetwork), # a symbolic link onto the share
+        (r"C:\work", r"x-link.sgy", naNetwork), # a file link onto the share
+        (r"C:\work", r"usb\x.sgy", naUnknown), # a junction onto a USB disk
+        (r"C:\work", r"gone\x.sgy", naUnknown), # no final path: never local
+        (r"C:\work", r"self\x.sgy", naLocal)]: # a junction onto the same disk
       let got = windowsAnswer(path, windowsMachine(cwd))
       doAssert got == want, "cwd " & cwd & ": " & path & ": " & $got
       doAssert unmappedByDefault(got, mapUnknown = false) == (want != naLocal)
+
+  block final_target:
+    # A path that is no link is placed once; one through a link, again by
+    # its target.
+    var calls = windowsMachine(r"C:\work")
+    var opens = 0
+    let open = calls.openVolume
+    calls.openVolume = proc (device: string): int =
+      inc opens
+      open(device)
+    doAssert windowsAnswer(r"C:\data\x.sgy", calls) == naLocal
+    doAssert opens == 1, "a path that is no link: volume opened " & $opens & " times"
+    doAssert windowsAnswer(r"self\x.sgy", calls) == naLocal
+    doAssert opens == 3, "a junction onto the same disk: volume opened " & $(opens - 1) & " times"
 
   block volume_query:
     var calls = windowsMachine(r"C:\work")

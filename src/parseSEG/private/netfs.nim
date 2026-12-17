@@ -22,6 +22,9 @@
 ##   A remote drive, a UNC path, a drive letter a network redirector serves
 ##   and a cloud placeholder (offline or recalled on access) count as network
 ##   storage. A removable drive, a CD-ROM and an inconclusive probe are `naUnknown`.
+##   A local path through a directory junction or a symbolic link is placed
+##   again by its final target (`GetFinalPathNameByHandleW`): one into a share
+##   is network storage, and one whose target cannot be found is `naUnknown`.
 ##
 ## `faAuto` reads unmapped on a network file system, and also when the
 ## answer is `naUnknown` where no guard takes a failed read of a map
@@ -173,6 +176,10 @@ type WinCalls* = object
   queryHotplug*: proc (handle: int): HotplugReply {.closure, gcsafe, raises: [].}
     ## Hot-plug query, on the handle of the device query.
   closeVolume*: proc (handle: int) {.closure, gcsafe, raises: [].} ## Close a volume handle.
+  finalPath*: proc (path: string): string {.closure, gcsafe, raises: [].}
+    ## `GetFinalPathNameByHandleW` of `path` opened with its links followed:
+    ## the path it reaches through a directory junction or a symbolic link
+    ## (``\\?\C:\x``, ``\\?\UNC\server\share\x``).
 
 proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): uint32 =
   # The drive type of the volume of `full` (an absolute path), a `subst`
@@ -215,14 +222,9 @@ proc volumeDevice(calls: WinCalls, drive: string, bus: var uint32): Hotplug {.ra
     elif plug.mediaHotplug or plug.mediaRemovable or reply.removable: hpMedia
     else: hpFixed
 
-proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
-  ## Windows: where `path` lies, from what `calls` answer (see the module
-  ## documentation). The path is made absolute first (`fullPath`):
-  ## `GetVolumePathNameW` takes a path without a volume (`x.sgy`,
-  ## ``\data\x.sgy``) as one on the boot volume, also when the current
-  ## directory is on a share. When it cannot be made absolute: `naUnknown`.
-  let full = calls.fullPath(path)
-  if full.len == 0: return naUnknown
+proc placeAnswer(calls: WinCalls, full, path: string): NetworkAnswer =
+  # Where the absolute path `full` lies, by its volume and the attributes of
+  # `path` (the same file).
   var drive: string
   let kind = volumeType(calls, full, 0, drive)
   let attrs = if kind == DriveRemote: 0'u32 else: calls.attributes(path)
@@ -231,6 +233,24 @@ proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
   if drive.len > 0 and driveAnswer(kind, attrs) == naLocal:
     plug = calls.volumeDevice(drive, bus)
   driveAnswer(kind, attrs, bus, plug)
+
+proc windowsAnswer*(path: string, calls: WinCalls): NetworkAnswer =
+  ## Windows: where `path` lies, from what `calls` answer (see the module
+  ## documentation). The path is made absolute first (`fullPath`):
+  ## `GetVolumePathNameW` takes a path without a volume (`x.sgy`,
+  ## ``\data\x.sgy``) as one on the boot volume, also when the current
+  ## directory is on a share. When it cannot be made absolute: `naUnknown`.
+  ## A local answer holds only when the path's final target (`finalPath`,
+  ## through a directory junction or a symbolic link) is local too; when the
+  ## final target cannot be found: `naUnknown`.
+  let full = calls.fullPath(path)
+  if full.len == 0: return naUnknown
+  result = calls.placeAnswer(full, path)
+  if result == naLocal:
+    let target = win32Path(calls.finalPath(full))
+    if target.len == 0: result = naUnknown
+    elif target.cmpIgnoreCase(win32Path(full)) != 0:
+      result = calls.placeAnswer(target, target)
 
 when defined(linux):
   type StatFs {.importc: "struct statfs", header: "<sys/vfs.h>".} = object
@@ -285,7 +305,7 @@ elif defined(macosx) or defined(freebsd) or defined(openbsd) or defined(netbsd):
 
 elif defined(windows):
   from std/winlean import createFileW, closeHandle, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_SHARE_DELETE, OPEN_EXISTING
+    FILE_SHARE_DELETE, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, INVALID_HANDLE_VALUE
 
   type
     StorageQuery {.importc: "STORAGE_PROPERTY_QUERY", header: "<winioctl.h>".} = object
@@ -316,6 +336,8 @@ elif defined(windows):
     stdcall, importc: "QueryDosDeviceW", header: "<windows.h>".}
   proc getFileAttributesW(name: WideCString): uint32 {.
     stdcall, importc: "GetFileAttributesW", header: "<windows.h>".}
+  proc getFinalPathNameByHandleW(handle: pointer, path: ptr Utf16Char, len, flags: uint32):
+    uint32 {.stdcall, importc: "GetFinalPathNameByHandleW", header: "<windows.h>".}
 
   proc fullPathOf(path: string): string {.raises: [].} =
     # `GetFullPathNameW`: the size needed is returned when the buffer is too
@@ -330,7 +352,8 @@ elif defined(windows):
     $cast[WideCString](addr buf[0])
 
   proc volumeOfPath(path: string): string {.raises: [].} =
-    var volume = newSeq[Utf16Char](max(path.len + 2, 1024)) # UTF-16 units <= UTF-8 bytes
+    # UTF-16 units <= UTF-8 bytes
+    var volume = newSeq[Utf16Char](max(path.len + 2, 1024))
     if getVolumePathNameW(newWideCString(path), addr volume[0], uint32(volume.len)) == 0:
       return ""
     $cast[WideCString](addr volume[0])
@@ -375,12 +398,29 @@ elif defined(windows):
   proc closeVolume(handle: int) {.raises: [].} =
     discard closeHandle(handle)
 
+  proc finalPathOf(path: string): string {.raises: [].} =
+    # `GetFinalPathNameByHandleW` (normalized, with a drive letter) of `path`
+    # opened with no access and its links followed; a directory opens with
+    # FILE_FLAG_BACKUP_SEMANTICS. The size needed is returned when the buffer
+    # is too small, so a second call fits.
+    let handle = createFileW(newWideCString(path), 0, FILE_SHARE_READ or FILE_SHARE_WRITE or
+      FILE_SHARE_DELETE, nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
+    if handle == INVALID_HANDLE_VALUE: return ""
+    defer: discard closeHandle(handle)
+    var buf = newSeq[Utf16Char](max(path.len + 2, 1024))
+    var n = getFinalPathNameByHandleW(cast[pointer](handle), addr buf[0], uint32(buf.len), 0)
+    if n >= uint32(buf.len):
+      buf.setLen(int(n) + 1)
+      n = getFinalPathNameByHandleW(cast[pointer](handle), addr buf[0], uint32(buf.len), 0)
+    if n == 0 or n >= uint32(buf.len): return ""
+    $cast[WideCString](addr buf[0])
+
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =
     ## Where `path` lies (see the module documentation).
     windowsAnswer(path, WinCalls(fullPath: fullPathOf, volumeOf: volumeOfPath,
       driveType: driveTypeOf, dosDevice: dosDeviceOf, attributes: attributesOf,
       openVolume: openVolume, queryStorage: queryStorage, queryHotplug: queryHotplug,
-      closeVolume: closeVolume))
+      closeVolume: closeVolume, finalPath: finalPathOf))
 
 else:
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =

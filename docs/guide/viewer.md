@@ -611,7 +611,9 @@ These read unmapped:
   under Wine every file reads unmapped);
 - network shares and cloud placeholders.
 
-The check uses the absolute path, so a relative path follows the current directory.
+The check uses the absolute path, so a relative path follows the current directory. A
+path through a directory junction or a symbolic link is checked by where it leads: one into
+a network share reads unmapped, and so does one whose target Windows cannot name.
 
 Choose `faMapped` or `faUnmapped` to override the check. `f.access` says what an open used.
 A program built with `-d:parseSegUnmapped` opens every file unmapped unless it says

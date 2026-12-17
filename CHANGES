@@ -1,5 +1,14 @@
 # Changes
 
+## Unreleased
+
+### What changed in behaviour
+
+- On Windows, `faAuto` checks a file reached through a directory junction or
+  a symbolic link by where it leads: one into a network share now reads
+  unmapped, as does one whose target Windows cannot name. Other paths are
+  checked as in 0.23.1.
+
 ## 0.23.1
 
 On Windows, the automatic file access maps a file only on a disk that says it
