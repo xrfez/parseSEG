@@ -18,7 +18,9 @@
 ##   (`IOCTL_STORAGE_GET_HOTPLUG_INFO`), on a bus other than USB, 1394, SD
 ##   and MMC (`IOCTL_STORAGE_QUERY_PROPERTY`): RAID, SCSI and SAS disks
 ##   map, a Thunderbolt enclosure or an eSATA bay does not. A query that
-##   fails gives `naUnknown`, as does a path the OS cannot make absolute.
+##   fails gives `naUnknown`, except a fixed iSCSI disk whose device query
+##   already answered bus 9: a failed or short hot-plug query is still
+##   `naNetwork`. A path the OS cannot make absolute is `naUnknown`.
 ##   A remote drive, a UNC path, a drive letter a network redirector serves
 ##   and a cloud placeholder (offline or recalled on access) count as network
 ##   storage, and so is an iSCSI disk. A removable drive, a CD-ROM and an
@@ -208,7 +210,8 @@ proc volumeType(calls: WinCalls, full: string, depth: int, drive: var string): u
 proc volumeDevice(calls: WinCalls, drive: string, bus: var uint32): Hotplug {.raises: [].} =
   # What the device of a drive (`Z:`) says of hot-plugging, and its `bus`;
   # `hpUnknown` when the volume cannot be opened or either query fails, with
-  # `bus` set whenever the device query answered in full. BusType ends at byte 32 of STORAGE_DEVICE_DESCRIPTOR,
+  # `bus` set whenever the device query answered in full.
+  # BusType ends at byte 32 of STORAGE_DEVICE_DESCRIPTOR,
   # before the variable-length data; DeviceHotplug at byte 7 of
   # STORAGE_HOTPLUG_INFO.
   const

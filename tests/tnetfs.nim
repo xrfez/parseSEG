@@ -36,7 +36,9 @@
 ## failing with the invalid-handle check removed ("named invalid handle"),
 ## the buffer retry removed ("buffer retry"), the close removed ("closed 0"),
 ## and `windowsAnswer` with a case-sensitive comparison of the final path
-## ("a case-only variant: volume opened 2 times").
+## ("a case-only variant: volume opened 2 times"). Leaving the result-clearing
+## guard out of `finalPathVia` kept the partial text ("still too small after
+## the retry: \\?\C:\partial").
 
 import std/[assertions, os, strutils]
 
@@ -153,7 +155,8 @@ proc main*() =
     ## (NVMe), R: RAID, V: a VM's SCSI disk, T: a Thunderbolt NVMe enclosure,
     ## B: an eSATA bay, U: a USB disk and K: a card reader that say they cannot
     ## be unplugged, I: an iSCSI disk, M: a RAM disk, E: removable, Z: mapped
-    ## to `\\server\share` (remote), S: a `subst` of `\\server\share\proj` that the drive type calls fixed (the worst case),
+    ## to `\\server\share` (remote), S: a `subst` of
+    ## `\\server\share\proj` that the drive type calls fixed (the worst case),
     ## L: a `subst` of `C:\data`. `GetVolumePathNameW` gives the boot volume for
     ## a path without a volume, as Microsoft documents. A path "bad" cannot be
     ## made absolute.
@@ -323,8 +326,11 @@ proc main*() =
     needed = 5000
     doAssert finalPathVia("x", calls) == r"\\?\C:\x", "buffer retry"
     doAssert named == 3 and closed == 2, "retry: named " & $named & ", closed " & $closed
-    calls.name = proc (h: int, size: int, text: var string): uint32 = uint32(size + 5)
-    doAssert finalPathVia("x", calls) == "", "still too small after the retry"
+    calls.name = proc (h: int, size: int, text: var string): uint32 =
+      text = r"\\?\C:\partial" # oversized reply still wrote a path
+      uint32(size + 5)
+    let over = finalPathVia("x", calls)
+    doAssert over == "", "still too small after the retry: " & over
     doAssert closed == 3, "closed " & $closed
 
   block volume_query:
