@@ -2,8 +2,6 @@
 ## to traces. Records are built at exact columns from the spec examples
 ## (`docs/spec/sps.md` §5.3, `docs/spec/p1_p2_p3.md` §3.4); the extracted
 ## spec text collapses blanks, so its lines cannot be used verbatim.
-## SPS name checks fail when a receiver suffix is removed from `relationDomainOf`.
-## With the old .ops-only rule, adding an X-lettered .o01 assigns it to the source domain.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -472,6 +470,7 @@ proc main*() =
     var g2: SurveyGeometry
     g2.addSps(parseSps([H00, "X" & o[1 .. ^1]].join("\n")), xDomain = rdReceiver)
     doAssert g2.relation(12, 2, rdReceiver) == some(rel)
+    # By name: an X-lettered .o01 is receiver-domain (the old .ops-only rule made it source).
     let dir = getTempDir() / "tsurvey_o01"
     createDir(dir)
     let path = dir / "line.o01"

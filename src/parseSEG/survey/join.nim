@@ -670,8 +670,9 @@ proc addRelation(g: var SurveyGeometry, domain: RelationDomain, file: string, i:
       s.byStation[key] = @[entry]
 
 func relationDomainOf*(path: string): RelationDomain =
-  ## Returns `rdReceiver` for names ending in `.o`, `.o01` or `.ops`
-  ## (case-insensitive), and `rdSource` for other names.
+  ## The domain of the `X` records of a file, by its name: `rdReceiver` for a
+  ## name ending in `.o`, `.o01` or `.ops` (any case), `rdSource` for any other.
+  ## `O` records are receiver-domain whatever the name.
   let name = path.toLowerAscii
   if name.endsWith(".o") or name.endsWith(".o01") or name.endsWith(".ops"):
     rdReceiver

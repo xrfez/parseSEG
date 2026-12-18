@@ -4,8 +4,9 @@
 
 ### Fixed
 
-- SPS geometry loading treats X records in files ending in `.o`, `.o01` or
-  `.ops` as receiver-domain relations. Suffix matching is case-insensitive.
+- SPS geometry loading (`addSps(path)` and the CLI's `--sps`) treats X records in
+  files ending in `.o`, `.o01` or `.ops` as receiver-domain relations; before, only
+  `.ops`. Suffix matching is case-insensitive.
 
 ## 0.25.0
 

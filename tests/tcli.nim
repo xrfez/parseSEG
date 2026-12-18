@@ -3,7 +3,6 @@
 ## (`tools/demofiles`) and on the sample files (skipped when they are not
 ## present), checking the output, the files written and the exit status (0
 ## ok, 1 errors, 2 usage).
-## The X-lettered .o01 test fails when the CLI loads parsed SPS without the file's domain.
 
 import std/[assertions, os, osproc, strutils]
 
@@ -60,6 +59,7 @@ proc main*() =
 
   # ------------------------------------- the demo files (always available) --
 
+  # The CLI loads parsed SPS with the file's domain: an X-lettered .o01 is receiver-domain.
   block receiver_domain_sps:
     let path = tmp / "line.o01"
     writeFile(path, [
