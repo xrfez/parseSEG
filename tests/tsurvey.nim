@@ -2,6 +2,8 @@
 ## to traces. Records are built at exact columns from the spec examples
 ## (`docs/spec/sps.md` §5.3, `docs/spec/p1_p2_p3.md` §3.4); the extracted
 ## spec text collapses blanks, so its lines cannot be used verbatim.
+## SPS name checks fail when a receiver suffix is removed from `relationDomainOf`.
+## With the old .ops-only rule, adding an X-lettered .o01 assigns it to the source domain.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -466,14 +468,28 @@ proc main*() =
     doAssert k.joinStations(g) == jmReceiver and k.srcLine == 129 and k.srcPoint == 115
     k = traceAt(NaN, 4, (NaN, NaN), (100.0, 102.0))
     doAssert k.joinStations(g) == jmUnmatched
-    # `.ops` files may hold O relations as X records.
-    doAssert relationDomainOf("a/b.OPS") == rdReceiver and relationDomainOf("b.xps") == rdSource
+    # A parsed file accepts an explicit domain for X-lettered O relations.
     var g2: SurveyGeometry
     g2.addSps(parseSps([H00, "X" & o[1 .. ^1]].join("\n")), xDomain = rdReceiver)
     doAssert g2.relation(12, 2, rdReceiver) == some(rel)
+    let dir = getTempDir() / "tsurvey_o01"
+    createDir(dir)
+    let path = dir / "line.o01"
+    writeFile(path, [H00, "X" & o[1 .. ^1]].join("\n") & "\n")
+    defer: removeFile(path)
+    var g3: SurveyGeometry
+    g3.addSps(path)
+    doAssert g3.relation(12, 2, rdReceiver) == some(rel), "addSps must read .o01 as receiver-domain"
+    doAssert g3.relationCount(rdSource) == 0
     var bad = f.relations[0]
     bad.recordType = 'Y'
     doAssertRaises(SegFormatError): discard encodeSps(bad, sps21)
+
+  block relation_domain_by_name:
+    for path in ["line.o", "line.o01", "line.ops", "line.O01", "a/b.OPS", ".o"]:
+      doAssert relationDomainOf(path) == rdReceiver, path & " must be receiver-domain"
+    for path in ["line.x", "line.x01", "line.xps", "line", "", "line.o01.bak", "a.o/line"]:
+      doAssert relationDomainOf(path) == rdSource, path & " must be source-domain"
 
   block receiver_domain_from_x:
     # Sources 20/201..203 record receivers 10/101..105; 21/201 records 10/103..107

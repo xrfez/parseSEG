@@ -176,6 +176,8 @@ for r in segd.records:
 A map that fails to load is skipped with a warning in `log`. `parseSEG vendormap scaffold` writes a starting map for every area that no map decodes yet.
 
 To join survey geometry, see `readSps`, `SurveyGeometry` (with its grid unit from the SPS header), `applySurvey` and `writeGeometry` in the [conversion guide](docs/guide/conversion.md).
+When loading SPS geometry by path, `addSps` and the CLI's `--sps` option treat X records
+in `.o`, `.o01` and `.ops` files as receiver-domain relations, regardless of suffix case.
 For [custom SPS columns](docs/guide/viewer.md#survey-files-in-the-background), start with
 `specPointColumns` for R/S or `specRelationColumns` for X/O. The two maps have separate
 types, so the compiler catches a mix-up. `previewSps` gives the first lines of a file as the

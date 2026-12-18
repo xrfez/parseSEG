@@ -116,9 +116,11 @@ tape devices included.
 SEG-D 2.x headers usually carry station numbers but no coordinates, and some files not even
 station numbers per channel. SPS files (Rev 1.0, 2.1) give the coordinates of every source
 (S records) and receiver (R records), and X records say which stations each channel of each
-field record was recorded from. O records (often in `.ops` files) are the same relations in
-the receiver domain: the X layout with source and receiver swapped, one gather per receiver.
-SEG P1 files give shotpoint coordinates.
+field record was recorded from. O records use the X layout with source and receiver swapped,
+one gather per receiver. When loading SPS by path, `addSps` treats X records in files ending
+in `.o`, `.o01` or `.ops` as receiver-domain relations. It matches these suffixes without
+regard to case. O records are receiver-domain regardless of the filename. SEG P1 files
+give shotpoint coordinates.
 
 A `SurveyGeometry` collects them; `applySurvey` joins them to a file's keys **in memory**
 (the file does not change). **Traces are matched by their stations** (line, point, index),

@@ -4,9 +4,10 @@
 ## the relations between field records and stations:
 ## - **X records** (source domain, `rdSource`): channels of a source's field
 ##   record → receivers;
-## - **O records** (receiver domain, `rdReceiver`, `.ops` files): the X layout
+## - **O records** (receiver domain, `rdReceiver`): the X layout
 ##   with the roles swapped, traces of a receiver's gather → sources. See
-##   `receiverRelations` to build them from X.
+##   `receiverRelations` to build them from X. Files ending in `.o`, `.o01`
+##   or `.ops` may use the X letter for these relations.
 ##
 ## **Traces are matched by their stations** (line, point, index); the record
 ## number is a fallback for traces whose headers carry no station.
@@ -56,7 +57,7 @@
 ## `lineNames` (a caller-supplied name → number map, see `mapLine`), then
 ## (with `trailingDigits`) the trailing digits of the name (`CLT4960` → 4960).
 
-import std/[options, tables, strutils, math, sets, algorithm, os, importutils]
+import std/[options, tables, strutils, math, sets, algorithm, importutils]
 import ../common/diagnostics
 import ../model/[keys, traceindex]
 import ./[textrec, cards, sps, p1]
@@ -669,14 +670,18 @@ proc addRelation(g: var SurveyGeometry, domain: RelationDomain, file: string, i:
       s.byStation[key] = @[entry]
 
 func relationDomainOf*(path: string): RelationDomain =
-  ## The domain of the X-type records of a file, by its name: `rdReceiver`
-  ## for an `.ops` file (any case), else `rdSource`.
-  if path.splitFile.ext.toLowerAscii == ".ops": rdReceiver else: rdSource
+  ## Returns `rdReceiver` for names ending in `.o`, `.o01` or `.ops`
+  ## (case-insensitive), and `rdSource` for other names.
+  let name = path.toLowerAscii
+  if name.endsWith(".o") or name.endsWith(".o01") or name.endsWith(".ops"):
+    rdReceiver
+  else:
+    rdSource
 
 proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   ## Adds the stations (R and S records) and relations of `f`. `O` records
   ## are receiver-domain relations; `X` records are of `xDomain` (pass
-  ## `rdReceiver` for an O file written with `X` records, e.g. `.ops`).
+  ## `rdReceiver` for O relations written as `X`, as in `.o`, `.o01` or `.ops` files).
   ## Grid coordinates are taken as they are (units of H20); z is the surface
   ## elevation. Records whose line or point cannot be made numeric are
   ## skipped, with one warning per line name. A source given before is
@@ -770,8 +775,9 @@ proc addLog(g: var SurveyGeometry, log: DiagLog) =
 proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
     xDomain = relationDomainOf(path)) =
   ## Reads the SPS file (Rev 1.0 or 2.1) at `path` and adds it; its
-  ## diagnostics go to `g.log`. `X` records of an `.ops` file are receiver
-  ## domain (O) by default. Raises `IOError` if it cannot be read,
+  ## diagnostics go to `g.log`. By default, `relationDomainOf` assigns `X`
+  ## records in `.o`, `.o01` and `.ops` files to the receiver domain.
+  ## Raises `IOError` if the file cannot be read, and
   ## `ValueError` for column ranges in `opts` that fail `check`
   ## (`SpsOptions.pointColumns`, `relationColumns`: the fields where the
   ## caller says, as `readSps`). The records are read without their text
@@ -1279,8 +1285,8 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
   ## channels of the record as `relations` gives them). Components are not
   ## represented (one trace per source and receiver station). Write them with
   ## `writeSps` (records start with `recordType`: `O`, or `X` for software
-  ## that expects X records in `.ops` files; `addSps(..., xDomain =
-  ## rdReceiver)` reads those back). Works one
+  ## that expects X records in `.o`, `.o01` or `.ops` files, which
+  ## `addSps(g, path)` reads as receiver-domain by default). Works one
   ## receiver line at a time, so memory follows the largest line, not the
   ## survey. Raises `ValueError` for a `recordType` other than `X` or `O`.
   if recordType notin {'X', 'O'}:

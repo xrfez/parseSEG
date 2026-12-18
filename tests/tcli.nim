@@ -3,6 +3,7 @@
 ## (`tools/demofiles`) and on the sample files (skipped when they are not
 ## present), checking the output, the files written and the exit status (0
 ## ok, 1 errors, 2 usage).
+## The X-lettered .o01 test fails when the CLI loads parsed SPS without the file's domain.
 
 import std/[assertions, os, osproc, strutils]
 
@@ -58,6 +59,17 @@ proc main*() =
     doAssert code == 0, o
 
   # ------------------------------------- the demo files (always available) --
+
+  block receiver_domain_sps:
+    let path = tmp / "line.o01"
+    writeFile(path, [
+      "H00 SPS format version number   SPS 2.1;",
+      "XT1          6311     10.00    104.001    1    11     20.00     99.50     99.501",
+    ].join("\n") & "\n")
+    let record = demoDir() / "record.sgd"
+    for command in ["info", "keys", "survey-apply"]:
+      let loaded = ok(command, record, "--sps=" & path)
+      doAssert "0 X + 1 O relation runs" in loaded, command & " must read .o01 as receiver-domain"
 
   block demo_files:
     let demo = demoDir()

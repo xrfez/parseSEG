@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+
+- SPS geometry loading treats X records in files ending in `.o`, `.o01` or
+  `.ops` as receiver-domain relations. Suffix matching is case-insensitive.
+
 ## 0.25.0
 
 Each line of an SPS preview says how the reader counted it. Nothing else of the public API changes.

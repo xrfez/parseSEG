@@ -83,8 +83,8 @@ type
     ## with the roles swapped: traces `fromChannel..toChannel` of gather
     ## `fieldRecord` were recorded at the receiver in the source fields, from
     ## the sources `fromReceiver..toReceiver` on `rcvLine` (see
-    ## `survey/join`). Files named `.ops` often hold O relations as `X`
-    ## records.
+    ## `survey/join`). Files ending in `.o`, `.o01` or `.ops` can hold O
+    ## relations as `X` records.
     recordType*: char = 'X' ## `X`, or `O` for a receiver-domain record.
     fieldTape*: string
     fieldRecord*: int64

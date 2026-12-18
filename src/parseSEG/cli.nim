@@ -290,7 +290,7 @@ proc loadSurvey(a: Args, log: var DiagLog): SurveyGeometry =
       checkInput(path)
       let f = readSps(path)
       log.add f.log
-      result.addSps(f)
+      result.addSps(f, xDomain = relationDomainOf(path))
   for path in a.get("p1").split(','):
     if path.len > 0:
       checkInput(path)

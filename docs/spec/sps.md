@@ -560,10 +560,11 @@ receiver comes from the X records of the header's source station, a missing sour
 O gathers of the header's receiver station, and only a trace with no station uses
 (record, channel). See the module documentation.
 
-**O records** (receiver domain): not in either SPS revision, but in use (`.ops` files): the X
-layout with the source and receiver fields swapped, one gather per receiver station, its
-traces numbered across the sources that recorded it. Read with record letter `O`, or `X` in
-an `.ops` file; `receiverRelations` builds them from X.
+**O records** (receiver domain) are an extension to SPS. They use the X layout with the
+source and receiver fields swapped, one gather per receiver station, with traces numbered
+across the sources that recorded it. `addSps` recognizes the record letter `O` in any file
+and treats `X` as receiver-domain when the name ends in `.o`, `.o01` or `.ops` (any case).
+`receiverRelations` builds O records from X.
 
 ### 10.2 Reader/writer guidance
 
