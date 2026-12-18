@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.25.1
+
+An SPS file named `.o` or `.o01` holds receiver-domain relations, as `.ops` did. No public name changes.
 
 ### Fixed
 
