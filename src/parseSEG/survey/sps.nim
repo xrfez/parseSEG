@@ -1303,6 +1303,12 @@ type
     slOther = "other"
       ## Blank, `EOF`, binary data (`skipBinary`) or an unknown record type: kept raw.
 
+  SpsLineVerdict* {.pure.} = enum ## How the reader counted a preview line.
+    None = "none"                 ## A header, blank, passed-over line, comment or EOF.
+    Data = "data"                 ## A data line with no field warning.
+    Warned = "warned"             ## A data line with a field warning.
+    Unread = "unread"             ## A record line that did not qualify as data.
+
   SpsPreviewField* = object
     ## A field of a point or relation line as the reader takes it.
     name*: string     ## The name diagnostics give it (`easting`, `fieldRecord`).
@@ -1324,6 +1330,11 @@ type
     number*: int     ## 1-based (the pieces of a line cut at `MaxLineBytes` share it).
     text*: string    ## As read, without its line end (EBCDIC translated).
     kind*: SpsLineKind
+    verdict*: SpsLineVerdict
+      ## `None` for a header, blank, passed-over line, comment or EOF;
+      ## `Data` for a data line without a field warning; `Warned` for a data
+      ## line with a field warning; `Unread` for a record line without the
+      ## needed values, an unknown record type or binary data flagged by the reader.
     recordType*: char
       ## The record type it is read as: `R`, `S`, `X`, `O` (the kind
       ## `SpsOptions.readAs` says, when it says one), `H` or `C`; a blank for
@@ -1503,7 +1514,8 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   ##
   ## A data line is a point whose easting and northing hold values, whatever
   ## its names hold, or a relation whose needed fields all hold values
-  ## (`dataLines` says which). Nothing in the file raises: a data line with
+  ## (`dataLines` counts them). Each line's `verdict` records how it was
+  ## counted. Nothing in the file raises: a data line with
   ## a field warning is counted (`warnedLines`), a record line that is no
   ## data line too (`unreadLines`), and their fields say why. A text that
   ## is no survey file gives lines of kind `slOther`. `headerLines` proposes
@@ -1532,10 +1544,13 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
   for l in result.lines.mitems:
     x.takeLine(l, rev)
     if l.isData(rev):
-      inc result.dataLines
-      if not l.reads: inc result.warnedLines
+      if not l.reads:
+        (l.verdict, result.dataLines, result.warnedLines) =
+          (SpsLineVerdict.Warned, result.dataLines + 1, result.warnedLines + 1)
+      else:
+        (l.verdict, result.dataLines) = (SpsLineVerdict.Data, result.dataLines + 1)
     elif l.kind in {slPoint, slRelation} or l.problem.len > 0:
-      inc result.unreadLines
+      (l.verdict, result.unreadLines) = (SpsLineVerdict.Unread, result.unreadLines + 1)
   # The header proposed: the lines above the first data line, with no
   # header block given (lines in the caller's block are read again so).
   var free = opts

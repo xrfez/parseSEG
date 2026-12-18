@@ -1,5 +1,12 @@
 # Changes
 
+## Unreleased
+
+- Each `SpsPreviewLine` exposes its `verdict`. `Data` and `Warned` make up
+  `dataLines`, `Warned` also counts toward `warnedLines`, and `Unread`
+  counts toward `unreadLines`. Headers, blank or passed-over lines, comments
+  and EOF have verdict `None`.
+
 ## 0.24.0
 
 A new read gives the keys a file's trace headers hold, from the file already open, even when other keys were stored for it. Nothing else of the public API changes.

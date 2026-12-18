@@ -63,8 +63,11 @@
 ## line that is not a record (`header_rows_detected`); and
 ## `preview_agrees_with_reader` with the elevation given the easting's value,
 ## the last channel the first's, and problems given by name only.
+## `line_verdicts` checks the verdicts and their counts across both preview
+## overloads, including 4,000 seeded texts. First failed with all verdicts
+## left at None while the preview still counted the lines.
 
-import std/[assertions, math, options, streams, strutils]
+import std/[assertions, math, options, random, streams, strutils]
 import parseSEG
 
 const H00v21 = "H00 SPS format version          SPS 2.1;"
@@ -92,6 +95,56 @@ proc rel(rec: int64, srcPoint, rcvLine: float64, rev = sps21): string =
 
 proc lines(records: openArray[string], eol = "\n"): string =
   for r in records: result.add r & eol
+
+proc line_verdicts() =
+  type Verdict = SpsLineVerdict
+  for rev in [sps10, sps21]:
+    let h00 = if rev == sps10: H00v10 else: H00v21
+    let good = pt(pkReceiver, 3000, 101, 400000.5, 6200000.5, rev)
+    let cols = specPointColumns(rev)
+    var warned = good
+    warned[cols[pfIndex].first - 1] = '0'
+    let bad = good[0..<(cols[pfEasting].first - 1)]
+    for readAs in [sraLetter, sraReceivers]:
+      var records = [h00, "North block", "", good, warned, bad, "EOF", good]
+      if readAs == sraReceivers:
+        for i in [3, 4, 5, 7]:
+          records[i][0] = ' '
+      let text = lines(records)
+      for headerLines in [0, 3]:
+        let opts = SpsOptions(revision: rev, readAs: readAs, headerLines: headerLines)
+        let textPreview = previewSps(text, opts, maxLines = 7)
+        let streamPreview = previewSps(newStringStream(text), opts, maxLines = 7)
+        let header = if headerLines == 0 and readAs != sraLetter: Verdict.Unread
+                     else: Verdict.None
+        let title = if headerLines == 0: Verdict.Unread else: Verdict.None
+        let expected = [header, title, Verdict.None, Verdict.Data, Verdict.Warned,
+          Verdict.Unread, Verdict.None]
+        for p in [textPreview, streamPreview]:
+          doAssert p.truncated and p.lines.len == expected.len
+          for i, verdict in expected:
+            doAssert p.lines[i].verdict == verdict,
+              records[i] & " has verdict " & $p.lines[i].verdict & ", expected " & $verdict
+
+    let records = [h00, "H01 North block", "North block", "C note", " ", "", "EOF",
+      "R broken", "X broken", good, warned, bad, rel(7, 201, 3000, rev), "\x00\x01\x02"]
+    var rng = initRand(65)
+    for i in 0 ..< 2_000:
+      var text = ""
+      for j in 0 ..< rng.rand(1..20):
+        text.add rng.sample(records) & "\n"
+      let opts = SpsOptions(revision: rev, readAs: rng.rand(sraLetter..sraRelation),
+        headerLines: rng.rand(0..5), skipBinary: rng.rand(0..1) == 1)
+      let maxLines = rng.rand(0..20)
+      let p = if i mod 2 == 0: previewSps(text, opts, maxLines)
+              else: previewSps(newStringStream(text), opts, maxLines)
+      var totals: array[Verdict, int]
+      for line in p.lines:
+        inc totals[line.verdict]
+      let sample = $rev & " sample " & $i
+      doAssert totals[Verdict.Data] + totals[Verdict.Warned] == p.dataLines, sample
+      doAssert totals[Verdict.Warned] == p.warnedLines, sample
+      doAssert totals[Verdict.Unread] == p.unreadLines, sample
 
 proc shifted(rec: string): string =
   ## A point record without its letter, easting and northing one column to
@@ -767,6 +820,7 @@ proc point_coordinates_are_data() =
             doAssert said, what & ": " & $f.log
 
 proc main*() =
+  line_verdicts()
   points_and_relations()
   header_rows_detected()
   picked_columns_and_kind()

@@ -902,8 +902,11 @@ of the file (a few hundred KiB; a stream is read only that far and rewound), wit
 reader's own field readers, so what it shows is what the import gives. Each line has its
 `kind` (header line, H, point, relation, comment, other) and, for a point or relation, one
 `SpsPreviewField` per field: its `columns` (a band behind the text), its `text`, the
-`value` read and the `problem` the reader reports ("" when it reads). `reads(line)` tells
-which lines to mark (no field problem). A point line is data when its easting and northing
+`value` read and the `problem` the reader reports ("" when it reads). Use each line's
+`verdict` to mark it. `SpsLineVerdict.Data` is a data line with every field read,
+`Warned` is a data line with a field warning, and `Unread` is a line counted in
+`unreadLines`. Headers, blank or passed-over lines, comments and `EOF` have verdict
+`None`. A point line is data when its easting and northing
 hold values (a number), whatever its line and point names hold: the reader reads the names
 and says what is wrong with them. A relation line is data when its field record, source line
 and point, channels, receiver line and receivers all hold a value (a number; in Rev 1.0 a
