@@ -2,10 +2,12 @@
 
 ## Unreleased
 
-- Each `SpsPreviewLine` exposes its `verdict`. `Data` and `Warned` make up
-  `dataLines`, `Warned` also counts toward `warnedLines`, and `Unread`
-  counts toward `unreadLines`. Headers, blank or passed-over lines, comments
-  and EOF have verdict `None`.
+- Each `SpsPreviewLine` exposes its `verdict` (`SpsLineVerdict`:
+  `lvNone`, `lvData`, `lvWarned`, `lvUnread`). `lvData` and `lvWarned` make up
+  `dataLines`, `lvWarned` also counts toward `warnedLines`, and `lvUnread`
+  counts toward `unreadLines`. A line the reader takes as a header or passes
+  over (a header line, an H record it reads as one, a blank, a comment or EOF)
+  has verdict `lvNone`.
 
 ## 0.24.0
 

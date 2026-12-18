@@ -1303,11 +1303,12 @@ type
     slOther = "other"
       ## Blank, `EOF`, binary data (`skipBinary`) or an unknown record type: kept raw.
 
-  SpsLineVerdict* {.pure.} = enum ## How the reader counted a preview line.
-    None = "none"                 ## A header, blank, passed-over line, comment or EOF.
-    Data = "data"                 ## A data line with no field warning.
-    Warned = "warned"             ## A data line with a field warning.
-    Unread = "unread"             ## A record line that did not qualify as data.
+  SpsLineVerdict* = enum ## How the reader counted a preview line.
+    lvNone = "none"      ## A line the reader takes as a header or passes over: a header
+                         ## line, an H record it reads as one, a blank, a comment or EOF.
+    lvData = "data"      ## A data line with no field warning.
+    lvWarned = "warned"  ## A data line with a field warning.
+    lvUnread = "unread"  ## A record line that did not qualify as data.
 
   SpsPreviewField* = object
     ## A field of a point or relation line as the reader takes it.
@@ -1331,10 +1332,11 @@ type
     text*: string    ## As read, without its line end (EBCDIC translated).
     kind*: SpsLineKind
     verdict*: SpsLineVerdict
-      ## `None` for a header, blank, passed-over line, comment or EOF;
-      ## `Data` for a data line without a field warning; `Warned` for a data
-      ## line with a field warning; `Unread` for a record line without the
-      ## needed values, an unknown record type or binary data flagged by the reader.
+      ## `lvNone` for a line the reader takes as a header or passes over (an H
+      ## record it reads as one, a blank, a comment or EOF); `lvData` for a data
+      ## line without a field warning; `lvWarned` for a data line with a field
+      ## warning; `lvUnread` for a record line without the needed values, an
+      ## unknown record type or binary data flagged by the reader.
     recordType*: char
       ## The record type it is read as: `R`, `S`, `X`, `O` (the kind
       ## `SpsOptions.readAs` says, when it says one), `H` or `C`; a blank for
@@ -1545,12 +1547,15 @@ proc previewSps*(s: Stream, opts = SpsOptions(), maxLines: Natural = 200): SpsPr
     x.takeLine(l, rev)
     if l.isData(rev):
       if not l.reads:
-        (l.verdict, result.dataLines, result.warnedLines) =
-          (SpsLineVerdict.Warned, result.dataLines + 1, result.warnedLines + 1)
+        l.verdict = lvWarned
+        inc result.dataLines
+        inc result.warnedLines
       else:
-        (l.verdict, result.dataLines) = (SpsLineVerdict.Data, result.dataLines + 1)
+        l.verdict = lvData
+        inc result.dataLines
     elif l.kind in {slPoint, slRelation} or l.problem.len > 0:
-      (l.verdict, result.unreadLines) = (SpsLineVerdict.Unread, result.unreadLines + 1)
+      l.verdict = lvUnread
+      inc result.unreadLines
   # The header proposed: the lines above the first data line, with no
   # header block given (lines in the caller's block are read again so).
   var free = opts

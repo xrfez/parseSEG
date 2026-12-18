@@ -97,7 +97,6 @@ proc lines(records: openArray[string], eol = "\n"): string =
   for r in records: result.add r & eol
 
 proc line_verdicts() =
-  type Verdict = SpsLineVerdict
   for rev in [sps10, sps21]:
     let h00 = if rev == sps10: H00v10 else: H00v21
     let good = pt(pkReceiver, 3000, 101, 400000.5, 6200000.5, rev)
@@ -115,11 +114,11 @@ proc line_verdicts() =
         let opts = SpsOptions(revision: rev, readAs: readAs, headerLines: headerLines)
         let textPreview = previewSps(text, opts, maxLines = 7)
         let streamPreview = previewSps(newStringStream(text), opts, maxLines = 7)
-        let header = if headerLines == 0 and readAs != sraLetter: Verdict.Unread
-                     else: Verdict.None
-        let title = if headerLines == 0: Verdict.Unread else: Verdict.None
-        let expected = [header, title, Verdict.None, Verdict.Data, Verdict.Warned,
-          Verdict.Unread, Verdict.None]
+        let header = if headerLines == 0 and readAs != sraLetter: lvUnread
+                     else: lvNone
+        let title = if headerLines == 0: lvUnread else: lvNone
+        let expected = [header, title, lvNone, lvData, lvWarned,
+          lvUnread, lvNone]
         for p in [textPreview, streamPreview]:
           doAssert p.truncated and p.lines.len == expected.len
           for i, verdict in expected:
@@ -138,13 +137,13 @@ proc line_verdicts() =
       let maxLines = rng.rand(0..20)
       let p = if i mod 2 == 0: previewSps(text, opts, maxLines)
               else: previewSps(newStringStream(text), opts, maxLines)
-      var totals: array[Verdict, int]
+      var totals: array[SpsLineVerdict, int]
       for line in p.lines:
         inc totals[line.verdict]
       let sample = $rev & " sample " & $i
-      doAssert totals[Verdict.Data] + totals[Verdict.Warned] == p.dataLines, sample
-      doAssert totals[Verdict.Warned] == p.warnedLines, sample
-      doAssert totals[Verdict.Unread] == p.unreadLines, sample
+      doAssert totals[lvData] + totals[lvWarned] == p.dataLines, sample
+      doAssert totals[lvWarned] == p.warnedLines, sample
+      doAssert totals[lvUnread] == p.unreadLines, sample
 
 proc shifted(rec: string): string =
   ## A point record without its letter, easting and northing one column to
