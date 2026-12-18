@@ -906,7 +906,8 @@ reader's own field readers, so what it shows is what the import gives. Each line
 `verdict` to mark it. `lvData` is a data line with every field read, `lvWarned` is a data
 line with a field warning, and `lvUnread` is a line counted in `unreadLines`. A line the
 reader takes as a header or passes over (a header line, an H record it reads as one, a
-blank, a comment or `EOF`) has verdict `lvNone`; an H record read as a point is not. A point line is data when its easting and northing
+blank, a comment or `EOF`) has verdict `lvNone`; an H record read as a point is not, and
+a line flagged as binary is `lvUnread`. A point line is data when its easting and northing
 hold values (a number), whatever its line and point names hold: the reader reads the names
 and says what is wrong with them. A relation line is data when its field record, source line
 and point, channels, receiver line and receivers all hold a value (a number; in Rev 1.0 a

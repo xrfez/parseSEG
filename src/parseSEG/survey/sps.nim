@@ -1305,7 +1305,8 @@ type
 
   SpsLineVerdict* = enum ## How the reader counted a preview line.
     lvNone = "none"      ## A line the reader takes as a header or passes over: a header
-                         ## line, an H record it reads as one, a blank, a comment or EOF.
+                         ## line, an H record it reads as one, a blank, a comment or EOF;
+                         ## not a line flagged as binary, which is `lvUnread`.
     lvData = "data"      ## A data line with no field warning.
     lvWarned = "warned"  ## A data line with a field warning.
     lvUnread = "unread"  ## A record line that did not qualify as data.
@@ -1333,7 +1334,8 @@ type
     kind*: SpsLineKind
     verdict*: SpsLineVerdict
       ## `lvNone` for a line the reader takes as a header or passes over (an H
-      ## record it reads as one, a blank, a comment or EOF); `lvData` for a data
+      ## record it reads as one, a blank, a comment or EOF; a line flagged as binary
+      ## is `lvUnread`); `lvData` for a data
       ## line without a field warning; `lvWarned` for a data line with a field
       ## warning; `lvUnread` for a record line without the needed values, an
       ## unknown record type or binary data flagged by the reader.
