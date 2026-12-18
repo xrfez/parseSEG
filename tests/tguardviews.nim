@@ -18,7 +18,16 @@
 ## mrUnmap"); `close` unmapping on `mrFree` or on `mrLeave` (Windows: "error
 ## closing mapping": the range is no view; Linux, `mrLeave`: "the view was
 ## released under a holder still inside its slot"); `countIn` without the
-## reload of `base` ("a handler counted into a slot let go").
+## reload of `base` ("a handler counted into a slot let go"); the wait in
+## `unguard` taken out, on Linux and under wine ("close did not wait for the
+## holder (back 29.5 ms before it left)").
+##
+## A close is checked to come back after the holder counted out, not to
+## take a share of `HoldMs`: a Windows `sleep(1)` lasts a timer tick (15.6
+## ms), so `startHolder` sees the holder inside about a tick late, and a close
+## timed from there waited correctly yet took 15.9-17.9 ms (seen under wine
+## with `sleep(16)` for `sleep(1)`: 17.1 ms, the holder 15.1 ms inside
+## before the close began).
 
 # test-separate: needs -d:parseSegGuardTestHook from tguardviews.nims
 
@@ -101,7 +110,8 @@ var
   holdMs: Atomic[int]
   replaceSize: Atomic[int]
   setZeroed: Atomic[bool]
-  viewAt: Atomic[uint] # the view the holder's slot registers (0: none, a fake address)
+  viewAt: Atomic[uint]  # the view the holder's slot registers (0: none, a fake address)
+  leftAt: Atomic[int64] # `MonoTime` ticks (ns) just before the holder counted out
 
 proc hold(g: MapGuard) {.thread.} =
   # A handler inside the slot of `g`: counted in, it stays `holdMs` (or until
@@ -119,6 +129,7 @@ proc hold(g: MapGuard) {.thread.} =
     let n = replaceSize.load
     if n > 0: replace(p, n)
   if setZeroed.load: setGuardState(g, vsZeroed)
+  leftAt.store(getMonoTime().ticks)
   leaveSlot(g)
 
 proc startHolder(g: MapGuard, ms: int, view: pointer = nil, replaceBytes = 0,
@@ -188,9 +199,12 @@ proc main*() =
       startHolder(g, HoldMs, p, replaceBytes = (if replaced: size else: 0), zeroed = replaced)
       let t0 = getMonoTime()
       s.close()
-      let ms = msSince(t0)
+      let back = getMonoTime()
       joinThread(holder)
-      doAssert ms >= HoldMs * 0.6, "close did not wait for the holder (" & $ms & " ms)"
+      let early = leftAt.load - back.ticks # ns the close came back before the holder left
+      doAssert early < 0, "close did not wait for the holder (back " &
+        $(float(early) / 1e6) & " ms before it left)"
+      let ms = float((back - t0).inMicroseconds) / 1000
       doAssert ms < float(UnguardWaitMs), $ms
       doAssert wasView.load, "the view was released under a holder inside its slot"
       when defined(windows):
