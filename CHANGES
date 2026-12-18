@@ -1,6 +1,10 @@
 # Changes
 
-## Unreleased
+## 0.25.0
+
+Each line of an SPS preview says how the reader counted it. Nothing else of the public API changes.
+
+### Added
 
 - Each `SpsPreviewLine` exposes its `verdict` (`SpsLineVerdict`:
   `lvNone`, `lvData`, `lvWarned`, `lvUnread`). `lvData` and `lvWarned` make up
