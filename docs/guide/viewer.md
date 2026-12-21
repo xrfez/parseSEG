@@ -85,7 +85,8 @@ except SegCancelledError:
 
 - A cache is used only when it was saved for this path, size, modification time and
   first and last 64 KiB of the file, with the same `twosComplement8015` (and keys when
-  you ask for them), by the same parseSEG version, and is intact. Anything else walks
+  you ask for them), by the same parseSEG version, and is intact (a mapped read of it did
+  not fail). Anything else walks
   the file and says why in `f.log` (`indexCache`, info), so a stale cache never gives a
   wrong index. Save again after such an open. A cache saved from a sampled open does not
   serve `verify: vfFull`.

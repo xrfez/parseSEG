@@ -541,7 +541,8 @@ proc openSeismic*(path: string, keys = false, progress: Progress = nil,
   ## for this file as it is now (path, size, modification time, its first
   ## and last 64 KiB, the same `twosComplement8015`, keys when asked for)
   ## by this version of parseSEG, and is intact, the index is read from it
-  ## instead of walking the file (`fromCache`). Otherwise the file is
+  ## instead of walking the file (`fromCache`). A mapped read that failed
+  ## while the cache was read is not intact. Otherwise the file is
   ## indexed as without `cache`, with an info diagnostic (`dcIndexCache`)
   ## saying why; the cache is never written here. A cache saved from a
   ## sampled open is not used with `verify = vfFull`.

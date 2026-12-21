@@ -587,6 +587,17 @@ proc stopCause*(g: MapGuard): StopCause {.inline, raises: [].} =
   elif g.guardReadFailed: scReadFailed
   else: scNone
 
+when defined(parseSegCacheZeroHook):
+  proc noteFailedView*(g: MapGuard) {.raises: [].} =
+    ## Tests: a mapped read failed and the bytes are gone (cut 0, the failure
+    ## recorded, not a shorter file), as the Windows handler records it.
+    if g == nil: return
+    g.stop.failed.store(true, moRelease)
+    var cur = g.stop.cut.load(moRelaxed)
+    while 0 < cur and not g.stop.cut.compareExchangeWeak(cur, 0,
+        moSequentiallyConsistent, moRelaxed):
+      discard
+
 proc lowerGuardCut*(g: MapGuard, size: int64) {.raises: [].} =
   ## Lowers the cut to `size` when the file is known to hold no more.
   if g != nil:

@@ -27,6 +27,20 @@ import ./sharedfile
 import ../model/[keys, indextypes]
 import ../version
 
+when defined(parseSegCacheZeroHook):
+  import ./mapguard
+  var
+    onCacheKeysLen*: proc (mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.
+      raises: [].}
+      ## Tests: called after the keys' length is read and before their bytes,
+      ## with the cache's bytes and its guard. Nil does nothing.
+    hookMem: ptr UncheckedArray[byte]
+    hookSize: int64
+    hookGuard: MapGuard
+
+  proc fireKeysLen() {.raises: [].} =
+    if onCacheKeysLen != nil: onCacheKeysLen(hookMem, hookSize, hookGuard)
+
 when defined(posix):
   from std/posix import fsync
 
@@ -109,7 +123,9 @@ func sampled(ix: TraceIndex): bool =
 proc readIndexCache*(cache: string, k: CacheKey, keys: bool, verify: VerifyMode,
     ix: var TraceIndex): string {.raises: [].} =
   ## Reads `ix` from the cache `cache` saved for `k`: "" when done, else why
-  ## not (then `ix` is unchanged).
+  ## not (then `ix` is unchanged). A mapped read that failed while the snapshot
+  ## was read (fewer bytes still readable than the cache's size) is a failed
+  ## read, not an index.
   if not fileExists(cache): return "there is no such file"
   var m: MemFileSource
   try:
@@ -142,13 +158,24 @@ proc readIndexCache*(cache: string, k: CacheKey, keys: bool, verify: VerifyMode,
       var got: TraceIndex
       for name, v in fieldPairs(got):
         when name == "keys":
-          if keys: r.get v
+          if keys:
+            when defined(parseSegCacheZeroHook):
+              if onCacheKeysLen != nil:
+                hookMem = mem
+                hookSize = size
+                hookGuard = m.mapGuard
+                afterSeqLen = fireKeysLen
+            r.get v
           else: r.skipSeq(TraceKeys)
         else:
           r.get v
       if not r.atEnd: return "its contents do not fit its layout"
       if verify == vfFull and got.sampled:
         return "it was saved from a sampled open, and verify = vfFull reads every header"
+      # A fault after the checksum passed leaves a zeroed tail that still
+      # decodes. The bytes no longer readable are a failed read, not an index.
+      if m.readable < size:
+        return "it cannot be read: " & $m.stopCause
       ix = move got
   except CatchableError as e:
     result = "it cannot be read: " & e.msg

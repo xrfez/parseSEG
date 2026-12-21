@@ -12,6 +12,10 @@
 
 ### Fixed
 
+- An index cache whose mapped bytes became unreadable while it was decoded (a
+  fault after the checksum passed) is not used: the file is indexed again, and
+  the failed read is named. It was kept, with zeros where the fault fell (the
+  keys, once their length had been read).
 - An unmapped read that fails after an edit landed (the read-back of a record or binary
   header edit, the header re-read after `rollbackJournal(ed)` or `applyJournal(ed)`) is the
   stop it records: its line says to open the file again (fatal in the replay's result), no

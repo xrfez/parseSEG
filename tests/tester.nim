@@ -59,7 +59,7 @@ proc tryExec(cmd: string): bool =
 # the CPU target the CLI ships with, and `-d:parseSegNoMapGuard` (`nim
 # testNoGuard`: no SIGBUS handler).
 const mode =
-  (when defined(danger): " -d:danger"
+   (when defined(danger): " -d:danger"
    elif defined(release): " -d:release"
    else: "") & (when defined(cpuV3): " -d:cpuV3" else: "") &
   (when defined(parseSegNoMapGuard): " -d:parseSegNoMapGuard" else: "") &
@@ -134,7 +134,8 @@ proc checkMarkers(testDir: string) =
   doAssert markedNotWindows(testDir / "tcutshort.nim"), "tcutshort lost its Not on Windows line"
   for name in ["tcommitfail.nim", "tguardslot.nim", "tkeyfields.nim", "tprefetch.nim",
       "tblockedclose.nim", "tboundedclose.nim", "treadwait.nim", "tunmapped.nim",
-      "tcutshort.nim", "tconvert.nim", "twinguard.nim", "twinguardslot.nim"]:
+      "tcutshort.nim", "tconvert.nim", "twinguard.nim", "twinguardslot.nim",
+      "tcachezero.nim"]:
     doAssert markedSeparate(testDir / name), name & " lost its test-separate line"
 
 proc stem(path: string): string = path.extractFilename.changeFileExt("")

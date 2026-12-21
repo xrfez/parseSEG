@@ -166,6 +166,11 @@ func atEnd*(r: BinReader): bool {.inline.} =
   ## Every byte was read.
   r.pos == r.len
 
+when defined(parseSegCacheZeroHook):
+  var afterSeqLen*: proc () {.raises: [].}
+    ## Tests: called once, after the next seq's length is read and before its
+    ## body, then cleared. Nil does nothing.
+
 proc short() {.noinline, noreturn.} =
   raiseFormat("the index cache is shorter than its contents")
 
@@ -202,6 +207,11 @@ proc get*[T](r: var BinReader, x: var T) =
           v = move tmp
   elif T is string or T is seq:
     let n = r.getLen(when supportsCopyMem(typeof(x[0])): sizeof(x[0]) else: 1)
+    when defined(parseSegCacheZeroHook):
+      if afterSeqLen != nil:
+        let h = afterSeqLen
+        afterSeqLen = nil
+        h()
     x.setLen n
     when supportsCopyMem(typeof(x[0])):
       if n > 0: r.getRaw(addr x[0], n * sizeof(x[0]))
