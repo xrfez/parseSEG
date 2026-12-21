@@ -652,13 +652,17 @@ proc writeAt*(c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32)
   ## Writes `n` bytes to the file at `at` (`pwrite`), then into the loaded
   ## blocks that hold them, so later reads see them. False, with the OS
   ## error in `err`, when the write failed (then the blocks are read again).
+  ## False with `err` 0, nothing more written, once the source's stop is
+  ## recorded (`MapGuard.stopCause`: this hold or an earlier read found the
+  ## file shorter, or a read failed): a write past the cut would grow the
+  ## other program's file back.
   if n <= 0: return true
   var h: Hold
   discard c.hold(at, at + n, h) # the blocks around the bytes, as they are now
   var done = 0
   while done < n:
-    let r = c.writeAtFile(cast[pointer](cast[uint](src) + uint(done)), n - done,
-      at + done, err)
+    let r = if c.guard.stopCause != scNone: 0
+      else: c.writeAtFile(cast[pointer](cast[uint](src) + uint(done)), n - done, at + done, err)
     if r <= 0:
       if r == 0: err = 0
       h.drop()

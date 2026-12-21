@@ -215,6 +215,13 @@ func cutSeen*(f: SeismicFile): bool {.inline.} =
   ## limit. No system call. Not exported by `parseSEG`.
   f.mapped and f.map.src.readable < f.map.src.size
 
+func stopSeen*(f: SeismicFile): bool {.inline.} =
+  ## **Internal** (`HeaderEditor`). A shrink or failed read of this open is
+  ## recorded (`stopCause` without its size check): no system call, so the
+  ## editor asks it around every write and before every store. Not exported
+  ## by `parseSEG`.
+  f.mapped and f.map.src.stopCause != scNone
+
 proc requireUncut*(f: SeismicFile) {.inline.} =
   ## **Internal.** Raises `SegTruncatedError` when the file was found cut
   ## short while mapped (`cutSeen`). Calls that read headers, keys or raw
@@ -1137,7 +1144,9 @@ proc refreshKeys*(f: var SeismicFile, traces: openArray[int]): bool =
   ## from their mapped headers after an edit, keeping the values a join
   ## wrote (`joinedTraces`), and bumps `keysRevision` once when any changed.
   ## True if any changed; nothing to do for a file without stored keys.
-  ## Traces whose headers lie outside the map keep their keys.
+  ## Traces whose headers lie outside the map keep their keys. Once a stop
+  ## is recorded (`stopSeen`: also one this call's reads find) no key is
+  ## stored: what a read past it gives is zeros.
   result = false
   if not f.hasKeys or traces.len == 0 or not f.isOpen: return
   when not mapsGuarded:
@@ -1154,7 +1163,8 @@ proc refreshKeys*(f: var SeismicFile, traces: openArray[int]): bool =
       k = f.keysOf(r, mem, size, t)
     except ValueError, IOError: continue # outside the file, or unmapped and not read
     k.keepJoined(f.idx.keys[t], f.idx.joinedGroups(t))
-    if not sameKeys(k, f.idx.keys[t]):
+    # The read may have met the stop: its zeros are not the trace's keys.
+    if not f.stopSeen and not sameKeys(k, f.idx.keys[t]):
       f.idx.keys[t] = k
       result = true
   if result: inc f.idx.keysRevision
@@ -1163,8 +1173,9 @@ proc refreshSegyInterval*(f: var SeismicFile) =
   ## **Internal** (`HeaderEditor`). `index.segyIntervalUs` after an edit of
   ## an interval field: the binary header's for a fixed-length file, else the
   ## one every stored key agrees on (NaN when they differ); kept as it was
-  ## for a file without stored keys whose traces give their own.
-  if f.idx.kind != skSegy: return
+  ## for a file without stored keys whose traces give their own. Kept as it
+  ## was once a stop is recorded (`stopSeen`), as the copies it comes from are.
+  if f.idx.kind != skSegy or f.stopSeen: return
   let fixed = fixedIntervalUs(f.idx.segy)
   if not fixed.isNaN:
     f.idx.segyIntervalUs = fixed

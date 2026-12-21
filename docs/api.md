@@ -166,9 +166,17 @@ session and `close` adds how many more there were), then `close`. `v` is a `Fiel
 plain number or string. Field names are as above. Edits are size-preserving and validated,
 and each is journaled, and synced to disk, before it is written: an edit whose journal
 entry cannot be synced is refused, and its entry is cut from the journal again (when that
-fails too, the editor refuses every further edit). `beginBatch` / `endBatch` (false when the
-batch's journal sync fails) share one sync among many edits; `close` raises `IOError` when
-the final batch cannot be journaled. `currentTraceField` (...) read fields as edited so far
+fails too, the editor refuses every further edit). `beginBatch` / `endBatch` share one sync
+among many edits; `close` raises `IOError` when the final batch cannot be journaled. The
+journal sync is the commit point: `endBatch` is false when the sync fails or a shrink or failed
+read is found before the first write (the batch is dropped whole, its entries never stay in
+the journal; the line says "Pending edits were discarded" only when there were any), and
+when a write meets the stop (that edit and those not tried stay in the journal, one line
+says "N of M edits did not reach the file: <cause> (the journal has them)", nothing is
+refreshed, and `close`/`release` raise `IOError` with the same words). A plain write error
+(unmapped: an I/O error) misses only its own edit: the same line, `endBatch` stays true, later
+edits go on, and `close` raises. `edits` counts accepted edits: pending, written, and
+journaled but not written; no-ops and dropped edits are not counted. `currentTraceField` (...) read fields as edited so far
 (a batch's pending edits included, without a sync; also `currentFileField`,
 `currentRecordField`; they only read, so they take the editor by value). In a batch a
 record edit waits like a trace edit: one sync for the batch, and the index's copies of the

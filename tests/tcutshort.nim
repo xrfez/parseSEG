@@ -30,7 +30,11 @@ import std/[assertions, os, osproc, sequtils, streams, strutils, times]
 
 import parseSEG
 
-from parseSEG/model/traceindex import unsafeMemory # the map's address
+from parseSEG/model/traceindex import unsafeMemory, unsafeCache, stopCause
+  # the map's address, an unmapped file's cache, the stop's cause
+from parseSEG/private/mapguard import StopCause
+from parseSEG/model/edit import writeBytes, batching
+import parseSEG/private/readcache
 
 import ./utils/testutils
 
@@ -92,6 +96,380 @@ proc busAction(): pointer =
   var a: Sigaction
   doAssert c_sigaction(SIGBUS, nil, addr a) == 0
   cast[pointer](a.sa_handler)
+
+when defined(linux):
+  # `fstat(2)`, `fsync(2)` and `pwrite(2)` of this program, interposed for
+  # `writes_that_meet_a_stop`: a size check that does not see a cut (but the
+  # `SIGBUS` handler does, when asked), a cut made inside the journal's sync,
+  # and writes that fail from an offset on. Off unless armed.
+  {.passL: "-ldl".}
+  {.emit: """/*INCLUDESECTION*/
+  #include <dlfcn.h>
+  #include <errno.h>
+  #include <pthread.h>
+  #include <signal.h>
+  #include <sys/stat.h>
+  #include <sys/types.h>
+  #include <unistd.h>
+  """.}
+  {.emit: """
+  void parsesegOnSync(void);
+  static int (*parsesegRealFstat)(int, struct stat *) = 0;
+  static int (*parsesegRealFsync)(int) = 0;
+  static ssize_t (*parsesegRealPwrite)(int, const void *, size_t, off_t) = 0;
+  static dev_t parsesegBlindDev = 0, parsesegSyncDev = 0;
+  static ino_t parsesegBlindIno = 0, parsesegSyncIno = 0; /* 0: off */
+  static off_t parsesegBlindSize = 0;
+  static int parsesegHandlerSees = 0;
+  static long long parsesegFailWritesFrom = -1;
+  int fstat(int fd, struct stat *st) {
+    /* The blinded file reports its old size, except inside the SIGBUS
+       handler (SIGBUS blocked) when `parsesegHandlerSees`. */
+    if (!parsesegRealFstat)
+      parsesegRealFstat = (int (*)(int, struct stat *)) dlsym(((void *) -1l), "fstat");
+    int r = parsesegRealFstat(fd, st);
+    if (r == 0 && parsesegBlindIno != 0 && st->st_ino == parsesegBlindIno &&
+        st->st_dev == parsesegBlindDev) {
+      int inHandler = 0;
+      if (parsesegHandlerSees) {
+        sigset_t s;
+        inHandler = pthread_sigmask(SIG_BLOCK, 0, &s) == 0 && sigismember(&s, SIGBUS) == 1;
+      }
+      if (!inHandler) st->st_size = parsesegBlindSize;
+    }
+    return r;
+  }
+  int fsync(int fd) {
+    /* The next sync of the armed file (the journal) first calls the test. */
+    if (!parsesegRealFsync)
+      parsesegRealFsync = (int (*)(int)) dlsym(((void *) -1l), "fsync");
+    struct stat s;
+    if (parsesegSyncIno != 0 && fstat(fd, &s) == 0 && s.st_ino == parsesegSyncIno &&
+        s.st_dev == parsesegSyncDev) {
+      parsesegSyncIno = 0;
+      parsesegOnSync();
+    }
+    return parsesegRealFsync(fd);
+  }
+  ssize_t pwrite(int fd, const void *p, size_t n, off_t at) {
+    if (!parsesegRealPwrite)
+      parsesegRealPwrite = (ssize_t (*)(int, const void *, size_t, off_t)) dlsym(((void *) -1l),
+        "pwrite");
+    if (parsesegFailWritesFrom >= 0 && (long long) at + (long long) n > parsesegFailWritesFrom) {
+      errno = EIO;
+      return -1;
+    }
+    return parsesegRealPwrite(fd, p, n, at);
+  }
+  static void parsesegBlind(dev_t dev, ino_t ino, off_t size, int handlerSees) {
+    parsesegBlindDev = dev; parsesegBlindSize = size; parsesegHandlerSees = handlerSees;
+    parsesegBlindIno = ino;
+  }
+  static void parsesegArmSync(dev_t dev, ino_t ino) {
+    parsesegSyncDev = dev; parsesegSyncIno = ino;
+  }
+  static void parsesegFailWrites(long long from) { parsesegFailWritesFrom = from; }
+  """.}
+  proc blindC(dev: Dev, ino: Ino, size: Off, handlerSees: cint) {.importc: "parsesegBlind",
+    nodecl.}
+  proc armSyncC(dev: Dev, ino: Ino) {.importc: "parsesegArmSync", nodecl.}
+  proc failWritesFrom(at: int64) {.importc: "parsesegFailWrites", nodecl.}
+
+  var cutAtSync: tuple[path: string, size: int64, cache: ptr ReadCache]
+    ## What the armed journal sync does: cut `path` to `size`, and drop what
+    ## `cache` holds (so the next write's hold reads the file: cold).
+
+  proc onSync() {.exportc: "parsesegOnSync", cdecl.} =
+    cut(cutAtSync.path, cutAtSync.size)
+    if cutAtSync.cache != nil: cutAtSync.cache.dropUnpinned()
+
+  proc blindSize(path: string, handlerSees: bool) =
+    ## From now on a size check of `path` reports its size now; with
+    ## `handlerSees`, the `SIGBUS` handler's still gets the real one.
+    var st: Stat
+    doAssert stat(path.cstring, st) == 0
+    blindC(st.st_dev, st.st_ino, st.st_size, cint(ord(handlerSees)))
+
+  proc unblind() = blindC(Dev(0), Ino(0), Off(0), 0)
+
+  proc armSync(journal, path: string, size: int64, cache: ptr ReadCache) =
+    ## The next sync of `journal` first cuts `path` to `size`.
+    var st: Stat
+    doAssert stat(journal.cstring, st) == 0
+    cutAtSync = (path, size, cache)
+    armSyncC(st.st_dev, st.st_ino)
+
+  proc manyTraces(path: string, traces: int, fixedLength = false) =
+    ## A SEG-Y file of `traces` short traces (10 float samples each);
+    ## `fixedLength`: its binary header says so (the interval is the binary's).
+    var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
+      revision: SegyRevision(major: 1), extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader())
+    f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: 10,
+      sampleInterval: 1000, measurementSystem: 1, fixedLengthTraces: int16(ord(fixedLength)))
+    let sink = openDiskSink(path)
+    var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
+    for i in 0 ..< traces:
+      var t = SegyTrace(numSamples: 10, sampleInterval: 1000, samples: newSeq[byte](40))
+      t.header = SegyTraceHeader(fieldRecord: 10, traceNumberInField: int32(i + 1),
+        numSamples: 10, sampleInterval: 1000)
+      w.writeTrace(t)
+    w.close()
+    sink.close()
+
+  proc writesThatMeetAStop() =
+    ## The journal sync is the commit point (D70). A batch's writes run after
+    ## it: the file is cut inside that sync, the size checks are blind to it,
+    ## and the map write past the cut faults (mapped: as a failed page, or as
+    ## a shrink only the fault handler sees) or the write's hold reads past
+    ## the end (unmapped, the bytes not held: a cold hold). Either way the
+    ## journal keeps the batch, the faulting write and those not tried are
+    ## counted unwritten (`edits` counts them all), one line says "K of N
+    ## edits did not reach the file: <cause> (the journal has them)", the
+    ## door returns false, nothing is refreshed, nothing is written after
+    ## the stop (the file is not grown back), later edits are refused,
+    ## "discarded" is never said, and close raises with the same words. In
+    ## each door (endBatch, close, release, setFileField's flush, a rollback
+    ## with a batch pending, the automatic flush at 4096, writeGeometry, an
+    ## unbatched edit), with the faulting write first or after one that
+    ## lands. Seen failing on the editor before one settlement: endBatch
+    ## true with a "cut short ... while a batch was written" line, keys
+    ## refreshed from the zero page, a cold unmapped hold growing the file
+    ## back with `pwrite`, and close saying "while editing".
+    const traces = 5000
+    const low = 4095 # traces 0 ..< low lie below the cut
+    const blockSize = 65536 # the read cache's block: the cut lies on one
+    let model = tmp / "stopwrites.sgy"
+    manyTraces(model, traces)
+    let original = readFile(model)
+    let traceBytes = (original.len - TextHeaderSize - BinaryHeaderSize) div traces
+    let lowEnd = TextHeaderSize + BinaryHeaderSize + low * traceBytes
+    let cutSize = (lowEnd + blockSize - 1) div blockSize * blockSize
+    let high = traces - 1
+    doAssert TextHeaderSize + BinaryHeaderSize + high * traceBytes >= cutSize
+    let shrink = $scShrink
+    let failed = $scReadFailed
+    var cell = 0
+    for (access, cause) in [(faMapped, failed), (faMapped, shrink), (faUnmapped, shrink)]:
+      for door in ["endBatch", "close", "release", "setFileField", "rollback", "autoflush",
+          "geometry", "unbatched"]:
+        for later in [false, true]:
+          if not (later and door == "unbatched"):
+            inc cell
+            let what = $access & ", " & cause & ", " & door & (if later: ", later" else: ", first")
+            let p = tmp / ("stopwrites_" & $cell & ".sgy")
+            copyFile(model, p)
+            var f = openSeismic(p, keys = true, opts = OpenOptions(access: access))
+            var ix = f.index
+            var ed = openEditor(move f)
+            let journal = ed.journalPath
+            let revision = ed.file.keysRevision
+            let lows = if door == "autoflush": toSeq(0 ..< low) elif later: @[0] else: @[]
+            let order = if later: lows & @[high] else: @[high] & lows
+            var n = order.len
+            case door
+            of "geometry":
+              for t in order:
+                ix.keys[t].rcvX = float64(1_000_000 + t)
+                ix.keys[t].rcvY = 2_000_000
+            of "unbatched": discard
+            else:
+              ed.beginBatch()
+              let made = if door == "autoflush": order[0 ..^ 2] else: order
+              for t in made: doAssert ed.setTraceField(t, "trace.sourceX", 424242 + t), what
+              if door == "setFileField": inc n
+            let k = n - (if later: lows.len else: 0) # edits that did not reach the file
+            if access == faUnmapped:
+              # No read-ahead past a write's hold: a stream of writes reads
+              # ahead (up to 16 MiB) and finds the cut before the write
+              # past it, which is right but leaves `k` to the window.
+              ed.file.unsafeCache.setBudget(1)
+            blindSize(p, handlerSees = cause == shrink)
+            armSync(journal, p, cutSize, ed.file.unsafeCache)
+            var closeMsg = ""
+            case door
+            of "endBatch": doAssert not ed.endBatch(), what
+            of "close", "release":
+              try:
+                if door == "close": ed.close() else: discard release(move ed)
+                doAssert false, what & ": no IOError"
+              except IOError as e:
+                closeMsg = e.msg
+            of "setFileField": doAssert not ed.setFileField("binary.jobId", 77), what
+            of "rollback": doAssert ed.rollbackJournal().isFatal, what
+            of "autoflush":
+              doAssert not ed.setTraceField(order[^1], "trace.sourceX", 424242 + order[^1]), what
+            of "geometry": discard ed.writeGeometry(ix)
+            of "unbatched": doAssert not ed.setTraceField(high, "trace.sourceX", 4242), what
+            else: doAssert false
+            unblind()
+            doAssert cutAtSync.path.len > 0 and getFileSize(p) == cutSize,
+              what & ": never cut, or grown back after the stop: " & $getFileSize(p)
+            cutAtSync = ("", 0'i64, nil)
+            let now = readFile(p)
+            if later: doAssert now != original[0 ..< cutSize], what & ": nothing landed"
+            else: doAssert now == original[0 ..< cutSize], what & ": written after the stop"
+            var jlog: DiagLog
+            doAssert readJournal(journal, jlog).len == n and jlog.len == 0, what
+            let words = $k & " of " & $n & " edits did not reach the file: " & cause
+            if door != "release":
+              doAssert ed.edits == n, what & ": edits " & $ed.edits
+              if door notin ["close"]:
+                doAssert ed.file.keysRevision == revision, what & ": refreshed after the stop"
+                # The batch left open ends with no second line: the stop is said.
+                if ed.batching: doAssert not ed.endBatch(), what
+                doAssert ed.log.len == 1, what & ": " & $ed.log
+                doAssert not ed.setTraceField(1, "trace.sourceX", 5), what & ": edit after the stop"
+              var lines = 0
+              for d in ed.log:
+                doAssert "discarded" notin d.msg, what & ": " & $ed.log
+                if "did not reach the file" in d.msg:
+                  inc lines
+                  doAssert words & " (the journal has them)" in d.msg and
+                    d.code == (if cause == shrink: dcTruncated else: dcIo), what & ": " & $ed.log
+              doAssert lines == 1, what & ": " & $ed.log
+              if door != "close":
+                try:
+                  ed.close()
+                  doAssert false, what & ": close ignored the stop"
+                except IOError as e:
+                  closeMsg = e.msg
+            doAssert words in closeMsg and journal in closeMsg and "discarded" notin closeMsg,
+              what & ": " & closeMsg
+
+  proc aStopAtTheSyncDropsTheEditWhole() =
+    ## A cut that the size check right after the journal sync sees (before
+    ## the first write) drops the edit whole, batched or not: its entry is
+    ## cut back out of the journal, `edits` does not count it, nothing is
+    ## written (the file is not grown back), and one line says it, naming
+    ## the pending edits discarded only when there were any. Seen failing
+    ## without that check in the flush and in an unbatched edit (the edit
+    ## written into the zero page, the journal 55 bytes longer) and without
+    ## the cut-back (the journal kept the entry).
+    for access in [faMapped, faUnmapped]:
+      for batched in [true, false]:
+        let what = $access & (if batched: ", batched" else: ", unbatched")
+        let p = fresh("survey.sgy")
+        let original = readFile(p)
+        var ed = openEditor(p, access = access)
+        let journal = readFile(ed.journalPath)
+        let size = ed.file.traceEntry(1).offset # trace 0 lies below the cut
+        if batched:
+          ed.beginBatch()
+          doAssert ed.setTraceField(0, "trace.sourceX", 5), what
+        armSync(ed.journalPath, p, size, nil)
+        if batched: doAssert not ed.endBatch(), what
+        else: doAssert not ed.setTraceField(0, "trace.sourceX", 5), what
+        doAssert cutAtSync.path.len > 0 and getFileSize(p) == size, what & ": never synced"
+        cutAtSync = ("", 0'i64, nil)
+        doAssert ed.edits == 0, what & ": " & $ed.edits
+        doAssert readFile(ed.journalPath) == journal, what & ": the journal kept the edit"
+        doAssert readFile(p) == original[0 ..< size], what
+        doAssert ed.log.len == 1 and ed.log[0].code == dcTruncated and
+          ("Pending edits were discarded (1)" in ed.log[0].msg) == batched, what & ": " & $ed.log
+        doAssertRaises(IOError): ed.close()
+
+  proc aReadThatMeetsTheStopIsNoEdit(pageSize: int64) =
+    ## A batched edit whose read of the header (or the bytes) meets a cut no
+    ## size check saw (a failed page) journals nothing from its zeros: it is
+    ## refused, and the batch is dropped whole. Seen failing without the
+    ## check after that read in `editBlock` and in `writeBytes` (the edit
+    ## accepted, two entries journaled at `endBatch`).
+    for raw in [false, true]:
+      let p = fresh("survey.sgy")
+      var ed = openEditor(p, access = faMapped)
+      let journal = readFile(ed.journalPath)
+      let last = ed.file.len - 1
+      let entry = ed.file.traceEntry(last)
+      let bytes = ed.file.copyBytes(entry.offset, int(entry.headerBytes))
+      ed.beginBatch()
+      doAssert ed.setTraceField(0, "trace.sourceX", 5)
+      blindSize(p, handlerSees = false)
+      cut(p, pageSize * 4)
+      let ok = if raw:
+          ed.writeBytes(entry.offset, bytes, "raw trace", Location(file: p, trace: last))
+        else: ed.setTraceField(last, "trace.sourceX", 123456789)
+      doAssert not ok and ed.file.readFailed, $raw & ": an edit made from a zero page"
+      doAssert not ed.endBatch()
+      unblind()
+      doAssert ed.edits == 0 and readFile(ed.journalPath) == journal, $raw
+      doAssert ed.log.len == 1 and ed.log[0].code == dcIo and
+        "a read failed. Pending edits were discarded (1)" in ed.log[0].msg, $raw & ": " & $ed.log
+      doAssertRaises(IOError): ed.close()
+
+  proc aKeyRefreshThatMeetsTheStop() =
+    ## A keyed binary edit lands, then its refresh of every trace's keys
+    ## meets a cut no size check saw: the keys read past it (zeros) are not
+    ## stored, the interval is not recomputed, and the editor says the stop
+    ## once. Seen failing without the check before the store in
+    ## `refreshKeys` (the last trace's record key 0), without the one in
+    ## `refreshSegyInterval` (4000 µs) and without the editor's line.
+    for handlerSees in [false, true]:
+      let p = tmp / ("keyrefresh_" & $handlerSees & ".sgy")
+      manyTraces(p, 300, fixedLength = true)
+      var f = openSeismic(p, keys = true, opts = OpenOptions(access: faMapped))
+      var ed = openEditor(move f)
+      let last = ed.file.len - 1
+      let record = ed.file.index.keys[last].record
+      let interval = ed.file.index.segyIntervalUs
+      blindSize(p, handlerSees)
+      cut(p, 65536) # past the binary header, before the last trace
+      doAssert ed.setFileField("binary.sampleInterval", 4000), $ed.log
+      unblind()
+      let cause = if handlerSees: $scShrink else: $scReadFailed
+      doAssert ed.file.index.keys[last].record == record, "keys stored from the zero page"
+      doAssert ed.file.index.segyIntervalUs == interval, "interval stored after the stop"
+      doAssert ed.log.len == 1 and "were not refreshed" in ed.log[0].msg and
+        cause in ed.log[0].msg, $ed.log
+      doAssertRaises(IOError): ed.close()
+
+  proc aReplayThatMeetsTheStop() =
+    ## A rollback whose last read meets a cut no size check saw ends there:
+    ## the zeros are not taken for the file's bytes (no conflict, nothing
+    ## written), the result names the stop, and nothing is read back (keys,
+    ## headers). Seen failing without the replay read's check (a conflict
+    ## logged over the zeros) and without the check after the replay (no
+    ## line naming the stop).
+    let p = fresh("survey.sgy")
+    var f = openSeismic(p, keys = true, opts = OpenOptions(access: faMapped))
+    var ed = openEditor(move f)
+    let last = ed.file.len - 1
+    doAssert ed.setTraceField(0, "trace.sourceX", 5)
+    doAssert ed.setTraceField(last, "trace.sourceX", 6)
+    let revision = ed.file.keysRevision
+    blindSize(p, handlerSees = false)
+    cut(p, ed.file.traceEntry(1).offset)
+    let r = ed.rollbackJournal()
+    unblind()
+    doAssert r.isFatal and "a read failed during the replay" in $r, $r
+    doAssert "neither the original" notin $r, $r
+    doAssert ed.file.keysRevision == revision, "refreshed after the stop"
+    doAssertRaises(IOError): ed.close()
+
+  proc aPlainWriteErrorMissesOnlyItsSpan() =
+    ## Unmapped, a `pwrite` that fails with the file whole is no stop: only
+    ## its span misses (counted unwritten, the journal keeps it), the later
+    ## writes land, endBatch stays true, editing goes on, and close raises
+    ## with the same words.
+    let p = fresh("survey.sgy")
+    let original = readFile(p)
+    var ed = openEditor(p, access = faUnmapped)
+    let last = ed.file.len - 1
+    ed.beginBatch()
+    doAssert ed.setTraceField(last, "trace.sourceX", 4242)
+    doAssert ed.setTraceField(0, "trace.sourceX", 424242)
+    failWritesFrom(ed.file.traceEntry(last).offset)
+    doAssert ed.endBatch(), $ed.log
+    failWritesFrom(-1)
+    doAssert readFile(p) != original, "the write after the failed one was not tried"
+    doAssert ed.edits == 2 and ed.log.len == 1 and
+      "1 of 2 edits did not reach the file: " in ed.log[0].msg, $ed.log
+    doAssert ed.setTraceField(1, "trace.sourceX", 7), "a write error stopped editing"
+    try:
+      ed.close()
+      doAssert false, "close ignored the write error"
+    except IOError as e:
+      doAssert "1 of 3 edits did not reach the file: " in e.msg, e.msg
 
 proc main*() =
   when not defined(posix):
@@ -619,6 +997,25 @@ proc main*() =
         copyFile(big2, p)
         let log = convertWhileCut(p, tmp / "c.sg2", o2)
         doAssert log.isFatal and "cut short" in $log and not fileExists(tmp / "c.sg2"), $log
+
+  when defined(linux) and guarded:
+    block writes_that_meet_a_stop:
+      writesThatMeetAStop()
+
+    block a_plain_write_error_misses_only_its_span:
+      aPlainWriteErrorMissesOnlyItsSpan()
+
+    block a_stop_at_the_sync_drops_the_edit_whole:
+      aStopAtTheSyncDropsTheEditWhole()
+
+    block a_read_that_meets_the_stop_is_no_edit:
+      aReadThatMeetsTheStopIsNoEdit(pageSize)
+
+    block a_key_refresh_that_meets_the_stop:
+      aKeyRefreshThatMeetsTheStop()
+
+    block a_replay_that_meets_the_stop:
+      aReplayThatMeetsTheStop()
 
   block the_handler:
     # With the guard, parseSEG's handler takes `SIGBUS` from the first open on;

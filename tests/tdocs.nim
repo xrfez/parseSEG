@@ -91,7 +91,7 @@ proc main*() =
         "mappedSize", "flush", "segyIntervalOf", "refreshKeys", "refreshSegyInterval", "mindex",
         "requireUncut", "requireUncutFirst", "cutSeen", "unsafeGuard", "unsafeCache", "holdBytes",
         "coverBytes", "coverSeg2Block", "coverHeaders", "seg2FileBlockEnd", "writeFileBytes",
-        "withHeld", "memoryId", "openId", "requireEditable", "stopCause"]),
+        "withHeld", "memoryId", "openId", "requireEditable", "stopCause", "stopSeen"]),
       ("memsource", "io/memsource.nim", @["mapGuard", "readCache", "endWalk", "resolveAccess",
         "walkError", "openMemorySource", "isMemory", "remapSource", "stopCause"]),
       ("headerfields", "model/headerfields.nim", newSeq[string]()),

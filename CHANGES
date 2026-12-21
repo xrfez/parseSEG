@@ -13,6 +13,17 @@
   `readFailed` only. Unmapped, a failed read now sets `readFailed` too: later reads
   try again, but the editor of that open edits no more (open the file again).
 - A descriptor that is not a regular file is not taken as cut short.
+- The editor's journal sync is its commit point. A shrink or failed read found before a
+  batch's (or an unbatched edit's) first write drops it whole, its journal entries cut
+  back out also when found right after their sync; "Pending edits were discarded" only
+  when there were any. A write that meets the stop (a mapped fault, an unmapped write
+  finding the file shorter: no longer written past the cut) leaves that edit and those
+  not tried in the journal, says "N of M edits did not reach the file: <cause> (the
+  journal has them)" once, makes `endBatch` false and refreshes nothing; `close` and
+  `release` raise with the same words. A plain unmapped write error misses only its own
+  edit. `edits` counts accepted edits (pending, written, journaled but not written).
+- After a stop no key, interval or cached header is stored from a read that met it, and a
+  replay ends at the first read that does.
 
 ## 0.25.1
 

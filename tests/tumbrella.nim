@@ -66,7 +66,7 @@ proc main*() =
       "unsafeMemory", "mappedSize", "MapPin", "pinMap", "openSeismicRw", "remapWritable",
       "requireOpen", "requireTrace", "requireKind", "requireUncut", "cutSeen", "unsafeGuard",
       # Seen fail first with memsource exported wholesale: StopCause leaked.
-      "StopCause", "scShrink", "scReadFailed", "scNone", "stopCause", "remapSource",
+      "StopCause", "scShrink", "scReadFailed", "scNone", "stopCause", "stopSeen", "remapSource",
       "mapGuard", "requireUncutFirst", "unsafeCache", "holdBytes", "coverBytes", "coverSeg2Block",
       "coverHeaders", "seg2FileBlockEnd", "writeFileBytes", "readCache", "endWalk",
       "resolveAccess", "walkError", "withHeld",

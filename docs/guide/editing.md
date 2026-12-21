@@ -35,7 +35,7 @@ doAssert not ed.setTraceField(5, "trace.numSamples", 10)
 for d in ed.log: echo "refused: ", d.msg
 
 echo "trace 5 sourceX is now ", ed.currentTraceField(5, "trace.sourceX")
-echo ed.edits, " edits written"
+echo ed.edits, " edits accepted"
 ed.close()
 
 var f = openSeismic("line.sgy")
@@ -144,6 +144,28 @@ alike: the file, the stored keys and the index's copies of the record headers fo
 `endBatch` (`currentTraceField` and `currentRecordField` show an edit at once). If the
 journal cannot be synced, the batch's edits are not written (`endBatch` returns `false`,
 and `ed.log` says how many were dropped).
+
+If the file shrinks or a read fails (through any view of the open) before a batch's first
+write, the editor drops the **whole pending batch**: none of it reaches the file, and its
+journal entries are never kept (also when the stop is found just after their sync).
+`endBatch` returns `false` and one line in `ed.log` names the cause, with "Pending edits were
+discarded" when there were any.
+
+The sync is the batch's commit point. A write after it that meets the stop (a mapped page
+that faults, or an unmapped write that finds the file shorter) is a write error: that edit
+and those not tried stay in the journal, the edits written before it are on the file, and one
+line says "N of M edits did not reach the file: <cause> (the journal has them)". `endBatch`
+returns `false`, nothing is read back (keys, cached headers), and `close` and `release` raise
+`IOError` with the same words; `applyJournal` on the restored file writes the batch. An
+unbatched edit whose write meets the stop says the same with 1 of 1. A plain write error on
+an unmapped file (an I/O error, the file whole) misses only its own edit: the same line, the
+other edits are written, `endBatch` stays `true` and editing goes on, but `close` raises.
+
+`dcTruncated` ("cut short") means a read or size check found a shorter file; `dcIo` ("a read
+failed") a read that failed with the size unchanged; when both happened the shrink is named.
+The editor then refuses every later edit, undo and redo, even if the file grows back; a
+replay that meets the stop ends there. Open the file again before editing it. `ed.edits`
+counts the accepted edits: pending, written, and journaled but not written.
 
 ```nim
 import std/os
