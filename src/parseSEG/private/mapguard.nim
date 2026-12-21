@@ -80,10 +80,10 @@ type
     mrLeave ## leave the range and the file as they are, for good
 
   StopState = object
-    owners: Atomic[int]      # registrations, including those held by old pins
-    cut: Atomic[int64]       # bytes still in the file; high(int64) until a cut is seen
-    shortened: Atomic[bool]  # a shorter file was seen, even if a read also failed
-    failed: Atomic[bool]     # a mapped or positional read failed
+    owners: Atomic[int]     # registrations, including those held by old pins
+    cut: Atomic[int64]      # bytes still in the file; high(int64) until a cut is seen
+    shortened: Atomic[bool] # a shorter file was seen, even if a read also failed
+    failed: Atomic[bool]    # a mapped or positional read failed
 
   GuardSlot = object
     used: bool               # taken; read and changed under `guardLock`
@@ -137,9 +137,10 @@ when mapsTracked:
 
 when defined(posix):
   template regularStat*(fd: cint, st: var Stat): bool =
-    ## Only a regular file can confirm a shrink. Inline the mode test because
-    ## the signal handler must not call a Nim helper.
-    fstat(fd, st) == 0
+    ## `fstat(fd)` into `st` succeeded on a regular file: only its size can
+    ## confirm a shrink (a character device reports 0). A template with the
+    ## mode test inline (`S_ISREG` is a call), as the signal handler needs.
+    fstat(fd, st) == 0 and (cast[cint](st.st_mode) and S_IFMT) == S_IFREG
 
 when mapsGuarded:
   import std/oserrors
