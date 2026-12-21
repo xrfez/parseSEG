@@ -134,7 +134,7 @@ proc checkMarkers(testDir: string) =
   doAssert markedNotWindows(testDir / "tcutshort.nim"), "tcutshort lost its Not on Windows line"
   for name in ["tcommitfail.nim", "tguardslot.nim", "tkeyfields.nim", "tprefetch.nim",
       "tblockedclose.nim", "tboundedclose.nim", "treadwait.nim", "tunmapped.nim",
-      "tcutshort.nim"]:
+      "tcutshort.nim", "tconvert.nim"]:
     doAssert markedSeparate(testDir / name), name & " lost its test-separate line"
 
 proc stem(path: string): string = path.extractFilename.changeFileExt("")

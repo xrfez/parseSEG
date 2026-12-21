@@ -28,6 +28,10 @@
 ## second one, from `convertSeg2ToSegy` and from `convertFile`, which
 ## removes its output. Seen failing with `reportCut` reporting on a log that
 ## is already fatal (its `not log.isFatal` removed): two fatal lines.
+##
+## The cells that read a mapped source run only where files open mapped:
+## not without the guard, and not in the build that opens every file
+## unmapped (`-d:parseSegUnmapped`), where the mapped rig stops no read.
 
 # test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
@@ -223,7 +227,9 @@ when defined(linux):
     createDir(share)
     network(NetworkMark)
     # Without the guard a read past an unknown cut ends the program: unmapped only.
-    for mapped in (when defined(parseSegNoMapGuard): @[false] else: @[true, false]):
+    # Built unmapped, a "mapped" source is read unmapped and its rig stops nothing.
+    for mapped in (when defined(parseSegNoMapGuard) or defined(parseSegUnmapped): @[false]
+        else: @[true, false]):
       # Unmapped, every read fails from the fault on: one place is enough.
       var faults = @[(sfShrink, fpThird), (sfFailedRead, fpThird)]
       if mapped: faults.add [(sfShrink, fpLastSamples), (sfFailedRead, fpLastSamples)]
@@ -768,5 +774,7 @@ proc main*() =
       hiddenCutOnTheSuccessPath(tmp)
     block another_cause_on_a_cut_source:
       anotherCauseOnACutSource(tmp)
+  else:
+    echo "tconvert: skipped: the stop blocks cut and swap a source's file, on Linux only"
 
 when isMainModule: main()
