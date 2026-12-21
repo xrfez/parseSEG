@@ -22,7 +22,10 @@
 ## found the cut must fail as documented without a fault. Seen failing
 ## with the `{.importc.}` resource constants declared inside `main` (they
 ## are locals, not the C constants): that build killed the child (exit
-## 137) instead of SIGBUS.
+## 137) instead of SIGBUS. `gettid` from `<unistd.h>` is undeclared unless
+## `_GNU_SOURCE` is set before that include (implicit declaration of
+## `gettid`): the queued signal asks for the thread id with
+## `syscall(SYS_gettid)`.
 
 # test-separate: re-executes itself (getAppFilename, paramStr); it must be the main module
 
@@ -49,6 +52,9 @@ var rlimitCore {.importc: "RLIMIT_CORE", header: "<sys/resource.h>".}: cint
 when defined(linux):
   var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo",
     header: "<sys/syscall.h>".}: clong
+  # gettid() is declared only under _GNU_SOURCE; SYS_gettid is not.
+  var sysGettid {.importc: "SYS_gettid", header: "<sys/syscall.h>".}: clong
+  proc syscall(n: clong): clong {.importc, header: "<unistd.h>", varargs.}
 
 var tmp: typeof(scratchDir(if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort"))
 
@@ -993,13 +999,12 @@ proc main*() =
         var none = RLimit(rlim_cur: 0, rlim_max: 0)
         discard setrlimit(rlimitCore, none)
         var f = openSeismic(fresh("survey.sgy"))
-        proc syscall(n: clong): clong {.importc, header: "<unistd.h>", varargs.}
-        proc gettid(): Pid {.importc, header: "<unistd.h>".}
         var info: SigInfo
         info.si_signo = SIGBUS
         info.si_code = -1 # SI_QUEUE: sent by a program
         info.si_addr = addr f.unsafeMemory[f.len div 2 * 1000] # inside the map
-        doAssert syscall(sysTgSigqueueinfo, getpid(), gettid(), clong(SIGBUS), addr info) == 0
+        doAssert syscall(sysTgSigqueueinfo, getpid(), Pid(syscall(sysGettid)),
+          clong(SIGBUS), addr info) == 0
         echo "survived; cutShort=", f.cutShort # never reached: the signal was sent, not a fault
         f.close()
         quit 0
