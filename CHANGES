@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.26.0
+
+A file found cut short or unreadable stops editing, geometry writes, header imports and conversions at one shared record of it, and their counts say only what reached the file.
 
 ### Changed
 
