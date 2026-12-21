@@ -98,10 +98,11 @@ proc busAction(): pointer =
   cast[pointer](a.sa_handler)
 
 when defined(linux):
-  # `fstat(2)`, `fsync(2)` and `pwrite(2)` of this program, interposed for
+  # `fstat(2)`, `stat(2)`, `fsync(2)` and `pwrite(2)` of this program, interposed for
   # `writes_that_meet_a_stop`: a size check that does not see a cut (but the
-  # `SIGBUS` handler does, when asked), a cut made inside the journal's sync,
-  # and writes that fail from an offset on. Off unless armed.
+  # `SIGBUS` handler does, when asked; `stat` only when asked too), a cut made
+  # inside the journal's sync,
+  # and writes that fail over a range of offsets. Off unless armed.
   {.passL: "-ldl".}
   {.emit: """/*INCLUDESECTION*/
   #include <dlfcn.h>
@@ -120,8 +121,9 @@ when defined(linux):
   static dev_t parsesegBlindDev = 0, parsesegSyncDev = 0;
   static ino_t parsesegBlindIno = 0, parsesegSyncIno = 0; /* 0: off */
   static off_t parsesegBlindSize = 0;
-  static int parsesegHandlerSees = 0;
-  static long long parsesegFailWritesFrom = -1;
+  static int parsesegHandlerSees = 0, parsesegBlindStat = 0;
+  static int (*parsesegRealStat)(const char *, struct stat *) = 0;
+  static long long parsesegFailWritesFrom = -1, parsesegFailWritesTo = 0x7fffffffffffffffll;
   int fstat(int fd, struct stat *st) {
     /* The blinded file reports its old size, except inside the SIGBUS
        handler (SIGBUS blocked) when `parsesegHandlerSees`. */
@@ -137,6 +139,17 @@ when defined(linux):
       }
       if (!inHandler) st->st_size = parsesegBlindSize;
     }
+    return r;
+  }
+  int stat(const char *path, struct stat *st) {
+    /* The blinded file reports its old size to a stat of its path too, when
+       `parsesegBlindStat`. */
+    if (!parsesegRealStat)
+      parsesegRealStat = (int (*)(const char *, struct stat *)) dlsym(((void *) -1l), "stat");
+    int r = parsesegRealStat(path, st);
+    if (r == 0 && parsesegBlindStat && parsesegBlindIno != 0 && st->st_ino == parsesegBlindIno &&
+        st->st_dev == parsesegBlindDev)
+      st->st_size = parsesegBlindSize;
     return r;
   }
   int fsync(int fd) {
@@ -155,25 +168,36 @@ when defined(linux):
     if (!parsesegRealPwrite)
       parsesegRealPwrite = (ssize_t (*)(int, const void *, size_t, off_t)) dlsym(((void *) -1l),
         "pwrite");
-    if (parsesegFailWritesFrom >= 0 && (long long) at + (long long) n > parsesegFailWritesFrom) {
+    if (parsesegFailWritesFrom >= 0 && (long long) at + (long long) n > parsesegFailWritesFrom &&
+        (long long) at < parsesegFailWritesTo) {
       errno = EIO;
       return -1;
     }
     return parsesegRealPwrite(fd, p, n, at);
   }
-  static void parsesegBlind(dev_t dev, ino_t ino, off_t size, int handlerSees) {
+  static void parsesegBlind(dev_t dev, ino_t ino, off_t size, int handlerSees, int byPath) {
     parsesegBlindDev = dev; parsesegBlindSize = size; parsesegHandlerSees = handlerSees;
-    parsesegBlindIno = ino;
+    parsesegBlindStat = byPath; parsesegBlindIno = ino;
   }
   static void parsesegArmSync(dev_t dev, ino_t ino) {
     parsesegSyncDev = dev; parsesegSyncIno = ino;
   }
-  static void parsesegFailWrites(long long from) { parsesegFailWritesFrom = from; }
+  static void parsesegFailWrites(long long from, long long to) {
+    parsesegFailWritesFrom = from; parsesegFailWritesTo = to;
+  }
   """.}
-  proc blindC(dev: Dev, ino: Ino, size: Off, handlerSees: cint) {.importc: "parsesegBlind",
-    nodecl.}
+  proc blindC(dev: Dev, ino: Ino, size: Off, handlerSees, byPath: cint) {.
+    importc: "parsesegBlind", nodecl.}
   proc armSyncC(dev: Dev, ino: Ino) {.importc: "parsesegArmSync", nodecl.}
-  proc failWritesFrom(at: int64) {.importc: "parsesegFailWrites", nodecl.}
+  proc failWritesC(a, b: int64) {.importc: "parsesegFailWrites", nodecl.}
+
+  proc failWritesFrom(at: int64) =
+    ## From now on a `pwrite` that reaches byte `at` or later fails (-1: none).
+    failWritesC(at, high(int64))
+
+  proc failWritesIn(a, b: int64) =
+    ## From now on a `pwrite` of bytes in `a ..< b` fails.
+    failWritesC(a, b)
 
   var cutAtSync: tuple[path: string, size: int64, cache: ptr ReadCache]
     ## What the armed journal sync does: cut `path` to `size`, and drop what
@@ -183,14 +207,15 @@ when defined(linux):
     cut(cutAtSync.path, cutAtSync.size)
     if cutAtSync.cache != nil: cutAtSync.cache.dropUnpinned()
 
-  proc blindSize(path: string, handlerSees: bool) =
+  proc blindSize(path: string, handlerSees: bool, byPath = false) =
     ## From now on a size check of `path` reports its size now; with
-    ## `handlerSees`, the `SIGBUS` handler's still gets the real one.
+    ## `handlerSees`, the `SIGBUS` handler's still gets the real one; with
+    ## `byPath`, a `stat` of its path gets the size now too.
     var st: Stat
     doAssert stat(path.cstring, st) == 0
-    blindC(st.st_dev, st.st_ino, st.st_size, cint(ord(handlerSees)))
+    blindC(st.st_dev, st.st_ino, st.st_size, cint(ord(handlerSees)), cint(ord(byPath)))
 
-  proc unblind() = blindC(Dev(0), Ino(0), Off(0), 0)
+  proc unblind() = blindC(Dev(0), Ino(0), Off(0), 0, 0)
 
   proc armSync(journal, path: string, size: int64, cache: ptr ReadCache) =
     ## The next sync of `journal` first cuts `path` to `size`.
@@ -299,7 +324,12 @@ when defined(linux):
             of "rollback": doAssert ed.rollbackJournal().isFatal, what
             of "autoflush":
               doAssert not ed.setTraceField(order[^1], "trace.sourceX", 424242 + order[^1]), what
-            of "geometry": discard ed.writeGeometry(ix)
+            of "geometry":
+              # Only the trace below the cut is counted, with its own fields.
+              let c = ed.writeGeometry(ix)
+              let landed = if later: 1 else: 0
+              doAssert c.traces == landed and c.receiverXy == landed and c.sourceXy == 0, what &
+                ": " & $c
             of "unbatched": doAssert not ed.setTraceField(high, "trace.sourceX", 4242), what
             else: doAssert false
             unblind()
@@ -318,7 +348,11 @@ when defined(linux):
                 doAssert ed.file.keysRevision == revision, what & ": refreshed after the stop"
                 # The batch left open ends with no second line: the stop is said.
                 if ed.batching: doAssert not ed.endBatch(), what
-                doAssert ed.log.len == 1, what & ": " & $ed.log
+                # writeGeometry adds its own: the traces it did not write.
+                if door == "geometry":
+                  doAssert ed.log.len == 2 and ed.log.has("1 traces' geometry was not written",
+                    sevFatal), what & ": " & $ed.log
+                else: doAssert ed.log.len == 1, what & ": " & $ed.log
                 doAssert not ed.setTraceField(1, "trace.sourceX", 5), what & ": edit after the stop"
               var lines = 0
               for d in ed.log:
@@ -543,6 +577,89 @@ when defined(linux):
       doAssert false, "close ignored the write error"
     except IOError as e:
       doAssert "1 of 3 edits did not reach the file: " in e.msg, e.msg
+
+  proc geometryCountsOnlyLandedTraces() =
+    ## `writeGeometry` counts the traces whose span reached the file, each
+    ## with its own fields; a `pwrite` that fails with the file whole is no
+    ## stop. Three traces change one kind of value each (receiver X/Y,
+    ## source X/Y, receiver elevation); the write of the only one changed, or
+    ## of the middle one, fails. Alone and inside the caller's batch, whose
+    ## pending edit is written first and whose batch goes on. Seen failing
+    ## with the counts taken from `edits` (which counts unwritten edits too):
+    ## the failed sole trace counted 1 trace, the middle one 3 traces with
+    ## source X/Y 1.
+    let model = tmp / "geomland.sgy"
+    manyTraces(model, 4)
+    let original = readFile(model)
+    for nested in [false, true]:
+      for sole in [true, false]:
+        let what = (if nested: "nested, " else: "") & (if sole: "sole" else: "middle")
+        let p = tmp / "geomland_now.sgy"
+        copyFile(model, p)
+        var f = openSeismic(p, keys = true, opts = OpenOptions(access: faUnmapped))
+        var ix = f.index
+        var ed = openEditor(move f)
+        ix.keys[1].srcX = 3_000_000
+        ix.keys[1].srcY = 4_000_000
+        if not sole:
+          ix.keys[0].rcvX = 1_000_000
+          ix.keys[0].rcvY = 2_000_000
+          ix.keys[2].rcvZ = 55
+        if nested:
+          ed.beginBatch()
+          doAssert ed.setTraceField(3, "trace.fieldRecord", 77), what
+        let failed = ed.file.traceEntry(1)
+        failWritesIn(failed.offset, failed.offset + int64(failed.headerBytes))
+        let c = ed.writeGeometry(ix)
+        failWritesFrom(-1)
+        doAssert c.sourceXy == 0 and c.sourceZ == 0, what & ": " & $c
+        if sole:
+          doAssert c.traces == 0 and c.receiverXy == 0 and c.receiverZ == 0, what & ": " & $c
+        else:
+          doAssert c.traces == 2 and c.receiverXy == 1 and c.receiverZ == 1, what & ": " & $c
+        doAssert ed.log.has("1 traces' geometry was not written", sevFatal), what & ": " & $ed.log
+        doAssert ed.batching == nested, what
+        if nested: doAssert ed.endBatch(), what & ": " & $ed.log
+        doAssertRaises(IOError): ed.close()
+        var o = openSeismic(p, keys = true)
+        doAssert o.traceKeys(1).srcX != 3_000_000, what & ": the failed write landed"
+        if nested:
+          doAssert o.traceField(3, "trace.fieldRecord").intVal == 77, what & ": caller edit"
+        if not sole:
+          doAssert o.traceKeys(0).rcvX == 1_000_000 and o.traceKeys(2).rcvZ == 55, what
+        else: doAssert nested or readFile(p) == original, what
+        o.close()
+
+  proc aFaultOnTheBinaryUpdate() =
+    ## `copyWithGeometry` of a SEG-Y file without traces, in metres, joined
+    ## to a survey in feet: the only write is the binary header's measurement
+    ## system. The copy is cut to nothing when its index pass ends, with the
+    ## size checks blind to it (`stat` too: the writable map is made by path),
+    ## so that write faults: the output is dropped,
+    ## nothing is counted and no line says it was written. Seen failing
+    ## without the check of the stop after that write: "geometry written"
+    ## and the empty copy moved into place.
+    let src = tmp / "binfault.sgy"
+    manyTraces(src, 0)
+    let dst = tmp / "binfault_out.sgy"
+    var g = initSurveyGeometry()
+    g.gridUnit = GridUnit(name: "feet", metres: 0.3048006096)
+    var cuts = 0
+    let r = copyWithGeometry(src, dst, g, progress = proc (done, total: int64): bool =
+      if done == total and cuts == 0:
+        try:
+          for t in walkFiles(dst & ".*.tmp"):
+            blindSize(t, handlerSees = false, byPath = true)
+            cut(t, 0)
+            inc cuts
+        except CatchableError: discard
+      true)
+    unblind()
+    doAssert cuts == 1
+    doAssert r.log.isFatal and not r.log.has("geometry written", sevInfo) and
+      not r.log.has("binary measurement system", sevInfo), $r.log
+    doAssert r.changes.traces == 0 and not fileExists(dst), $r.log
+    doAssert toSeq(walkFiles(dst & ".*")).len == 0, "a temporary file is left"
 
   proc importsThatMeetAStop() =
     ## `importHeaders` counts final outcomes: `applied` the fields that
@@ -1144,6 +1261,12 @@ proc main*() =
 
     block a_plain_write_error_misses_only_its_span:
       aPlainWriteErrorMissesOnlyItsSpan()
+
+    block geometry_counts_only_landed_traces:
+      geometryCountsOnlyLandedTraces()
+
+    block a_fault_on_the_binary_update:
+      aFaultOnTheBinaryUpdate()
 
     block imports_that_meet_a_stop:
       importsThatMeetAStop()

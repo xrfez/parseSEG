@@ -4,6 +4,14 @@
 
 ### Changed
 
+- `writeGeometry` counts only the traces whose header span reached the file, each with its
+  own values: a failed write of the only changed trace no longer counts one trace, and a
+  failed write between two that land no longer credits another trace's values. Spans
+  dropped or not written are named in one fatal line ("N traces' geometry was not
+  written"). `copyWithGeometry` and `convertWithGeometry` give their counts, the
+  "geometry written" summary and the binary measurement system line only once the output
+  is in place: a failed final rename returns no changes, and a binary header write that
+  meets a cut or failed read drops the output.
 - `importHeaders` counts final outcomes, also when it ends early: `applied` is the fields
   that reached the file, `refused` each field refused, dropped or left unwritten by a write
   that failed or met a stop, once (a write fault on the second of two writes no longer

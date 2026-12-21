@@ -20,7 +20,8 @@
 ## reported in the log, one warning per kind, never dropped silently.
 ##
 ## The counts (`GeometryChanges`) say what the headers hold differently
-## afterwards, per kind of value: a source point 99.5 written into an
+## afterwards, per kind of value, for the traces whose writes reached the
+## file (copies: once the output is in place): a source point 99.5 written into an
 ## integer field that already holds 100 is no change. A "rounded" warning
 ## is given per kind for the traces where a value was written and none of
 ## its fields holds it exactly (the point 99.5 in `espnum` is not reported
@@ -46,7 +47,7 @@
 ## Rev 1/2 record (General Header #N) and a Rev 3 source described only in
 ## the general header blocks. SEG-2 files are refused for now.
 
-import std/[math, options, os, strutils]
+import std/[math, options, os, strutils, importutils]
 import ../common/[endians, errors, diagnostics, ibmfloat, outputfile, progress]
 import ../segy/[layout, traceheader, reader as segyreader, fields]
 import ../segd/[reader as segdreader]
@@ -55,6 +56,7 @@ import ../convert
 import ./join
 import ../private/sharedfile
 import ../private/[checks, coordscalar, progressticker, segykeys, readcache]
+from ../private/mapguard import StopCause, scNone, scShrink
 
 export join
 
@@ -75,7 +77,8 @@ type
 
   GeometryCopy* = object
     ## The outcome of `copyWithGeometry`.
-    changes*: GeometryChanges ## What was written into the copy.
+    changes*: GeometryChanges
+      ## What was written into the copy; nothing unless it is in place.
     log*: DiagLog
       ## Problems, with an info summary; fatal when nothing usable was
       ## written (`dstPath` is then untouched).
@@ -206,16 +209,18 @@ proc summarize(p: var Planner) =
     p.log.report(sevInfo, dcValidation, $(p.refused - MaxRefusals) &
       " more values that do not fit their fields were not logged", loc = loc)
 
-proc count(p: var Planner, changed: set[Value]) =
-  if changed.card > 0: inc p.changes.traces
-  if vSrcXY in changed: inc p.changes.sourceXy
-  if vRcvXY in changed: inc p.changes.receiverXy
-  if vSrcZ in changed: inc p.changes.sourceZ
-  if vRcvZ in changed: inc p.changes.receiverZ
-  if vCmp in changed: inc p.changes.midpoints
-  if vOffset in changed: inc p.changes.offsets
-  if vSrcStation in changed: inc p.changes.sourceStations
-  if vRcvStation in changed: inc p.changes.receiverStations
+proc count(c: var GeometryChanges, changed: set[Value]) =
+  if changed.card > 0: inc c.traces
+  if vSrcXY in changed: inc c.sourceXy
+  if vRcvXY in changed: inc c.receiverXy
+  if vSrcZ in changed: inc c.sourceZ
+  if vRcvZ in changed: inc c.receiverZ
+  if vCmp in changed: inc c.midpoints
+  if vOffset in changed: inc c.offsets
+  if vSrcStation in changed: inc c.sourceStations
+  if vRcvStation in changed: inc c.receiverStations
+
+proc count(p: var Planner, changed: set[Value]) {.inline.} = p.changes.count(changed)
 
 func `$`*(c: GeometryChanges): string =
   ## A one-line summary: traces changed per kind, and the values with no slot.
@@ -850,9 +855,9 @@ proc checkGeometryInput(f: SeismicFile, keys: openArray[TraceKeys]) =
       $f.len & " (open the file with keys = true, or pass the index of the same file)")
 
 template eachChange(f: SeismicFile, keys: openArray[TraceKeys], fields: GeometryFields,
-    p, i, e, buf, body: untyped) =
+    p, i, e, buf, changed, body: untyped) =
   # Runs `body` for every trace `i` whose header bytes `buf` (at entry `e`)
-  # change; `p` is the planner.
+  # change the values `changed`; `p` is the planner.
   checkGeometryInput(f, keys)
   f.requireUncut()
   var p = initPlanner(f.index, f.path, fields)
@@ -880,7 +885,7 @@ proc geometryChanges*(f: SeismicFile, fields: GeometryFields, log: var DiagLog):
   ## go to `log`. Raises `ValueError` for a file without keys, a closed file,
   ## SEG-2 (not supported yet) or an unrecognized file.
   f.index.requireKeys()
-  eachChange(f, f.index.keys, fields, p, i, e, buf):
+  eachChange(f, f.index.keys, fields, p, i, e, buf, changed):
     discard
   log.add p.log
   p.changes
@@ -893,6 +898,55 @@ proc geometryChanges*(f: SeismicFile, fields = GeometryFields()): GeometryChange
   var log: DiagLog
   f.geometryChanges(fields, log)
 
+type
+  QueuedSpan = object
+    ## A trace's geometry span the editor was given and has not settled.
+    at: int64
+    bytes: seq[byte] ## The header bytes as planned; unmapped only (to read back).
+    changed: set[Value]
+
+func code(cause: StopCause): DiagCode =
+  if cause == scShrink: dcTruncated else: dcIo
+
+proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten0: int,
+    tally: var GeometryChanges, missed: var int) =
+  # Settles the spans of `queue` (oldest first; the editor's pending writes
+  # are its newest spans) the editor wrote, dropped or refused since it held
+  # `landed0` landed and `unwritten0` unwritten edits: those that reached
+  # the file count in `tally`, each with its own values, the others in
+  # `missed`; those still pending stay. Writes run in queue order and a
+  # mapped one fails only at the stop, after which nothing is read: then
+  # the first spans landed. Unmapped, a plain write error misses its own
+  # span only: which did is read back.
+  privateAccess(HeaderEditor)
+  let landed = ed.landed - landed0
+  let wrote = landed + ed.unwritten - unwritten0
+  let kept = ed.pending.len
+  let done = queue.len - kept # written, dropped or refused
+  # In a batch only a stop refuses a span, and it drops the pending ones.
+  assert wrote <= done and (kept == 0 or wrote == done), "a span refused with others pending"
+  var counted = 0
+  if landed == wrote or ed.file.stopSeen or ed.file.unsafeCache == nil:
+    for k in 0 ..< landed:
+      tally.count(queue[k].changed)
+    counted = landed
+  else:
+    let mem = ed.file.unsafeMemory
+    var held: Hold
+    for k in 0 ..< wrote:
+      if counted < landed and not ed.file.stopSeen:
+        let (at, n) = (queue[k].at, queue[k].bytes.len)
+        var same = false
+        try:
+          ed.file.holdBytes(held, at, at + n)
+          same = equalMem(addr mem[at], addr queue[k].bytes[0], n)
+        except IOError: discard # a read that fails stops the editor: no more is read
+        if same and not ed.file.stopSeen:
+          tally.count(queue[k].changed)
+          inc counted
+  missed += done - counted
+  queue = queue[done .. ^1]
+
 proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
     fields = GeometryFields()): GeometryChanges =
   ## Writes the joined geometry of `ix` (the index of the same file, opened
@@ -901,46 +955,43 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   ## so `rollbackJournal` undoes it. Values without a slot and values that
   ## do not fit are reported in `ed.log` (see the module doc); refused
   ## writes (a journal problem) too. Batched: one journal sync per few
-  ## thousand traces. Raises `ValueError` for an index without keys or of
-  ## another trace count, SEG-2 (not supported yet) or a closed file.
+  ## thousand traces; inside the caller's batch its pending edits are written
+  ## first, and the batch goes on. The counts are of the traces whose span
+  ## reached the file, each with its own values: a span dropped (a journal
+  ## that cannot be synced, a stop before the batch's first write) or not
+  ## written (a write error, or the stop met by a write: see `endBatch`)
+  ## counts nothing, and a fatal line in `ed.log` says how many. Raises
+  ## `ValueError` for an index without keys or of another trace count,
+  ## SEG-2 (not supported yet) or a closed file.
   ix.requireKeys()
   if ix.kind != ed.file.kind:
     raise newException(ValueError, "the index is not of the editor's file")
+  privateAccess(HeaderEditor)
   let batched = ed.batching
-  if batched: discard ed.flushPending() # the map holds every edit so far
+  if batched: discard ed.flushPending() # pending now: this call's spans only
   else: ed.beginBatch()
-  let before = ed.edits
-  var refused = 0
+  let unmapped = ed.file.unsafeCache != nil
+  var queue: seq[QueuedSpan] = @[]
+  var missed = 0
   try:
-    eachChange(ed.file, ix.keys, fields, p, i, e, buf):
+    eachChange(ed.file, ix.keys, fields, p, i, e, buf, changed):
       let loc = Location(file: ed.file.path, trace: i,
         record: if ix.kind == skSegd: int(e.record) else: -1)
-      if not ed.writeBytes(e.offset, buf, "trace " & $i & " geometry", loc):
-        inc refused # logged by the editor
+      let (l0, u0) = (ed.landed, ed.unwritten)
+      queue.add QueuedSpan(at: e.offset, changed: changed,
+        bytes: if unmapped: buf else: @[])
+      discard ed.writeBytes(e.offset, buf, "trace " & $i & " geometry", loc)
+      ed.settle(queue, l0, u0, result, missed)
     ed.logVar.add p.log
-    result = p.changes
+    result.unwritable = p.changes.unwritable
   finally:
-    # Synced here also inside the caller's batch, so the counts below are
-    # what the file holds.
+    let (l0, u0) = (ed.landed, ed.unwritten)
     if batched: discard ed.flushPending()
     else: discard ed.endBatch()
-  if ed.edits - before < result.traces:
-    # Refused writes, or batched edits a failed journal sync dropped (each
-    # changed trace is one edit): count what the map holds now.
-    eachChange(ed.file, ix.keys, fields, q, i, e, buf):
-      discard
-    let left = q.changes
-    let dropped = result.traces - refused - (ed.edits - before)
-    result = GeometryChanges(traces: result.traces - left.traces,
-      sourceXy: result.sourceXy - left.sourceXy, receiverXy: result.receiverXy - left.receiverXy,
-      sourceZ: result.sourceZ - left.sourceZ, receiverZ: result.receiverZ - left.receiverZ,
-      midpoints: result.midpoints - left.midpoints, offsets: result.offsets - left.offsets,
-      sourceStations: result.sourceStations - left.sourceStations,
-      receiverStations: result.receiverStations - left.receiverStations,
-      unwritable: result.unwritable)
-    if dropped > 0:
-      ed.logVar.report(sevFatal, dcIo, $dropped & " traces' geometry was not written: the " &
-        "journal could not be synced", loc = Location(file: ed.file.path))
+    ed.settle(queue, l0, u0, result, missed)
+  if missed > 0:
+    ed.logVar.report(sevFatal, ed.file.stopCause.code, $missed & " traces' geometry was " &
+      "not written (see the errors above)", loc = Location(file: ed.file.path))
 
 proc writeGeometry*(ed: var HeaderEditor, fields = GeometryFields()): GeometryChanges =
   ## Writes the joined geometry of the editor's own index into its file, in
@@ -953,14 +1004,25 @@ proc writeGeometry*(ed: var HeaderEditor, fields = GeometryFields()): GeometryCh
 
 # ------------------------------------------------------------------ files --
 
+proc requireWritten(f: SeismicFile, path, failure: string) =
+  # Raises `IOError` when a write failed (`failure`) or met the file's stop:
+  # a mapped write that faults says nothing else (the trace writes are
+  # checked by `eachChange`'s `requireUncut`).
+  if failure.len > 0: raise newException(IOError, path & ": " & failure)
+  let cause = f.stopCause
+  if cause != scNone: raise newException(IOError, path & ": " & $cause & " while it was written")
+
 proc writeInPlace(path: string, g: SurveyGeometry, fields: GeometryFields, overwrite: bool,
-    log: var DiagLog, progress: Progress = nil): GeometryChanges =
+    log, written: var DiagLog, progress: Progress = nil): GeometryChanges =
   # Joins `g` to the file at `path` and writes the geometry into its headers
   # through a writable map, without a journal: the file is new output that
-  # its caller drops whole when anything fails, so there is nothing to undo
+  # its caller drops whole when anything fails (a write error or the stop
+  # met by a write raises), so there is nothing to undo
   # (journaling it and removing the journal afterwards was a third of the
   # time, and 770 bytes of journal per trace on disk meanwhile). The survey's
-  # `pointCodeWarnings` go to `log` once, with the join.
+  # `pointCodeWarnings` go to `log` once, with the join; what was written
+  # into the binary header goes to `written`, for the caller to report once
+  # the output is in place.
   var f = openSeismic(path, keys = true, progress = progress)
   try:
     discard f.applySurvey(g, overwrite)
@@ -968,7 +1030,7 @@ proc writeInPlace(path: string, g: SurveyGeometry, fields: GeometryFields, overw
     f.remapWritable()
     let map = f.unsafeMemory
     var unwritten = ""
-    eachChange(f, f.index.keys, fields, p, i, e, buf):
+    eachChange(f, f.index.keys, fields, p, i, e, buf, changed):
       let w = f.writeFileBytes(e.offset, addr buf[0], buf.len)
       if w.len > 0 and unwritten.len == 0: unwritten = w
     if unwritten.len > 0: raise newException(IOError, path & ": " & unwritten)
@@ -986,9 +1048,8 @@ proc writeInPlace(path: string, g: SurveyGeometry, fields: GeometryFields, overw
         var bin = newSeq[byte](400)
         copyMem(addr bin[0], addr map[start], 400)
         putNum(bin, at, system, f.index.segy.byteOrder)
-        let w = f.writeFileBytes(start, addr bin[0], 400)
-        if w.len > 0: raise newException(IOError, path & ": " & w)
-        log.report(sevInfo, dcValidation, "binary measurement system " & $old & " -> " &
+        f.requireWritten(path, f.writeFileBytes(start, addr bin[0], 400))
+        written.report(sevInfo, dcValidation, "binary measurement system " & $old & " -> " &
           $system & " (" & (if system == 1: "metres" else: "feet") & ", the survey's grid " &
           "unit '" & g.gridUnit.name & "')", loc = Location(file: path))
     f.flush()
@@ -1031,13 +1092,19 @@ proc copyWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, fields = Geo
   ## SEG-2 is not supported yet (a fatal diagnostic). Never raises: problems
   ## are in `result.log`, with an info summary; the join adds the survey's
   ## `pointCodeWarnings` there once. The output goes through
-  ## a new temporary file next to `dstPath` and is renamed when complete.
+  ## a new temporary file next to `dstPath` and is renamed when complete;
+  ## `result.changes`, the "geometry written" summary and the binary
+  ## header's measurement system line are given only once it is in place (a
+  ## write that fails or meets a stop, or a failed rename, leaves `dstPath`
+  ## as it was).
   ## `progress` spans the passes over the input (index, copy, index of the
   ## copy; see `convertFile`); when it cancels, `result.log` holds a fatal
   ## `dcCancelled` diagnostic and nothing is written.
   if sameAsInput(srcPath, dstPath, result.log): return
   let tmp = createTempFor(dstPath, result.log)
   if tmp.len == 0: return
+  var changes = GeometryChanges()
+  var written: DiagLog
   try:
     var f = openSeismic(srcPath, progress = progressPhase(progress, 0, 3))
     try:
@@ -1055,15 +1122,18 @@ proc copyWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, fields = Geo
     finally:
       f.close()
     if not result.log.isFatal:
-      result.changes = writeInPlace(tmp, g, fields, overwrite, result.log,
+      changes = writeInPlace(tmp, g, fields, overwrite, result.log, written,
         progressPhase(progress, 2, 3))
-      result.log.report(sevInfo, dcValidation, "geometry written: " & $result.changes,
-        loc = Location(file: dstPath))
   except SegCancelledError:
     result.log.reportCancelled(dstPath)
   except CatchableError as e:
     result.log.report(sevFatal, dcIo, e.msg, loc = Location(file: dstPath))
   finishOutput(tmp, dstPath, keep = not result.log.isFatal, result.log)
+  if not result.log.isFatal: # in place: what it holds is said
+    result.changes = changes
+    result.log.add written
+    result.log.report(sevInfo, dcValidation, "geometry written: " & $changes,
+      loc = Location(file: dstPath))
 
 proc convertWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, opts = ConvertOptions(),
     fields = GeometryFields(), overwrite = false, progress: Progress = nil): DiagLog {.
@@ -1071,7 +1141,8 @@ proc convertWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, opts = Co
   ## `convertFile` with the survey geometry `g` joined (`applySurvey`,
   ## `overwrite` as there) and written into the SEG-Y output: SEG-D keys are
   ## joined before they become SEG-Y headers; SEG-Y output is written with
-  ## `writeGeometry` before it is moved into place. Never raises: problems
+  ## `writeGeometry` before it is moved into place; its "geometry written"
+  ## summary is given only once it is (as `copyWithGeometry`). Never raises: problems
   ## are in the result, among them the survey's `pointCodeWarnings` (once,
   ## when the join runs). `progress` as for `convertFile` (SEG-Y input: the
   ## conversion, then the index of the output).
@@ -1099,17 +1170,21 @@ proc convertWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, opts = Co
     let tmp = createTempFor(dstPath, result)
     if tmp.len == 0: return
     result.add convertFile(srcPath, tmp, opts, progressPhase(progress, 0, 2))
+    var changes = GeometryChanges()
+    var written: DiagLog
     if not result.isFatal:
       try:
-        let c = writeInPlace(tmp, g, fields, overwrite, result, progressPhase(progress, 1, 2,
-          fileSizeShared(srcPath)))
-        result.report(sevInfo, dcValidation, "geometry written: " & $c,
-          loc = Location(file: dstPath))
+        changes = writeInPlace(tmp, g, fields, overwrite, result, written,
+          progressPhase(progress, 1, 2, fileSizeShared(srcPath)))
       except SegCancelledError:
         result.reportCancelled(dstPath)
       except CatchableError as e:
         result.report(sevFatal, dcIo, e.msg, loc = Location(file: dstPath))
     finishOutput(tmp, dstPath, keep = not result.isFatal, result)
+    if not result.isFatal: # in place: what it holds is said
+      result.add written
+      result.report(sevInfo, dcValidation, "geometry written: " & $changes,
+        loc = Location(file: dstPath))
   of skSeg2:
     result.report(sevFatal, dcUnsupportedFormat, "geometry cannot be written to SEG-2 " &
       "files or their conversions yet", loc = Location(file: srcPath))

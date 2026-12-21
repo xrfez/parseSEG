@@ -305,3 +305,14 @@ point 99.5 for an integer field that already holds 100 is no change. A value tha
 cannot hold exactly is written rounded, with one "rounded" warning per kind of value, unless
 another field of the same value holds it exactly (the SEG-Y shotpoint with its scalar holds
 99.5 beside the energy source point's 100).
+
+The counts are of what reached the file. `writeGeometry` counts a trace only when its header
+span was written, with that trace's own values: a span dropped (a journal that cannot be
+synced, a file found cut before the batch's first write) or not written (a write error, or
+a write that meets a cut or failed read: see the editor's `endBatch`) counts nothing, and a
+fatal line in the editor's log says how many traces' geometry was not written. Inside the
+caller's batch the caller's pending edits are written first and the batch goes on.
+`copyWithGeometry` and `convertWithGeometry` report their counts and the "geometry written"
+line (and the binary header's measurement system) only once the output is in place: a
+write that fails or meets a stop, or a final rename that fails, leaves the destination as
+it was, with no changes and a fatal diagnostic.

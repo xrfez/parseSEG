@@ -569,6 +569,36 @@ proc main*() =
     doAssert o2.traceKeys(0).srcLine == 1 and o2.traceKeys(0).srcPoint == 10
     o2.close()
 
+  block a_failed_rename_publishes_nothing:
+    # copyWithGeometry and convertWithGeometry count what they wrote and say
+    # "geometry written" only once the output is in place. The destination
+    # becomes a directory (with a file in it) after the temporary file was
+    # made, so the final rename fails: no changes, no success line, the
+    # destination as it was and no temporary file left. Seen failing with
+    # the counts and the line set before the rename.
+    let path = tmp / "rename.sgy"
+    segyFile(path)
+    let g = sps("rename.sps", segySurvey)
+    for conv in [false, true]:
+      let dst = tmp / ("rename_out_" & $conv & ".sgy")
+      let blocker = proc (done, total: int64): bool =
+        try:
+          if not dirExists(dst):
+            createDir(dst)
+            writeFile(dst / "keep", "x")
+        except CatchableError: discard
+        true
+      var log: DiagLog
+      if conv: log = convertWithGeometry(path, dst, g, progress = blocker)
+      else:
+        let r = copyWithGeometry(path, dst, g, progress = blocker)
+        doAssert r.changes.traces == 0 and r.changes.sourceXy == 0, $r.changes
+        log = r.log
+      doAssert log.has("cannot move the output into place", sevFatal), $log
+      doAssert not log.has("geometry written", sevInfo), $log
+      doAssert dirExists(dst) and readFile(dst / "keep") == "x"
+      for t in walkFiles(dst & ".*"): doAssert false, "left: " & t
+
   when defined(linux):
     block failed_journal_sync_is_not_counted:
       # 13.3 R1-5: when the batch's journal sync fails its edits are dropped,
