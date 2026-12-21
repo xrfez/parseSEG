@@ -1,4 +1,3 @@
-## Without the live stop check a restored stamp let a stopped index be saved.
 ## Index sidecar cache (task 14.3e): `saveIndex` / `openSeismic(cache =)`.
 ## A cached index equals the rebuilt one field by field (the whole
 ## `TraceIndex`, compared through its binary snapshot, plus the main fields
@@ -120,6 +119,8 @@ proc main*() =
   # ---------------------------------------------------------------- round trip --
 
   when defined(posix):
+    # Seen fail first with `saveIndex` not asking the stop state: a file cut
+    # and restored with its old stamp had its stopped index saved.
     let path = tmp / "restored.sgy"
     let cache = path & ".pidx"
     copyFile(bo, path)

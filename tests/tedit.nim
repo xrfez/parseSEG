@@ -1,4 +1,3 @@
-## With a fresh guard on takeover an edit landed through the old index after regrowth.
 ## In-place header edits with an undo journal (task 6.6).
 
 import std/[assertions, options, os, strutils]
@@ -165,6 +164,8 @@ proc main*() =
   tmp = scratchDir("parseseg_tedit")
 
   when defined(posix):
+    # Seen fail first with a fresh stop state for the takeover's map: after a
+    # shrink and a grow-back the edit landed through the old index.
     for access in [faMapped, faUnmapped]:
       let path = tmp / ("regrown-" & $access & ".sgy")
       let journal = path & ".edits.nif"

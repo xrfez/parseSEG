@@ -1,4 +1,3 @@
-## Dropping the original without a final check hid a shrink during the first walk.
 ## Multiplexed SEG-D (task 4.7): the scan walker, the 0015 transcoding and
 ## the other multiplexed codes, demultiplexing into traces, the demultiplexed
 ## copy, and `openSeismic` on a multiplexed file. There is no real
@@ -521,6 +520,8 @@ proc main*() =
 
   when defined(posix):
     block shrink_before_demultiplexing:
+      # Seen fail first without the check before the copy: a shrink during the
+      # first walk was dropped with the original's map.
       let path = tmp / "short-mux.sgd"
       copyFile(tmp / "m15.sgd", path)
       let size = getFileSize(path)

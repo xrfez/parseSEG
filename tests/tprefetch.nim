@@ -1,4 +1,3 @@
-## Without shared state a fault on the pinned old map left the new view writable.
 ## Read-ahead on worker threads (task 6.3; workers, ring cap, quickFirst 15.3-11).
 
 # test-separate: needs -d:nimAllocStats from tprefetch.nims
@@ -78,6 +77,8 @@ proc sameChunks(a, b: seq[PrefetchChunk[float32]], what: string) =
 
 proc main*() =
   when defined(posix) and not defined(parseSegNoMapGuard):
+    # Seen fail first with a fresh stop state for each takeover: a fault on the
+    # prefetcher's pinned old map left the editor's map writable.
     let dir = scratchDir("parseseg_pin")
     let path = dir / "pin.sgy"
     let original = readFile(demoDir() / "survey.sgy")

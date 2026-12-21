@@ -1,4 +1,3 @@
-## Treating a failed page as a shrink set both flags before any shrink was seen.
 ## Not on Windows: it cuts a mapped file with truncate(2) and reads the map past the cut
 ## (SIGBUS); Windows refuses to cut a file that has a mapped view.
 ##
@@ -402,6 +401,24 @@ proc main*() =
       doAssertRaises(IOError): ed.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard
+    block a_fault_on_a_shrink_outlives_regrowth:
+      # Seen fail first with the fault handler's shrink bit not set: the file
+      # grew back before any size check, so the takeover found no stop and the
+      # edit below the cut landed.
+      let p = fresh("survey.sgy")
+      let original = readFile(p)
+      var f = openSeismic(p, opts = OpenOptions(access: faMapped))
+      cut(p, getFileSize(p) div 2)
+      var log: DiagLog
+      var t = newTraceTensor[float32](f.len, f.maxSamples)
+      doAssert f.readTracesInto(0 ..< f.len, t, log) > 0 # a fault: no size check
+      writeFile(p, original)
+      var ed = openEditor(move f, tmp / "regrown.edits.nif")
+      doAssert not ed.setTraceField(0, "trace.sourceX", toFieldValue(5)), "edit after regrowth"
+      doAssert ed.log[ed.log.len - 1].code == dcTruncated, $ed.log
+      doAssertRaises(IOError): ed.close()
+      doAssert readFile(p) == original
+
     block non_regular_size_is_unknown:
       # A pipe reports size zero. With no regular-file check both the size
       # probe and the fault handler mistook that for a confirmed shrink.
@@ -427,6 +444,8 @@ proc main*() =
         f.close()
 
     block a_read_that_fails_is_no_cut:
+      # Seen fail first with a failed page taken for a shrink: both flags were
+      # set before any shrink was seen.
       # On a network share a mapped read faults (`SIGBUS`) when the share or the
       # server goes away, the file's size unchanged: an I/O error, not a cut.
       # Simulated here: parseSEG's descriptor of the file is made to refer to a

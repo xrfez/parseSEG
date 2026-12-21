@@ -1,4 +1,3 @@
-## Re-exporting memsource wholesale exposed the internal stop cause.
 ## Compiles the umbrella module, so every public module (including the
 ## platform tape backend) stays importable together.
 
@@ -66,6 +65,7 @@ proc main*() =
       "convertJoined", "convertSegdToSegyJoined", "GeometryJoin",
       "unsafeMemory", "mappedSize", "MapPin", "pinMap", "openSeismicRw", "remapWritable",
       "requireOpen", "requireTrace", "requireKind", "requireUncut", "cutSeen", "unsafeGuard",
+      # Seen fail first with memsource exported wholesale: StopCause leaked.
       "StopCause", "scShrink", "scReadFailed", "scNone", "stopCause", "remapSource",
       "mapGuard", "requireUncutFirst", "unsafeCache", "holdBytes", "coverBytes", "coverSeg2Block",
       "coverHeaders", "seg2FileBlockEnd", "writeFileBytes", "readCache", "endWalk",

@@ -1,4 +1,3 @@
-## Without recording failed pread, the same editor accepted a retry.
 ## Files read unmapped (`OpenOptions.access = faUnmapped`): no map, so a
 ## read that fails or meets a cut is an ordinary failed read, with no signal
 ## handler involved, and a later read tries again.
@@ -258,6 +257,8 @@ else:
           f.close()
 
     block failed_reads_retry:
+      # Seen fail first with a failed `pread` not recorded: the same editor
+      # accepted an edit once the reads worked again.
       # A share that fails: every read past byte `at` fails with EIO. Unmapped,
       # a failure stops editing for this open. Reads can retry and the same calls
       # work once the reads do again.
