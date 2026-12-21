@@ -47,6 +47,16 @@
   stop is a fatal diagnostic; copies past the stop stay as they were. A read-back of a
   header just written that meets a stop stores nothing from it; the index's copy stays as
   it was.
+- A conversion that reads an open file (SEG-2 input, any input to SEG-2) whose source is
+  cut short or fails a read meanwhile, mapped or unmapped, says so in its one fatal line
+  (`dcTruncated` or `dcIo`) instead of a validation or read error of the call that met it,
+  and writes nothing: before, a failed read with the size unchanged went unreported and
+  the output was kept with that trace zeroed or skipped. `convertSeg2ToSegy` asks that
+  stop once after its conversion, however it ended, so a cut the read cache still held
+  is the same line, not a clean log; the caller removes the sink. The line says what
+  happened to the source and nothing about the output; a conversion that ended for
+  another cause (a cancel, a write error on the output, no decodable trace) keeps that
+  cause as its fatal line.
 
 ## 0.25.1
 

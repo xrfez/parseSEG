@@ -105,6 +105,8 @@ import ../survey/join
 import ./[tosegd, toseg2]
 import ../version
 import ../private/[decodeentry, progressticker, sampleconv, segyencode, segyrev]
+from ../private/seg2conv import reportCut
+from ../private/mapguard import StopCause
 
 const
   ConverterName = "parseSEG " & PackageVersion
@@ -889,15 +891,10 @@ proc initSegyFileForSeg2(c: var SegdToSegy, f: SeismicFile, t0: Seg2Trace, dt: f
     result.extended.addEndText()
     result.binary.numExtTextHeaders = int16(result.extended.recordCount)
 
-proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(),
-    progress: Progress = nil): DiagLog =
-  ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
-  ## file (see the module doc for the mapping). Undecodable traces are
-  ## skipped with an error. The index's, the writer's and the conversion's
-  ## diagnostics are all in the result; a fatal one means the output is
-  ## incomplete. Raises `ValueError` when `f` is not SEG-2 or has no keys.
-  ## `progress` as for `convertSegy` (done: the share of traces written, in
-  ## bytes of the file).
+proc seg2ToSegy(f: SeismicFile, sink: RecordSink, opts: ConvertOptions,
+    progress: Progress): DiagLog =
+  # `convertSeg2ToSegy` without its last question: whichever way this
+  # returns, the wrapper asks the source's stop once.
   f.requireKind(skSeg2)
   if not f.hasKeys: raise newException(ValueError, "open the file with keys = true")
   var c = SegdToSegy(opts: opts, loc: Location(file: sink.name))
@@ -911,81 +908,89 @@ proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(
   var unmapped: seq[string]
   var polarity = none(int64)
   template stop() =
-    result = ensureMove c.log
+    result = move c.log # not `ensureMove`: a stop inside the `try` returns too
     result.add f.index.log
     return
   let size = f.mappedSize
   var tk = initProgressTicker(progress, size)
-  for i in 0..<f.len:
-    if not tk.tick(int64(i) * size div f.len):
-      c.log.reportCancelled(sink.name)
-      stop()
-    let e = f.index.entries[i]
-    let codec = f.index.codecs[e.record]
-    let tl = Location(file: sink.name, trace: c.nOut)
-    if not codec.known or e.headerBytes == 0:
-      c.log.report(sevError, dcUnsupportedFormat, "SEG-2 trace " & $i & " cannot be decoded; " &
-        "it is skipped", e.offset, tl)
-    elif int(e.numSamples) > 65535 and opts.revision.major < 2:
-      c.log.report(sevError, dcValidation, "the trace has " & $e.numSamples &
-        " samples, which Rev 1 cannot hold; skipped", e.offset, tl)
-    elif f.sampleIntervalUs(i) > 65535 and opts.revision.major < 2:
-      c.log.report(sevError, dcValidation, "the trace has a sample interval of " &
-        $f.sampleIntervalUs(i) & " µs, which Rev 1 cannot hold; skipped", e.offset, tl)
-    else:
-      let t = f.seg2Trace(i)
-      var k = f.traceKeys(i)
-      let ns = int(e.numSamples)
-      let dt = wholeInterval(f.sampleIntervalUs(i)) # SAMPLE_INTERVAL is in s
-      k.intervalUs = dt
-      for x in t.strings:
-        if x.key.toUpperAscii notin MappedSeg2Keys and x.key.toUpperAscii notin unmapped:
-          unmapped.add x.key.toUpperAscii
-      let p = t.integer("POLARITY")
-      if p.isSome:
-        if polarity.isSome and polarity != p:
-          c.log.note(c.seen, lnSeg2Polarity, "SEG-2 POLARITY varies between traces; SEG-Y " &
-            "holds one impulse polarity (trace 0's)", c.loc)
-        polarity = p
-      if not opened:
-        try:
-          w = openSegyWriter(sink, c.initSegyFileForSeg2(f, t, dt, ns),
-            SegyWriteOptions(byteOrder: opts.byteOrder, lenient: true))
-        except CatchableError as x:
-          c.log.report(sevFatal, dcIo, "cannot write the file headers: " & x.msg, loc = c.loc)
-          stop()
-        opened = true
-      # The keys as `writeTrace(keys)` writes them, then the other fields.
-      # The statics share the delay's time scalar (bytes 95-114).
-      let statics = staticsMs(t)
-      var datum = t.number("DATUM")
-      if datum.isNone: datum = f.index.seg2.number("DATUM")
-      var ot = SegyTrace(index: c.nOut, numSamples: ns, sampleInterval: dt)
-      ot.keysToHeaders(k, ns, c.nOut + 1, opts.revision, ext1 = opts.revision.major >= 2,
-        timeScalar = timeScalarFor([k.t0Ms, statics[0], statics[1], statics[2]]),
-        datum = datum.get(NaN))
-      c.seg2Fields(ot.header, f.index.seg2, t, k, i, statics)
-      c.noteLosses(ot.header, k)
-      if opts.revision.major >= 2 and opts.stationHeader:
-        ot.ext1.numAddlTraceHeaders = 2
-        ot.proprietary = stationHeader(k, 0, -1, int(e.channelType), opts.byteOrder)
-      try:
-        c.vals.setLen ns
-        if ns > 0:
-          decodeEntry(f.unsafeMemory, f.mappedSize, f.unsafeGuard, e, codec,
-            cast[ptr UncheckedArray[float64]](addr c.vals[0]), ns, cache = f.unsafeCache)
-        if not encodeChecked(c.outFmt, c.vals, ot.samples, opts.byteOrder, c.scratch):
-          c.losses.add(c.nOut)
-      except SegFormatError as x:
-        c.log.report(sevError, dcValidation, "samples do not fit SEG-Y format " &
-          $ord(c.outFmt) & " (" & x.msg & "); the trace is written as zeros", e.offset, tl)
-        ot.samples = newSeq[byte](ns * sampleSize(c.outFmt))
-      try:
-        w.writeTrace(ot)
-      except CatchableError as x:
-        c.log.report(sevFatal, dcIo, "writing trace " & $c.nOut & ": " & x.msg, loc = tl)
+  # A read past the source's stop (a cut, a failed read) raises: the stop
+  # is asked first and is the one fatal line.
+  try:
+    for i in 0..<f.len:
+      if not tk.tick(int64(i) * size div f.len):
+        c.log.reportCancelled(sink.name)
         stop()
-      inc c.nOut
+      let e = f.index.entries[i]
+      let codec = f.index.codecs[e.record]
+      let tl = Location(file: sink.name, trace: c.nOut)
+      if not codec.known or e.headerBytes == 0:
+        c.log.report(sevError, dcUnsupportedFormat, "SEG-2 trace " & $i & " cannot be decoded; " &
+          "it is skipped", e.offset, tl)
+      elif int(e.numSamples) > 65535 and opts.revision.major < 2:
+        c.log.report(sevError, dcValidation, "the trace has " & $e.numSamples &
+          " samples, which Rev 1 cannot hold; skipped", e.offset, tl)
+      elif f.sampleIntervalUs(i) > 65535 and opts.revision.major < 2:
+        c.log.report(sevError, dcValidation, "the trace has a sample interval of " &
+          $f.sampleIntervalUs(i) & " µs, which Rev 1 cannot hold; skipped", e.offset, tl)
+      else:
+        let t = f.seg2Trace(i)
+        var k = f.traceKeys(i)
+        let ns = int(e.numSamples)
+        let dt = wholeInterval(f.sampleIntervalUs(i)) # SAMPLE_INTERVAL is in s
+        k.intervalUs = dt
+        for x in t.strings:
+          if x.key.toUpperAscii notin MappedSeg2Keys and x.key.toUpperAscii notin unmapped:
+            unmapped.add x.key.toUpperAscii
+        let p = t.integer("POLARITY")
+        if p.isSome:
+          if polarity.isSome and polarity != p:
+            c.log.note(c.seen, lnSeg2Polarity, "SEG-2 POLARITY varies between traces; SEG-Y " &
+              "holds one impulse polarity (trace 0's)", c.loc)
+          polarity = p
+        if not opened:
+          try:
+            w = openSegyWriter(sink, c.initSegyFileForSeg2(f, t, dt, ns),
+              SegyWriteOptions(byteOrder: opts.byteOrder, lenient: true))
+          except CatchableError as x:
+            c.log.report(sevFatal, dcIo, "cannot write the file headers: " & x.msg, loc = c.loc)
+            stop()
+          opened = true
+        # The keys as `writeTrace(keys)` writes them, then the other fields.
+        # The statics share the delay's time scalar (bytes 95-114).
+        let statics = staticsMs(t)
+        var datum = t.number("DATUM")
+        if datum.isNone: datum = f.index.seg2.number("DATUM")
+        var ot = SegyTrace(index: c.nOut, numSamples: ns, sampleInterval: dt)
+        ot.keysToHeaders(k, ns, c.nOut + 1, opts.revision, ext1 = opts.revision.major >= 2,
+          timeScalar = timeScalarFor([k.t0Ms, statics[0], statics[1], statics[2]]),
+          datum = datum.get(NaN))
+        c.seg2Fields(ot.header, f.index.seg2, t, k, i, statics)
+        c.noteLosses(ot.header, k)
+        if opts.revision.major >= 2 and opts.stationHeader:
+          ot.ext1.numAddlTraceHeaders = 2
+          ot.proprietary = stationHeader(k, 0, -1, int(e.channelType), opts.byteOrder)
+        try:
+          c.vals.setLen ns
+          if ns > 0:
+            decodeEntry(f.unsafeMemory, f.mappedSize, f.unsafeGuard, e, codec,
+              cast[ptr UncheckedArray[float64]](addr c.vals[0]), ns, cache = f.unsafeCache)
+          if not encodeChecked(c.outFmt, c.vals, ot.samples, opts.byteOrder, c.scratch):
+            c.losses.add(c.nOut)
+        except SegFormatError as x:
+          if f.stopCause != scNone: raise x # not the format's fault: the source stopped
+          c.log.report(sevError, dcValidation, "samples do not fit SEG-Y format " &
+            $ord(c.outFmt) & " (" & x.msg & "); the trace is written as zeros", e.offset, tl)
+          ot.samples = newSeq[byte](ns * sampleSize(c.outFmt))
+        try:
+          w.writeTrace(ot)
+        except CatchableError as x:
+          c.log.report(sevFatal, dcIo, "writing trace " & $c.nOut & ": " & x.msg, loc = tl)
+          stop()
+        inc c.nOut
+  except CatchableError as x:
+    if f.stopCause == scNone: raise x
+    c.log.reportCut(f, c.loc)
+    stop()
   if unmapped.len > 0:
     c.log.report(sevInfo, dcValidation, "SEG-2 trace strings with no SEG-Y slot are not " &
       "carried: " & unmapped.join(", "), loc = c.loc)
@@ -1005,3 +1010,22 @@ proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(
   except CatchableError as x:
     result.report(sevFatal, dcIo, "closing: " & x.msg, loc = c.loc)
   result.add w.log
+
+proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(),
+    progress: Progress = nil): DiagLog =
+  ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
+  ## file (see the module doc for the mapping). Undecodable traces are
+  ## skipped with an error. The index's, the writer's and the conversion's
+  ## diagnostics are all in the result; a fatal one means the output is
+  ## incomplete, and the caller removes the sink. However the conversion
+  ## ended, the source's live stop is asked once after it: a cut or a failed
+  ## read (`cutShort`, `readFailed`), including one the reads did not meet
+  ## because the cache still held the bytes, is the one fatal line
+  ## (`dcTruncated` or `dcIo`), which says what happened to the source and
+  ## nothing about the sink. A conversion that ended for another cause (a
+  ## cancel, a write error on the sink, no decodable trace) keeps that cause
+  ## as its fatal line. Raises `ValueError` when `f` is not SEG-2 or has no
+  ## keys. `progress` as for `convertSegy` (done: the share of traces written,
+  ## in bytes of the file).
+  result = seg2ToSegy(f, sink, opts, progress)
+  result.reportCut(f, Location(file: sink.name))

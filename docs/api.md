@@ -320,6 +320,16 @@ short by another program, or a failed read) ends the import with a fatal diagnos
   → SEG-D `convertSeg2ToSegd(src, dst, segdOpts)` (one Rev 3 record; Rev 2 through
   `convertSegdRevision`). The keyword mappings, and what has no slot (reported once per
   kind), are in `convert/tosegy.nim`, `convert/tosegd.nim` and `convert/toseg2.nim`.
+  These conversions read an open file (`openSeismic`): when another program cuts it short
+  or a read of it fails meanwhile, mapped or unmapped, the first fatal line says so
+  (`dcTruncated` "cut short by another program", `dcIo` "a read ... failed"), not the
+  error of the read that met it, and the output is removed. The line says what happened
+  to the source and nothing about the output. A cut the reads did not meet, because the
+  cache still held the bytes, is that same line: `convertSeg2ToSegy` asks the live stop
+  once after its conversion, however it ended, and writes into the caller's sink (the
+  caller removes it after a fatal line). A conversion that ended for another cause (a
+  cancel, a write error on the output, no decodable trace) keeps that cause as its fatal
+  line.
   `ConvertOptions.format` is a `SegyTargetFormat`: `stKeep` (the default: keep a SEG-Y
   input's format, or choose a lossless one for SEG-D) or `st1` .. `st16` (a format code;
   `targetFormat(sfFloat32)` gives `st5`). Each value's ordinal is its format code

@@ -1,4 +1,39 @@
 ## Conversion between revisions and standards (task 8.6).
+##
+## `conversions_that_meet_a_stop` (Linux): the source is cut short, or a
+## read of it fails, halfway through the writing pass of each output kind
+## (SEG-Y, SEG-D Rev 3 and Rev 2, SEG-2), mapped and unmapped: the first
+## fatal line names the cut (`dcTruncated`) or the failed read (`dcIo`),
+## nothing else is an error, and no output or temporary file is left. Seen
+## failing with the stop not asked first (`reportFailure`, `reportCut`
+## asking `cutShort`, the skip in `writeSeg2From`, the zeros in
+## `convertSeg2ToSegy`): SEG-D gave a fatal `dcValidation`; SEG-Y and SEG-2
+## after a failed mapped read kept an output with zero or skipped traces.
+##
+## `hidden_cut_on_the_success_path` (Linux): the source is cut after the
+## open, while the read cache still holds the bytes, so no read meets it.
+## `convertSeg2ToSegy` asks the live stop after its conversion: one fatal
+## `dcTruncated`, and the caller removes the sink. Seen failing with a
+## clean log and a kept sink (the ask after the conversion left out). The
+## line says what happened to the source and nothing about the sink, which
+## may hold bytes then. Seen failing with the line ending "; nothing is
+## written" (`reportCut`'s old words), here and in the stop cells above.
+## The same cut on `convertFile` (SEG-2 to SEG-Y), `convertToSeg2` and
+## `convertSeg2ToSegd`, injected on the write pass after the cache is full,
+## is already that line and the output is removed.
+##
+## `another_cause_on_a_cut_source` (Linux): no trace of the source decodes
+## and the source is cut after the open. No read of it ended the conversion,
+## so "no decodable traces" stays the one fatal line and the cut is not a
+## second one, from `convertSeg2ToSegy` and from `convertFile`, which
+## removes its output. Seen failing with `reportCut` reporting on a log that
+## is already fatal (its `not log.isFatal` removed): two fatal lines.
+##
+## The cells that read a mapped source run only where files open mapped:
+## not without the guard, and not in the build that opens every file
+## unmapped (`-d:parseSegUnmapped`), where the mapped rig stops no read.
+
+# test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
 import std/[assertions, os, math, strutils]
 
@@ -11,6 +46,8 @@ import parseSEG/segy/[reader as segyreader, fields]
 import parseSEG/segd/[reader as segdreader, writer as segdwriter]
 
 import parseSEG/seg2/[writer as seg2writer]
+
+import parseSEG/segy/[writer as segywriter, textheader, exttext]
 
 import parseSEG/convert
 
@@ -60,6 +97,292 @@ proc decoded(y: SegyData, i: int): seq[float64] =
 proc tmpFiles(dir: string): seq[string] =
   for p in walkDir(dir):
     if p.path.endsWith(".tmp"): result.add p.path
+
+when defined(linux):
+  import std/posix
+
+  {.passL: "-ldl".}
+  {.emit: """/*INCLUDESECTION*/
+  #include <dlfcn.h>
+  #include <string.h>
+  #include <sys/vfs.h>
+  """.}
+  {.emit: """
+  static int (*parsesegRealStatfs)(const char *, struct statfs *) = 0;
+  static const char *parsesegNetworkMark = 0; /* a path holding it is on "NFS" */
+  int statfs(const char *path, struct statfs *buf) {
+    if (!parsesegRealStatfs)
+      parsesegRealStatfs = (int (*)(const char *, struct statfs *)) dlsym(((void *) -1l), "statfs");
+    int r = parsesegRealStatfs(path, buf);
+    if (r == 0 && parsesegNetworkMark && strstr(path, parsesegNetworkMark)) buf->f_type = 0x6969;
+    return r;
+  }
+  static void parsesegNetwork(const char *mark) { parsesegNetworkMark = mark; }
+  """.}
+  proc network(mark: cstring) {.importc: "parsesegNetwork", nodecl.}
+
+  const NetworkMark = "on_the_share"
+    ## A source whose path holds it is opened unmapped (`faAuto` on NFS).
+
+  type
+    SourceFault = enum
+      sfShrink ## another program cuts the file short
+      sfFailedRead ## the file's reads fail from a byte on, its size unchanged
+    FaultPlace = enum
+      fpThird ## a page boundary at a third of the file
+      fpLastSamples ## the page after the start of the last trace's samples
+
+  proc sourceFds(path: string): seq[cint] =
+    ## This process's descriptors of the file `path`.
+    var st: Stat
+    doAssert stat(path.cstring, st) == 0
+    for i in cint(3) .. cint(4096):
+      var s: Stat
+      if fstat(i, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino: result.add i
+
+  proc faultAt(path: string, place: FaultPlace): int64 =
+    ## The page boundary in `path` where `place` puts the fault.
+    let pageSize = int64(sysconf(SC_PAGESIZE))
+    case place
+    of fpThird: result = getFileSize(path) div 3 div pageSize * pageSize
+    of fpLastSamples:
+      var f = openSeismic(path)
+      result = (f.index.entries[^1].sampleOffset div pageSize + 1) * pageSize
+      f.close()
+      doAssert result < getFileSize(path), path & ": the last trace ends in its first page"
+
+  proc injectFault(src: string, fault: SourceFault, mapped: bool, at: int64) =
+    ## Makes the reads of `src` from byte `at` on fail (unmapped: every read).
+    ## A failed read keeps the size a size check sees: mapped, the descriptor
+    ## is made to refer to a larger file and `src` is cut at `at` (the map
+    ## faults there); unmapped, it refers to a file of the same size opened
+    ## for writing only (`pread` fails).
+    let size = getFileSize(src)
+    if fault == sfFailedRead:
+      let stand = src & ".stand"
+      let other = posix.open(cstring(stand), O_RDWR or O_CREAT, 0o600)
+      doAssert other >= 0 and ftruncate(other, Off(if mapped: 4 * size else: size)) == 0
+      let fds = sourceFds(src)
+      doAssert fds.len > 0, "parseSEG keeps the source's descriptor open"
+      let wo = if mapped: other else: posix.open(cstring(stand), O_WRONLY)
+      doAssert wo >= 0
+      for fd in fds: doAssert dup2(wo, fd) == fd
+      if wo != other: discard posix.close(wo)
+      discard posix.close(other)
+    if mapped or fault == sfShrink:
+      doAssert posix.truncate(src.cstring, Off(at)) == 0, "truncate " & src
+
+  proc convertWithFault(src, dst: string, opts: ConvertOptions, passes: int,
+      fault: SourceFault, mapped: bool, at: int64): DiagLog =
+    ## `convertFile`, with `fault` injected at `at` halfway through the
+    ## writing pass (the second of the `passes` its progress spans).
+    var done = false
+    let hook: Progress = proc (walked, total: int64): bool =
+      if not done and walked * 2 * passes > total * 3:
+        try: injectFault(src, fault, mapped, at)
+        except CatchableError as e: doAssert false, e.msg
+        done = true
+      true
+    result = convertFile(src, dst, opts, hook)
+    doAssert done, dst
+
+  proc largeSegy(path: string) =
+    ## A SEG-Y file of 12000 traces of 2200 float samples (108 MB): more than
+    ## an unmapped open's read cache keeps and reads ahead (64 + 32 MiB), so
+    ## the second half of a conversion's pass still reads the file.
+    const traces = 12000 # a SEG-2 file holds at most 16383
+    const samples = 2200
+    var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
+      revision: SegyRevision(major: 1), extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader())
+    f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: samples,
+      sampleInterval: 1000, measurementSystem: 1)
+    let sink = openDiskSink(path)
+    var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
+    var t = SegyTrace(numSamples: samples, sampleInterval: 1000,
+      samples: newSeq[byte](4 * samples))
+    for i in 0 ..< traces:
+      t.header = SegyTraceHeader(fieldRecord: 1 + int32(i div 100),
+        traceNumberInField: 1 + int32(i mod 100), numSamples: samples, sampleInterval: 1000)
+      w.writeTrace(t)
+    w.close()
+    sink.close()
+
+  proc conversionsThatMeetAStop(tmp: string) =
+    var o2 = ConvertOptions(target: skSeg2)
+    let small = tmp / "stop_small.sg2"
+    doAssert not convertFile(demoDir() / "survey.sgy", small, o2).isFatal # 1.6 MB
+    let largeSgy = tmp / "stop_large.sgy"
+    largeSegy(largeSgy)
+    let large = tmp / "stop_large.sg2"
+    let made = convertFile(largeSgy, large, o2)
+    doAssert not made.isFatal, $made
+    var od3, od2 = ConvertOptions(target: skSegd)
+    od3.segd.revision = SegdRevision(major: 3, minor: 0)
+    od2.segd.revision = SegdRevision(major: 2, minor: 1)
+    # (source, output, options, the passes its progress spans)
+    let cases = [(small, large, "a.sgy", ConvertOptions(), 2), (small, large, "b.sgd", od3, 2),
+      (small, large, "c.sgd", od2, 3), (demoDir() / "survey.sgy", largeSgy, "d.sg2", o2, 2)]
+    let share = tmp / NetworkMark
+    createDir(share)
+    network(NetworkMark)
+    # Without the guard a read past an unknown cut ends the program: unmapped only.
+    # Built unmapped, a "mapped" source is read unmapped and its rig stops nothing.
+    for mapped in (when defined(parseSegNoMapGuard) or defined(parseSegUnmapped): @[false]
+        else: @[true, false]):
+      # Unmapped, every read fails from the fault on: one place is enough.
+      var faults = @[(sfShrink, fpThird), (sfFailedRead, fpThird)]
+      if mapped: faults.add [(sfShrink, fpLastSamples), (sfFailedRead, fpLastSamples)]
+      for (fault, place) in faults:
+        for (smallSrc, largeSrc, name, opts, passes) in cases:
+          let what = $mapped & " " & $fault & " " & $place & " " & name
+          let orig = if mapped: smallSrc else: largeSrc
+          let dir = if mapped: tmp else: share
+          let src = dir / ("stop_" & $fault & "_" & name & extractFilename(orig)[^4 .. ^1])
+          let dst = dir / ("stop_" & $fault & "_" & name)
+          copyFile(orig, src)
+          let log = convertWithFault(src, dst, opts, passes, fault, mapped, faultAt(src, place))
+          var first = Diagnostic()
+          for d in log.items:
+            if d.severity == sevFatal:
+              first = d
+              break
+          let (code, words) = if fault == sfShrink:
+              (dcTruncated, "was cut short by another program while it was converted")
+            else: (dcIo, "failed while it was converted")
+          doAssert first.code == code and words in first.msg, what & ": " & $log
+          doAssert "written" notin first.msg, what & ": " & first.msg # the source only
+          doAssert log.errorsAndWorse == 1, what & ": " & $log
+          doAssert not fileExists(dst) and tmpFiles(dir).len == 0, what
+          removeFile(src)
+          removeFile(src & ".stand")
+    network(nil)
+    for p in [small, largeSgy, large]: removeFile(p)
+
+  proc firstFatal(log: DiagLog): Diagnostic =
+    result = Diagnostic()
+    for d in log.items:
+      if d.severity == sevFatal: return d
+
+  proc oneFatalCut(log: DiagLog, what: string) =
+    var first = Diagnostic()
+    for d in log.items:
+      if d.severity == sevFatal:
+        first = d
+        break
+    doAssert first.code == dcTruncated and "cut short" in first.msg, what & ": " & $log
+    doAssert log.errorsAndWorse == 1, what & ": " & $log
+
+  proc hiddenCutOnTheSuccessPath(tmp: string) =
+    # Truncate after the open and do not ask `cutShort` first: that records
+    # the cut, and both access modes already report it.
+    block direct_unmapped:
+      let src = tmp / "hide.sg2"
+      let dst = tmp / "hide.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      var f = openSeismic(src, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert posix.truncate(src.cstring, 800) == 0
+      let sink = openDiskSink(dst)
+      let log = convertSeg2ToSegy(f, sink)
+      sink.close()
+      oneFatalCut(log, "convertSeg2ToSegy")
+      # The sink is the caller's, and holds bytes when no read met the cut: the
+      # line speaks of the source only.
+      doAssert log.firstFatal.msg == src & " was cut short by another program while it was " &
+        "converted", log.firstFatal.msg
+      # The caller removes a sink the line calls fatal, as `finishOutput` does.
+      if log.isFatal: removeFile(dst)
+      doAssert not fileExists(dst), "convertSeg2ToSegy kept the sink"
+      f.close()
+      removeFile(src)
+    # The write pass starts after the cache is full: the second half report.
+    proc cutOnWrite(src: string): Progress =
+      var seen = 0
+      result = proc (walked, total: int64): bool =
+        if seen < 2 and total > 0 and walked * 2 >= total:
+          inc seen
+          if seen == 2: doAssert posix.truncate(src.cstring, 800) == 0
+        true
+    let share = tmp / NetworkMark
+    createDir(share)
+    network(NetworkMark)
+    proc fresh(): string =
+      result = share / "hide.sg2"
+      copyFile(demoDir() / "line.sg2", result)
+    let src = fresh()
+    let sgy = share / "hide.sgy"
+    oneFatalCut(convertFile(src, sgy, ConvertOptions(), cutOnWrite(src)), "convertFile")
+    doAssert not fileExists(sgy) and tmpFiles(share).len == 0, "convertFile"
+    removeFile(src)
+    let src2 = fresh()
+    let sg2 = share / "hide_out.sg2"
+    oneFatalCut(convertToSeg2(src2, sg2, Seg2ConvertOptions(), cutOnWrite(src2)), "convertToSeg2")
+    doAssert not fileExists(sg2) and tmpFiles(share).len == 0, "convertToSeg2"
+    removeFile(src2)
+    let src3 = fresh()
+    let sgd = share / "hide.sgd"
+    oneFatalCut(convertSeg2ToSegd(src3, sgd, SegdConvertOptions(), cutOnWrite(src3)),
+      "convertSeg2ToSegd")
+    doAssert not fileExists(sgd) and tmpFiles(share).len == 0, "convertSeg2ToSegd"
+    network(nil)
+    removeFile(src3)
+
+  proc undecodable(path: string) =
+    ## Gives every trace of the SEG-2 file `path` a sample format code no
+    ## codec knows (byte 12 of its Trace Descriptor Block).
+    var offsets: seq[int64] = @[]
+    var f = openSeismic(path)
+    for e in f.index.entries: offsets.add e.offset
+    f.close()
+    var s = readFile(path)
+    for o in offsets: s[int(o) + 12] = char(99)
+    writeFile(path, s)
+
+  proc anotherCauseOnACutSource(tmp: string) =
+    proc keptCause(log: DiagLog, what: string) =
+      let first = log.firstFatal
+      doAssert first.code == dcValidation and "no decodable traces" in first.msg,
+        what & ": " & $log
+      doAssert log.count(sevFatal) == 1, what & ": " & $log
+      doAssert not log.noted("cut short"), what & ": " & $log
+    block direct:
+      let src = tmp / "cause.sg2"
+      let dst = tmp / "cause.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      undecodable(src)
+      var f = openSeismic(src, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert posix.truncate(src.cstring, 800) == 0
+      let sink = openDiskSink(dst)
+      let log = convertSeg2ToSegy(f, sink)
+      sink.close()
+      keptCause(log, "convertSeg2ToSegy")
+      doAssert f.cutShort, "the cut was not there to ask"
+      removeFile(dst) # the caller's, as after any fatal line
+      f.close()
+      removeFile(src)
+    block through_convertFile:
+      let share = tmp / NetworkMark
+      createDir(share)
+      network(NetworkMark)
+      let src = share / "cause.sg2"
+      let dst = share / "cause.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      undecodable(src)
+      # Cut on the write pass, after the open: its second report of half or more.
+      var seen = 0
+      var done = false
+      let hook: Progress = proc (walked, total: int64): bool =
+        if seen < 2 and total > 0 and walked * 2 >= total:
+          inc seen
+          if seen == 2:
+            done = true
+            doAssert posix.truncate(src.cstring, 800) == 0
+        true
+      keptCause(convertFile(src, dst, ConvertOptions(), hook), "convertFile")
+      doAssert done, "convertFile: the source was not cut"
+      doAssert not fileExists(dst) and tmpFiles(share).len == 0, "convertFile"
+      network(nil)
+      removeFile(src)
 
 proc main*() =
   let tmp = scratchDir("parseseg_tconvert")
@@ -443,5 +766,15 @@ proc main*() =
           doAssert scalar == 10 and source == 1 and total == 2
         else:
           doAssert scalar == -1000 and source == 12500 and total == 16500
+
+  when defined(linux):
+    block conversions_that_meet_a_stop:
+      conversionsThatMeetAStop(tmp)
+    block hidden_cut_on_the_success_path:
+      hiddenCutOnTheSuccessPath(tmp)
+    block another_cause_on_a_cut_source:
+      anotherCauseOnACutSource(tmp)
+  else:
+    echo "tconvert: skipped: the stop blocks cut and swap a source's file, on Linux only"
 
 when isMainModule: main()

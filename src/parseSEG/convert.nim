@@ -13,7 +13,7 @@ import ./io/[records, diskio, memsource]
 import ./segd/samples
 import ./model/[traceindex, indexwalk]
 import ./convert/[tosegy, tosegd, toseg2]
-import ./private/[progressticker, seg2conv]
+import ./private/progressticker
 import ./private/sharedfile
 
 export tosegy, tosegd, toseg2
@@ -97,7 +97,6 @@ proc convertJoined*(srcPath, dstPath: string, opts: ConvertOptions,
       of skSeg2:
         seg2 = openSeismic(srcPath, keys = true, progress = progressPhase(progress, 0, 2))
         result = convertSeg2ToSegy(seg2, sink, opts, pass)
-        result.reportCut(seg2, Location(file: dstPath))
       of skSegy:
         src = openDiskSource(srcPath)
         result = convertSegy(src, sink, opts, pass)
@@ -124,8 +123,11 @@ proc convertFile*(srcPath, dstPath: string, opts = ConvertOptions(),
   ## raises: problems, including I/O failures, are in the result. The output
   ## is written to a new temporary file next to `dstPath` (`<dstPath>.<random>.tmp`,
   ## created exclusively) and renamed when complete, so a failed conversion
-  ## leaves an existing `dstPath` untouched and no partial file. For survey
-  ## geometry in the output use `convertWithGeometry`.
+  ## leaves an existing `dstPath` untouched and no partial file. An input that
+  ## another program cuts short, or a read of it that fails, while it is
+  ## converted (SEG-2 input, and any input to SEG-2) gives one fatal line that
+  ## says so (`dcTruncated` or `dcIo`), whatever read met it, and nothing is
+  ## written. For survey geometry in the output use `convertWithGeometry`.
   ##
   ## `progress` is called about every MiB of input with the bytes read and
   ## the input's size, and once at the end. Conversions that read the input
