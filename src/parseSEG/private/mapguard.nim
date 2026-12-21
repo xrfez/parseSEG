@@ -56,18 +56,19 @@ const
   mapsTracked* = (defined(posix) or defined(windows)) and not defined(nimscript)
     ## Maps are registered with their file (POSIX: its descriptor; Windows:
     ## its handle) on this platform.
-  mapsGuarded* = mapsTracked and not defined(windows) and not defined(parseSegNoMapGuard)
-    ## The `SIGBUS` handler guards the registered maps (POSIX, not with
-    ## `-d:parseSegNoMapGuard`). Windows installs no handler.
+  mapsGuarded* = mapsTracked and not defined(parseSegNoMapGuard)
+    ## A fault handler guards the registered maps (POSIX: `SIGBUS`; Windows:
+    ## a vectored exception handler for an in-page error), not with
+    ## `-d:parseSegNoMapGuard`.
 
 type
   MapFile* = (when defined(windows): Handle else: cint)
     ## The mapped file as the OS knows it: a descriptor (POSIX), a handle (Windows).
 
   ViewState* = enum
-    ## What a map's range holds. A fault handler inside the slot is what
-    ## moves a view from `vsLive`; Windows installs none, so its views stay
-    ## `vsLive`, as every POSIX map does.
+    ## What a map's range holds. The Windows handler, inside the slot, is
+    ## what moves a view from `vsLive` (on an in-page error); a POSIX map
+    ## stays `vsLive` (its zero pages go with its unmap).
     vsLive ## the map as it was mapped
     vsReplacing ## a handler is replacing the view: unmapped, its range not yet reserved
     vsZeroed ## the handler reserved the view's range: memory of its own (zeros)
@@ -146,7 +147,7 @@ when mapsGuarded:
   import std/oserrors
   when defined(parseSegGuardTestHook):
     # Tests: the handler waits here, counted into its slot, while a flag is
-    # set (`tests/tguardslot`).
+    # set (`tests/tguardslot`, `tests/twinguardslot`).
     {.emit: """
 int parsesegHoldHandler = 0, parsesegInHandler = 0;
 static void parsesegGuardHook(void) {
@@ -155,6 +156,8 @@ static void parsesegGuardHook(void) {
 }
 """.}
     proc parsesegGuardHook() {.importc, nodecl.}
+
+when mapsGuarded and defined(posix):
   var previous: Sigaction # the SIGBUS action before ours
   var errnoVar {.importc: "errno", header: "<errno.h>".}: cint
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>".}
@@ -181,9 +184,19 @@ when mapsTracked:
   proc atomicStore(p: ptr bool, value: bool, order: cint) {.importc: "__atomic_store_n", nodecl.}
   proc atomicAdd(p: ptr int32, v: int32, order: cint): int32 {.importc: "__atomic_add_fetch",
     nodecl.}
+  proc atomicLoad(p: ptr ViewState, order: cint): ViewState {.importc: "__atomic_load_n",
+    nodecl.}
+  proc atomicStore(p: ptr ViewState, value: ViewState, order: cint) {.
+    importc: "__atomic_store_n", nodecl.}
+  proc atomicStore(p: ptr uint32, value: uint32, order: cint) {.importc: "__atomic_store_n",
+    nodecl.}
+  proc atomicCas(p, expected: ptr ViewState, desired: ViewState, weak: bool,
+    success, failure: cint): bool {.importc: "__atomic_compare_exchange_n", nodecl.}
   static:
     doAssert sizeof(Atomic[uint]) == sizeof(uint) and sizeof(Atomic[int64]) == 8 and
       sizeof(Atomic[ptr SlotBlock]) == sizeof(uint) and sizeof(Atomic[bool]) == sizeof(bool)
+    doAssert sizeof(Atomic[ViewState]) == sizeof(ViewState) and
+      sizeof(Atomic[uint32]) == sizeof(uint32)
 
   {.push stackTrace: off, lineTrace: off, checks: off.}
 
@@ -227,7 +240,7 @@ when mapsTracked:
       ## Tests: sets what the range of `g` holds, as a handler inside its slot would.
       g.state.store(state, moRelease)
 
-when mapsGuarded:
+when mapsGuarded and defined(posix):
   {.push stackTrace: off, lineTrace: off, checks: off.}
 
   proc chain(sig: cint, info: ptr SigInfo, ctx: pointer) {.raises: [].} =
@@ -314,6 +327,118 @@ when mapsGuarded:
     if c_sigaction(SIGBUS, addr act, nil) != 0: raiseOSError(osLastError(), "sigaction")
     installed = true
 
+elif mapsGuarded and defined(windows):
+  type
+    ExceptionRecordObj {.importc: "EXCEPTION_RECORD", header: "<windows.h>".} = object
+      ExceptionCode: uint32
+      NumberParameters: uint32
+      ExceptionInformation: array[15, uint]
+
+    ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>".} = object
+      ExceptionRecord: ptr ExceptionRecordObj
+
+    VectoredHandler = proc (info: ptr ExceptionPointers): clong {.stdcall, raises: [].}
+
+  const
+    StatusAccessViolation = 0xC0000005'u32
+    StatusInPageError = 0xC0000006'u32
+    ContinueExecution = clong(-1)
+    ContinueSearch = clong(0)
+    WriteFault = 1'u          # `ExceptionInformation[0]` of a write
+    ExecuteFault = 8'u        # `ExceptionInformation[0]` of a data execution prevention fault
+    MemCommit = 0x1000'u32
+    MemReserve = 0x2000'u32
+    PageNoAccess = 0x01'u32
+    PageReadOnly = 0x02'u32
+    PageReadWrite = 0x04'u32
+    CommitBytes = 64'u shl 10 # what one fault in a reserved range commits
+    AccessFaultFails = defined(parseSegGuardTestHook)
+      # Tests: an access violation in a live view is taken as a failed read
+      # (a page the test set `PAGE_NOACCESS`), as wine cannot give an in-page error.
+
+  proc addVectoredExceptionHandler(first: uint32, handler: VectoredHandler): pointer {.
+    stdcall, importc: "AddVectoredExceptionHandler", header: "<windows.h>".}
+  proc unmapView(a: pointer): int32 {.stdcall, importc: "UnmapViewOfFile",
+    header: "<windows.h>".}
+  proc virtualAlloc(a: pointer, size: csize_t, kind, protect: uint32): pointer {.stdcall,
+    importc: "VirtualAlloc", header: "<windows.h>".}
+  proc switchToThread(): int32 {.stdcall, importc: "SwitchToThread", header: "<windows.h>".}
+
+  {.push stackTrace: off, lineTrace: off, checks: off.}
+
+  proc replaceView(s: ptr GuardSlot, base: uint, status: uint32) {.inline, raises: [].} =
+    # The handler that moved the slot from `vsLive` to `vsReplacing`: the
+    # stop first (a reader that meets the zeros finds it), then the view
+    # unmapped and its range reserved, which no other allocation may take
+    # meanwhile (else `vsLost`: the range is not ours, the fault passes on).
+    atomicStore(cast[ptr uint32](addr s.status), status, atomicSeqCst)
+    atomicStore(cast[ptr bool](addr s.stop.failed), true, atomicSeqCst)
+    s.lowerCut(0)
+    let at = cast[pointer](base)
+    let kept = unmapView(at) != 0 and
+      virtualAlloc(at, csize_t(s.span), MemReserve, PageNoAccess) == at
+    atomicStore(cast[ptr ViewState](addr s.state), if kept: vsZeroed else: vsLost,
+      atomicSeqCst)
+
+  proc commitAt(s: ptr GuardSlot, base, a: uint): bool {.inline, raises: [].} =
+    # The 64 KiB around `a` in a range the handler reserved, committed: it
+    # reads zeros (a commit of pages committed already changes nothing).
+    let at = (a - base) and not (CommitBytes - 1)
+    let prot = if s.writable: PageReadWrite else: PageReadOnly
+    virtualAlloc(cast[pointer](base + at), csize_t(min(CommitBytes, s.span - at)), MemCommit,
+      prot) != nil
+
+  proc onException(info: ptr ExceptionPointers): clong {.stdcall, raises: [].} =
+    # An in-page error in a live view replaces the view (`replaceView`); an
+    # access in a range a handler reserved commits zeros there. Everything
+    # else goes on to the next handler: other codes (C++ exceptions, guard
+    # pages, stack overflows) at once, then an address in no slot, an access
+    # violation in a live view (a bug), a write to a read-only map, a range
+    # lost to another allocation, a commit that failed.
+    result = ContinueSearch
+    let r = info.ExceptionRecord
+    let code = r.ExceptionCode
+    if (code == StatusInPageError or code == StatusAccessViolation) and
+        r.NumberParameters >= 2 and r.ExceptionInformation[0] != ExecuteFault:
+      let a = r.ExceptionInformation[1]
+      var b = addr firstBlock
+      while b != nil:
+        for i in 0 ..< SlotsPerBlock:
+          let s = addr b.slots[i]
+          let raw = atomicLoad(cast[ptr uint](addr s.base), atomicAcquire)
+          let base = raw and not pageMask
+          if raw != 0 and a >= base and a - base < s.span:
+            if s.countIn(raw):
+              when defined(parseSegGuardTestHook): parsesegGuardHook()
+              let state = cast[ptr ViewState](addr s.state)
+              var now = atomicLoad(state, atomicSeqCst)
+              if now == vsLive and
+                  (code == StatusInPageError or AccessFaultFails):
+                if atomicCas(state, addr now, vsReplacing, false, atomicSeqCst, atomicSeqCst):
+                  s.replaceView(base, if r.NumberParameters >= 3:
+                    uint32(r.ExceptionInformation[2]) else: code)
+                now = atomicLoad(state, atomicSeqCst)
+              while now == vsReplacing: # another handler is replacing the view
+                discard switchToThread()
+                now = atomicLoad(state, atomicSeqCst)
+              # A write to a read-only map faults on its zeros too: not ours.
+              if now == vsZeroed and
+                  (s.writable or r.ExceptionInformation[0] != WriteFault) and
+                  s.commitAt(base, a):
+                result = ContinueExecution # the faulting access runs again, over zeros
+              s.countOut()
+            b = nil # the address lies in one slot at most
+            break
+        if b != nil: b = cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
+
+  {.pop.}
+
+  proc install() =
+    # Under `guardLock`. First in the chain: it passes on what is not its own.
+    if addVectoredExceptionHandler(1, onException) == nil:
+      raiseOSError(osLastError(), "AddVectoredExceptionHandler")
+    installed = true
+
 proc retainStop(previous: MapGuard): ptr StopState {.raises: [].} =
   # The previous registration is still owned by the file during a remap.
   if previous == nil:
@@ -334,10 +459,9 @@ proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
   ## map. The registration shares the stop state (the cut and both bits) of
   ## `previous`, a live registration of the same open (a writable map that
   ## replaces it), or starts a clean one for nil. Raises `OSError` if the
-  ## handler cannot be installed. With
-  ## `-d:parseSegNoMapGuard`, and on Windows, the map gets its slot (its
-  ## cut, its file, its `vsLive` state) but no handler: a fault in it ends
-  ## the program.
+  ## handler cannot be installed. With `-d:parseSegNoMapGuard` the map
+  ## gets its slot (its cut, its file, its `vsLive` state) but no handler:
+  ## a fault in it ends the program.
   when mapsTracked:
     if mem == nil or len <= 0: return nil
     acquire(guardLock)
@@ -433,6 +557,11 @@ proc guardShortened*(g: MapGuard): bool {.inline, raises: [].} =
 proc guardReadFailed*(g: MapGuard): bool {.inline, raises: [].} =
   ## A mapped fault or failed positional read was seen during this open.
   if g == nil: false else: g.stop.failed.load(moAcquire)
+
+proc guardStatus*(g: MapGuard): uint32 {.inline, raises: [].} =
+  ## Windows: the NTSTATUS of the failed read that replaced the view (the
+  ## in-page error's own status); 0 until one, and on POSIX.
+  if g == nil: 0'u32 else: g.status.load(moAcquire)
 
 proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
   ## Records an unmapped read (`pread`) that failed: the failure bit only.

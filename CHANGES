@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Added
+
+- Windows: a read of a mapped file that fails (an in-page error: a disk or share gone) no
+  longer ends the process. A vectored exception handler, installed with the first map (not
+  with `-d:parseSegNoMapGuard`), stops the whole file as a failed read (`readFailed`, every
+  sample row `dcIo`, header calls `SegTruncatedError`) until it is opened again.
+
 ### Fixed
 
 - An unmapped read that fails after an edit landed (the read-back of a record or binary
