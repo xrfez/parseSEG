@@ -9,6 +9,15 @@
 ## asking `cutShort`, the skip in `writeSeg2From`, the zeros in
 ## `convertSeg2ToSegy`): SEG-D gave a fatal `dcValidation`; SEG-Y and SEG-2
 ## after a failed mapped read kept an output with zero or skipped traces.
+##
+## `hidden_cut_on_the_success_path` (Linux): the source is cut after the
+## open, while the read cache still holds the bytes, so no read meets it.
+## `convertSeg2ToSegy` asks the live stop before it returns: one fatal
+## `dcTruncated`, and the caller removes the sink. Seen failing with a
+## clean log and a kept sink (the success path never called `reportCut`).
+## The same cut on `convertFile` (SEG-2 to SEG-Y), `convertToSeg2` and
+## `convertSeg2ToSegd`, injected on the write pass after the cache is full,
+## is already that line and the output is removed.
 
 # test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
@@ -232,6 +241,65 @@ when defined(linux):
           removeFile(src & ".stand")
     network(nil)
     for p in [small, largeSgy, large]: removeFile(p)
+
+  proc oneFatalCut(log: DiagLog, what: string) =
+    var first = Diagnostic()
+    for d in log.items:
+      if d.severity == sevFatal:
+        first = d
+        break
+    doAssert first.code == dcTruncated and "cut short" in first.msg, what & ": " & $log
+    doAssert log.errorsAndWorse == 1, what & ": " & $log
+
+  proc hiddenCutOnTheSuccessPath(tmp: string) =
+    # Truncate after the open and do not ask `cutShort` first: that records
+    # the cut, and both access modes already report it.
+    block direct_unmapped:
+      let src = tmp / "hide.sg2"
+      let dst = tmp / "hide.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      var f = openSeismic(src, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert posix.truncate(src.cstring, 800) == 0
+      let sink = openDiskSink(dst)
+      let log = convertSeg2ToSegy(f, sink)
+      sink.close()
+      oneFatalCut(log, "convertSeg2ToSegy")
+      # The caller removes a sink the line calls fatal, as `finishOutput` does.
+      if log.isFatal: removeFile(dst)
+      doAssert not fileExists(dst), "convertSeg2ToSegy kept the sink"
+      f.close()
+      removeFile(src)
+    # The write pass starts after the cache is full: the second half report.
+    proc cutOnWrite(src: string): Progress =
+      var seen = 0
+      result = proc (walked, total: int64): bool =
+        if seen < 2 and total > 0 and walked * 2 >= total:
+          inc seen
+          if seen == 2: doAssert posix.truncate(src.cstring, 800) == 0
+        true
+    let share = tmp / NetworkMark
+    createDir(share)
+    network(NetworkMark)
+    proc fresh(): string =
+      result = share / "hide.sg2"
+      copyFile(demoDir() / "line.sg2", result)
+    let src = fresh()
+    let sgy = share / "hide.sgy"
+    oneFatalCut(convertFile(src, sgy, ConvertOptions(), cutOnWrite(src)), "convertFile")
+    doAssert not fileExists(sgy) and tmpFiles(share).len == 0, "convertFile"
+    removeFile(src)
+    let src2 = fresh()
+    let sg2 = share / "hide_out.sg2"
+    oneFatalCut(convertToSeg2(src2, sg2, Seg2ConvertOptions(), cutOnWrite(src2)), "convertToSeg2")
+    doAssert not fileExists(sg2) and tmpFiles(share).len == 0, "convertToSeg2"
+    removeFile(src2)
+    let src3 = fresh()
+    let sgd = share / "hide.sgd"
+    oneFatalCut(convertSeg2ToSegd(src3, sgd, SegdConvertOptions(), cutOnWrite(src3)),
+      "convertSeg2ToSegd")
+    doAssert not fileExists(sgd) and tmpFiles(share).len == 0, "convertSeg2ToSegd"
+    network(nil)
+    removeFile(src3)
 
 proc main*() =
   let tmp = scratchDir("parseseg_tconvert")
@@ -619,5 +687,7 @@ proc main*() =
   when defined(linux):
     block conversions_that_meet_a_stop:
       conversionsThatMeetAStop(tmp)
+    block hidden_cut_on_the_success_path:
+      hiddenCutOnTheSuccessPath(tmp)
 
 when isMainModule: main()

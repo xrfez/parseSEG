@@ -318,8 +318,9 @@ fatal diagnostic.
   These conversions read an open file (`openSeismic`): when another program cuts it short
   or a read of it fails meanwhile, mapped or unmapped, the first fatal line says so
   (`dcTruncated` "cut short by another program", `dcIo` "a read ... failed"), not the
-  error of the read that met it, and the output is removed (`convertSeg2ToSegy` writes
-  into the caller's sink and returns that line).
+  error of the read that met it, and the output is removed. A cut the reads did not meet,
+  because the cache still held the bytes, is that same line: `convertSeg2ToSegy` asks the
+  live stop before it returns and writes into the caller's sink (the caller removes it).
   `ConvertOptions.format` is a `SegyTargetFormat`: `stKeep` (the default: keep a SEG-Y
   input's format, or choose a lossless one for SEG-D) or `st1` .. `st16` (a format code;
   `targetFormat(sfFloat32)` gives `st5`). Each value's ordinal is its format code

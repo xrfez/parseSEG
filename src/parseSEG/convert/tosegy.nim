@@ -897,10 +897,11 @@ proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(
   ## file (see the module doc for the mapping). Undecodable traces are
   ## skipped with an error. The index's, the writer's and the conversion's
   ## diagnostics are all in the result; a fatal one means the output is
-  ## incomplete. A read of `f` that meets a cut or a failed read (`cutShort`,
-  ## `readFailed`) ends the conversion with one fatal line that says so
-  ## (`dcTruncated` or `dcIo`). Raises `ValueError` when `f` is not SEG-2 or
-  ## has no keys.
+  ## incomplete. Before the success return it asks the source's live stop, so
+  ## a cut or a failed read (`cutShort`, `readFailed`), including one the reads
+  ## did not meet because the cache still held the bytes, is the one fatal
+  ## line (`dcTruncated` or `dcIo`). The caller removes the sink. Raises
+  ## `ValueError` when `f` is not SEG-2 or has no keys.
   ## `progress` as for `convertSegy` (done: the share of traces written, in
   ## bytes of the file).
   f.requireKind(skSeg2)
@@ -1018,3 +1019,4 @@ proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(
   except CatchableError as x:
     result.report(sevFatal, dcIo, "closing: " & x.msg, loc = c.loc)
   result.add w.log
+  result.reportCut(f, c.loc)

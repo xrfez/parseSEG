@@ -33,7 +33,9 @@
   cut short or fails a read meanwhile, mapped or unmapped, says so in its one fatal line
   (`dcTruncated` or `dcIo`) instead of a validation or read error of the call that met it,
   and writes nothing: before, a failed read with the size unchanged went unreported and
-  the output was kept with that trace zeroed or skipped.
+  the output was kept with that trace zeroed or skipped. `convertSeg2ToSegy` asks that
+  stop before it returns, so a cut the read cache still held is the same line, not a
+  clean log; the caller removes the sink.
 
 ## 0.25.1
 
