@@ -523,11 +523,11 @@ What a viewer can rely on:
 - `f.cutShort` says whether the file was cut, from any thread that may read the file.
 - A read the OS cannot do (an I/O error: a network share that went away, a server that
   timed out, a failing disk) faults the same way, the file's size unchanged. The guard
-  takes it too: from the page that failed on, the map reads as cut (`cutShort` is true),
-  `f.readFailed` says it was a failed read, sample rows fail with `dcIo` ("a read of the
+  takes it too: from the page that failed on, the map reads as cut, `f.readFailed` is
+  true (`cutShort` stays false: the file is no shorter), sample rows fail with `dcIo` ("a read of the
   file failed"), header calls raise `SegTruncatedError` that says "could not be read past
-  byte ..." and `openSeismic` raises `IOError`. It lasts as long as the map, also when
-  the share comes back: open the file again.
+  byte ..." and `openSeismic` raises `IOError`. It lasts as long as the file is open,
+  also when the share comes back: open the file again.
 
 A cut becomes known when a read reaches a page wholly past the new end, or when
 `cutShort` asks the OS for the file's size (one `fstat`, about 0.5 µs; reads make no
@@ -542,8 +542,8 @@ What the viewer still does itself:
 - Let go of a file that changed (watch its size and modification time) and open it
   again once it stops changing. A file cut and written again in place gives its new bytes
   under the old index wherever they are, and the traces a file gains are not in the
-  index. Let go at once when `cutShort` is true or a read reports `dcTruncated` that says
-  "cut short".
+  index. Let go at once when `cutShort` or `readFailed` is true or a read reports
+  `dcTruncated` that says "cut short".
 - Keep the guard in place. parseSEG installs its `SIGBUS` handler when it maps the first
   file, and passes every fault that is not in its maps, and every `SIGBUS` a program
   sends, to the handler that was there before. So install a crash reporter or any other
@@ -625,7 +625,7 @@ What each gives:
 
 | | `faMapped` | `faUnmapped` |
 |---|---|---|
-| A read that fails (I/O error) | the guard turns the fault into failed reads, from that page on, for as long as the file is open (`readFailed`); open it again | that call fails: rows `dcIo` ("could not be read; read them again"), header, key and field calls and `openSeismic` raise `IOError` ("... try again"), the editor refuses the edit and its `close` raises; nothing is remembered, so the next call reads again |
+| A read that fails (I/O error) | the guard turns the fault into failed reads, from that page on, for as long as the file is open (`readFailed`); open it again | that call fails: rows `dcIo` ("could not be read; read them again"), header, key and field calls and `openSeismic` raise `IOError` ("... try again"), the next call reads again; `readFailed` stays true, and the editor refuses every edit of this open (open the file again to edit) and its `close` raises |
 | A read that waits (a hung share) | waits inside the page fault | waits inside `pread` |
 | A cut | found by the first read of a page past it, or `cutShort` | found by a read that must fetch past it, or `cutShort`; bytes already in parseSEG's cache read as they were |
 | Signals | a process-wide `SIGBUS` handler (POSIX) | none: an unmapped file installs no handler |
@@ -693,7 +693,8 @@ What it must still do itself:
   failed chunk again by itself: `seek` back to it, or read its `failedRows` with
   `readTracesInto`. An editor batch whose writes failed still ends with `endBatch`
   true: the error is in its `log`, the journal keeps the edits and `close` raises
-  `IOError`. Mapped: open the file again once the share is back (`readFailed`).
+  `IOError`. An editor whose file failed a read (`readFailed`) edits no more: open
+  the file again to edit it. Mapped: open the file again once the share is back.
 - Give up on a thread of your own that waits too long by leaving it alone: do not close
   the file it reads while it is stopped (a prefetcher's workers are taken care of: close
   the prefetcher, then the file, as usual). Keep the file (a list of abandoned files) and

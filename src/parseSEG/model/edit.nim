@@ -694,9 +694,11 @@ proc openEditor*(f: sink SeismicFile, journalPath = ""): HeaderEditor =
   ## Takes over the open file `f` (from `openSeismic`) for editing: maps
   ## `f.path` read-write in place of its read-only map and keeps its index
   ## (entries, codecs, and keys, joined ones included), so the file is not
-  ## walked again. A shrink or read failure seen by any view stops editing
-  ## across takeover. A stopped takeover leaves the journal untouched.
-  ## A prefetcher still
+  ## walked again. The new map shares `f`'s stop state: when anything that
+  ## reads this open (`f`, a prefetcher still pinning its old map, an
+  ## earlier editor `release` gave it) saw the file cut short or a read fail,
+  ## even if the file has grown back since, the editor refuses every edit,
+  ## opens no journal and its `close` raises `IOError`. A prefetcher still
   ## running on `f` keeps reading the old map, and sees the edits. Raises
   ## `ValueError` for a closed file, a demultiplexed copy of multiplexed
   ## SEG-D, a file whose size changed since it was opened, or a journal that

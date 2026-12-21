@@ -312,9 +312,10 @@ proc coverHeaders*(f: SeismicFile, cur: var Cursor, trace: int) {.inline.} =
 
 proc cutShort*(f: SeismicFile): bool =
   ## The file was cut short by another program since it was opened: an
-  ## earlier size check found it so, or this call does (it asks the OS for
-  ## the file's size, about 0.5 µs). Stays true after that even if the file
-  ## grows back. From then on, sample reads fail the traces past the cut
+  ## earlier read or size check found it so, through any map of this open
+  ## (an editor's from `openEditor(f)`, a prefetcher's old one), or this call
+  ## does (it asks the OS for the file's size, about 0.5 µs). Stays true
+  ## after that even if the file grows back. From then on, sample reads fail the traces past the cut
   ## (zero rows, `dcTruncated`) and calls that read headers, keys or raw
   ## bytes from the file raise `SegTruncatedError`: close it and open it
   ## again. False for a closed file, on Windows (a mapped file cannot be
@@ -323,11 +324,13 @@ proc cutShort*(f: SeismicFile): bool =
   f.mapped and f.map.src.cutShort
 
 proc readFailed*(f: SeismicFile): bool =
-  ## A read of the mapped file failed (an I/O error: a network share or disk
-  ## that failed) and its size was unchanged. From the page that failed on,
-  ## reads fail until the file is opened again (rows with `dcIo`,
-  ## `SegTruncatedError` from header calls). A confirmed shrink also sets
-  ## `cutShort`. Either flag stops the editor. No system call.
+  ## A read of the file failed (an I/O error: a network share or disk that
+  ## failed) and its size was unchanged. Mapped: from the page that failed
+  ## on, reads fail until the file is opened again (rows with `dcIo`,
+  ## `SegTruncatedError` from header calls). Unmapped: that read failed and
+  ## later reads try again. Either way it stays true for this open, through
+  ## any map of it, as `cutShort` does, and either flag stops the editor:
+  ## open the file again to edit it. No system call.
   f.mapped and f.map.src.readFailed
 
 proc stopCause*(f: SeismicFile): StopCause =
@@ -641,7 +644,9 @@ proc remapWritable*(f: var SeismicFile) =
   ## read-write in place of the file's read-only map and keeps its index.
   ## Raises `ValueError` for a closed file, a demultiplexed copy, or a file
   ## whose size changed since it was opened (its index would be stale);
-  ## `f` is unchanged then. A prefetcher on `f` keeps the old map through its
+  ## `f` is unchanged then. The new map shares the old one's stop state
+  ## (`remapSource`): a cut or failed read seen before, or later through
+  ## the old map, stays seen. A prefetcher on `f` keeps the old map through its
   ## pin, and the index tables it reads (entries, codecs and keys) stay
   ## parked there: the file gets copies of them, so that prefetcher's chunks
   ## show the keys as they were at this call.

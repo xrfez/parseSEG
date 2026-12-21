@@ -146,8 +146,11 @@ proc openMemFileSource*(path: string; writable = false; chunk = DefaultMapChunk;
   openDiskSource(path, writable, chunk, access, nil)
 
 proc remapSource*(s: MemFileSource): MemFileSource =
-  ## Replacement writable view for a disk source. Retain the stop state
-  ## before the caller drops its current view.
+  ## **Internal** (`remapWritable`; not exported by `parseSEG`). Opens
+  ## `s`'s file again, writable and with `s`'s access, as a source that
+  ## shares `s`'s stop state: a cut or failed read either one sees stops
+  ## both (`cutShort`, `readFailed`), for as long as either is open. Call it
+  ## while `s` is still open. Raises as `openMemFileSource` does.
   openDiskSource(s.name, true, s.chunk, s.access, s.guard)
 
 proc openMemorySource*(bytes: sink seq[byte]; name: string;
@@ -211,7 +214,8 @@ proc readFailed*(s: MemFileSource): bool {.inline, raises: [].} =
   ## failed (an I/O error: a network share that went away, a disk error),
   ## not because the file is shorter: its size was unchanged when the read
   ## faulted. Like a cut, it lasts as long as the map: open the file again.
-  ## Unmapped reads can retry. A failure still stops editing for this open.
+  ## Unmapped: a `pread` that failed; later reads try again, and this stays
+  ## true: the editor refuses edits until the file is opened again.
   s.guard.guardReadFailed
 
 proc mapGuard*(s: MemFileSource): MapGuard {.inline.} =

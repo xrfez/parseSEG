@@ -1,5 +1,19 @@
 # Changes
 
+## Unreleased
+
+### Changed
+
+- A disk open keeps one record of a cut or a failed read for every map of it:
+  `openEditor(f)`, `release` and a prefetcher's old map share it, so an editor
+  refuses edits to a file seen cut before or during the takeover, also once it has
+  grown back, opens no journal for it, and its `close` raises `IOError`. A new open
+  starts clean, and `saveIndex` refuses to cache such a file's index.
+- `cutShort` is true only for a file found shorter; a failed read alone sets
+  `readFailed` only. Unmapped, a failed read now sets `readFailed` too: later reads
+  try again, but the editor of that open edits no more (open the file again).
+- A descriptor that is not a regular file is not taken as cut short.
+
 ## 0.25.1
 
 An SPS file named `.o` or `.o01` holds receiver-domain relations, as `.ops` did. No public name changes.

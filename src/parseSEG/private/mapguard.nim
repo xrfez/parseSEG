@@ -329,10 +329,12 @@ proc dropStop(g: MapGuard) {.raises: [].} =
 
 proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
     previous: MapGuard = nil): MapGuard =
-  ## A replacement view shares the stop state of `previous`.
   ## Registers the map `mem[0 ..< len]` of the open file `fd`, which stays
   ## open until `unguard`. nil where maps are not tracked, or for an empty
-  ## map. Raises `OSError` if the handler cannot be installed. With
+  ## map. The registration shares the stop state (the cut and both bits) of
+  ## `previous`, a live registration of the same open (a writable map that
+  ## replaces it), or starts a clean one for nil. Raises `OSError` if the
+  ## handler cannot be installed. With
   ## `-d:parseSegNoMapGuard`, and on Windows, the map gets its slot (its
   ## cut, its file, its `vsLive` state) but no handler: a fault in it ends
   ## the program.
@@ -433,7 +435,8 @@ proc guardReadFailed*(g: MapGuard): bool {.inline, raises: [].} =
   if g == nil: false else: g.stop.failed.load(moAcquire)
 
 proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
-  ## A positional read can be retried, so leave the readable limit alone.
+  ## Records an unmapped read (`pread`) that failed: the failure bit only.
+  ## The cut stays: a later read of the same bytes may work.
   g.stop.failed.store(true, moRelease)
 
 type StopCause* = enum
@@ -455,13 +458,15 @@ proc lowerGuardCut*(g: MapGuard, size: int64) {.raises: [].} =
   if g != nil:
     g.stop.shortened.store(true, moRelease)
     var cur = g.stop.cut.load(moRelaxed)
-    while size < cur and not g.stop.cut.compareExchangeWeak(cur, size, moSequentiallyConsistent, moRelaxed):
+    while size < cur and
+        not g.stop.cut.compareExchangeWeak(cur, size, moSequentiallyConsistent, moRelaxed):
       discard
 
 proc newTrackSlot*(previous: MapGuard = nil): MapGuard {.raises: [].} =
   ## A slot that records a cut and nothing else, for a file read without a
   ## map (`private/readcache`): on every platform, outside the registry, so
-  ## no handler ever looks at it. Free it with `freeTrackSlot`.
+  ## no handler ever looks at it. It shares `previous`'s stop state, as
+  ## `guardMap` does. Free it with `freeTrackSlot`.
   result = createShared(GuardSlot)
   result.stop = retainStop(previous)
 
