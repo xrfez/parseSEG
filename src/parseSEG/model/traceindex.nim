@@ -30,7 +30,7 @@
 ## a temporary demultiplexed copy (`segd/demux`) and maps and indexes that
 ## instead (`demuxPath`); the copy is deleted on `close`.
 
-import std/[algorithm, math, os, times, locks]
+import std/[algorithm, math, os, times, locks, strutils]
 import ../common/[errors, diagnostics, endians, seismickind, progress, tensors]
 import ../io/[records, memsource]
 import ../segy/[reader as segyreader, fields]
@@ -200,11 +200,16 @@ proc requireOpen*(f: SeismicFile) {.inline.} =
   ## exported by `parseSEG`.
   if not f.mapped: raiseClosed()
 
+func statusNote(f: SeismicFile): string =
+  # Windows: the NTSTATUS of the failed mapped read, for a message ("" when none is stored).
+  let status = f.map.src.mapGuard.guardStatus
+  if status == 0: "" else: ", status 0x" & toHex(status.BiggestInt, 8)
+
 proc raiseCut(f: SeismicFile) {.noinline, noreturn.} =
   let left = f.map.src.readable
   let what = if f.map.src.stopCause == scReadFailed:
       " could not be read past byte " & $left & " (an I/O error: a network share or " &
-        "disk that failed; " & $f.map.src.size & " bytes mapped)"
+        "disk that failed; " & $f.map.src.size & " bytes mapped" & statusNote(f) & ")"
     else:
       " was cut short while it was open (" & $f.map.src.size & " bytes mapped, " & $left &
         " left)"
@@ -325,8 +330,8 @@ proc cutShort*(f: SeismicFile): bool =
   ## after that even if the file grows back. From then on, sample reads fail the traces past the cut
   ## (zero rows, `dcTruncated`) and calls that read headers, keys or raw
   ## bytes from the file raise `SegTruncatedError`: close it and open it
-  ## again. False for a closed file, on Windows (a mapped file cannot be
-  ## cut), and when a read failed with the size unchanged (`readFailed`):
+  ## again. False for a closed file, on Windows for a cut (a mapped file cannot
+  ## be cut; a failed read there is `readFailed`), and when a read failed with the size unchanged (`readFailed`):
   ## that is an I/O error, not a cut.
   f.mapped and f.map.src.cutShort
 
@@ -418,7 +423,7 @@ proc requireWholeOpen(f: SeismicFile) =
   of scReadFailed:
     raise newException(IOError, f.path & " could not be read past byte " &
       $f.map.src.readable & " while it was opened (an I/O error: a network share or " &
-      "disk that failed); open it again")
+      "disk that failed" & statusNote(f) & "); open it again")
   of scNone: discard
 
 var memoryOpens: int # opens of files in memory, for `SeismicFile.memId`; under `mapLock`

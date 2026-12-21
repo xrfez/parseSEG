@@ -456,8 +456,10 @@ and delete all shared, and a link is followed to its target. What that means in 
   "the requested operation cannot be performed on a file with a user-mapped section open"
   (error 1224), so on a local disk
   a mapped read never meets a cut. A network share that goes away, or a removable disk
-  pulled out, can still make a mapped read fault, and nothing guards a map on Windows:
-  that read ends the program (this is why `faAuto` reads such files unmapped). Unmapped,
+  pulled out, can still make a mapped read fail, and parseSEG guards that on Windows as on Linux:
+  the whole file then reads as gone until it is opened again (`readFailed`; seen on
+  windows-latest with a detached virtual disk, status 0xC000026E, and a message that names
+  a failed read gives that status). `faAuto` still reads such disks unmapped. Unmapped,
   a cut is allowed and found by the next read that must fetch past it (`cutShort`,
   `dcTruncated`), as in the next section.
 - The writers that make a file by writing a temporary one next to it and renaming it
@@ -473,7 +475,8 @@ and delete all shared, and a link is followed to its target. What that means in 
 
 Another program can cut short a file the viewer has open: a recorder that writes it
 again, `cp` over it, a sync tool. Reading the map past the new end raises `SIGBUS` on
-Linux and macOS, which ends a program (Windows refuses to cut a mapped file). parseSEG
+Linux and macOS, which ends a program (Windows refuses to cut a mapped file, but a mapped read
+that fails there is guarded the same way). parseSEG
 takes that fault for its own maps: the OS gives zeros there instead, and each read checks
 what it read against the cut.
 
@@ -599,9 +602,10 @@ s3fs, virtiofs); macOS and the BSDs take a file system without `MNT_LOCAL`, or o
 nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS cannot tell, the file is
 mapped there: the guard turns a failed read into failed calls.
 
-On **Windows**, a failed read of a mapped file can end the program and parseSEG cannot
-recover it, so `faAuto` maps a file only on a disk that cannot be unplugged while the
-file is open: a fixed drive with a direct drive letter whose device says that neither it
+On **Windows**, a failed read of a mapped file is guarded: the whole file reads as gone
+until it is opened again, as on Linux. A disk that is unplugged would still lose the file
+for the rest of the open, so `faAuto` maps a file only on a disk that cannot be unplugged
+while the file is open: a fixed drive with a direct drive letter whose device says that neither it
 nor its media can be hot-plugged, on a bus other than USB, FireWire, SD or MMC. A USB
 disk can report itself as fixed, so parseSEG asks the volume's device for its bus and
 whether it can be hot-plugged. Internal SATA and NVMe disks map, and so do RAID (Intel

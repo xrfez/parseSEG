@@ -8,7 +8,9 @@
   longer ends the process. A vectored exception handler, installed with the first map (not
   with `-d:parseSegNoMapGuard`), stops the whole file as a failed read (`readFailed`, every
   sample row `dcIo`, header calls `SegTruncatedError`) until it is opened again; `flush` of
-  such a map raises `IOError`.
+  such a map raises `IOError`. A message that names a failed read gives the NTSTATUS. A CI
+  job (`vhd`, windows-latest) detaches a virtual disk under a mapped file and expects the
+  stop (status 0xC000026E) and a live process; `nim winCross` builds every test for Windows.
 
 ### Fixed
 
@@ -158,12 +160,6 @@ Linux and macOS behave as in 0.23.0.
   mounted in a folder or without a drive letter, and any disk whose bus or
   hot-plug query fails (under Wine, every disk). Explicit `faMapped` and
   `faUnmapped` choices are unchanged.
-
-### Not done
-
-- A guard that recovers from a failed read of a mapped file on Windows. A
-  file mapped on a fixed, not hot-pluggable disk that then goes away can
-  still end the program; only the choice of which disks to map is narrower.
 
 ## 0.23.0
 

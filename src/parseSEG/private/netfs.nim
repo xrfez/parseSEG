@@ -30,11 +30,11 @@
 ##   is network storage, and one whose target cannot be found is `naUnknown`.
 ##
 ## `faAuto` reads unmapped on a network file system, and also when the
-## answer is `naUnknown` where no guard takes a failed read of a map
-## (`unmappedByDefault`): on Windows, such a read is an in-page error that
-## ends the program, so only a file known to lie on a disk that cannot be
-## unplugged is mapped there. Elsewhere the `SIGBUS` guard turns it into a failed read,
-## and a file the OS cannot place is mapped.
+## answer is `naUnknown` where the OS cannot place the file with certainty
+## (`unmappedByDefault`): on Windows a failed read of a map is guarded now, but
+## a disk that can be unplugged would stop the whole file at its first
+## failed read, so only a file known to lie on a disk that cannot be unplugged
+## is mapped there. Elsewhere a file the OS cannot place is mapped.
 ##
 ## The probe takes a path. On Windows it briefly opens the volume device.
 
@@ -50,7 +50,7 @@ type NetworkAnswer* = enum
 
 const mapsUnknown* = not defined(windows)
   ## Whether `faAuto` maps a file whose answer is `naUnknown`: everywhere
-  ## but Windows, where nothing takes a failed read of a map.
+  ## but Windows, where a disk that can be unplugged is read unmapped.
 
 func unmappedByDefault*(answer: NetworkAnswer, mapUnknown = mapsUnknown): bool =
   ## Whether `faAuto` reads a file with this answer unmapped: on a network

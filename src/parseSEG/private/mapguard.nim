@@ -28,21 +28,28 @@
 ## Linux and macOS.
 ##
 ## Windows refuses to cut a mapped file, but a view's read can still fail
-## (an in-page error: a disk or a share gone). Every view is registered
-## there too, with its file's handle, the `state` of its range and the
-## status of a failed read; no handler is installed, so such a read ends
-## the process. `unguard` returns how the range is to be released, read
-## after its wait, and the close does that.
+## (an in-page error: a disk or a share gone, a detached virtual disk). Every
+## view is registered there too, with its file's handle, the `state` of its
+## range and the status of a failed read. A vectored exception handler,
+## installed with the first map, answers an in-page error inside a live view
+## as `SIGBUS` is answered on POSIX: it sets the cut to 0 and the failed flag,
+## stores the NTSTATUS (`guardStatus`), unmaps the view and reserves its range
+## so the faulting read goes on over zeros. The whole file then reads as gone
+## until it is opened again. Any other exception passes on to the handlers
+## after it. Seen on windows-latest with a detached virtual disk (status
+## 0xC000026E). `unguard` returns how the range is to be released, read after
+## its wait, and the close does that.
 ##
 ## The OS gives zeros, not a fault, for the bytes between a new end and the
 ## end of its page: a read of those alone is not seen as cut until some read
 ## reaches a page past them, or `lowerGuardCut` is told the size.
 ##
 ## `-d:parseSegNoMapGuard` leaves the handler out, for a program that owns
-## `SIGBUS` itself (a JVM, a Go runtime, a crash reporter that must see every
-## fault first): no `sigaction` is made, and a read past a cut, or of a page
-## the OS cannot read, ends the program with `SIGBUS` as in parseSEG 0.11.
-## Every map still gets its slot and keeps its descriptor (`mapsTracked`), so
+## `SIGBUS` (or, on Windows, its exception chain) itself (a JVM, a Go runtime,
+## a crash reporter that must see every fault first): POSIX makes no
+## `sigaction`, Windows installs no exception handler, and a read past a cut,
+## or of a page the OS cannot read, ends the program as in parseSEG 0.11.
+## Every map still gets its slot and keeps its file (`mapsTracked`), so
 ## a cut that `lowerGuardCut` is told of (`cutShort` asks the size) fails the
 ## reads past it as with the guard.
 
