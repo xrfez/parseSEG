@@ -21,7 +21,8 @@
 ## `readFailed`, not `cutShort`, the cut 0 and the error's status kept; every
 ## row then fails with `dcIo` and a header call raises `SegTruncatedError`;
 ## the view's range reads as zeros; `close` works; opening the file again
-## raises a catchable error.
+## raises a catchable error, which names the status when it is the open's
+## failed mapped read.
 ##
 ## Exit codes: 0 with "twinvhd: ok"; 1 an assertion; 3 the disk could not be
 ## detached or attached (the test proved nothing); 4 the disk went and no
@@ -34,7 +35,11 @@
 ## wine and on any directory, but for the last (the file is still there: a
 ## reopen reads every trace). Seen failing so under wine, with the cut not
 ## stored in the handler (`lowerCut(0)` taken out of `replaceView`): "trace
-## 1027 read as 1028.0 .. 0.0 and was not counted as failed".
+## 1027 read as 1028.0 .. 0.0 and was not counted as failed". There an open
+## also fails before it returns: its progress callback sets the open's view
+## (found by its first bytes) `PAGE_NOACCESS` and reads it, and the open's
+## `IOError` names the status. Seen failing under wine with `statusNote`
+## taken out of the open's error (`requireWholeOpen`).
 
 import parseSEG/private/mapguard
 
@@ -56,7 +61,11 @@ when defined(windows) and mapsGuarded:
     simulated = defined(parseSegGuardTestHook)
 
   when simulated:
-    const PageNoAccess = 0x01'u32
+    import ./utils/winview
+
+    const
+      PageNoAccess = 0x01'u32
+      AccessViolation = 0xC0000005'u32 # the status of a failed read here
 
     proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
       stdcall, importc: "VirtualProtect", header: "<windows.h>".}
@@ -215,6 +224,27 @@ when defined(windows) and mapsGuarded:
     f.close()
     say "the file is stopped and closed"
     when simulated:
+      let head = readFile(path)[0 ..< 3600] # the textual and binary headers
+      var fired = false
+      let failing: Progress = proc (done, total: int64): bool =
+        if not fired and done == total:
+          fired = true
+          let view = findView(head.toOpenArrayByte(0, head.len - 1))
+          doAssert view != nil, "the view of the open was not found"
+          var old: culong
+          doAssert virtualProtect(view, csize_t(total), PageNoAccess, addr old) != 0
+          discard volatileLoad(addr view[total div 2])
+        true
+      var msg = ""
+      try:
+        var o = openSeismic(path, progress = failing, opts = opts)
+        o.close()
+      except IOError as e:
+        msg = e.msg
+      doAssert fired, "the progress callback was not called at the end of the walk"
+      doAssert "while it was opened" in msg, "the open did not fail: " & msg
+      doAssert (", status 0x" & toHex(AccessViolation.BiggestInt, 8)) in msg, msg
+      say "an open whose view failed raises: " & msg
       var h = openSeismic(path, opts = opts)
       doAssert h.readTracesInto(0 ..< Traces, all, log) == 0, "a reopen did not read the file"
       for i in 0..<Traces: doAssert all[i, 0] == float32(i + 1), "trace " & $i
@@ -227,6 +257,8 @@ when defined(windows) and mapsGuarded:
         h.close()
       except CatchableError as e:
         say "opening it again raises " & $e.name & ": " & e.msg
+        if "while it was opened" in e.msg: # the open's mapped read failed
+          doAssert ", status 0x" in e.msg, e.msg
       doAssert not opened, "a file on a detached disk was opened"
     say "ok"
 

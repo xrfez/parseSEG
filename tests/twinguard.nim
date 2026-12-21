@@ -15,6 +15,11 @@
 ##   read of another part of the range (a real access violation in the
 ##   reserved range) gives zeros, `close` works and a reopen reads every
 ##   trace as before.
+## - `an_in_page_error_while_the_file_is_opened`: the in-page error raised
+##   in the view of an open not yet returned (from its progress callback,
+##   the view found by its first bytes): the open raises `IOError`, which
+##   names the status. Seen failing under wine with `statusNote` taken out
+##   of the open's error (`requireWholeOpen`).
 ## - `a_replaced_writable_map_is_not_flushed`: the in-page error in a
 ##   writable map: the replaced range takes writes (zeros committed
 ##   read-write), `flush` raises `IOError` instead of flushing it, and the
@@ -48,7 +53,7 @@ import parseSEG/private/mapguard
 when defined(windows) and mapsGuarded:
   import std/[assertions, os, osproc, strutils, volatile]
 
-  import ./utils/testutils
+  import ./utils/[testutils, winview]
 
   import parseSEG
 
@@ -159,6 +164,26 @@ proc main*() =
       let (after, _, again) = readAll(h)
       doAssert again == 0 and after == before, "a reopen did not read the file"
       h.close()
+
+    block an_in_page_error_while_the_file_is_opened:
+      let head = readBytes(src)[0 ..< 3600] # the textual and binary headers
+      var fired = false
+      let atEnd: Progress = proc (done, total: int64): bool =
+        if not fired and done == total:
+          fired = true
+          let view = findView(head)
+          doAssert view != nil, "the view of the open was not found"
+          raiseAt(InPageError, addr view[total div 2])
+        true
+      var msg = ""
+      try:
+        var g = openSeismic(src, progress = atEnd, opts = opts)
+        g.close()
+      except IOError as e:
+        msg = e.msg
+      doAssert fired, "the progress callback was not called at the end of the walk"
+      doAssert "while it was opened" in msg, "the open did not fail: " & msg
+      doAssert (", status 0x" & toHex(DeviceGone.BiggestInt, 8)) in msg, msg
 
     block a_replaced_writable_map_is_not_flushed:
       let bytes = readBytes(src)
