@@ -157,10 +157,12 @@ that faults, or an unmapped write that finds the file shorter) is a write error:
 and those not tried stay in the journal, the edits written before it are on the file, and one
 line says "N of M edits did not reach the file: <cause> (the journal has them)". `endBatch`
 returns `false`, nothing is read back (keys, cached headers), and `close` and `release` raise
-`IOError` with the same words; `applyJournal` on the restored file writes the batch. An
-unbatched edit whose write meets the stop says the same with 1 of 1. A plain write error on
-an unmapped file (an I/O error, the file whole) misses only its own edit: the same line, the
-other edits are written, `endBatch` stays `true` and editing goes on, but `close` raises.
+`IOError` with the same words; `applyJournal` on the restored file writes the batch. A
+read-back of a header just written that itself meets a stop stores nothing from that decode;
+the index's copy stays as it was. An unbatched edit whose write meets the stop says the
+same with 1 of 1. A plain write error on an unmapped file (an I/O error, the file whole)
+misses only its own edit: the same line, the other edits are written, `endBatch` stays
+`true` and editing goes on, but `close` raises.
 
 `dcTruncated` ("cut short") means a read or size check found a shorter file; `dcIo` ("a read
 failed") a read that failed with the size unchanged; when both happened the shrink is named.

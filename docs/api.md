@@ -176,7 +176,8 @@ says "N of M edits did not reach the file: <cause> (the journal has them)", noth
 refreshed, and `close`/`release` raise `IOError` with the same words). A plain write error
 (unmapped: an I/O error) misses only its own edit: the same line, `endBatch` stays true, later
 edits go on, and `close` raises. `edits` counts accepted edits: pending, written, and
-journaled but not written; no-ops and dropped edits are not counted. `currentTraceField` (...) read fields as edited so far
+journaled but not written; no-ops and dropped edits are not counted.
+`currentTraceField` (...) read fields as edited so far
 (a batch's pending edits included, without a sync; also `currentFileField`,
 `currentRecordField`; they only read, so they take the editor by value). In a batch a
 record edit waits like a trace edit: one sync for the batch, and the index's copies of the

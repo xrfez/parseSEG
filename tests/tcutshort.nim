@@ -481,6 +481,44 @@ when defined(linux):
       doAssert r.isFatal and "a read failed" in $r, $undo & ": " & $r
       doAssertRaises(IOError): ed.close()
 
+  proc aRefreshThatMeetsTheStop(pageSize: int64) =
+    ## A record edit whose write stays on a valid page, then whose read-back
+    ## of the whole GH#1 crosses onto a page entirely past a cut the size
+    ## check missed: the decoded tail is zeros (manufacturerCode 0, was 20)
+    ## and is stored. Seen failing without the `stopSeen` recheck before that
+    ## store in `refreshRecords`.
+    let one = readFile(demoDir() / "record.sgd")
+    let recSize = int64(one.len)
+    var copies = 0
+    var startMod = 0'i64
+    for i in 1 ..< int(pageSize):
+      let s = (int64(i) * recSize) mod pageSize
+      if s >= pageSize - 16 and s + 13 < pageSize and s + 31 >= pageSize:
+        copies = i + 1
+        startMod = s
+        break
+    doAssert copies > 0, "no GH#1 straddles a page with the hour before it"
+    var data = newStringOfCap(copies * one.len)
+    for i in 0 ..< copies: data.add one
+    let p = tmp / "refresh_straddle.sgd"
+    writeFile(p, data)
+    var ed = openEditor(openSeismic(p, keys = true))
+    let k = copies - 1
+    let rec = ed.file.index.segdRecords[k]
+    doAssert rec.offset mod pageSize == startMod, $rec.offset
+    doAssert rec.gh1.manufacturerCode == 20
+    let boundary = rec.offset - startMod + pageSize
+    doAssert rec.offset + 13 < boundary and rec.offset + 16 >= boundary
+    let hour = rec.gh1.hour
+    blindSize(p, handlerSees = false)
+    armSync(ed.journalPath, p, boundary, nil)
+    doAssert ed.setRecordField(k, "gh1.hour", (hour + 1) mod 24), $ed.log
+    unblind()
+    cutAtSync = ("", 0'i64, nil)
+    doAssert ed.file.readFailed, "the read-back did not fault"
+    doAssert ed.file.index.segdRecords[k].gh1.manufacturerCode == 20, "zero page"
+    doAssertRaises(IOError): ed.close()
+
   proc aPlainWriteErrorMissesOnlyItsSpan() =
     ## Unmapped, a `pwrite` that fails with the file whole is no stop: only
     ## its span misses (counted unwritten, the journal keeps it), the later
@@ -1054,6 +1092,9 @@ proc main*() =
 
     block a_reload_after_undo_meets_the_stop:
       aReloadAfterUndoMeetsTheStop(pageSize)
+
+    block a_refresh_that_meets_the_stop:
+      aRefreshThatMeetsTheStop(pageSize)
 
   block the_handler:
     # With the guard, parseSEG's handler takes `SIGBUS` from the first open on;

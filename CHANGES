@@ -26,7 +26,9 @@
   edit. `edits` counts accepted edits (pending, written, journaled but not written).
 - After a stop no key, interval or cached header is stored from a read that met it, and a
   replay ends at the first read that does. A header re-read after the replay that meets a
-  stop is a fatal diagnostic; copies past the stop stay as they were.
+  stop is a fatal diagnostic; copies past the stop stay as they were. A read-back of a
+  header just written that meets a stop stores nothing from it; the index's copy stays as
+  it was.
 
 ## 0.25.1
 

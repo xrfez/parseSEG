@@ -287,8 +287,8 @@ func recordTraces(ix: TraceIndex, record: int): Slice[int] =
 proc refreshRecords(ed: var HeaderEditor) =
   # The record headers edited since the last refresh, now on the map: the
   # index's copies of the blocks, and the records' traces for `refreshStale`.
-  # Only after a flush that met no stop: these bytes were just written, so
-  # they are read back from memory, not from past a cut.
+  # A flush that met a stop does not reach here. A read-back can still meet a
+  # stop the size check missed; then nothing from that decode is stored.
   if ed.staleRecords.len == 0: return
   ed.staleRecords.sort(proc (a, b: StaleRecord): int = cmp(a.record, b.record))
   let mem = ed.file.unsafeMemory
@@ -304,11 +304,13 @@ proc refreshRecords(ed: var HeaderEditor) =
         record: s.record))
       continue
     if s.blk.kind == hbSegdGh1:
-      ed.file.mindex.segdRecords[s.record].gh1 =
-        decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, z))
+      let gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, z))
+      if not ed.file.stopSeen:
+        ed.file.mindex.segdRecords[s.record].gh1 = gh1
     else:
-      ed.file.mindex.segdRecords[s.record].sourceHeaders[s.blk.sourceIndex] =
-        decodeBlock[SegdGeneralHeaderN](mem.toOpenArray(a, z))
+      let src = decodeBlock[SegdGeneralHeaderN](mem.toOpenArray(a, z))
+      if not ed.file.stopSeen:
+        ed.file.mindex.segdRecords[s.record].sourceHeaders[s.blk.sourceIndex] = src
     if s.record != last and ed.file.hasKeys:
       for t in ed.file.index.recordTraces(s.record): ed.stale.add t
     last = s.record
@@ -1078,8 +1080,10 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
     var held: Hold
     try:
       ed.file.holdBytes(held, b.offset, b.offset + b.size)
-      ed.file.mindex.segy.binary = decodeBinaryHeader(ed.file.unsafeMemory.toOpenArray(
+      let binary = decodeBinaryHeader(ed.file.unsafeMemory.toOpenArray(
         int(b.offset), int(b.offset) + b.size - 1), b.order)
+      if not ed.file.stopSeen:
+        ed.file.mindex.segy.binary = binary
     except IOError as e:
       # Unmapped: the edited header cannot be read back; the index's copy stays.
       ed.log.report(sevWarning, dcIo, e.msg, b.offset, Location(file: ed.file.path))
