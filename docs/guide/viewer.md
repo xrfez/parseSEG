@@ -458,9 +458,9 @@ and delete all shared, and a link is followed to its target. What that means in 
   a mapped read never meets a cut. A network share that goes away, or a removable disk
   pulled out, can still make a mapped read fail. parseSEG guards that: on Windows the
   whole file then reads as gone until it is opened again (readable 0; every read fails;
-  `readFailed`). Seen on windows-latest with a detached virtual disk, status 0xC000026E,
-  and a message that names a failed read gives that status. On POSIX the cut falls to
-  the faulting page. `faAuto` still reads such disks unmapped. Unmapped,
+  `readFailed`). Seen on windows-latest with a detached virtual disk, status 0xC000026E.
+  The `SegTruncatedError` of a header call and the `IOError` of the open give that status.
+  On POSIX the cut falls to the faulting page. `faAuto` still reads such disks unmapped. Unmapped,
   a cut is allowed and found by the next read that must fetch past it (`cutShort`,
   `dcTruncated`), as in the next section.
 - The writers that make a file by writing a temporary one next to it and renaming it
