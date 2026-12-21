@@ -189,6 +189,83 @@ proc main*() =
       doAssert not r.log.has("fields the file does not have", sevError)
       doAssert readFile(p) == readFile(ex / name)
 
+    block a_cut_met_by_the_imports_reads_is_the_files:
+      # `onChange` cuts the file after the first of two changes; the read of
+      # the second (past the cut) meets it. That is the seismic file's stop
+      # (`dcTruncated`, at the file), not a fault in the document; the edit
+      # made before it is dropped (refused, not applied); a dry run still
+      # counts the change it found. Seen failing with the stop left to the
+      # generic handler: a fatal `dcValidation` at the document (dry run), and
+      # at the document as `dcIo`, the drop blamed on a journal sync. Not in
+      # the unmapped build: the read cache holds this small file from the
+      # open on, so no read meets the cut (tunmapped covers unmapped stops).
+      for dry in (when defined(parseSegUnmapped): newSeq[bool]() else: @[true, false]):
+        let p = tmp / "cut.sgy"
+        copyFile(demoDir() / "survey.sgy", p)
+        if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+        var f = openSeismic(p)
+        let last = f.len - 1
+        f.close()
+        let doc = tmp / "cut.nif"
+        writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901)),
+          initHeaderChange(hsTrace, last, "trace.sourceX", toFieldValue(902))], doc)
+        let half = getFileSize(p) div 2
+        var seen = 0
+        let r = importHeaders(p, doc, ImportOptions(dryRun: dry,
+            onChange: proc (c: HeaderChange) =
+          inc seen
+          doAssert truncate(p.cstring, Off(half)) == 0))
+        let what = (if dry: "dry run: " else: "") & $r.log
+        var stops = 0
+        for d in r.log:
+          doAssert not (d.severity == sevFatal and d.code == dcValidation), what
+          if d.severity == sevFatal and d.code == dcTruncated and d.loc.file == p and
+              "cut short" in d.msg:
+            inc stops
+        doAssert seen == 1 and stops >= 1, what
+        for d in r.log:
+          if d.severity == sevFatal: doAssert d.loc.file == p, what # close's line too
+        if dry: doAssert r.applied == 1 and r.refused == 0, what
+        else:
+          doAssert r.applied == 0 and r.refused == 1, what
+          doAssert not r.log.has("journal could not be synced", sevFatal), what
+
+  block errors_that_are_no_stop_keep_their_words:
+    # The same exceptions raised by `onChange` with the file whole are no
+    # stop: the import ends with them as before, at the document. Seen
+    # failing with the re-raise removed: no fatal diagnostic at all.
+    let p = tmp / "whole.sgy"
+    let doc = tmp / "whole.nif"
+    writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901))], doc)
+    for (e, code) in [((ref CatchableError)(newException(IOError, "own words")), dcIo),
+        (newException(SegTruncatedError, "own words"), dcValidation)]:
+      copyFile(demoDir() / "survey.sgy", p)
+      if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+      let err = e
+      let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) =
+        raise err))
+      var found = false
+      for d in r.log:
+        if d.severity == sevFatal and d.msg == "own words":
+          found = d.code == code and d.loc.file == doc
+      doAssert found and r.applied == 1 and r.refused == 0, $r.log
+
+  block a_field_already_holding_its_value_is_applied:
+    # A value finer than the field stores (a SEG-D first timing word: ms in
+    # fixed point; 0.0001 is stored as 0) is accepted with nothing to write:
+    # the field holds it, so it counts as applied, not refused. Seen failing
+    # with such no-ops left out of the count (applied 0, refused 1).
+    let p = tmp / "noop.sgd"
+    copyFile(demoDir() / "shot.sgd", p)
+    if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+    let doc = tmp / "noop.nif"
+    writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.firstTimingWord",
+      toFieldValue(0.0001))], doc)
+    var seen = 0
+    let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) = inc seen))
+    doAssert seen == 1 and r.applied == 1 and r.refused == 0 and not r.log.hasErrors, $r.log
+    doAssert readFile(p) == readFile(demoDir() / "shot.sgd")
+
   echo "theadernif: ok"
 
 when isMainModule: main()

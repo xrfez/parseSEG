@@ -226,8 +226,13 @@ place or into a copy (`dryRun` only lists the changes). A viewer saves its pendi
 `initHeaderChange(scope, index, "<block>.<field>", value)` (which checks the name), in
 the same format; applying it stays an explicit `importHeaders`. Only the blocks the editor
 names (`trace`, `ext1`, `gh1`, Rev 1/2 `gh3..`, `binary`) can be patched. `onChange` reports each accepted
-edit; edits a later failed journal sync drops are moved from `applied` to `refused`, with a
-fatal diagnostic.
+edit. The counts are final outcomes, also when the import ends early: `applied` the fields that
+reached the file (and those already holding their value), `refused` each field the editor
+refused, dropped (a failed journal sync, a stop before the batch's first write) or did not bring
+to the file (a write that failed or met the stop; the journal keeps it), once, with a fatal
+diagnostic saying how many accepted edits were not written. A read that meets the file's stop (cut
+short by another program, or a failed read) ends the import with a fatal diagnostic at the file
+(`dcTruncated` for a cut), not at the document.
 
 ## Streaming readers and writers (disk and tape)
 - SEG-Y: `openSegy(src)` / `readTrace`, `readSegy(path)`, `openSegyWriter(sink, file, opts)` /

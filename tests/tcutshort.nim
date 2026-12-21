@@ -544,6 +544,73 @@ when defined(linux):
     except IOError as e:
       doAssert "1 of 3 edits did not reach the file: " in e.msg, e.msg
 
+  proc importsThatMeetAStop() =
+    ## `importHeaders` counts final outcomes: `applied` the fields that
+    ## landed, `refused` each field the editor rejected, dropped or left
+    ## unwritten, once, also the one whose own call met the stop (the 4096th,
+    ## which writes the batch). The file is cut inside a journal sync whose
+    ## size checks are blind to it (a failed page, or a shrink the fault
+    ## handler sees): the writes after it fault. Seen failing with the counts
+    ## taken from the setters and from drops only (as before): a fault on
+    ## write two of two gave applied 2 and refused 0, a fault on the first
+    ## write of the automatic flush applied 4095 and refused 1, and a fault
+    ## in the final write after an automatic flush that landed applied 4097
+    ## and refused 0.
+    const traces = 5000
+    const low = 4097 # traces 0 ..< low lie below the cut
+    const blockSize = 65536 # the read cache's block: the cut lies on one
+    let model = tmp / "stopimports.sgy"
+    manyTraces(model, traces)
+    let original = readFile(model)
+    let traceBytes = (original.len - TextHeaderSize - BinaryHeaderSize) div traces
+    let lowEnd = TextHeaderSize + BinaryHeaderSize + low * traceBytes
+    let cutSize = (lowEnd + blockSize - 1) div blockSize * blockSize
+    let high = traces - 1
+    doAssert TextHeaderSize + BinaryHeaderSize + high * traceBytes >= cutSize
+    let lows = toSeq(0 ..< 4095)
+    # (what, traces in document order, the change after which the next sync
+    # cuts (1-based; 0: never), blinded, applied, refused, onChange calls)
+    let cells = [
+      ("write two of two", @[0, high], 1, true, 1, 1, 2),
+      ("write one of two", @[high, 0], 1, true, 0, 2, 2),
+      ("the sync, before any write", @[0, high], 1, false, 0, 2, 2),
+      ("the automatic flush's first write", @[high] & lows, 1, true, 0, 4096, 4095),
+      ("the write after an automatic flush", lows & @[4095, high], 4096, true, 4096, 1, 4097),
+      ("no stop", lows & @[4095, 4096], 0, true, 4097, 0, 4097)]
+    let shrink = $scShrink
+    var cell = 0
+    for cause in [$scReadFailed, shrink]:
+      for (name, order, armAt, blind, applied, refused, calls) in cells:
+        if not (cause != shrink and not blind): # unblinded, the probe sees a shrink
+          inc cell
+          let what = cause & ", " & name
+          let p = tmp / ("stopimport_" & $cell & ".sgy")
+          copyFile(model, p)
+          var changes: seq[HeaderChange]
+          for t in order:
+            changes.add initHeaderChange(hsTrace, t, "trace.sourceX", toFieldValue(424242 + t))
+          let doc = tmp / ("stopimport_" & $cell & ".nif")
+          writeHeaderPatch(changes, doc)
+          if blind: blindSize(p, handlerSees = cause == shrink)
+          var seen = 0
+          let at = armAt
+          let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) =
+            inc seen
+            if seen == at: armSync(p & ".edits.nif", p, cutSize, nil)))
+          unblind()
+          let wasCut = cutAtSync.path.len > 0
+          cutAtSync = ("", 0'i64, nil)
+          doAssert r.applied == applied and r.refused == refused and seen == calls,
+            what & ": applied " & $r.applied & ", refused " & $r.refused & ", onChange " &
+            $seen & ": " & $r.log
+          if armAt > 0:
+            doAssert wasCut and getFileSize(p) == cutSize,
+              what & ": never cut, or grown back after the stop: " & $getFileSize(p)
+            doAssert r.log.isFatal and r.log.has("accepted edits were not written", sevFatal),
+              what & ": " & $r.log
+          else:
+            doAssert not r.log.hasErrors, what & ": " & $r.log
+
 proc main*() =
   when not defined(posix):
     echo "tcutshort: skipped: only POSIX can cut a mapped file"
@@ -1077,6 +1144,9 @@ proc main*() =
 
     block a_plain_write_error_misses_only_its_span:
       aPlainWriteErrorMissesOnlyItsSpan()
+
+    block imports_that_meet_a_stop:
+      importsThatMeetAStop()
 
     block a_stop_at_the_sync_drops_the_edit_whole:
       aStopAtTheSyncDropsTheEditWhole()

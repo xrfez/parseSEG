@@ -39,13 +39,14 @@
 ## applies each entry as it is read, so the last entry for a field wins.
 ## Memory does not grow with the file or the document.
 
-import std/[os, strutils, math, options]
+import std/[os, strutils, math, options, importutils]
 import ../common/[errors, diagnostics, niftext, outputfile, progress]
 import ../segd/reader as segdreader
 from ../seg2/reader import Seg2String, fileBlockSize
 import ./[traceindex, headerfields, edit]
 import ../private/[fieldaccess, progressticker, readcache]
 import ../private/sharedfile
+from ../private/mapguard import StopCause, scNone, scShrink
 
 type
   HeaderChange* = object
@@ -63,13 +64,14 @@ type
     onChange*: proc (c: HeaderChange) {.closure, raises: [CatchableError].}
       ## Called for each change the editor accepts (in a dry run: finds).
       ## An exception it raises stops the import as a fatal diagnostic.
-      ## Accepted edits reach the file when their journal entries are synced;
-      ## if that later fails, they are dropped, reported in the log and not
-      ## counted in `ImportResult.applied`.
+      ## Accepted edits reach the file after their journal entries are
+      ## synced; an edit a failed sync or a stop drops, or whose write does
+      ## not reach the file, is reported in the log and counted in
+      ## `ImportResult.refused`, not `applied`.
 
   ImportResult* = object
-    applied*: int      ## Fields written (dry run: fields that would be).
-    refused*: int      ## Edits the editor refused or dropped (see the log).
+    applied*: int      ## Fields that reached the file (dry run: would); see `importHeaders`.
+    refused*: int      ## Fields refused, dropped or not written, each once (see the log).
     log*: DiagLog
 
 const MaxLoggedErrors = 50 ## Entry errors logged one by one; the rest are counted.
@@ -358,6 +360,10 @@ proc sameFileAs(a, b: string): bool =
   a.len > 0 and b.len > 0 and (a == b or (fileExists(a) and fileExists(b) and
     (try: sameFile(a, b) except OSError: false)))
 
+func code(cause: StopCause): DiagCode =
+  # A shrink is the file's truncation; anything else that stopped writes is I/O.
+  if cause == scShrink: dcTruncated else: dcIo
+
 proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult {.
     raises: [].} =
   ## Applies the headers document `nifPath` to `path` as a patch: each entry
@@ -369,10 +375,17 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## the file is refused unless `opts.force`. Entry errors (unknown fields or
   ## traces) are logged, the first 50 one by one; refused edits are errors.
   ## Never raises: I/O and document problems are fatal diagnostics, and an
-  ## import stopped by one keeps the edits made before it (journaled). Edits
-  ## the editor accepted but could not journal (a failed sync) are not
-  ## written: they move from `applied` to `refused`, and a fatal diagnostic
-  ## says so.
+  ## import stopped by one keeps the edits made before it (journaled). A
+  ## read that meets the file's stop (another program cut it short, or a
+  ## read of it failed) ends the import with a fatal diagnostic at the file,
+  ## not the document. The counts are the final outcomes, also when the
+  ## import ends early: `applied` the fields that reached the file, and
+  ## `refused` each field the editor refused, dropped (a failed journal
+  ## sync, or a stop found before the batch's first write) or did not bring
+  ## to the file (a write that failed or met the stop: the journal keeps
+  ## it), once; a fatal diagnostic says how many accepted edits were not
+  ## written. A field the editor accepts with nothing to write (a value
+  ## finer than the field stores) already holds it: it counts as applied.
   template fatal(msg: string, at = nifPath) =
     result.log.report(sevFatal, dcValidation, msg, loc = Location(file: at))
     return
@@ -392,15 +405,19 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   try: n = openNifIn(nifPath)
   except IOError: fatal("cannot read the document")
   var entryErrors = 0
-  var dropped = 0 # accepted edits a failed journal sync dropped
-  var seen = 0    # `ed.edits` when last looked at
+  var tried = 0 # fields the editor was asked to change
+  var noops = 0 # of them, accepted with nothing to write
+  var rejected = 0 # of them, refused (false); a refused one may still be unwritten
   try:
     var f: SeismicFile
     var ed: HeaderEditor
-    template account() =
-      # A failed sync drops the batch's pending edits: `ed.edits` goes down.
-      dropped += max(0, seen - ed.edits)
-      seen = ed.edits
+    template stopReported(): bool =
+      # A read that met the seismic file's stop: its words, at the file.
+      let cause = if opts.dryRun: f.stopCause else: ed.file.stopCause
+      if cause != scNone:
+        result.log.report(sevFatal, cause.code, target & ": " & $cause &
+          " during the import", loc = Location(file: target))
+      cause != scNone
     if opts.dryRun:
       f = openSeismic(path)
     else:
@@ -437,8 +454,6 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
                   of hsTrace: ed.currentTraceField(i, name)
         except ValueError as e:
           err = e.msg
-        finally:
-          if not opts.dryRun: account()
         if err.len > 0:
           inc entryErrors
           if entryErrors <= MaxLoggedErrors:
@@ -449,33 +464,46 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
           if not sameValue(cur, nv):
             let c = HeaderChange(scope: scope, index: i, name: name, old: cur, new: nv)
             var ok = true
-            if not opts.dryRun:
+            if opts.dryRun: inc result.applied
+            else:
+              inc tried
+              let before = ed.edits
               ok = case scope
                 of hsFile: ed.setFileField(name, nv)
                 of hsRecord: ed.setRecordField(i, name, nv)
                 of hsTrace: ed.setTraceField(i, name, nv)
-              account()
-            if ok:
-              inc result.applied
-              if opts.onChange != nil: opts.onChange(c)
-            else: inc result.refused
+              if not ok: inc rejected
+              elif ed.edits == before: inc noops
+            if ok and opts.onChange != nil: opts.onChange(c)
+    except SegTruncatedError as e:
+      if not stopReported(): raise e
+    except IOError as e:
+      if not stopReported(): raise e
     finally:
       if not opts.dryRun:
-        discard ed.endBatch() # a failure is logged; `account` counts the drop
-        account()
+        discard ed.endBatch() # a failure is logged
+        # The final outcome of each field: every changed one is one span,
+        # which landed, was dropped or stayed unwritten (`edits` counts the
+        # landed and unwritten spans alike).
+        privateAccess(HeaderEditor)
+        result.applied = ed.landed + noops
+        result.refused = tried - result.applied
+        let missed = tried - rejected - result.applied # accepted, not written
+        let cause = ed.file.stopCause
         result.log.add ed.log
-        ed.close()
+        if missed > 0:
+          result.log.report(sevFatal, cause.code, $missed & " accepted edits were not " &
+            "written (see the errors above)", loc = Location(file: target))
+        try:
+          ed.close()
+        except IOError as e: # about the file, as the editor's own lines
+          result.log.report(sevFatal, cause.code, e.msg, loc = Location(file: target))
   except IOError as e:
     result.log.report(sevFatal, dcIo, e.msg, loc = Location(file: nifPath))
   except CatchableError as e:
     result.log.report(sevFatal, dcValidation, e.msg, loc = Location(file: nifPath))
   finally:
     n.close()
-  if dropped > 0:
-    result.applied -= dropped
-    result.refused += dropped
-    result.log.report(sevFatal, dcIo, $dropped & " accepted edits were not written: the " &
-      "journal could not be synced", loc = Location(file: path))
   if entryErrors > MaxLoggedErrors:
     result.log.report(sevError, dcValidation, $(entryErrors - MaxLoggedErrors) &
       " more entries name fields or traces the file does not have", loc = Location(file: nifPath))

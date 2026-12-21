@@ -4,6 +4,13 @@
 
 ### Changed
 
+- `importHeaders` counts final outcomes, also when it ends early: `applied` is the fields
+  that reached the file, `refused` each field refused, dropped or left unwritten by a write
+  that failed or met a stop, once (a write fault on the second of two writes no longer
+  reports both applied). Its fatal line says "N accepted edits were not written" without
+  blaming a journal sync. A cut or failed read met by the import's own reads, a dry run's
+  too, is a fatal diagnostic at the file (`dcTruncated` for a cut), not a validation error
+  at the document.
 - A disk open keeps one record of a cut or a failed read for every map of it:
   `openEditor(f)`, `release` and a prefetcher's old map share it, so an editor
   refuses edits to a file seen cut before or during the takeover, also once it has
