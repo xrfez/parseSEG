@@ -159,7 +159,11 @@ line says "N of M edits did not reach the file: <cause> (the journal has them)".
 returns `false`, nothing is read back (keys, cached headers), and `close` and `release` raise
 `IOError` with the same words; `applyJournal` on the restored file writes the batch. A
 read-back of a header just written that itself meets a stop stores nothing from that decode;
-the index's copy stays as it was. An unbatched edit whose write meets the stop says the
+the index's copy stays as it was. An unmapped read-back that fails (also the header re-read
+after `rollbackJournal(ed)` or `applyJournal(ed)`) is that stop: its line says to open the file
+again (fatal in the replay's result). An unmapped read the cache cannot hold for want of memory
+(Windows at its commit limit) records no stop: that edit is refused with the read's words and
+editing goes on. An unbatched edit whose write meets the stop says the
 same with 1 of 1. A plain write error on an unmapped file (an I/O error, the file whole)
 misses only its own edit: the same line, the other edits are written, `endBatch` stays
 `true` and editing goes on, but `close` raises.

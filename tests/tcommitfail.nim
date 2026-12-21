@@ -8,9 +8,12 @@
 
 # test-separate: needs -d:parseSegFailCommits from tcommitfail.nims
 
-import std/[assertions, atomics, os]
+import std/[assertions, atomics, os, strutils]
 
+import parseSEG
 import parseSEG/private/[mapguard, readcache]
+from parseSEG/model/edit import writeBytes
+from parseSEG/model/traceindex import unsafeCache, stopCause
 
 import ./utils/testutils
 
@@ -70,6 +73,27 @@ proc main*() =
   closeCache(c)
 
   freeTrackSlot(g)
+
+  block an_edit_whose_read_cannot_commit:
+    # A failed hold that records no stop (the commit failed, the file is
+    # whole) refuses the edit with the hold's words and keeps editing. Seen
+    # failing with the refusal dropped: false with nothing in `log`.
+    let p = dir / "commit.sgy"
+    copyFile(demoDir() / "survey.sgy", p)
+    var ed = openEditor(p, access = faUnmapped)
+    ed.file.unsafeCache.setBudget(0) # every read commits a block
+    let last = ed.file.len - 1
+    ed.beginBatch()
+    failCommits.store(1)
+    doAssert not ed.setTraceField(last, "trace.sourceX", 4242)
+    doAssert ed.log.len == 1 and "could not be read" in ed.log[0].msg, $ed.log
+    failCommits.store(1)
+    let at = ed.file.traceEntry(0).offset
+    doAssert not ed.writeBytes(at, [1'u8, 2], "trace 0 bytes", Location(file: p, trace: 0))
+    doAssert ed.log.len == 2 and "trace 0 bytes: " in ed.log[1].msg, $ed.log
+    doAssert ed.file.stopCause == scNone and ed.setTraceField(last, "trace.sourceX", 4242)
+    doAssert ed.endBatch(), $ed.log
+    ed.close()
 
   echo "tcommitfail: ok"
 

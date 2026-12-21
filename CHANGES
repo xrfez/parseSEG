@@ -1,5 +1,17 @@
 # Changes
 
+## Unreleased
+
+### Fixed
+
+- An unmapped read that fails after an edit landed (the read-back of a record or binary
+  header edit, the header re-read after `rollbackJournal(ed)` or `applyJournal(ed)`) is the
+  stop it records: its line says to open the file again (fatal in the replay's result), no
+  longer a warning or error saying to try again.
+- An edit whose unmapped read fails without recording a stop (the cache cannot commit
+  memory: Windows at its commit limit) is refused with the read's words again, not `false`
+  with nothing in the log.
+
 ## 0.26.0
 
 A file found cut short or unreadable stops editing, geometry writes, header imports and conversions at one shared record of it, and their counts say only what reached the file.

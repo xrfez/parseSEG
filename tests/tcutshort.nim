@@ -33,7 +33,7 @@ import std/[assertions, os, osproc, sequtils, streams, strutils, times]
 
 import parseSEG
 
-from parseSEG/model/traceindex import unsafeMemory, unsafeCache, stopCause
+from parseSEG/model/traceindex import unsafeMemory, unsafeCache, stopCause, stopSeen
   # the map's address, an unmapped file's cache, the stop's cause
 from parseSEG/private/mapguard import StopCause
 from parseSEG/model/edit import writeBytes, batching
@@ -608,6 +608,133 @@ when defined(linux):
     cutAtSync = ("", 0'i64, nil)
     doAssert ed.file.readFailed, "the read-back did not fault"
     doAssert ed.file.index.segdRecords[k].gh1.manufacturerCode == 20, "zero page"
+    doAssertRaises(IOError): ed.close()
+
+  proc closeStopped(ed: var HeaderEditor) =
+    try: ed.close()
+    except IOError: discard # the stop: close says so too
+
+  proc aFailedReadBackIsTheStop() =
+    ## Unmapped, a read that fails after a write landed (the header re-read
+    ## after a replay, the read-back of a record or binary header edit) is
+    ## the stop (D72, Q18): said as one, with "open the file again", never
+    ## as a warning to try again. The cache keeps nothing past the edit, so
+    ## the read reaches the file. Seen failing with the warning: the replay
+    ## said "...; try again; the index's copies of the headers are as
+    ## before" as an error, the read-backs only the read's own words.
+    let model = tmp / "rereadfail.sgy"
+    manyTraces(model, 500) # the last trace is past the cache block of byte 0
+    block replay:
+      let p = tmp / "rereadfail_replay.sgy"
+      copyFile(model, p)
+      var ed = openEditor(p, access = faUnmapped)
+      doAssert ed.setTraceField(ed.file.len - 1, "trace.sourceX", 4242), $ed.log
+      ed.file.unsafeCache.dropUnpinned()
+      failReadsC(0, TextHeaderSize + BinaryHeaderSize)
+      let r = ed.rollbackJournal()
+      resetIoHooks()
+      doAssert r.isFatal and "a read failed while re-reading the headers" in $r and
+        "open the file again" in $r and "try again" notin $r, $r
+      doAssert not ed.setTraceField(0, "trace.sourceX", 1), "editing went on"
+      ed.closeStopped()
+    block binary_read_back:
+      let p = tmp / "rereadfail_binary.sgy"
+      copyFile(model, p)
+      var ed = openEditor(p, access = faUnmapped)
+      ed.file.unsafeCache.setBudget(0)
+      armReadFailC(1, TextHeaderSize, TextHeaderSize + BinaryHeaderSize)
+      discard ed.setFileField("binary.jobId", 7)
+      resetIoHooks()
+      doAssert ed.log.has("open the file again", sevError) and
+        not ed.log.has("try again", sevWarning), $ed.log
+      ed.closeStopped()
+    block record_read_back:
+      let p = tmp / "rereadfail.sgd"
+      copyFile(demoDir() / "record.sgd", p)
+      var ed = openEditor(p, access = faUnmapped)
+      ed.file.unsafeCache.setBudget(0)
+      let rec = ed.file.index.segdRecords[0]
+      armReadFailC(1, rec.offset, rec.offset + SegdBlockSize)
+      discard ed.setRecordField(0, "gh1.hour", (rec.gh1.hour + 1) mod 24)
+      resetIoHooks()
+      doAssert ed.log.has("open the file again", sevError) and
+        not ed.log.has("try again", sevWarning), $ed.log
+      ed.closeStopped()
+
+  proc readBacksPastACutStoreNothing() =
+    ## Unmapped, a read-back of an edited header that meets a cut made right
+    ## after the write (the size checks blind to it) stores none of the
+    ## zeros past it: the binary header's format code, a source header's
+    ## source point. Seen failing without the `stopSeen` checks before those
+    ## stores in `setFileField` and `refreshRecords`: format code 0, source
+    ## point 0.
+    block binary:
+      let p = tmp / "readbackcut.sgy"
+      manyTraces(p, 4)
+      var ed = openEditor(p, access = faUnmapped)
+      ed.file.unsafeCache.setBudget(0)
+      let format = ed.file.index.segy.binary.formatCode
+      blindSize(p, handlerSees = false)
+      armCutC(1, TextHeaderSize + 10) # the job id lands, the format code goes
+      discard ed.setFileField("binary.jobId", 7)
+      unblind()
+      resetIoHooks()
+      doAssert ed.file.stopSeen, "the read-back did not meet the cut"
+      doAssert ed.file.index.segy.binary.formatCode == format, "zeros stored"
+      ed.closeStopped()
+    block source_header:
+      let p = tmp / "readbackcut.sgd"
+      copyFile(demoDir() / "record.sgd", p)
+      var ed = openEditor(p, access = faUnmapped)
+      ed.file.unsafeCache.setBudget(0)
+      let src = ed.file.index.segdRecords[0].sourceHeaders[0]
+      doAssert src.sourcePointNumber != 0
+      let gh3 = ed.file.index.segdRecords[0].offset + 2 * SegdBlockSize
+      blindSize(p, handlerSees = false)
+      armCutC(1, gh3 + 8) # the source line lands, the source point goes
+      discard ed.setRecordField(0, "gh3.sourceLineNumber", src.sourceLineNumber + 1)
+      unblind()
+      resetIoHooks()
+      doAssert ed.file.stopSeen, "the read-back did not meet the cut"
+      doAssert ed.file.index.segdRecords[0].sourceHeaders[0].sourcePointNumber ==
+        src.sourcePointNumber, "zeros stored"
+      ed.closeStopped()
+
+  proc aReloadThatMeetsTheStopInASourceHeader(pageSize: int64) =
+    ## Multi-record SEG-D, mapped: undo of an edit below a cut the size check
+    ## misses re-reads a record whose GH#1 ends before the cut and whose
+    ## first source header lies past it (zeros). Seen failing without the
+    ## `stopSeen` check before the source header's store in `reloadHeaders`:
+    ## source point 0.
+    let one = readFile(demoDir() / "record.sgd")
+    let recSize = int64(one.len)
+    var copies = 0
+    for i in 1 ..< int(pageSize):
+      let s = (int64(i) * recSize) mod pageSize
+      if s + SegdBlockSize <= pageSize and s + 2 * SegdBlockSize >= pageSize:
+        copies = i + 1
+        break
+    doAssert copies > 0, "no record has its GH#1 and its source header on two pages"
+    var data = newStringOfCap(copies * one.len)
+    for i in 0 ..< copies: data.add one
+    let p = tmp / "reload_source.sgd"
+    writeFile(p, data)
+    var ed = openEditor(openSeismic(p, keys = true, opts = OpenOptions(access: faMapped)))
+    let k = copies - 1
+    let rec = ed.file.index.segdRecords[k]
+    let cutAt = (rec.offset + 2 * SegdBlockSize) and not (pageSize - 1)
+    doAssert rec.offset + SegdBlockSize <= cutAt, "GH#1 is past the cut"
+    let point = rec.sourceHeaders[0].sourcePointNumber
+    doAssert point != 0
+    let hour = ed.file.index.segdRecords[0].gh1.hour
+    doAssert ed.setRecordField(0, "gh1.hour", (hour + 1) mod 24), $ed.log
+    blindSize(p, handlerSees = false)
+    cut(p, cutAt)
+    let r = ed.rollbackJournal()
+    unblind()
+    doAssert r.isFatal, $r
+    doAssert ed.file.index.segdRecords[k].sourceHeaders[0].sourcePointNumber == point,
+      "source header from the zero page"
     doAssertRaises(IOError): ed.close()
 
   proc aPlainWriteErrorMissesOnlyItsSpan() =
@@ -1472,6 +1599,15 @@ proc main*() =
 
     block a_refresh_that_meets_the_stop:
       aRefreshThatMeetsTheStop(pageSize)
+
+    block a_failed_read_back_is_the_stop:
+      aFailedReadBackIsTheStop()
+
+    block read_backs_past_a_cut_store_nothing:
+      readBacksPastACutStoreNothing()
+
+    block a_reload_that_meets_the_stop_in_a_source_header:
+      aReloadThatMeetsTheStopInASourceHeader(pageSize)
 
   block the_handler:
     # With the guard, parseSEG's handler takes `SIGBUS` from the first open on;

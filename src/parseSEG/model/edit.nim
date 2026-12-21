@@ -299,9 +299,11 @@ proc refreshRecords(ed: var HeaderEditor) =
     try: ed.file.holdBytes(held, s.blk.offset, s.blk.offset + s.blk.size)
     except IOError as e:
       # Unmapped: the edited header cannot be read back; its copy in the
-      # index stays as it was (the file has the edit).
-      ed.log.report(sevWarning, dcIo, e.msg, s.blk.offset, Location(file: ed.file.path,
-        record: s.record))
+      # index stays as it was (the file has the edit). A failed read is the
+      # stop: said as one.
+      if not ed.refreshStopped():
+        ed.log.report(sevWarning, dcIo, e.msg, s.blk.offset, Location(file: ed.file.path,
+          record: s.record))
       continue
     if s.blk.kind == hbSegdGh1:
       let gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, z))
@@ -930,8 +932,10 @@ proc editBlock[T](ed: var HeaderEditor, b: BlockRef, firstByte: static int, fiel
   # several fields of one header in a batch need no flush.
   var cur: seq[byte]
   try: cur = ed.currentBytes(at, size)
-  except IOError:
-    discard ed.stopped(edit = true) # unmapped: the read failed; the batch drops
+  except IOError as e:
+    # Unmapped: the read failed, which stops editing; the batch drops. A
+    # failed hold that records no stop (a commit failure) is refused.
+    if not ed.stopped(edit = true): refuse e.msg
     return false
   # The read met the stop: its zeros are not the header, and nothing is
   # journaled from them.
@@ -982,8 +986,10 @@ proc writeBytes*(ed: var HeaderEditor, at: int64, bytes: openArray[byte], label:
   if at < 0 or at + bytes.len > ed.file.mappedSize: refuse "the bytes lie outside the file"
   var cur: seq[byte]
   try: cur = ed.currentBytes(at, bytes.len)
-  except IOError:
-    discard ed.stopped(edit = true) # unmapped: the read failed; the batch drops
+  except IOError as e:
+    # Unmapped: the read failed, which stops editing; the batch drops. A
+    # failed hold that records no stop (a commit failure) is refused.
+    if not ed.stopped(edit = true): refuse e.msg
     return false
   if ed.file.stopSeen and ed.stopped(edit = true): return false # the read met the stop
   var logged = false
@@ -1085,8 +1091,10 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
       if not ed.file.stopSeen:
         ed.file.mindex.segy.binary = binary
     except IOError as e:
-      # Unmapped: the edited header cannot be read back; the index's copy stays.
-      ed.log.report(sevWarning, dcIo, e.msg, b.offset, Location(file: ed.file.path))
+      # Unmapped: the edited header cannot be read back; the index's copy
+      # stays. A failed read is the stop: said as one.
+      if not ed.refreshStopped():
+        ed.log.report(sevWarning, dcIo, e.msg, b.offset, Location(file: ed.file.path))
     if name in keyedBinaryFields:
       # Every trace's keys: these reads can meet a cut no one saw yet, and
       # then store nothing more.
@@ -1291,8 +1299,15 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
           " while re-reading the headers after the replay; copies past the stop were not " &
           "stored; open the file again before editing", loc = loc)
     except IOError as e: # unmapped: the headers cannot be read back now
-      result.report(sevError, dcIo, e.msg & "; the index's copies of the headers are as before",
-        loc = loc)
+      let failed = ed.file.stopCause
+      if failed != scNone: # the failed read is the stop: editing ends
+        ed.stopLogged = true
+        result.report(sevFatal, failed.stopCode, ed.file.path & ": " & $failed &
+          " while re-reading the headers after the replay; the index's copies of the " &
+          "headers are as before; open the file again before editing", loc = loc)
+      else:
+        result.report(sevError, dcIo, e.msg & "; the index's copies of the headers are as " &
+          "before", loc = loc)
 
 proc rollbackJournal*(ed: var HeaderEditor): DiagLog =
   ## Undoes the editor's journal on its open file, as
