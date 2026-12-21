@@ -240,13 +240,18 @@ proc memory*(s: MemFileSource): ptr UncheckedArray[byte] {.inline.} =
 proc flush*(s: MemFileSource) =
   ## Writes modified pages of a writable mapping back to the file (unmapped:
   ## the written bytes to the device, `fsync`; raises `IOError` when it
-  ## fails).
+  ## fails). Raises `IOError` when a failed read replaced the map (Windows:
+  ## its range holds zeros, not the file).
   if s.inMemory: return
   if s.cache != nil:
     if not s.cache.sync():
       raise newException(IOError, "cannot write " & s.name & " to its device: " &
         osErrorMsg(osLastError()))
-  elif s.mapped: s.mf.flush()
+  elif s.mapped:
+    if s.guard.viewReplaced:
+      raise newException(IOError, "cannot write " & s.name &
+        " back: a read of its map failed and the map is gone; open it again")
+    s.mf.flush()
 
 proc readFailure(s: MemFileSource, at: int64): ref IOError =
   result = newException(IOError, s.name & " could not be read at byte " & $at & " (" &

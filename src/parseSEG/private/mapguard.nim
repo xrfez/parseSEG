@@ -558,6 +558,11 @@ proc guardReadFailed*(g: MapGuard): bool {.inline, raises: [].} =
   ## A mapped fault or failed positional read was seen during this open.
   if g == nil: false else: g.stop.failed.load(moAcquire)
 
+proc viewReplaced*(g: MapGuard): bool {.inline, raises: [].} =
+  ## Windows: a failed read replaced the map's view (`vsLive` no more): its
+  ## range is the guard's memory, or not this map's. Never on POSIX.
+  g != nil and g.state.load(moAcquire) != vsLive
+
 proc guardStatus*(g: MapGuard): uint32 {.inline, raises: [].} =
   ## Windows: the NTSTATUS of the failed read that replaced the view (the
   ## in-page error's own status); 0 until one, and on POSIX.
