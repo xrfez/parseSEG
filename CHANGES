@@ -29,6 +29,11 @@
   stop is a fatal diagnostic; copies past the stop stay as they were. A read-back of a
   header just written that meets a stop stores nothing from it; the index's copy stays as
   it was.
+- A conversion that reads an open file (SEG-2 input, any input to SEG-2) whose source is
+  cut short or fails a read meanwhile, mapped or unmapped, says so in its one fatal line
+  (`dcTruncated` or `dcIo`) instead of a validation or read error of the call that met it,
+  and writes nothing: before, a failed read with the size unchanged went unreported and
+  the output was kept with that trace zeroed or skipped.
 
 ## 0.25.1
 

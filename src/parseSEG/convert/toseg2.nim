@@ -37,6 +37,7 @@ import ../segd/[reader as segdreader, headers as segdheaders, samples as segdsam
 import ../seg2/[reader as seg2reader, writer as seg2writer]
 import ../model/[traceindex, headerfields]
 import ../private/[progressticker, seg2conv]
+from ../private/mapguard import StopCause
 
 type
   Seg2TargetFormat* = enum
@@ -309,6 +310,7 @@ proc writeSeg2From(c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2Conv
         try:
           f.decodeFloat64(i, vals)
         except SegFormatError as x:
+          if f.stopCause != scNone: raise x # the source's stop ends the conversion
           c.log.report(sevError, dcTruncated, x.msg & "; the trace is skipped", e.offset, tl)
           ok = false
         if ok:
@@ -345,7 +347,9 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
   ## output is written to a new temporary file next to `dstPath` and renamed
   ## when complete. `progress` spans the index walk and the writing pass
   ## (see `convertFile`); when it cancels, the result holds a fatal
-  ## `dcCancelled` diagnostic and nothing is written.
+  ## `dcCancelled` diagnostic and nothing is written; so does an input cut
+  ## short (`dcTruncated`) or one whose read failed (`dcIo`) while it is
+  ## converted.
   var c = Seg2Conv(loc: Location(file: dstPath))
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
   var f: SeismicFile
@@ -374,7 +378,7 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
   try:
     c.writeSeg2From(f, tmp, opts)
   except CatchableError as e:
-    c.reportFailure(e)
+    c.reportFailure(f, e)
   c.log.reportCut(f, c.loc)
   f.closeQuietly()
   result.add c.log

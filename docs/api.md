@@ -315,6 +315,11 @@ fatal diagnostic.
   → SEG-D `convertSeg2ToSegd(src, dst, segdOpts)` (one Rev 3 record; Rev 2 through
   `convertSegdRevision`). The keyword mappings, and what has no slot (reported once per
   kind), are in `convert/tosegy.nim`, `convert/tosegd.nim` and `convert/toseg2.nim`.
+  These conversions read an open file (`openSeismic`): when another program cuts it short
+  or a read of it fails meanwhile, mapped or unmapped, the first fatal line says so
+  (`dcTruncated` "cut short by another program", `dcIo` "a read ... failed"), not the
+  error of the read that met it, and the output is removed (`convertSeg2ToSegy` writes
+  into the caller's sink and returns that line).
   `ConvertOptions.format` is a `SegyTargetFormat`: `stKeep` (the default: keep a SEG-Y
   input's format, or choose a lossless one for SEG-D) or `st1` .. `st16` (a format code;
   `targetFormat(sfFloat32)` gives `st5`). Each value's ordinal is its format code

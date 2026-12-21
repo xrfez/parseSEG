@@ -6,6 +6,7 @@ import ../common/[errors, diagnostics]
 import ../model/traceindex
 import ../version
 import ./[decodeentry, progressticker]
+from ./mapguard import StopCause
 
 type
   Seg2Note* = enum
@@ -55,16 +56,19 @@ proc tickTrace*(c: var Seg2Conv, f: SeismicFile, k: int) =
   if not c.tk.tick(int64(k) * f.mappedSize div max(f.len, 1)): raiseCancelled()
 
 proc reportCut*(log: var DiagLog, f: SeismicFile, loc: Location) {.raises: [].} =
-  # A fatal diagnostic when another program cut `f` short while it was
-  # converted (asks the OS once): what was read past the cut is zeros, so
-  # the output is not kept. Nothing more when the log is already fatal.
-  if not log.isFatal and f.cutShort:
-    if f.readFailed:
+  # A fatal diagnostic when reads of `f` stopped while it was converted
+  # (`stopCause`, which asks the OS once): another program cut it short, or
+  # a read failed. What was read past the stop is zeros or nothing, so the
+  # output is not kept. Nothing more when the log is already fatal.
+  if not log.isFatal:
+    case f.stopCause
+    of scReadFailed:
       log.report(sevFatal, dcIo, "a read of " & f.path & " failed while it was converted " &
         "(an I/O error: a network share or disk that failed); nothing is written", loc = loc)
-    else:
+    of scShrink:
       log.report(sevFatal, dcTruncated, f.path & " was cut short by another program while " &
         "it was converted; nothing is written", loc = loc)
+    of scNone: discard
 
 proc closeQuietly*(f: var SeismicFile) {.raises: [].} =
   # Unmaps a read-only input; a failure there loses nothing.
@@ -82,6 +86,10 @@ proc decodeFloat64*(f: SeismicFile, i: int, vals: var seq[float64]) =
     decodeEntry(f.unsafeMemory, f.mappedSize, f.unsafeGuard, e, f.index.codecs[e.record],
       cast[ptr UncheckedArray[float64]](addr vals[0]), vals.len, cache = f.unsafeCache)
 
-proc reportFailure*(c: var Seg2Conv, e: ref CatchableError) =
+proc reportFailure*(c: var Seg2Conv, f: SeismicFile, e: ref CatchableError) =
+  # The conversion of `f` ended with `e`: a cancel, else the source's stop
+  # when its reads stopped (a read past the stop raises a generic error),
+  # else `e` itself.
   if e of SegCancelledError: c.log.reportCancelled(c.loc.file)
+  elif f.stopCause != scNone: c.log.reportCut(f, c.loc)
   else: c.log.report(sevFatal, (if e of IOError: dcIo else: dcValidation), e.msg, loc = c.loc)

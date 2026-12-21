@@ -1,4 +1,16 @@
 ## Conversion between revisions and standards (task 8.6).
+##
+## `conversions_that_meet_a_stop` (Linux): the source is cut short, or a
+## read of it fails, halfway through the writing pass of each output kind
+## (SEG-Y, SEG-D Rev 3 and Rev 2, SEG-2), mapped and unmapped: the first
+## fatal line names the cut (`dcTruncated`) or the failed read (`dcIo`),
+## nothing else is an error, and no output or temporary file is left. Seen
+## failing with the stop not asked first (`reportFailure`, `reportCut`
+## asking `cutShort`, the skip in `writeSeg2From`, the zeros in
+## `convertSeg2ToSegy`): SEG-D gave a fatal `dcValidation`; SEG-Y and SEG-2
+## after a failed mapped read kept an output with zero or skipped traces.
+
+# test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
 import std/[assertions, os, math, strutils]
 
@@ -11,6 +23,8 @@ import parseSEG/segy/[reader as segyreader, fields]
 import parseSEG/segd/[reader as segdreader, writer as segdwriter]
 
 import parseSEG/seg2/[writer as seg2writer]
+
+import parseSEG/segy/[writer as segywriter, textheader, exttext]
 
 import parseSEG/convert
 
@@ -60,6 +74,164 @@ proc decoded(y: SegyData, i: int): seq[float64] =
 proc tmpFiles(dir: string): seq[string] =
   for p in walkDir(dir):
     if p.path.endsWith(".tmp"): result.add p.path
+
+when defined(linux):
+  import std/posix
+
+  {.passL: "-ldl".}
+  {.emit: """/*INCLUDESECTION*/
+  #include <dlfcn.h>
+  #include <string.h>
+  #include <sys/vfs.h>
+  """.}
+  {.emit: """
+  static int (*parsesegRealStatfs)(const char *, struct statfs *) = 0;
+  static const char *parsesegNetworkMark = 0; /* a path holding it is on "NFS" */
+  int statfs(const char *path, struct statfs *buf) {
+    if (!parsesegRealStatfs)
+      parsesegRealStatfs = (int (*)(const char *, struct statfs *)) dlsym(((void *) -1l), "statfs");
+    int r = parsesegRealStatfs(path, buf);
+    if (r == 0 && parsesegNetworkMark && strstr(path, parsesegNetworkMark)) buf->f_type = 0x6969;
+    return r;
+  }
+  static void parsesegNetwork(const char *mark) { parsesegNetworkMark = mark; }
+  """.}
+  proc network(mark: cstring) {.importc: "parsesegNetwork", nodecl.}
+
+  const NetworkMark = "on_the_share"
+    ## A source whose path holds it is opened unmapped (`faAuto` on NFS).
+
+  type
+    SourceFault = enum
+      sfShrink ## another program cuts the file short
+      sfFailedRead ## the file's reads fail from a byte on, its size unchanged
+    FaultPlace = enum
+      fpThird ## a page boundary at a third of the file
+      fpLastSamples ## the page after the start of the last trace's samples
+
+  proc sourceFds(path: string): seq[cint] =
+    ## This process's descriptors of the file `path`.
+    var st: Stat
+    doAssert stat(path.cstring, st) == 0
+    for i in cint(3) .. cint(4096):
+      var s: Stat
+      if fstat(i, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino: result.add i
+
+  proc faultAt(path: string, place: FaultPlace): int64 =
+    ## The page boundary in `path` where `place` puts the fault.
+    let pageSize = int64(sysconf(SC_PAGESIZE))
+    case place
+    of fpThird: result = getFileSize(path) div 3 div pageSize * pageSize
+    of fpLastSamples:
+      var f = openSeismic(path)
+      result = (f.index.entries[^1].sampleOffset div pageSize + 1) * pageSize
+      f.close()
+      doAssert result < getFileSize(path), path & ": the last trace ends in its first page"
+
+  proc injectFault(src: string, fault: SourceFault, mapped: bool, at: int64) =
+    ## Makes the reads of `src` from byte `at` on fail (unmapped: every read).
+    ## A failed read keeps the size a size check sees: mapped, the descriptor
+    ## is made to refer to a larger file and `src` is cut at `at` (the map
+    ## faults there); unmapped, it refers to a file of the same size opened
+    ## for writing only (`pread` fails).
+    let size = getFileSize(src)
+    if fault == sfFailedRead:
+      let stand = src & ".stand"
+      let other = posix.open(cstring(stand), O_RDWR or O_CREAT, 0o600)
+      doAssert other >= 0 and ftruncate(other, Off(if mapped: 4 * size else: size)) == 0
+      let fds = sourceFds(src)
+      doAssert fds.len > 0, "parseSEG keeps the source's descriptor open"
+      let wo = if mapped: other else: posix.open(cstring(stand), O_WRONLY)
+      doAssert wo >= 0
+      for fd in fds: doAssert dup2(wo, fd) == fd
+      if wo != other: discard posix.close(wo)
+      discard posix.close(other)
+    if mapped or fault == sfShrink:
+      doAssert posix.truncate(src.cstring, Off(at)) == 0, "truncate " & src
+
+  proc convertWithFault(src, dst: string, opts: ConvertOptions, passes: int,
+      fault: SourceFault, mapped: bool, at: int64): DiagLog =
+    ## `convertFile`, with `fault` injected at `at` halfway through the
+    ## writing pass (the second of the `passes` its progress spans).
+    var done = false
+    let hook: Progress = proc (walked, total: int64): bool =
+      if not done and walked * 2 * passes > total * 3:
+        try: injectFault(src, fault, mapped, at)
+        except CatchableError as e: doAssert false, e.msg
+        done = true
+      true
+    result = convertFile(src, dst, opts, hook)
+    doAssert done, dst
+
+  proc largeSegy(path: string) =
+    ## A SEG-Y file of 12000 traces of 2200 float samples (108 MB): more than
+    ## an unmapped open's read cache keeps and reads ahead (64 + 32 MiB), so
+    ## the second half of a conversion's pass still reads the file.
+    const traces = 12000 # a SEG-2 file holds at most 16383
+    const samples = 2200
+    var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
+      revision: SegyRevision(major: 1), extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader())
+    f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: samples,
+      sampleInterval: 1000, measurementSystem: 1)
+    let sink = openDiskSink(path)
+    var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
+    var t = SegyTrace(numSamples: samples, sampleInterval: 1000,
+      samples: newSeq[byte](4 * samples))
+    for i in 0 ..< traces:
+      t.header = SegyTraceHeader(fieldRecord: 1 + int32(i div 100),
+        traceNumberInField: 1 + int32(i mod 100), numSamples: samples, sampleInterval: 1000)
+      w.writeTrace(t)
+    w.close()
+    sink.close()
+
+  proc conversionsThatMeetAStop(tmp: string) =
+    var o2 = ConvertOptions(target: skSeg2)
+    let small = tmp / "stop_small.sg2"
+    doAssert not convertFile(demoDir() / "survey.sgy", small, o2).isFatal # 1.6 MB
+    let largeSgy = tmp / "stop_large.sgy"
+    largeSegy(largeSgy)
+    let large = tmp / "stop_large.sg2"
+    let made = convertFile(largeSgy, large, o2)
+    doAssert not made.isFatal, $made
+    var od3, od2 = ConvertOptions(target: skSegd)
+    od3.segd.revision = SegdRevision(major: 3, minor: 0)
+    od2.segd.revision = SegdRevision(major: 2, minor: 1)
+    # (source, output, options, the passes its progress spans)
+    let cases = [(small, large, "a.sgy", ConvertOptions(), 2), (small, large, "b.sgd", od3, 2),
+      (small, large, "c.sgd", od2, 3), (demoDir() / "survey.sgy", largeSgy, "d.sg2", o2, 2)]
+    let share = tmp / NetworkMark
+    createDir(share)
+    network(NetworkMark)
+    # Without the guard a read past an unknown cut ends the program: unmapped only.
+    for mapped in (when defined(parseSegNoMapGuard): @[false] else: @[true, false]):
+      # Unmapped, every read fails from the fault on: one place is enough.
+      var faults = @[(sfShrink, fpThird), (sfFailedRead, fpThird)]
+      if mapped: faults.add [(sfShrink, fpLastSamples), (sfFailedRead, fpLastSamples)]
+      for (fault, place) in faults:
+        for (smallSrc, largeSrc, name, opts, passes) in cases:
+          let what = $mapped & " " & $fault & " " & $place & " " & name
+          let orig = if mapped: smallSrc else: largeSrc
+          let dir = if mapped: tmp else: share
+          let src = dir / ("stop_" & $fault & "_" & name & extractFilename(orig)[^4 .. ^1])
+          let dst = dir / ("stop_" & $fault & "_" & name)
+          copyFile(orig, src)
+          let log = convertWithFault(src, dst, opts, passes, fault, mapped, faultAt(src, place))
+          var first = Diagnostic()
+          for d in log.items:
+            if d.severity == sevFatal:
+              first = d
+              break
+          let (code, words) = if fault == sfShrink:
+              (dcTruncated, "was cut short by another program while it was converted")
+            else: (dcIo, "failed while it was converted")
+          doAssert first.code == code and words in first.msg, what & ": " & $log
+          doAssert log.errorsAndWorse == 1, what & ": " & $log
+          doAssert not fileExists(dst) and tmpFiles(dir).len == 0, what
+          removeFile(src)
+          removeFile(src & ".stand")
+    network(nil)
+    for p in [small, largeSgy, large]: removeFile(p)
 
 proc main*() =
   let tmp = scratchDir("parseseg_tconvert")
@@ -443,5 +615,9 @@ proc main*() =
           doAssert scalar == 10 and source == 1 and total == 2
         else:
           doAssert scalar == -1000 and source == 12500 and total == 16500
+
+  when defined(linux):
+    block conversions_that_meet_a_stop:
+      conversionsThatMeetAStop(tmp)
 
 when isMainModule: main()

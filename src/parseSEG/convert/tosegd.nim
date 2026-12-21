@@ -1236,7 +1236,8 @@ proc convertSeg2ToSegd*(srcPath, dstPath: string, opts = SegdConvertOptions(),
   ## written to a new temporary file next to `dstPath` and renamed when
   ## complete. `progress` spans every pass (see `convertFile`); when it
   ## cancels, the result holds a fatal `dcCancelled` diagnostic and nothing
-  ## is written.
+  ## is written; so does an input cut short (`dcTruncated`) or one whose
+  ## read failed (`dcIo`) while it is converted.
   var c = Seg2Conv(loc: Location(file: dstPath))
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
   let r = opts.revision
@@ -1278,7 +1279,7 @@ proc convertSeg2ToSegd*(srcPath, dstPath: string, opts = SegdConvertOptions(),
     finally:
       if sink != nil: sink.close()
   except CatchableError as e:
-    c.reportFailure(e)
+    c.reportFailure(f, e)
   c.log.reportCut(f, c.loc)
   f.closeQuietly()
   result.add c.log
