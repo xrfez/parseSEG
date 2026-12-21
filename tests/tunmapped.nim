@@ -422,6 +422,34 @@ else:
       doAssert h.access == faUnmapped
       h.close()
 
+    block an_import_whose_read_fails:
+      # `importHeaders` on a share (read unmapped): a read of the import's own
+      # that fails after its first change ends it with a fatal line at the
+      # file naming the stop, and the edit before it is counted. Seen failing
+      # with that `IOError` re-raised: the read's words at the document. Only
+      # where the cache keeps nothing (`nim testUnmapped`): otherwise the open
+      # left the header in the cache, and nothing reads the file.
+      when defined(parseSegReadCacheStress):
+        let d = tmp / "import_nfs"
+        createDir(d)
+        let p = d / "survey.sgy"
+        copyFile(demoDir() / "survey.sgy", p)
+        var g = openSeismic(p, opts = mapped)
+        let last = g.len - 1
+        let at = g.traceEntry(last).offset
+        g.close()
+        let doc = d / "survey.nif"
+        writeHeaderPatch(@[initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(4242)),
+          initHeaderChange(hsTrace, last, "trace.sourceX", toFieldValue(4243))], doc)
+        network("import_nfs", 0x6969)
+        let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) =
+          failReadsFrom(at)))
+        failReadsFrom(-1)
+        network(nil, 0)
+        doAssert r.log.has(p & ": " & $scReadFailed & " during the import", sevFatal) and
+          r.applied == 0 and r.refused == 1, $r.applied & " " & $r.refused & ": " & $r.log
+        doAssert r.log.has("1 accepted edits were not written", sevFatal), $r.log
+
     # ------------------------------------------------ the same results both ways
 
     proc sameTensor(a, b: Tensor[float32]): bool =

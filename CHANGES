@@ -11,6 +11,10 @@
 - An edit whose unmapped read fails without recording a stop (the cache cannot commit
   memory: Windows at its commit limit) is refused with the read's words again, not `false`
   with nothing in the log.
+- `importHeaders`' fatal "N accepted edits were not written" counts the edits as the
+  editor's "N of M" line does: the field whose own call failed only at the automatic
+  flush it caused is among them (a fault on that flush's first write said 4095 of 4096, one
+  on its last write gave no line).
 
 ## 0.26.0
 

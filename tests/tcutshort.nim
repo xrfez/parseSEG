@@ -975,7 +975,10 @@ when defined(linux):
     ## write two of two gave applied 2 and refused 0, a fault on the first
     ## write of the automatic flush applied 4095 and refused 1, and a fault
     ## in the final write after an automatic flush that landed applied 4097
-    ## and refused 0.
+    ## and refused 0. The fatal line counts the accepted edits not written as
+    ## the editor's own "N of M" line does, the 4096th included: seen failing
+    ## with it counted refused, "4095" for a fault on the automatic flush's
+    ## first write, and no line for one on its last.
     const traces = 5000
     const low = 4097 # traces 0 ..< low lie below the cut
     const blockSize = 65536 # the read cache's block: the cut lies on one
@@ -989,18 +992,21 @@ when defined(linux):
     doAssert TextHeaderSize + BinaryHeaderSize + high * traceBytes >= cutSize
     let lows = toSeq(0 ..< 4095)
     # (what, traces in document order, the change after which the next sync
-    # cuts (1-based; 0: never), blinded, applied, refused, onChange calls)
+    # cuts (1-based; 0: never), blinded, applied, refused, onChange calls,
+    # accepted edits not written)
     let cells = [
-      ("write two of two", @[0, high], 1, true, 1, 1, 2),
-      ("write one of two", @[high, 0], 1, true, 0, 2, 2),
-      ("the sync, before any write", @[0, high], 1, false, 0, 2, 2),
-      ("the automatic flush's first write", @[high] & lows, 1, true, 0, 4096, 4095),
-      ("the write after an automatic flush", lows & @[4095, high], 4096, true, 4096, 1, 4097),
-      ("no stop", lows & @[4095, 4096], 0, true, 4097, 0, 4097)]
+      ("write two of two", @[0, high], 1, true, 1, 1, 2, 1),
+      ("write one of two", @[high, 0], 1, true, 0, 2, 2, 2),
+      ("the sync, before any write", @[0, high], 1, false, 0, 2, 2, 2),
+      ("the automatic flush's first write", @[high] & lows, 1, true, 0, 4096, 4095, 4096),
+      ("the automatic flush's last write", lows & @[high], 1, true, 4095, 1, 4095, 1),
+      ("the write after an automatic flush", lows & @[4095, high], 4096, true, 4096, 1, 4097,
+        1),
+      ("no stop", lows & @[4095, 4096], 0, true, 4097, 0, 4097, 0)]
     let shrink = $scShrink
     var cell = 0
     for cause in [$scReadFailed, shrink]:
-      for (name, order, armAt, blind, applied, refused, calls) in cells:
+      for (name, order, armAt, blind, applied, refused, calls, missed) in cells:
         if not (cause != shrink and not blind): # unblinded, the probe sees a shrink
           inc cell
           let what = cause & ", " & name
@@ -1026,8 +1032,9 @@ when defined(linux):
           if armAt > 0:
             doAssert wasCut and getFileSize(p) == cutSize,
               what & ": never cut, or grown back after the stop: " & $getFileSize(p)
-            doAssert r.log.isFatal and r.log.has("accepted edits were not written", sevFatal),
-              what & ": " & $r.log
+            doAssert r.log.isFatal and
+              r.log.has($missed & " accepted edits were not written", sevFatal) and
+              not r.log.has(" " & $missed & " accepted edits", sevFatal), what & ": " & $r.log
           else:
             doAssert not r.log.hasErrors, what & ": " & $r.log
 

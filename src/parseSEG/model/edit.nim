@@ -109,6 +109,9 @@ type
       ## Journaled (synced) edits a write did not bring to the file: an I/O
       ## error, or a write that met the stop and those after it not tried.
     missWhy: string      ## Why the last unwritten edit did not reach the file.
+    batched: int
+      ## Spans ever taken into a batch: a caller tells an edit the editor
+      ## took, whose call failed only at the flush it caused, from a refused one.
     stopLogged: bool     ## `log` says why editing stopped.
     refusals: int        ## Refused edits; the first `MaxRefusalsLogged` are in `log`.
     stale: seq[int] ## Traces edited in the batch: their keys are refreshed when it is written.
@@ -882,6 +885,7 @@ proc commitSpan(ed: var HeaderEditor, at: int64, cur, buf: openArray[byte],
     return "the journal cannot be written (" & e.msg & "); nothing changed"
   if ed.batch:
     ed.addPending(at + first, buf.toOpenArray(first, last))
+    inc ed.batched
     if ed.pending.len >= MaxPending and not ed.flushBatch():
       logged = true
       result = "the batch was not written"

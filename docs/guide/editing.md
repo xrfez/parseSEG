@@ -253,11 +253,12 @@ doAssert g.traceField(0, "ext1.receiverPointNumber").intVal == 105
 
 A document made from another file (different standard, trace or record count) is refused
 unless `force`. Entries that name fields the file lacks are errors in the result's log.
-`importHeaders` never raises: I/O and document problems are fatal diagnostics, and the
-edits made before one stay (journaled). `applied` counts the fields that reached the file;
-`refused` counts each field the editor refused, dropped or did not bring to the file (see
-the editor's journal sync above), once, also when the import ends early. A file cut short or
-unreadable while the import reads it is a fatal diagnostic at the file, not the document.
+`importHeaders` never raises: I/O and document problems are fatal diagnostics. `applied`
+counts the fields that reached the file; `refused` counts each field the editor refused,
+dropped or did not bring to the file (see the editor's journal sync above), once, also when
+the import ends early; a fatal line says how many accepted edits were not written, counted as
+the editor counts them. A file cut short or unreadable while the import reads it is a fatal
+diagnostic at the file, not the document.
 
 ### Patches from a viewer
 

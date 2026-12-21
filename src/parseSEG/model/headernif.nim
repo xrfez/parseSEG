@@ -375,7 +375,8 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## the file is refused unless `opts.force`. Entry errors (unknown fields or
   ## traces) are logged, the first 50 one by one; refused edits are errors.
   ## Never raises: I/O and document problems are fatal diagnostics, and an
-  ## import stopped by one keeps the edits made before it (journaled). A
+  ## import stopped by one keeps the edits written before it (journaled);
+  ## a stop found before a batch's first write drops that batch's edits. A
   ## read that meets the file's stop (another program cut it short, or a
   ## read of it failed) ends the import with a fatal diagnostic at the file,
   ## not the document. The counts are the final outcomes, also when the
@@ -384,8 +385,10 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## sync, or a stop found before the batch's first write) or did not bring
   ## to the file (a write that failed or met the stop: the journal keeps
   ## it), once; a fatal diagnostic says how many accepted edits were not
-  ## written. A field the editor accepts with nothing to write (a value
-  ## finer than the field stores) already holds it: it counts as applied.
+  ## written, the field whose own call failed at the flush it caused among
+  ## them (as the editor's line counts it). A field the editor accepts with
+  ## nothing to write (a value finer than the field stores) already holds
+  ## it: it counts as applied.
   template fatal(msg: string, at = nifPath) =
     result.log.report(sevFatal, dcValidation, msg, loc = Location(file: at))
     return
@@ -407,7 +410,7 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   var entryErrors = 0
   var tried = 0 # fields the editor was asked to change
   var noops = 0 # of them, accepted with nothing to write
-  var rejected = 0 # of them, refused (false); a refused one may still be unwritten
+  var rejected = 0 # of them, refused (false) before the editor took them
   try:
     var f: SeismicFile
     var ed: HeaderEditor
@@ -468,11 +471,16 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
             else:
               inc tried
               let before = ed.edits
+              privateAccess(HeaderEditor)
+              let taken = ed.batched
               ok = case scope
                 of hsFile: ed.setFileField(name, nv)
                 of hsRecord: ed.setRecordField(i, name, nv)
                 of hsTrace: ed.setTraceField(i, name, nv)
-              if not ok: inc rejected
+              # False after the editor took it: the flush it caused failed,
+              # and the field is accepted, dropped or not written with its batch.
+              if not ok:
+                if ed.batched == taken: inc rejected
               elif ed.edits == before: inc noops
             if ok and opts.onChange != nil: opts.onChange(c)
     except SegTruncatedError as e:
