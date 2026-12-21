@@ -62,8 +62,9 @@ func diagCodeOf*(st: DecodeStatus): DiagCode =
   else: dcUnsupportedFormat
 
 func cutStatus*(guard: MapGuard): DecodeStatus {.inline.} =
-  ## How the traces past `guard`'s cut fail: `dsCut`, or `dsReadFailed`.
-  if guard.guardReadFailed: dsReadFailed else: dsCut
+  ## How the traces past `guard`'s cut fail: `dsCut`, or `dsReadFailed` when
+  ## a read failed and no shorter file was seen (`stopCause`).
+  if guard.stopCause == scReadFailed: dsReadFailed else: dsCut
 
 func undecodable*(e: TraceEntry, c: TraceCodec, size: int64): bool {.inline.} =
   ## `tryDecodeEntry` fails for trace `e` whatever the bytes: its format is

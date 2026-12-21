@@ -95,10 +95,11 @@ export writeback except KeysPlan, planKeys, finishKeys # internal: model/writefi
 
 import parseSEG/io/[records, diskio, memsource, tapeimage, tapedevice]
 export records, diskio, tapeimage, tapedevice
-export memsource except mapGuard, readCache, endWalk, resolveAccess, walkError,
-  openMemorySource, isMemory
-  # internal: the readers' guard against a cut file, an unmapped file's cache, and the
-  # source behind `openSeismicBytes` (`io/memsink` is not exported either)
+export memsource.DefaultMapChunk, memsource.FileAccess, memsource.MemFileSource,
+  memsource.DefaultAccess, memsource.openMemFileSource, memsource.access, memsource.size,
+  memsource.readable, memsource.cutShort, memsource.readFailed, memsource.memory,
+  memsource.flush, memsource.readRecordImpl, memsource.hasRecordBoundaries,
+  memsource.seekForward, memsource.close
 when defined(linux):
   import parseSEG/io/tape_linux
   export tape_linux

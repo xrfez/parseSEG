@@ -79,13 +79,18 @@ type
     mrFree  ## its range is the guard's own memory (`vsZeroed`): free that, close the file
     mrLeave ## leave the range and the file as they are, for good
 
+  StopState = object
+    owners: Atomic[int]      # registrations, including those held by old pins
+    cut: Atomic[int64]       # bytes still in the file; high(int64) until a cut is seen
+    shortened: Atomic[bool]  # a shorter file was seen, even if a read also failed
+    failed: Atomic[bool]     # a mapped or positional read failed
+
   GuardSlot = object
     used: bool               # taken; read and changed under `guardLock`
     span: uint               # bytes of the map, rounded up to whole pages
     fd: MapFile              # the mapped file, for its size
     writable: bool           # the map is writable: the zero pages are too
-    cut: Atomic[int64]       # bytes still in the file; high(int64) until a cut is seen
-    failed: Atomic[bool]     # a fault was a read that failed (an I/O error), not a shorter file
+    stop: ptr StopState      # retained before publication, until all handlers leave
     state: Atomic[ViewState] # what the range holds; set by a handler inside the slot
     status: Atomic[uint32]   # Windows: the NTSTATUS of a failed read; 0 until one
     base: Atomic[uint]
@@ -129,6 +134,12 @@ when mapsTracked:
       uint(info.dwPageSize)
     else:
       uint(sysconf(SC_PAGESIZE))
+
+when defined(posix):
+  template regularStat*(fd: cint, st: var Stat): bool =
+    ## Only a regular file can confirm a shrink. Inline the mode test because
+    ## the signal handler must not call a Nim helper.
+    fstat(fd, st) == 0
 
 when mapsGuarded:
   import std/oserrors
@@ -176,7 +187,7 @@ when mapsTracked:
   {.push stackTrace: off, lineTrace: off, checks: off.}
 
   proc lowerCut(s: ptr GuardSlot, cut: int64) {.inline, raises: [].} =
-    let p = cast[ptr int64](addr s.cut)
+    let p = cast[ptr int64](addr s.stop.cut)
     var cur = atomicLoad(p, atomicRelaxed)
     while cut < cur and not atomicCas(p, addr cur, cut, true, atomicSeqCst, atomicRelaxed):
       discard
@@ -268,12 +279,13 @@ when mapsGuarded:
             let page = (a - base) and not pageMask
             var cut = int64(page)
             var st: Stat
-            if fstat(s.fd, st) == 0 and int64(st.st_size) <= cut:
-              cut = int64(st.st_size) # the file is shorter: cut short
+            if regularStat(s.fd, st) and int64(st.st_size) <= cut:
+              atomicStore(cast[ptr bool](addr s.stop.shortened), true, atomicSeqCst)
+              cut = int64(st.st_size) # a regular file, and shorter: cut short
             else:
               # The file still holds the page (or cannot say): the OS could
               # not read it, an I/O error (a network share gone, a disk).
-              atomicStore(cast[ptr bool](addr s.failed), true, atomicSeqCst)
+              atomicStore(cast[ptr bool](addr s.stop.failed), true, atomicSeqCst)
             s.lowerCut(cut)
             let prot = if s.writable: PROT_READ or PROT_WRITE else: PROT_READ
             let mapped = mmap(cast[pointer](base + page), int(s.span - page), prot,
@@ -301,7 +313,22 @@ when mapsGuarded:
     if c_sigaction(SIGBUS, addr act, nil) != 0: raiseOSError(osLastError(), "sigaction")
     installed = true
 
-proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool): MapGuard =
+proc retainStop(previous: MapGuard): ptr StopState {.raises: [].} =
+  # The previous registration is still owned by the file during a remap.
+  if previous == nil:
+    result = createShared(StopState)
+    result.cut.store(high(int64), moRelaxed)
+  else:
+    result = previous.stop
+  discard result.owners.fetchAdd(1, moRelaxed)
+
+proc dropStop(g: MapGuard) {.raises: [].} =
+  if g.stop.owners.fetchSub(1, moAcquireRelease) == 1:
+    freeShared(g.stop)
+
+proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
+    previous: MapGuard = nil): MapGuard =
+  ## A replacement view shares the stop state of `previous`.
   ## Registers the map `mem[0 ..< len]` of the open file `fd`, which stays
   ## open until `unguard`. nil where maps are not tracked, or for an empty
   ## map. Raises `OSError` if the handler cannot be installed. With
@@ -331,8 +358,7 @@ proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool): MapGuard =
       result.span = (uint(len) + pageMask) and not pageMask
       result.fd = fd
       result.writable = writable
-      result.cut.store(high(int64), moRelaxed)
-      result.failed.store(false, moRelaxed)
+      result.stop = retainStop(previous)
       result.state.store(vsLive, moRelaxed)
       result.status.store(0, moRelaxed)
       result.busy.store(0, moRelaxed)
@@ -383,6 +409,7 @@ proc unguard*(g: MapGuard): MapRelease =
         inc waited
     # Read after the wait: no handler is inside the slot, none comes in now.
     result = release(g.state.load(moAcquire))
+    g.dropStop()
     acquire(guardLock)
     g.used = false
     release(guardLock)
@@ -394,40 +421,63 @@ proc guardCut*(g: MapGuard): int64 {.inline, raises: [].} =
   ## another thread's fault sees that thread's cut.
   if g == nil: return high(int64)
   fence(moAcquire)
-  g.cut.load(moAcquire)
+  g.stop.cut.load(moAcquire)
+
+proc guardShortened*(g: MapGuard): bool {.inline, raises: [].} =
+  ## A size check or a read found a shorter file during this open.
+  g != nil and g.stop.shortened.load(moAcquire)
 
 proc guardReadFailed*(g: MapGuard): bool {.inline, raises: [].} =
-  ## The cut came from a read the OS could not do (`SIGBUS` on a page the
-  ## file, by `fstat`, still holds, or whose size `fstat` could not give: an
-  ## I/O error, a network share that went away), not from a shorter file.
-  ## A file cut and grown again before the handler asked its size looks so too.
-  if g == nil: false else: g.failed.load(moAcquire)
+  ## A mapped fault or failed positional read was seen during this open.
+  if g == nil: false else: g.stop.failed.load(moAcquire)
+
+proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
+  ## A positional read can be retried, so leave the readable limit alone.
+  g.stop.failed.store(true, moRelease)
+
+type StopCause* = enum
+  ## Why editing stopped for this disk open.
+  scNone = ""
+  scShrink = "the file was cut short by another program"
+  scReadFailed = "a read failed"
+
+proc stopCause*(g: MapGuard): StopCause {.inline, raises: [].} =
+  ## Why `g`'s reads stop at its cut: a shorter file, named first when a
+  ## read also failed (`guardShortened`, then `guardReadFailed`). No system
+  ## call: a size check that has not run yet is not seen.
+  if g.guardShortened: scShrink
+  elif g.guardReadFailed: scReadFailed
+  else: scNone
 
 proc lowerGuardCut*(g: MapGuard, size: int64) {.raises: [].} =
   ## Lowers the cut to `size` when the file is known to hold no more.
   if g != nil:
-    var cur = g.cut.load(moRelaxed)
-    while size < cur and not g.cut.compareExchangeWeak(cur, size, moSequentiallyConsistent, moRelaxed):
+    g.stop.shortened.store(true, moRelease)
+    var cur = g.stop.cut.load(moRelaxed)
+    while size < cur and not g.stop.cut.compareExchangeWeak(cur, size, moSequentiallyConsistent, moRelaxed):
       discard
 
-proc newTrackSlot*(): MapGuard {.raises: [].} =
+proc newTrackSlot*(previous: MapGuard = nil): MapGuard {.raises: [].} =
   ## A slot that records a cut and nothing else, for a file read without a
   ## map (`private/readcache`): on every platform, outside the registry, so
   ## no handler ever looks at it. Free it with `freeTrackSlot`.
   result = createShared(GuardSlot)
-  result.cut.store(high(int64), moRelaxed)
+  result.stop = retainStop(previous)
 
 proc freeTrackSlot*(g: MapGuard) {.raises: [].} =
   ## Frees a slot of `newTrackSlot` (nil: nothing to do).
-  if g != nil: freeShared(g)
+  if g != nil:
+    g.dropStop()
+    freeShared(g)
 
 proc guardedFileSize*(g: MapGuard): int64 {.raises: [].} =
   ## The file's size now (`fstat` of its descriptor, about 0.5 µs), -1 when
-  ## it cannot be had or the map is not tracked, and on Windows (where a
-  ## mapped file cannot be cut).
+  ## it cannot be had, the descriptor is not a regular file (a character
+  ## device reports 0; that is not a cut), the map is not tracked, and on
+  ## Windows (where a mapped file cannot be cut).
   when mapsTracked and defined(posix):
     if g == nil: return -1
     var st: Stat
-    if fstat(g.fd, st) == 0: int64(st.st_size) else: -1
+    if regularStat(g.fd, st): int64(st.st_size) else: -1
   else:
     -1

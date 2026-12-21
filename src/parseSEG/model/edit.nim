@@ -219,9 +219,9 @@ proc journalLine(ed: var HeaderEditor, line: string) =
 const MaxPending = 4096 ## Batched edits held before a flush.
 
 proc dropPending(ed: var HeaderEditor) =
-  # The batch's journal entries were not synced: its edits never reach the map.
-  ed.log.report(sevError, dcIo, "the journal " & ed.journalPath & " cannot be synced; " &
-    $ed.pending.len & " batched edits were not written", loc = Location(file: ed.file.path))
+  # None of the pending spans reached the map.
+  ed.unsynced.setLen 0
+  ed.intervalStale = false
   ed.edits -= ed.pending.len
   ed.pending.setLen 0
   ed.pendingPages.clear()
@@ -289,13 +289,32 @@ proc refreshRecords(ed: var HeaderEditor) =
     last = s.record
   ed.staleRecords.setLen 0
 
+proc admitRefusal(ed: var HeaderEditor): bool {.raises: [].}
+
+func stopCode(cause: StopCause): DiagCode =
+  if cause == scShrink: dcTruncated else: dcIo
+
+proc stopped(ed: var HeaderEditor): bool =
+  # All views of this open, including a prefetcher on a previous map, can
+  # stop the editor. Never infer that a successful retry resumed editing.
+  let cause = ed.file.stopCause
+  if cause != scNone:
+    ed.dropPending()
+    if ed.admitRefusal():
+      ed.log.report(sevError, cause.stopCode, $cause & "; open the file again before editing",
+        loc = Location(file: ed.file.path))
+    result = true
+
 proc flushBatch(ed: var HeaderEditor): bool =
   # One sync for every journaled edit of the batch, then the map writes.
   # When the journal cannot be synced, the batch's edits are dropped (the
   # map never sees them), logged, and the result is false.
+  if ed.stopped(): return false
   result = true
   if ed.pending.len > 0:
     if not ed.syncJournal():
+      ed.log.report(sevError, dcIo, "the journal " & ed.journalPath & " cannot be synced; " &
+        $ed.pending.len & " batched edits were not written", loc = Location(file: ed.file.path))
       ed.dropPending()
       return false
     var unwritten = 0
@@ -387,7 +406,8 @@ proc beginBatch*(ed: var HeaderEditor) =
 
 proc endBatch*(ed: var HeaderEditor): bool =
   ## Syncs the journal and writes the batch's edits; ends the batch. False
-  ## when the journal cannot be synced: then the batch's pending edits are
+  ## if a shrink or read failure stopped editing before the flush, or
+  ## when the journal cannot be synced. Then the batch's pending edits are
   ## not written (an error in `log` says how many) and their entries are cut
   ## from the journal. Edits the file did not take (unmapped: an I/O error,
   ## a network share that failed) leave it true: an error in `log` says how
@@ -674,7 +694,9 @@ proc openEditor*(f: sink SeismicFile, journalPath = ""): HeaderEditor =
   ## Takes over the open file `f` (from `openSeismic`) for editing: maps
   ## `f.path` read-write in place of its read-only map and keeps its index
   ## (entries, codecs, and keys, joined ones included), so the file is not
-  ## walked again; then as `openEditor(path, journalPath)`. A prefetcher still
+  ## walked again. A shrink or read failure seen by any view stops editing
+  ## across takeover. A stopped takeover leaves the journal untouched.
+  ## A prefetcher still
   ## running on `f` keeps reading the old map, and sees the edits. Raises
   ## `ValueError` for a closed file, a demultiplexed copy of multiplexed
   ## SEG-D, a file whose size changed since it was opened, or a journal that
@@ -686,66 +708,45 @@ proc openEditor*(f: sink SeismicFile, journalPath = ""): HeaderEditor =
   let jp = journalFor(file.path, journalPath)
   file.remapWritable()
   result = HeaderEditor(file: file, journalPath: jp)
-  result.openJournal()
-
-proc raiseCutWhileEdited(ed: HeaderEditor) {.noinline, noreturn.} =
-  raise newException(IOError, ed.file.path & " was cut short by another program while it " &
-    "was being edited: edits past its new end did not reach it (the journal " &
-    ed.journalPath & " has every edit)")
+  if result.file.stopCause == scNone: result.openJournal()
 
 proc raiseUnwritten(ed: HeaderEditor) {.noinline, noreturn.} =
   raise newException(IOError, $ed.unwritten & " edit(s) could not be written to " &
     ed.file.path & " (an I/O error: a network share that failed); the journal " &
     ed.journalPath & " has them (applyJournal writes them)")
 
-proc close*(ed: var HeaderEditor) =
-  ## Ends a batch, flushes the map and closes it and the journal. Both are
-  ## closed even when something fails. Raises `IOError` when the map cannot
-  ## be flushed, or when the batch's journal entries cannot be synced: then
-  ## its pending edits are not written (see `endBatch`; `log` says how many).
-  ## Also raises `IOError` when another program cut the file short while it
-  ## was being edited: edits past its new end did not reach it (the journal
-  ## has every edit).
-  var synced = true
-  var cut = false
+proc finish(ed: var HeaderEditor) =
+  # Ask while the source is still attached. On success release hands the
+  # exact same source back, including changes a pinned reader may see later.
   ed.countRefusals()
   try:
-    if ed.batch: synced = ed.endBatch()
+    let synced = not ed.batch or ed.endBatch()
     ed.file.flush()
-    cut = ed.file.cutShort
+    let cause = ed.file.stopCause
+    if cause != scNone:
+      raise newException(IOError, ed.file.path & ": " & $cause &
+        " while editing; open the file again")
+    if not synced:
+      raise newException(IOError, "the journal " & ed.journalPath &
+        " cannot be synced; the batch's pending edits were not written")
+    if ed.unwritten > 0: raiseUnwritten(ed)
   finally:
-    ed.file.close()
     if ed.journal.f != nil:
       ed.journal.f.close()
       ed.journal.f = nil
-  if not synced:
-    raise newException(IOError, "the journal " & ed.journalPath &
-      " cannot be synced; the batch's pending edits were not written")
-  if cut: raiseCutWhileEdited(ed)
-  if ed.unwritten > 0: raiseUnwritten(ed)
+
+proc close*(ed: var HeaderEditor) =
+  ## Ends a batch, flushes the file and closes it and the journal, even on
+  ## failure. Raises `IOError` for a failed flush, journal sync or write,
+  ## or if any view of the file saw a shrink or read failure.
+  try: ed.finish()
+  finally: ed.file.close()
 
 proc release*(ed: sink HeaderEditor): SeismicFile =
-  ## Ends the editing session and hands back the file, still mapped, with its
-  ## index (cached headers as edited): `close` without unmapping, for a
-  ## viewer that goes on reading. Ends a batch, flushes the map and closes
-  ## the journal. Raises `IOError` as `close` does; the file is closed then.
+  ## Ends editing as `close` does and returns the same open file and index.
+  ## On failure the file is closed and `IOError` is raised as for `close`.
   var e = ed
-  var synced = true
-  var cut = false
-  e.countRefusals()
-  try:
-    if e.batch: synced = e.endBatch()
-    e.file.flush()
-    cut = e.file.cutShort
-  finally:
-    if e.journal.f != nil:
-      e.journal.f.close()
-      e.journal.f = nil
-  if not synced:
-    raise newException(IOError, "the journal " & e.journalPath &
-      " cannot be synced; the batch's pending edits were not written")
-  if cut: raiseCutWhileEdited(e)
-  if e.unwritten > 0: raiseUnwritten(e)
+  e.finish()
   result = ensureMove e.file
 
 func file*(ed: HeaderEditor): lent SeismicFile {.inline.} =
@@ -771,9 +772,6 @@ func journalPath*(ed: HeaderEditor): lent string {.inline.} =
 func edits*(ed: HeaderEditor): int {.inline.} =
   ## Edits written in this session (no-op edits excluded).
   ed.edits
-
-const cutRefusal = "the file was cut short by another program while it was open; nothing " &
-  "changed (close the editor and open the file again)"
 
 proc commitSpan(ed: var HeaderEditor, at: int64, cur, buf: openArray[byte],
     label: string): string =
@@ -822,7 +820,7 @@ proc editBlock[T](ed: var HeaderEditor, b: BlockRef, firstByte: static int, fiel
   if not ed.file.isOpen: refuse "the file is closed"
   if not ed.file.index.detected: refuse "the file is not SEG-Y, SEG-D or SEG-2"
   if ed.journalDead: refuse "the journal could not be cut back after a failed write; no edits"
-  if ed.file.cutSeen: refuse cutRefusal
+  if ed.stopped(): return false
   if at < 0 or at + size > ed.file.mappedSize: refuse "the header lies outside the file"
   if b.kind in {hbSeg2File, hbSeg2Trace}:
     refuse "SEG-2 headers cannot be edited in place: keyword strings are variable length, " &
@@ -877,7 +875,7 @@ proc writeBytes*(ed: var HeaderEditor, at: int64, bytes: openArray[byte], label:
     return false
   if not ed.file.isOpen: refuse "the file is closed"
   if ed.journalDead: refuse "the journal could not be cut back after a failed write; no edits"
-  if ed.file.cutSeen: refuse cutRefusal
+  if ed.stopped(): return false
   if bytes.len == 0: return true
   if at < 0 or at + bytes.len > ed.file.mappedSize: refuse "the bytes lie outside the file"
   var cur: seq[byte]
@@ -1127,12 +1125,10 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
   if not ed.file.isOpen:
     result.report(sevFatal, dcValidation, "the file is closed", loc = loc)
     return
-  if ed.file.cutSeen:
-    result.report(sevFatal, dcTruncated, cutRefusal, loc = loc)
-    return
   if not ed.flushBatch():
-    result.report(sevFatal, dcIo, "the batch's journal entries cannot be synced; nothing " &
-      "was replayed", loc = loc)
+    let cause = ed.file.stopCause
+    let why = if cause == scNone: "the batch's journal entries cannot be synced" else: $cause
+    result.report(sevFatal, cause.stopCode, why & "; nothing was replayed", loc = loc)
     return
   let mem = ed.file.unsafeMemory
   let file = addr ed.file

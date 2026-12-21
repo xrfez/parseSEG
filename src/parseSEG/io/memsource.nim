@@ -36,6 +36,7 @@
 import std/os
 import records
 import ../private/[filemap, mapguard, netfs, readcache]
+export StopCause
 
 const DefaultMapChunk* = 64 shl 10
   ## Largest chunk a read returns. Small chunks keep a header walk from
@@ -99,17 +100,12 @@ proc resolveAccess*(path: string, access: FileAccess): FileAccess =
   elif unmappedByDefault(onNetworkFileSystem(path)): faUnmapped
   else: faMapped
 
-proc openMemFileSource*(path: string; writable = false; chunk = DefaultMapChunk;
-    access = DefaultAccess): MemFileSource =
-  ## Opens `path` (read-only unless `writable`), mapped or unmapped as
-  ## `access` says (see `FileAccess`; `faAuto` asks the OS once where the
-  ## file lies). Raises `IOError` or `OSError` if it cannot be opened, mapped,
-  ## or its region reserved. An empty file maps nothing and reads as end of
-  ## data.
+proc openDiskSource(path: string, writable: bool, chunk: int, access: FileAccess,
+    previous: MapGuard): MemFileSource =
   let how = resolveAccess(path, access)
   result = MemFileSource(name: path, chunk: max(1, chunk), access: how)
   if how == faUnmapped:
-    let g = newTrackSlot()
+    let g = newTrackSlot(previous)
     try:
       result.cache = openReadCache(path, writable, g)
     except CatchableError:
@@ -133,11 +129,26 @@ proc openMemFileSource*(path: string; writable = false; chunk = DefaultMapChunk;
       result.size = int64(result.mf.size) # the mapped size, not an earlier stat
       when mapsTracked:
         try:
-          result.guard = guardMap(result.mf.mem, result.mf.size, result.mf.handle, writable)
+          result.guard = guardMap(result.mf.mem, result.mf.size, result.mf.handle, writable,
+            previous)
         except OSError:
           result.mf.close()
           result.mapped = false
           raise
+
+proc openMemFileSource*(path: string; writable = false; chunk = DefaultMapChunk;
+    access = DefaultAccess): MemFileSource =
+  ## Opens `path` (read-only unless `writable`), mapped or unmapped as
+  ## `access` says (see `FileAccess`; `faAuto` asks the OS once where the
+  ## file lies). Raises `IOError` or `OSError` if it cannot be opened, mapped,
+  ## or its region reserved. An empty file maps nothing and reads as end of
+  ## data.
+  openDiskSource(path, writable, chunk, access, nil)
+
+proc remapSource*(s: MemFileSource): MemFileSource =
+  ## Replacement writable view for a disk source. Retain the stop state
+  ## before the caller drops its current view.
+  openDiskSource(s.name, true, s.chunk, s.access, s.guard)
 
 proc openMemorySource*(bytes: sink seq[byte]; name: string;
     chunk = DefaultMapChunk): MemFileSource =
@@ -177,22 +188,30 @@ proc readable*(s: MemFileSource): int64 {.inline, raises: [].} =
   min(s.size, s.guard.guardCut)
 
 proc cutShort*(s: MemFileSource): bool {.raises: [].} =
-  ## The file was found shorter than it was opened: by an earlier read, or
-  ## now: this asks the OS for its size (`fstat`, about 0.5 µs) and, when it
-  ## is less than the size opened, records the cut as a read past it would
-  ## (`readable`). False for an empty or closed source, and for a mapped one
-  ## on Windows (where a mapped file cannot be cut).
+  ## The file was found shorter than it was opened: this asks the OS for its
+  ## size (`fstat`, about 0.5 µs) and, when it is less, records the cut as a
+  ## read past it would (`readable`). Also true when an earlier check already
+  ## recorded a shorter file. False when a read failed and the size is
+  ## unchanged (`readFailed`): that is an I/O error, not a cut. False for an
+  ## empty or closed source, and for a mapped one on Windows (where a mapped
+  ## file cannot be cut).
   if s.mapped:
     let n = if s.cache != nil: s.cache.fileSize else: s.guard.guardedFileSize
-    if n >= 0 and n < s.size: s.guard.lowerGuardCut(n)
-  s.readable < s.size
+    if n >= 0 and n < s.size:
+      s.guard.lowerGuardCut(n)
+    result = s.guard.guardShortened
+
+proc stopCause*(s: MemFileSource): StopCause {.inline, raises: [].} =
+  ## Why reads stop at `readable` (the shrink first when a read also failed),
+  ## as `cutShort` and `readFailed` last found. No system call.
+  s.guard.stopCause
 
 proc readFailed*(s: MemFileSource): bool {.inline, raises: [].} =
   ## Mapped: the bytes from `readable` on are gone because a read of them
   ## failed (an I/O error: a network share that went away, a disk error),
   ## not because the file is shorter: its size was unchanged when the read
   ## faulted. Like a cut, it lasts as long as the map: open the file again.
-  ## Unmapped always false: a failed read fails only its own call.
+  ## Unmapped reads can retry. A failure still stops editing for this open.
   s.guard.guardReadFailed
 
 proc mapGuard*(s: MemFileSource): MapGuard {.inline.} =

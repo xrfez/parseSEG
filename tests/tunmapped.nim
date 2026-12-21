@@ -1,3 +1,4 @@
+## Without recording failed pread, the same editor accepted a retry.
 ## Files read unmapped (`OpenOptions.access = faUnmapped`): no map, so a
 ## read that fails or meets a cut is an ordinary failed read, with no signal
 ## handler involved, and a later read tries again.
@@ -9,7 +10,7 @@
 ##   editor, the record reader, SEG-D and SEG-2.
 ## - `failed_reads_retry`: `pread` interposed to fail with EIO: rows fail with
 ##   `dcIo`, header calls and the open raise `IOError`, the editor refuses;
-##   the same calls succeed once reads work again.
+##   reads succeed on retry, but only a fresh open can edit again.
 ## - `network_file_systems_are_read_unmapped`: `statfs` interposed to say NFS
 ##   (and FUSE, SMB): `faAuto` opens unmapped there, mapped elsewhere.
 ## - `same_results_mapped_and_unmapped`: every input file, both ways, and
@@ -30,6 +31,7 @@ import std/[algorithm, assertions, os, osproc, sequtils, strutils]
 import parseSEG
 
 from parseSEG/model/traceindex import unsafeCache
+from parseSEG/model/edit import writeBytes
 
 import parseSEG/private/readcache
 
@@ -257,7 +259,7 @@ else:
 
     block failed_reads_retry:
       # A share that fails: every read past byte `at` fails with EIO. Unmapped,
-      # each call fails on its own, nothing is remembered, and the same calls
+      # a failure stops editing for this open. Reads can retry and the same calls
       # work once the reads do again.
       let p = fresh("survey.sgy")
       var whole: Tensor[float32]
@@ -276,7 +278,7 @@ else:
       let n = f.readTracesInto(0 ..< f.len, t, log)
       doAssert n >= gone.len and log.len == n, $n & " " & $gone.len
       for d in log: doAssert d.code == dcIo and "could not be read" in d.msg, $d
-      doAssert not f.cutShort and not f.readFailed # no cut, nothing sticky
+      doAssert not f.cutShort and f.readFailed, "pread failure forgotten"
       try:
         discard f.traceHeaders(f.len - 1)
         doAssert false, "a header past the failed reads"
@@ -299,14 +301,41 @@ else:
       doAssert not ed.setTraceField(0, "trace.sourceX", 99)
       doAssert ed.log.len > 0 and "could not be read" in ed.log[ed.log.len - 1].msg, $ed.log
       failReadsFrom(-1)
-      doAssert ed.setTraceField(0, "trace.sourceX", 99) # the share is back
-      ed.close()
+      doAssert not ed.setTraceField(0, "trace.sourceX", 99), "edited after failed read"
+      doAssert not ed.writeBytes(0, [1'u8], "text", Location()), "raw edit after EIO"
+      doAssert ed.rollbackJournal().isFatal and ed.applyJournal().isFatal, "replayed after EIO"
+      try:
+        ed.close()
+        doAssert false, "closed after EIO"
+      except IOError as e:
+        doAssert "a read failed" in e.msg and "cut short" notin e.msg, e.msg
+      var freshEditor = openEditor(p, access = faUnmapped)
+      doAssert freshEditor.setTraceField(0, "trace.sourceX", 99)
+      freshEditor.close()
       # The share is back: the same calls read again and give the file's bytes.
       log = DiagLog()
       doAssert f.readTracesInto(0 ..< f.len, t, log) == 0 and log.len == 0
       for i in 1 ..< f.len: doAssert sameRow(t, i, whole, i), $i
       doAssert f.traceHeaders(f.len - 1).len > 0
-      f.close()
+      doAssert f.readFailed and not f.cutShort
+      var takeover = openEditor(move f)
+      doAssert not takeover.setTraceField(0, "trace.sourceX", 100)
+      doAssertRaises(IOError): discard release(move takeover)
+
+    block failed_read_drops_pending:
+      let path = fresh("survey.sgy")
+      let original = readFile(path)
+      var ed = openEditor(path, access = faUnmapped)
+      let journal = readFile(ed.journalPath)
+      ed.beginBatch()
+      doAssert ed.setTraceField(0, "trace.sourceX", 42)
+      ed.file.unsafeCache.dropUnpinned()
+      failReadsFrom(0)
+      doAssertRaises(IOError): discard ed.file.traceHeaders(ed.file.len - 1)
+      failReadsFrom(-1)
+      doAssert not ed.endBatch() and ed.edits == 0, "flushed after EIO"
+      doAssertRaises(IOError): ed.close()
+      doAssert readFile(path) == original and readFile(ed.journalPath) == journal
 
     block a_failed_read_and_a_cut_in_one_call:
       # The read of the last trace fails; the read of an earlier one then finds

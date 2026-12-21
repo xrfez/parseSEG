@@ -235,7 +235,7 @@ when defined(posix):
   proc fileSize*(c: ptr ReadCache): int64 {.raises: [].} =
     ## The file's size now (`fstat`), -1 when it cannot be had.
     var st: Stat
-    if fstat(c.fd, st) == 0: int64(st.st_size) else: -1
+    if regularStat(c.fd, st): int64(st.st_size) else: -1
 
   proc sync*(c: ptr ReadCache): bool {.raises: [].} =
     ## Writes the file's changed data to the device (`fsync`).
@@ -488,7 +488,9 @@ proc readRun(c: ptr ReadCache, i, j: int, err: var int32): tuple[got: int64, st:
   while got < want:
     let n = c.readAt(addr c.base[at + got], int(want - got), at + got, err)
     c.requests.atomicInc
-    if n < 0: return (got, rsFailed)
+    if n < 0:
+      c.guard.noteReadFailure()
+      return (got, rsFailed)
     if n == 0:
       # The file ends here: cut short since it was opened.
       zeroMem(addr c.base[at + got], int((int64(j) shl BlockShift) - at - got))

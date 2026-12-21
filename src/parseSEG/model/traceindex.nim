@@ -202,7 +202,7 @@ proc requireOpen*(f: SeismicFile) {.inline.} =
 
 proc raiseCut(f: SeismicFile) {.noinline, noreturn.} =
   let left = f.map.src.readable
-  let what = if f.map.src.readFailed:
+  let what = if f.map.src.stopCause == scReadFailed:
       " could not be read past byte " & $left & " (an I/O error: a network share or " &
         "disk that failed; " & $f.map.src.size & " bytes mapped)"
     else:
@@ -211,9 +211,8 @@ proc raiseCut(f: SeismicFile) {.noinline, noreturn.} =
   raise (ref SegTruncatedError)(msg: f.path & what & "; open it again", offset: left)
 
 func cutSeen*(f: SeismicFile): bool {.inline.} =
-  ## **Internal.** The file was found cut short while mapped (a read reached
-  ## a page past its new end, or `cutShort` saw it). No system call; not
-  ## exported by `parseSEG`.
+  ## **Internal.** A shrink or failed mapped read lowered the readable
+  ## limit. No system call. Not exported by `parseSEG`.
   f.mapped and f.map.src.readable < f.map.src.size
 
 proc requireUncut*(f: SeismicFile) {.inline.} =
@@ -313,23 +312,33 @@ proc coverHeaders*(f: SeismicFile, cur: var Cursor, trace: int) {.inline.} =
 
 proc cutShort*(f: SeismicFile): bool =
   ## The file was cut short by another program since it was opened: an
-  ## earlier read found it so, or this call does (it asks the OS for the
-  ## file's size, about 0.5 µs). From then on, sample reads fail the traces
-  ## past the cut (zero rows, `dcTruncated`) and calls that read headers,
-  ## keys or raw bytes from the file raise `SegTruncatedError`: close it and
-  ## open it again. False for a closed file, and on Windows, where a mapped
-  ## file cannot be cut. Also true when a read of the file failed with an
-  ## I/O error, its size unchanged (a network share that went away):
-  ## `readFailed` tells the two apart.
+  ## earlier size check found it so, or this call does (it asks the OS for
+  ## the file's size, about 0.5 µs). Stays true after that even if the file
+  ## grows back. From then on, sample reads fail the traces past the cut
+  ## (zero rows, `dcTruncated`) and calls that read headers, keys or raw
+  ## bytes from the file raise `SegTruncatedError`: close it and open it
+  ## again. False for a closed file, on Windows (a mapped file cannot be
+  ## cut), and when a read failed with the size unchanged (`readFailed`):
+  ## that is an I/O error, not a cut.
   f.mapped and f.map.src.cutShort
 
 proc readFailed*(f: SeismicFile): bool =
-  ## The file stopped being readable at `cutShort` because a read of it
-  ## failed (an I/O error: a network share or disk that failed), not because
-  ## another program cut it: its size was unchanged then. Reads past that
-  ## point fail as for a cut (rows with `dcIo`, `SegTruncatedError` from
-  ## header calls) until the file is opened again. No system call.
+  ## A read of the mapped file failed (an I/O error: a network share or disk
+  ## that failed) and its size was unchanged. From the page that failed on,
+  ## reads fail until the file is opened again (rows with `dcIo`,
+  ## `SegTruncatedError` from header calls). A confirmed shrink also sets
+  ## `cutShort`. Either flag stops the editor. No system call.
   f.mapped and f.map.src.readFailed
+
+proc stopCause*(f: SeismicFile): StopCause =
+  ## **Internal.** Why reads of `f` stopped short: a shorter file (`cutShort`,
+  ## asked first: one size check), named before a failed read when both
+  ## happened, or `readFailed`; `scNone` for neither or a closed file. Every
+  ## message about a stop takes its words from here. Not exported by `parseSEG`.
+  if f.mapped:
+    discard f.map.src.cutShort # records a shorter size, as a read past it would
+    result = f.map.src.stopCause
+  else: result = scNone
 
 proc pinMap*(f: SeismicFile): MapPin =
   ## **Internal.** A pin on `f`'s map (an empty pin for a closed file). Any
@@ -391,14 +400,16 @@ proc requireWholeOpen(f: SeismicFile) =
   # raises: the next open tries again.
   if f.mapped and f.map.src.walkError.len > 0:
     raise newException(IOError, f.map.src.walkError & " (while it was opened)")
-  if f.mapped and f.map.src.cutShort:
-    if f.map.src.readFailed:
-      raise newException(IOError, f.path & " could not be read past byte " &
-        $f.map.src.readable & " while it was opened (an I/O error: a network share or " &
-        "disk that failed); open it again")
+  case f.stopCause
+  of scShrink:
     raise newException(IOError, f.path & " was cut short while it was opened (" &
       $f.map.src.size & " bytes mapped, " & $f.map.src.readable & " left); open it again " &
       "once it stops changing")
+  of scReadFailed:
+    raise newException(IOError, f.path & " could not be read past byte " &
+      $f.map.src.readable & " while it was opened (an I/O error: a network share or " &
+      "disk that failed); open it again")
+  of scNone: discard
 
 var memoryOpens: int # opens of files in memory, for `SeismicFile.memId`; under `mapLock`
 var totalOpens: int # every open, for `SeismicFile.openNo`; under `mapLock`
@@ -462,6 +473,7 @@ proc openSource(src: MemFileSource, path: string, twosComplement8015, keys, writ
         raise newException(ValueError, path & " holds multiplexed SEG-D, which cannot be " &
           "edited in place; convert it to a demultiplexed file first (`parseseg convert " &
           "--to=segd`, `convertSegdRevision`) and edit that")
+      f.requireWholeOpen()
       f.openDemultiplexed(twosComplement8015, keys, demuxDir, progress, access)
   else:
     f.idx.contiguous = true
@@ -639,7 +651,7 @@ proc remapWritable*(f: var SeismicFile) =
       "edited in place; convert it to a demultiplexed file first (`parseseg convert " &
       "--to=segd`, `convertSegdRevision`) and edit that")
   # As in `openMapped`, open the source before the ref and keep the file's access mode.
-  let src = openMemFileSource(f.path, writable = true, access = f.access)
+  let src = f.map.src.remapSource()
   let m = MapRef(src: src) # unmapped on a raise
   if m.src.size != f.map.src.size:
     raise newException(ValueError, f.path & " changed size since it was opened (" &
@@ -1920,4 +1932,8 @@ proc saveIndex*(f: SeismicFile, path: string) =
     raise newException(ValueError, f.path & " changed since it was opened; open it again")
   var head, tail: Hold
   f.holdEnds(head, tail)
+  let cause = f.stopCause
+  if cause != scNone:
+    raise newException(ValueError, f.path & " cannot be cached because " & $cause &
+      "; open it again")
   writeIndexCache(path, f.cacheKey, f.idx, f.walkLog, f.hasKeys)

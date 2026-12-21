@@ -1,3 +1,4 @@
+## Dropping the original without a final check hid a shrink during the first walk.
 ## Multiplexed SEG-D (task 4.7): the scan walker, the 0015 transcoding and
 ## the other multiplexed codes, demultiplexing into traces, the demultiplexed
 ## copy, and `openSeismic` on a multiplexed file. There is no real
@@ -517,6 +518,18 @@ proc main*() =
     var gf = openSeismic(tmp / "m15geo.sgd")
     doAssert gf.demuxPath.len == 0 and gf.len == 12 and not gf.index.segdRecords[0].multiplexed
     gf.close()
+
+  when defined(posix):
+    block shrink_before_demultiplexing:
+      let path = tmp / "short-mux.sgd"
+      copyFile(tmp / "m15.sgd", path)
+      let size = getFileSize(path)
+      let hook: Progress = proc (walked, total: int64): bool =
+        if walked == size:
+          try: writeFile(path, "")
+          except IOError: doAssert false
+        true
+      doAssertRaises(IOError): discard openSeismic(path, progress = hook)
 
   block demultiplexed_copies_are_not_cached:
     # 14.3e: the index belongs to a temporary copy, so there is no cache.

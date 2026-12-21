@@ -1,3 +1,4 @@
+## With a fresh guard on takeover an edit landed through the old index after regrowth.
 ## In-place header edits with an undo journal (task 6.6).
 
 import std/[assertions, options, os, strutils]
@@ -162,6 +163,34 @@ proc chainStates(path, journal: string, original: seq[byte]): seq[seq[byte]] =
 
 proc main*() =
   tmp = scratchDir("parseseg_tedit")
+
+  when defined(posix):
+    for access in [faMapped, faUnmapped]:
+      let path = tmp / ("regrown-" & $access & ".sgy")
+      let journal = path & ".edits.nif"
+      writeTinySegy(path, teAscii)
+      let original = readFile(path)
+      var f = openSeismic(path, opts = OpenOptions(access: access))
+      writeFile(path, original[0 .. ^2])
+      doAssert f.cutShort
+      writeFile(path, original)
+      var ed = openEditor(move f)
+      doAssert not ed.setTraceField(0, "trace.sourceX", 99), "edit after regrowth"
+      doAssert ed.file.cutShort and not ed.file.readFailed and ed.edits == 0
+      doAssert ed.log[0].code == dcTruncated and "cut short" in ed.log[0].msg
+      doAssertRaises(IOError): ed.close()
+      doAssert readFile(path) == original and not fileExists(journal), "journal on stopped open"
+      var clean = openEditor(path, access = access)
+      var released = release(move clean)
+      writeFile(path, original[0 .. ^2])
+      doAssert released.cutShort
+      writeFile(path, original)
+      var again = openEditor(move released)
+      doAssertRaises(IOError): discard release(move again)
+      var freshEditor = openEditor(path, access = access)
+      doAssert freshEditor.setTraceField(0, "trace.sourceX", 99)
+      freshEditor.close()
+      doAssert rollbackJournal(path, journal).len == 0 and readFile(path) == original
 
   sampleBlock segy_trace_and_binary_edits_and_rollback:
     let (path, journal) = fresh("BO_3D-Inglewood_rev21_v7.sgy")

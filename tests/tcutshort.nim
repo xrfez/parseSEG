@@ -1,3 +1,4 @@
+## Treating a failed page as a shrink set both flags before any shrink was seen.
 ## Not on Windows: it cuts a mapped file with truncate(2) and reads the map past the cut
 ## (SIGBUS); Windows refuses to cut a file that has a mapped view.
 ##
@@ -401,6 +402,30 @@ proc main*() =
       doAssertRaises(IOError): ed.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard
+    block non_regular_size_is_unknown:
+      # A pipe reports size zero. With no regular-file check both the size
+      # probe and the fault handler mistook that for a confirmed shrink.
+      for access in [faMapped, faUnmapped]:
+        let path = fresh("survey.sgy")
+        var f = openSeismic(path, opts = OpenOptions(access: access))
+        var st: Stat
+        doAssert stat(path.cstring, st) == 0
+        var ends: array[2, cint]
+        doAssert pipe(ends) == 0
+        for fd in cint(3)..cint(4096):
+          var s: Stat
+          if fstat(fd, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino:
+            doAssert dup2(ends[0], fd) == fd
+            break
+        discard posix.close(ends[0])
+        discard posix.close(ends[1])
+        doAssert not f.cutShort, "pipe size counted as shrink"
+        if access == faMapped:
+          cut(path, pageSize)
+          doAssertRaises(SegTruncatedError): discard f.traceHeaders(f.len - 1)
+          doAssert f.readFailed and not f.cutShort, "fault mistook pipe for shrink"
+        f.close()
+
     block a_read_that_fails_is_no_cut:
       # On a network share a mapped read faults (`SIGBUS`) when the share or the
       # server goes away, the file's size unchanged: an I/O error, not a cut.
@@ -419,6 +444,8 @@ proc main*() =
         var s: Stat
         if fstat(i, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino: fd = i
       doAssert fd >= 0, "parseSEG keeps the file's descriptor open"
+      let saved = dup(fd)
+      doAssert saved >= 0
       let other = posix.open(cstring(tmp / "larger.bin"), O_RDWR or O_CREAT, 0o600)
       doAssert other >= 0 and ftruncate(other, Off(4 * getFileSize(p))) == 0
       doAssert dup2(other, fd) == fd
@@ -428,7 +455,7 @@ proc main*() =
       var log: DiagLog
       var t = newTraceTensor[float32](f.len, f.maxSamples)
       doAssert f.readTracesInto(0 ..< f.len, t, log) == f.pastCut(at).len
-      doAssert f.readFailed and f.cutShort
+      doAssert f.readFailed and not f.cutShort, "failure reported as shrink"
       doAssert log.len > 0
       for d in log: doAssert d.code == dcIo and "I/O error" in d.msg, $d
       try:
@@ -436,6 +463,18 @@ proc main*() =
         doAssert false, "a header past the failed read"
       except SegTruncatedError as e:
         doAssert "could not be read past byte " & $at in e.msg, e.msg
+      # Once the real size is visible, the same rows and headers name the shrink.
+      doAssert dup2(saved, fd) == fd
+      discard posix.close(saved)
+      doAssert f.cutShort and f.readFailed, "forgot shrink after failure"
+      log = DiagLog()
+      doAssert f.readTracesInto(0 ..< f.len, t, log) > 0
+      doAssert log[0].code == dcTruncated, "shrink must take precedence"
+      try:
+        discard f.traceHeaders(f.len - 1)
+        doAssert false
+      except SegTruncatedError as e:
+        doAssert "cut short" in e.msg
       f.close()
       block:
         # A cut is still a cut.

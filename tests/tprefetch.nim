@@ -1,3 +1,4 @@
+## Without shared state a fault on the pinned old map left the new view writable.
 ## Read-ahead on worker threads (task 6.3; workers, ring cap, quickFirst 15.3-11).
 
 # test-separate: needs -d:nimAllocStats from tprefetch.nims
@@ -6,7 +7,9 @@ import std/[assertions, os, random, strutils]
 when defined(windows):
   import std/[winlean, widestrs]
 
-import parseSEG/model/[traceindex, prefetch, tracerows]
+import parseSEG/model/[traceindex, prefetch, tracerows, edit]
+
+import parseSEG/private/readcache
 
 import ./utils/testutils
 
@@ -74,6 +77,38 @@ proc sameChunks(a, b: seq[PrefetchChunk[float32]], what: string) =
     doAssert $a[i].log == $b[i].log, what
 
 proc main*() =
+  when defined(posix) and not defined(parseSegNoMapGuard):
+    let dir = scratchDir("parseseg_pin")
+    let path = dir / "pin.sgy"
+    let original = readFile(demoDir() / "survey.sgy")
+    for access in [faMapped, faUnmapped]:
+      for pinFirst in [true, false]:
+        writeFile(path, original)
+        var f = openSeismic(path, opts = OpenOptions(access: access))
+        let last = f.len - 1
+        var p = newPrefetcher[float32](f, 0..0)
+        var chunk: PrefetchChunk[float32]
+        doAssert p.next(chunk) and chunk.failed == 0
+        let cache = f.unsafeCache
+        if cache != nil: cache.dropUnpinned()
+        var ed = openEditor(move f)
+        var released = release(move ed)
+        ed = openEditor(move released)
+        if not pinFirst: ed.close()
+        var clean = openSeismic(path)
+        writeFile(path, original[0 ..< original.len div 2])
+        p.seek(last..last)
+        doAssert p.next(chunk) and chunk.failed == 1 and chunk.log[0].code == dcTruncated
+        writeFile(path, original)
+        p.close()
+        doAssert not clean.cutShort
+        clean.close()
+        if pinFirst:
+          doAssert ed.file.cutShort, "old pin lost its stop"
+          doAssert not ed.setTraceField(0, "trace.sourceX", 99)
+          doAssertRaises(IOError): ed.close()
+    removeDir(dir)
+
   block sequential_reads_match_range_reads:
     for n in files:
       if fileExists(src(n)):

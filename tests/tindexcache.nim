@@ -1,3 +1,4 @@
+## Without the live stop check a restored stamp let a stopped index be saved.
 ## Index sidecar cache (task 14.3e): `saveIndex` / `openSeismic(cache =)`.
 ## A cached index equals the rebuilt one field by field (the whole
 ## `TraceIndex`, compared through its binary snapshot, plus the main fields
@@ -117,6 +118,28 @@ proc main*() =
   bo = sampleOr("BO_3D-Inglewood_rev21_v7.sgy")
 
   # ---------------------------------------------------------------- round trip --
+
+  when defined(posix):
+    let path = tmp / "restored.sgy"
+    let cache = path & ".pidx"
+    copyFile(bo, path)
+    setLastModificationTime(path, fromUnix(1_700_000_000))
+    var initial = openSeismic(path)
+    initial.saveIndex(cache)
+    initial.close()
+    let original = readFile(path)
+    let stamp = getLastModificationTime(path)
+    var f = reopen(path, cache)
+    doAssert f.fromCache
+    writeFile(path, original[0 .. ^2])
+    doAssert f.cutShort
+    writeFile(path, original)
+    setLastModificationTime(path, stamp)
+    doAssertRaises(ValueError): f.saveIndex(cache)
+    f.close()
+    var clean = reopen(path, cache)
+    doAssert clean.fromCache and not clean.cutShort and not clean.readFailed
+    clean.close()
 
   block cached_index_equals_rebuilt:
     for p in fixtures():
