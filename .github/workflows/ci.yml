@@ -58,6 +58,12 @@ jobs:
       - name: Threaded tests under ASan/LSan (fails on any leak)
         run: nim asan
 
+      # The Windows branches of the tests, compiled against the real
+      # windows.h before the Windows job sees them: a binding whose pointer
+      # types differ from the header's fails here. Nothing is run.
+      - name: Build every test for Windows (zig cc)
+        run: nim winCross
+
       # A broken link or an RST style warning fails it.
       - name: Build the API docs
         run: nim docs

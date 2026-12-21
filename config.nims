@@ -107,6 +107,13 @@ task testUnmapped, "Run the test suite with every file unmapped, in the read cac
   selfExec "c -r --hints:off -d:parseSegUnmapped -d:parseSegReadCacheStress" & dev() &
     "tests/tester.nim"
 
+task winCross, "Build every test for Windows with zig cc (x86_64-windows-gnu); runs none":
+  ## The Windows branches of the tests, compiled against the real `windows.h`
+  ## from any host with `zig`: a binding whose pointer types differ from the
+  ## header's fails the build. The programs stay in the tester's cache (wine
+  ## runs them).
+  selfExec "c -r --hints:off" & dev() & "tests/tester.nim --cross-windows"
+
 task asan, "Run the threaded tests under ASan/LSan (any leak or memory error fails)":
   ## Covers threaded decoding and leap-table replacement. Needs gcc or clang
   ## with libasan. Each test gets its own nimcache under nimcache/asan.

@@ -7,6 +7,17 @@ import parseSEG
 
 import ./utils/srcnames
 
+const privateDir = block:
+  # Read at compile time, so opened by the build host: in a build for Windows
+  # from a POSIX host `parentDir` and `/` give a path with `\`, which that
+  # host cannot open. Every system opens this one.
+  const here = currentSourcePath()
+  var cut = here.len
+  for _ in 0..1: # the file's name, then `tests`
+    dec cut
+    while cut > 0 and here[cut - 1] notin {'/', '\\'}: dec cut
+  here[0 ..< cut] & "src/parseSEG/private/"
+
 proc main*() =
   doAssert TraceHeaderSize == 240
 
@@ -45,7 +56,7 @@ proc main*() =
         skip: static openArray[string]): untyped =
       result = newStmtList()
       for m in mods:
-        for n in exportedNames(staticRead(srcDir / "parseSEG" / "private" / m & ".nim")):
+        for n in exportedNames(staticRead(privateDir & m & ".nim")):
           if n notin skip:
             result.add newCall(bindSym"doAssert",
               newCall(bindSym"not", newCall(bindSym"declared", ident(n))),

@@ -237,6 +237,11 @@ proc memory*(s: MemFileSource): ptr UncheckedArray[byte] {.inline.} =
   elif s.mapped: cast[ptr UncheckedArray[byte]](s.mf.mem)
   else: nil
 
+when defined(parseSegFlushHook):
+  var afterFlush*: proc (g: MapGuard) {.nimcall, gcsafe, raises: [].}
+    ## Tests: called at the end of each `flush` of a disk file that did not
+    ## raise, with the file's guard. Nil does nothing.
+
 proc flush*(s: MemFileSource) =
   ## Writes modified pages of a writable mapping back to the file (unmapped:
   ## the written bytes to the device, `fsync`; raises `IOError` when it
@@ -252,6 +257,8 @@ proc flush*(s: MemFileSource) =
       raise newException(IOError, "cannot write " & s.name &
         " back: a read of its map failed and the map is gone; open it again")
     s.mf.flush()
+  when defined(parseSegFlushHook):
+    if afterFlush != nil: afterFlush(s.guard)
 
 proc readFailure(s: MemFileSource, at: int64): ref IOError =
   result = newException(IOError, s.name & " could not be read at byte " & $at & " (" &

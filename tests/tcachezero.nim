@@ -16,7 +16,7 @@ import parseSEG/private/[indexcache, mapguard]
 import ./utils/testutils
 
 when defined(windows):
-  proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr uint32): int32 {.
+  proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
     stdcall, importc: "VirtualProtect", header: "<windows.h>", raises: [].}
   proc unmapView(a: pointer): int32 {.stdcall, importc: "UnmapViewOfFile",
     header: "<windows.h>", raises: [].}
@@ -52,7 +52,7 @@ proc zeroView(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises:
   doAssert g != nil and size > 0 and mem != nil
   let (base, span) = pageSpan(mem, size)
   when defined(windows):
-    var old: uint32
+    var old: culong # DWORD: `unsigned long`, 32 bits on Windows
     if virtualProtect(base, csize_t(span), pageReadWrite, addr old) != 0:
       zeroMem(mem, int(size))
     else:

@@ -252,6 +252,7 @@ CI builds the command line tool and runs the test suite on Linux and Windows.
 atlas rep atlas.lock   # fetch the pinned dependencies into deps/
 nim test               # the test suite, compiled once (nim testRelease: release and danger; nim asan: ASan/LSan)
 nim c -r tests/tfoo.nim   # one test
+nim winCross           # every test built for Windows with zig cc, from any host (none is run)
 nim bench              # benchmarks (docs/benchmarks.md)
 nim docs               # API docs into htmldocs/
 ```

@@ -5,6 +5,7 @@
 ##   nim c -r tests/tester.nim -- tfoo       # one test, through the runner
 ##   PARSESEG_TEST_SEPARATE=1 nim test      # the old way: compile each file
 ##   nim c -r tests/tester.nim -- --separate
+##   nim winCross                            # build them for Windows, run none
 ##
 ## The checks of a test live in `proc main*()` and the file ends with
 ## `when isMainModule: main()`, so importing it runs nothing. The runner
@@ -19,6 +20,17 @@
 ## file does not stop the run: every file runs, every failure is listed at the
 ## end and the exit code is 1, so one run shows them all
 ## (`PARSESEG_TEST_KEEP_GOING=1` does that on any platform).
+##
+## `--cross-windows` (`nim winCross`) runs nothing: it builds the aggregate
+## and every separate file for x86_64-windows-gnu with `zig cc`, the files
+## Windows leaves out left out, so the Windows branches of a test written on
+## another system are compiled against the real `windows.h` before a Windows
+## machine sees them. A pointer of another type than the header declares
+## fails the build (`-Werror=incompatible-pointer-types`: a newer MinGW gcc
+## refuses it too). The programs stay in the build cache, for wine. Seen
+## failing with the old protection of `VirtualProtect` bound as `ptr uint32`
+## in one test (the header has `PDWORD`, an `unsigned long *`): "incompatible
+## pointer types passing 'NU32 *' to parameter of type 'PDWORD'".
 
 import std/[algorithm, os, osproc, strutils]
 
@@ -73,11 +85,22 @@ proc nimString(s: string): string =
     result.add c
   result.add '"'
 
-proc testFiles(testDir: string): seq[string] =
+proc testFiles(testDir: string, forWindows = defined(windows)): seq[string] =
   for f in walkFiles(testDir / "t*.nim"):
-    if f.extractFilename != "tester.nim" and not (defined(windows) and markedNotWindows(f)):
+    if f.extractFilename != "tester.nim" and not (forWindows and markedNotWindows(f)):
       result.add f
   result.sort()
+
+proc crossFlags(root: string): string =
+  ## The flags of a build for x86_64-windows-gnu with `zig cc`
+  ## (`tools/zigcc`, or a `zigcc` on the PATH).
+  if findExe("zig").len == 0: fatal "--cross-windows needs zig on the PATH"
+  let found = findExe("zigcc")
+  let cc = quoteShell(if found.len > 0: found
+    else: root / "tools" / (when defined(windows): "zigcc.cmd" else: "zigcc"))
+  " --os:windows --cpu:amd64 --cc:clang --clang.exe:" & cc & " --clang.linkerexe:" & cc &
+    " --passC:\"-target x86_64-windows-gnu -Werror=incompatible-pointer-types\"" &
+    " --passL:\"-target x86_64-windows-gnu\""
 
 proc writeCfg(dir, root: string) =
   ## Search paths the aggregate needs. It lives in the build cache, so it
@@ -135,7 +158,7 @@ proc checkMarkers(testDir: string) =
   for name in ["tcommitfail.nim", "tguardslot.nim", "tkeyfields.nim", "tprefetch.nim",
       "tblockedclose.nim", "tboundedclose.nim", "treadwait.nim", "tunmapped.nim",
       "tcutshort.nim", "tconvert.nim", "twinguard.nim", "twinguardslot.nim",
-      "tcachezero.nim"]:
+      "tcachezero.nim", "tgeomflush.nim"]:
     doAssert markedSeparate(testDir / name), name & " lost its test-separate line"
 
 proc stem(path: string): string = path.extractFilename.changeFileExt("")
@@ -146,17 +169,20 @@ when isMainModule:
   checkMarkers(testDir)
   var wanted: seq[string] = @[]
   var separateAll = getEnv("PARSESEG_TEST_SEPARATE") == "1"
+  var cross = false
   for a in commandLineParams():
     if a == "--":
       discard
     elif a == "--separate":
       separateAll = true
+    elif a == "--cross-windows":
+      cross = true
     elif a.startsWith("-"):
       fatal "unknown option " & a
     else:
       wanted.add a
   let keepOn = keepGoing or getEnv("PARSESEG_TEST_KEEP_GOING") == "1"
-  var files = testFiles(testDir)
+  var files = testFiles(testDir, defined(windows) or cross)
   if wanted.len > 0:
     var picked: seq[string] = @[]
     for w in wanted:
@@ -167,9 +193,31 @@ when isMainModule:
       if found.len == 0: fatal "no such test: " & w
       picked.add found
     files = picked
-  let cache = getTempDir() / ("parseseg_tests" & mode.replace(" -d:", "_"))
+  let cache = getTempDir() / ("parseseg_tests" & (if cross: "_windows" else: "") &
+    mode.replace(" -d:", "_"))
   createDir(cache)
   let compiler = getCurrentCompilerExe().quoteShell
+  if cross:
+    # Its own nimcache for each program: the host's build of the same file
+    # must not meet objects made for another system.
+    let flags = " c --hints:off" & mode & crossFlags(root) & " --outdir:" & quoteShell(cache)
+    var built = 0
+    var aggregated: seq[string] = @[]
+    for f in files:
+      if separateAll or markedSeparate(f):
+        exec compiler & flags & " --nimcache:" & quoteShell(cache / "nimcache" / stem(f)) &
+          " " & quoteShell(f)
+        inc built
+      else:
+        aggregated.add stem(f)
+    if aggregated.len > 0:
+      writeCfg(cache, root)
+      writeAggregate(cache, aggregated)
+      exec compiler & flags & " --nimcache:" & quoteShell(cache / "nimcache" / "alltests") &
+        " " & quoteShell(cache / "alltests.nim")
+    echo built + aggregated.len, " test files built for Windows (x86_64-windows-gnu, zig cc) in ",
+      cache, "; none was run."
+    quit 0
   var aggregate: seq[string] = @[]
   var alone: seq[string] = @[]
   for f in files:

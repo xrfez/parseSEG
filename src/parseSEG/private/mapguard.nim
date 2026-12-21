@@ -587,7 +587,7 @@ proc stopCause*(g: MapGuard): StopCause {.inline, raises: [].} =
   elif g.guardReadFailed: scReadFailed
   else: scNone
 
-when defined(parseSegCacheZeroHook):
+when defined(parseSegCacheZeroHook) or defined(parseSegFlushHook):
   proc noteFailedView*(g: MapGuard) {.raises: [].} =
     ## Tests: a mapped read failed and the bytes are gone (cut 0, the failure
     ## recorded, not a shorter file), as the Windows handler records it.
