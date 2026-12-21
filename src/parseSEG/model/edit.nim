@@ -1190,7 +1190,10 @@ proc replaceTextHeader*(ed: var HeaderEditor, lines: openArray[string],
 proc reloadHeaders(ed: var HeaderEditor) =
   # The index's copies of the headers a journal can touch (the SEG-Y textual
   # and binary headers, SEG-D GH#1 and Rev 1/2 source headers) and the stored
-  # keys, re-read from the map after a replay.
+  # keys, re-read from the map after a replay. Once a stop is recorded
+  # (`stopSeen`: also one this call's reads find) nothing more is stored:
+  # what a read past it gives is zeros. The caller reports that stop.
+  if ed.file.stopSeen: return
   template ix: untyped = ed.file.mindex
   let mem = ed.file.unsafeMemory
   let size = ed.file.mappedSize
@@ -1200,26 +1203,42 @@ proc reloadHeaders(ed: var HeaderEditor) =
     let textAt = int64(ix.segy.tapeLabel.len)
     if textAt >= 0 and textAt + int64(TextHeaderSize) <= size:
       ed.file.holdBytes(held, textAt, textAt + TextHeaderSize)
-      ix.segy.text = decodeTextHeader(mem.toOpenArray(int(textAt),
-        int(textAt) + TextHeaderSize - 1))
-    let b = ix.locateBlock(hsFile, 0, "binary").blk
-    if b.offset >= 0 and b.offset + b.size <= size:
-      ed.file.holdBytes(held, b.offset, b.offset + b.size)
-      ix.segy.binary = decodeBinaryHeader(mem.toOpenArray(int(b.offset),
-        int(b.offset) + b.size - 1), b.order)
+      if not ed.file.stopSeen:
+        let text = decodeTextHeader(mem.toOpenArray(int(textAt),
+          int(textAt) + TextHeaderSize - 1))
+        if not ed.file.stopSeen: ix.segy.text = text
+    if not ed.file.stopSeen:
+      let b = ix.locateBlock(hsFile, 0, "binary").blk
+      if b.offset >= 0 and b.offset + b.size <= size:
+        ed.file.holdBytes(held, b.offset, b.offset + b.size)
+        if not ed.file.stopSeen:
+          let binary = decodeBinaryHeader(mem.toOpenArray(int(b.offset),
+            int(b.offset) + b.size - 1), b.order)
+          if not ed.file.stopSeen: ix.segy.binary = binary
   of skSegd:
     for rec in ix.segdRecords.mitems:
+      if ed.file.stopSeen: break
       let a = int(rec.offset)
       if a < 0 or a + SegdBlockSize > size: continue
       ed.file.holdBytes(held, a, min(size, a + SegdBlockSize * (2 + rec.sourceHeaders.len)))
-      rec.gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, a + SegdBlockSize - 1))
+      if ed.file.stopSeen: break
+      let gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, a + SegdBlockSize - 1))
+      if ed.file.stopSeen: break
+      rec.gh1 = gh1
       if not rec.isRev3 and rec.gh2.isSome:
+        var srcStopped = false
         for n in 0 ..< rec.sourceHeaders.len:
           let at = a + SegdBlockSize * (n + 2) # block gh<n + 3>
           if at + SegdBlockSize <= size:
-            rec.sourceHeaders[n] = decodeBlock[SegdGeneralHeaderN](mem.toOpenArray(at,
+            let src = decodeBlock[SegdGeneralHeaderN](mem.toOpenArray(at,
               at + SegdBlockSize - 1))
+            if ed.file.stopSeen:
+              srcStopped = true
+              break
+            rec.sourceHeaders[n] = src
+        if srcStopped: break
   else: discard
+  if ed.file.stopSeen: return
   ed.refreshAllKeys()
   ed.file.refreshSegyInterval()
 
@@ -1254,7 +1273,15 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
       "replay: it ended there, and the index's copies of the headers are as before; open " &
       "the file again before editing", loc = loc)
   else:
-    try: ed.reloadHeaders()
+    try:
+      ed.reloadHeaders()
+      let after = ed.file.stopCause
+      if after != scNone:
+        # The replay's own reads missed it; the header re-read found it.
+        ed.stopLogged = true
+        result.report(sevFatal, after.stopCode, ed.file.path & ": " & $after &
+          " while re-reading the headers after the replay; copies past the stop were not " &
+          "stored; open the file again before editing", loc = loc)
     except IOError as e: # unmapped: the headers cannot be read back now
       result.report(sevError, dcIo, e.msg & "; the index's copies of the headers are as before",
         loc = loc)
@@ -1265,7 +1292,9 @@ proc rollbackJournal*(ed: var HeaderEditor): DiagLog =
   ## index's copies of the edited headers (SEG-Y textual and binary, SEG-D
   ## GH#1 and source headers) and refreshes the stored keys (bumping
   ## `keysRevision` when they change), so a viewer holding the
-  ## editor sees the file as it was. A batch is written first; when its
+  ## editor sees the file as it was. A stop found while re-reading is a fatal
+  ## diagnostic naming it: copies past the stop are left as they were. A batch
+  ## is written first; when its
   ## journal entries cannot be synced, nothing is undone (a fatal
   ## diagnostic). The journal keeps its entries: `applyJournal(ed)` redoes
   ## them. The undo itself is not journaled.

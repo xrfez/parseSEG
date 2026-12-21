@@ -121,7 +121,8 @@ component); the trace's other keys follow its headers. After a join that filled 
 coordinates only, an edit of the header's receiver coordinates shows in the keys, and the
 offset and midpoint the join derived are derived again. On the open editor,
 `rollbackJournal(ed)` and `applyJournal(ed)` undo and redo the session's journal and refresh
-the cached headers and keys too.
+the cached headers and keys too. A re-read that meets a stop is a fatal line; copies past
+the stop stay as they were.
 
 ```nim
 import std/os

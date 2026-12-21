@@ -446,6 +446,41 @@ when defined(linux):
     doAssert ed.file.keysRevision == revision, "refreshed after the stop"
     doAssertRaises(IOError): ed.close()
 
+  proc aReloadAfterUndoMeetsTheStop(pageSize: int64) =
+    ## Multi-record SEG-D: undo or redo of an edit below a cut the size check
+    ## misses re-reads a later record from the zero page and stores it
+    ## (formatCode 0, was 8058; its source point 0) while record 0 is
+    ## restored, and the log is empty. Seen failing without the `stopSeen`
+    ## recheck before each store in `reloadHeaders`, and without the report
+    ## after that reload.
+    let one = readFile(demoDir() / "record.sgd")
+    for undo in [true, false]:
+      let p = tmp / ("reload_" & $undo & ".sgd")
+      writeFile(p, one & one & one)
+      var ed = openEditor(openSeismic(p, keys = true))
+      let hour = ed.file.index.segdRecords[0].gh1.hour
+      let later = ed.file.index.segdRecords[1]
+      doAssert later.gh1.formatCode == 8058
+      doAssert later.sourceHeaders[0].sourcePointNumber != 0
+      doAssert ed.setRecordField(0, "gh1.hour", (hour + 1) mod 24)
+      if not undo:
+        let undone = ed.rollbackJournal()
+        doAssert not undone.isFatal, $undone
+      let rec1 = ed.file.index.segdRecords[1].offset
+      let cutAt = rec1 and not (pageSize - 1) # the page record 1's GH#1 is on
+      doAssert ed.file.index.segdRecords[0].offset + 32 <= cutAt and rec1 >= cutAt
+      blindSize(p, handlerSees = false)
+      cut(p, cutAt)
+      let r = if undo: ed.rollbackJournal() else: ed.applyJournal()
+      unblind()
+      let want = if undo: hour else: (hour + 1) mod 24
+      doAssert ed.file.index.segdRecords[0].gh1.hour == want, $undo
+      doAssert ed.file.index.segdRecords[1].gh1.formatCode == 8058, $undo & ": zero page"
+      doAssert ed.file.index.segdRecords[1].sourceHeaders[0].sourcePointNumber ==
+        later.sourceHeaders[0].sourcePointNumber, $undo & ": source header from the zero page"
+      doAssert r.isFatal and "a read failed" in $r, $undo & ": " & $r
+      doAssertRaises(IOError): ed.close()
+
   proc aPlainWriteErrorMissesOnlyItsSpan() =
     ## Unmapped, a `pwrite` that fails with the file whole is no stop: only
     ## its span misses (counted unwritten, the journal keeps it), the later
@@ -1016,6 +1051,9 @@ proc main*() =
 
     block a_replay_that_meets_the_stop:
       aReplayThatMeetsTheStop()
+
+    block a_reload_after_undo_meets_the_stop:
+      aReloadAfterUndoMeetsTheStop(pageSize)
 
   block the_handler:
     # With the guard, parseSEG's handler takes `SIGBUS` from the first open on;
