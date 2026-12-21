@@ -29,11 +29,11 @@
 ##
 ## Windows refuses to cut a mapped file, but a view's read can still fail
 ## (an in-page error: a disk or a share gone, a detached virtual disk). Every
-## view is registered there too, with its file's handle, the `state` of its
-## range and the status of a failed read. A vectored exception handler,
-## installed with the first map, answers an in-page error inside a live view
-## by setting the cut to 0 and the failed flag (POSIX lowers the cut to the
-## faulting page), stores the NTSTATUS (`guardStatus`), unmaps the view and
+## view is registered there too, with its file's handle and the `state` of
+## its range. A vectored exception handler, installed with the first map,
+## answers an in-page error inside a live view by setting the cut to 0 and
+## the failed flag (POSIX lowers the cut to the faulting page), stores the
+## NTSTATUS beside them in the open's stop (`guardStatus`), unmaps the view and
 ## reserves its range so the faulting read goes on over zeros. The whole file
 ## then reads as gone until it is opened again (readable 0; every read fails).
 ## Any other exception passes on to the handlers after it. Seen on
@@ -93,6 +93,7 @@ type
     cut: Atomic[int64]      # bytes still in the file; high(int64) until a cut is seen
     shortened: Atomic[bool] # a shorter file was seen, even if a read also failed
     failed: Atomic[bool]    # a mapped or positional read failed
+    status: Atomic[uint32]  # Windows: the NTSTATUS of the last failed mapped read; 0 until one
 
   GuardSlot = object
     used: bool               # taken; read and changed under `guardLock`
@@ -101,7 +102,6 @@ type
     writable: bool           # the map is writable: the zero pages are too
     stop: ptr StopState      # retained before publication, until all handlers leave
     state: Atomic[ViewState] # what the range holds; set by a handler inside the slot
-    status: Atomic[uint32]   # Windows: the NTSTATUS of a failed read; 0 until one
     base: Atomic[uint]
       # the map's address, a generation in its low (page offset) bits; 0
       # while the slot is free: a slot reused for a map at the same address
@@ -379,7 +379,7 @@ elif mapsGuarded and defined(windows):
     # stop first (a reader that meets the zeros finds it), then the view
     # unmapped and its range reserved, which no other allocation may take
     # meanwhile (else `vsLost`: the range is not ours, the fault passes on).
-    atomicStore(cast[ptr uint32](addr s.status), status, atomicSeqCst)
+    atomicStore(cast[ptr uint32](addr s.stop.status), status, atomicSeqCst)
     atomicStore(cast[ptr bool](addr s.stop.failed), true, atomicSeqCst)
     s.lowerCut(0)
     let at = cast[pointer](base)
@@ -495,7 +495,6 @@ proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
       result.writable = writable
       result.stop = retainStop(previous)
       result.state.store(vsLive, moRelaxed)
-      result.status.store(0, moRelaxed)
       result.busy.store(0, moRelaxed)
       result.gen = (result.gen + 1) and pageMask
       # Last: the handler may see it now. A map's address is page aligned, so
@@ -572,9 +571,10 @@ proc viewReplaced*(g: MapGuard): bool {.inline, raises: [].} =
   g != nil and g.state.load(moAcquire) != vsLive
 
 proc guardStatus*(g: MapGuard): uint32 {.inline, raises: [].} =
-  ## Windows: the NTSTATUS of the failed read that replaced the view (the
-  ## in-page error's own status); 0 until one, and on POSIX.
-  if g == nil: 0'u32 else: g.status.load(moAcquire)
+  ## Windows: the NTSTATUS of the last failed read that replaced a view of
+  ## this open (the in-page error's own status), kept in the stop that every
+  ## registration of the open shares; 0 until one, and on POSIX.
+  if g == nil: 0'u32 else: g.stop.status.load(moAcquire)
 
 func statusNote*(g: MapGuard): string =
   ## The stored NTSTATUS for a message that names a failed mapped read:
@@ -586,7 +586,7 @@ func statusNote*(g: MapGuard): string =
 proc noteGuardStatus*(g: MapGuard, status: uint32) {.raises: [].} =
   ## Tests: stores `status` as the NTSTATUS of a failed read (`guardStatus`).
   ## The Windows handler stores the real status itself.
-  if g != nil: g.status.store(status, moRelease)
+  if g != nil: g.stop.status.store(status, moRelease)
 
 proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
   ## Records an unmapped read (`pread`) that failed: the failure bit only.

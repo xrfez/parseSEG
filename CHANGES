@@ -8,9 +8,11 @@
   longer ends the process. A vectored exception handler, installed with the first map (not
   with `-d:parseSegNoMapGuard`), stops the whole file as a failed read (`readFailed`, every
   sample row `dcIo`, header calls `SegTruncatedError`) until it is opened again; `flush` of
-  such a map raises `IOError`. The header-call and open errors give the NTSTATUS. A CI
-  job (`vhd`, windows-latest) detaches a virtual disk under a mapped file and expects the
-  stop (status 0xC000026E) and a live process; `nim winCross` builds every test for Windows.
+  such a map raises `IOError`. The header-call and open errors give the NTSTATUS, which
+  is kept for the whole open (also through `openEditor(f)`'s map and the file `release`
+  returns). A CI job (`vhd`, windows-latest) detaches a virtual disk under a mapped file
+  and expects the stop (status 0xC000026E) and a live process; `nim winCross` builds every
+  test for Windows.
 
 ### Fixed
 
