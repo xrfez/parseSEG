@@ -10,6 +10,9 @@
 ## - `failed_reads_retry`: `pread` interposed to fail with EIO: rows fail with
 ##   `dcIo`, header calls and the open raise `IOError`, the editor refuses;
 ##   reads succeed on retry, but only a fresh open can edit again.
+## - `a_read_that_fails_before_the_write_drops_the_batch`: one batched edit,
+##   then a cold `pread` EIO: the call is false, the batch drops, the log
+##   names the failed read.
 ## - `network_file_systems_are_read_unmapped`: `statfs` interposed to say NFS
 ##   (and FUSE, SMB): `faAuto` opens unmapped there, mapped elsewhere.
 ## - `same_results_mapped_and_unmapped`: every input file, both ways, and
@@ -29,7 +32,8 @@ import std/[algorithm, assertions, os, osproc, sequtils, strutils]
 
 import parseSEG
 
-from parseSEG/model/traceindex import unsafeCache
+from parseSEG/model/traceindex import unsafeCache, stopCause
+from parseSEG/private/mapguard import scReadFailed
 from parseSEG/model/edit import writeBytes
 
 import parseSEG/private/readcache
@@ -300,7 +304,9 @@ else:
       ed.file.unsafeCache.dropUnpinned()
       failReadsFrom(0) # the read of the header to edit fails: the edit is refused
       doAssert not ed.setTraceField(0, "trace.sourceX", 99)
-      doAssert ed.log.len > 0 and "could not be read" in ed.log[ed.log.len - 1].msg, $ed.log
+      doAssert ed.log.len > 0 and ed.log[ed.log.len - 1].code == dcIo and
+        "a read failed" in ed.log[ed.log.len - 1].msg and
+        "try again" notin ed.log[ed.log.len - 1].msg, $ed.log
       failReadsFrom(-1)
       doAssert not ed.setTraceField(0, "trace.sourceX", 99), "edited after failed read"
       doAssert not ed.writeBytes(0, [1'u8], "text", Location()), "raw edit after EIO"
@@ -337,6 +343,40 @@ else:
       doAssert not ed.endBatch() and ed.edits == 0, "flushed after EIO"
       doAssertRaises(IOError): ed.close()
       doAssert readFile(path) == original and readFile(ed.journalPath) == journal
+
+    block a_read_that_fails_before_the_write_drops_the_batch:
+      # One batched edit, then a cold pread EIO before the next write
+      # (setTraceField and writeBytes): the call returns false, the batch
+      # drops (edits was 1) and the log names the failed read, not a
+      # validation "try again". Seen failing with that IOError caught as
+      # refuse (edits stayed 1, dcValidation, "try again") while stopCause
+      # was already scReadFailed.
+      for raw in [false, true]:
+        let p = fresh("survey.sgy")
+        let original = readFile(p)
+        var ed = openEditor(p, access = faUnmapped)
+        let journal = readFile(ed.journalPath)
+        let last = ed.file.len - 1
+        let entry = ed.file.traceEntry(last)
+        var bytes = ed.file.copyBytes(entry.offset, int(entry.headerBytes))
+        ed.beginBatch()
+        doAssert ed.setTraceField(0, "trace.sourceX", 5), $raw
+        doAssert ed.edits == 1, $raw
+        ed.file.unsafeCache.dropUnpinned()
+        failReadsFrom(0)
+        bytes[0] = bytes[0] xor 1
+        let ok = if raw:
+            ed.writeBytes(entry.offset, bytes, "raw trace", Location(file: p, trace: last))
+          else: ed.setTraceField(last, "trace.sourceX", 123456789)
+        failReadsFrom(-1)
+        doAssert not ok and ed.file.stopCause == scReadFailed, $raw
+        doAssert ed.edits == 0, $raw & ": " & $ed.edits
+        doAssert readFile(ed.journalPath) == journal and readFile(p) == original, $raw
+        doAssert ed.log.len == 1 and ed.log[0].code == dcIo and
+          "a read failed. Pending edits were discarded (1)" in ed.log[0].msg and
+          "try again" notin ed.log[0].msg, $raw & ": " & $ed.log
+        doAssert not ed.endBatch() and ed.log.len == 1, $raw & ": " & $ed.log
+        doAssertRaises(IOError): ed.close()
 
     block a_failed_read_and_a_cut_in_one_call:
       # The read of the last trace fails; the read of an earlier one then finds

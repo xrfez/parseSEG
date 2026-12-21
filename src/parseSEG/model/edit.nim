@@ -928,7 +928,9 @@ proc editBlock[T](ed: var HeaderEditor, b: BlockRef, firstByte: static int, fiel
   # several fields of one header in a batch need no flush.
   var cur: seq[byte]
   try: cur = ed.currentBytes(at, size)
-  except IOError as e: refuse e.msg # unmapped: the header could not be read
+  except IOError:
+    discard ed.stopped(edit = true) # unmapped: the read failed; the batch drops
+    return false
   # The read met the stop: its zeros are not the header, and nothing is
   # journaled from them.
   if ed.file.stopSeen and ed.stopped(edit = true): return false
@@ -978,7 +980,9 @@ proc writeBytes*(ed: var HeaderEditor, at: int64, bytes: openArray[byte], label:
   if at < 0 or at + bytes.len > ed.file.mappedSize: refuse "the bytes lie outside the file"
   var cur: seq[byte]
   try: cur = ed.currentBytes(at, bytes.len)
-  except IOError as e: refuse e.msg # unmapped: the bytes could not be read
+  except IOError:
+    discard ed.stopped(edit = true) # unmapped: the read failed; the batch drops
+    return false
   if ed.file.stopSeen and ed.stopped(edit = true): return false # the read met the stop
   var logged = false
   let failure = ed.commitSpan(at, cur, bytes, label, logged)
