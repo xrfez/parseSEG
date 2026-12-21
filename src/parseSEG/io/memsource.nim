@@ -15,8 +15,9 @@
 ## gets zeros instead of `SIGBUS`, and `readable` says where the bytes still
 ## in the file end. Record reads stop there. The file's descriptor stays open
 ## with the map for this. Built with `-d:parseSegNoMapGuard` there is no
-## `SIGBUS` handler (Windows: no exception handler): such a read ends the program, as in parseSEG 0.11, and
-## `cutShort` still finds a cut. Unmapped, nothing is mapped from the file:
+## `SIGBUS` handler (Windows: no exception handler): such a read ends the
+## program, as in parseSEG 0.11, and `cutShort` still finds a cut. Unmapped,
+## nothing is mapped from the file:
 ## its bytes are read with `pread` (Windows: `ReadFile` at an offset) into a
 ## region laid out like the file, in few, large requests, and a read that
 ## fails (a network share gone) or meets a cut is a failed read like any
@@ -48,8 +49,9 @@ type
     ## `openMemFileSource`).
     faAuto
       ## Reads network files unmapped. Linux and macOS map other files,
-      ## including those the OS cannot place. On Windows a failed read of
-      ## a map is guarded like on POSIX, yet only a fixed drive with a direct drive
+      ## including those the OS cannot place. On Windows a failed mapped
+      ## read stops the whole file until reopened (POSIX: the cut falls to
+      ## the faulting page), yet only a fixed drive with a direct drive
       ## letter whose device cannot be hot-plugged, on a bus other than USB,
       ## FireWire, SD or MMC, qualifies. USB and hot-pluggable disks, RAM
       ## disks, cloud placeholders and volumes the OS cannot query are read
@@ -59,9 +61,10 @@ type
       ## as fast as memory once it is cached. A read the OS cannot do (a
       ## share gone) faults; the guard turns that into failed reads for as
       ## long as the file stays open (`readFailed`), and a read that waits on
-      ## a hung share waits inside the fault. Windows has the same guard (a
-      ## vectored exception handler that keeps the NTSTATUS),
-      ## except with `-d:parseSegNoMapGuard`.
+      ## a hung share waits inside the fault. On POSIX the cut falls to the
+      ## faulting page. On Windows the whole file reads as gone (a vectored
+      ## exception handler that keeps the NTSTATUS), except with
+      ## `-d:parseSegNoMapGuard`.
     faUnmapped
       ## Read with `pread` into parseSEG's own cache (64 MiB a file, in
       ## 64 KiB blocks; reads ahead up to 16 MiB while reads go forward, and a

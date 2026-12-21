@@ -3,9 +3,9 @@
 ## `GetFileAttributesW`, `QueryDosDeviceW`, `DeviceIoControl`) and of the path, tested as
 ## tables; twincross compiles the calls for Windows. On Windows a file is
 ## mapped only on a fixed drive that cannot be unplugged when it is no cloud
-## placeholder, since nothing there takes a failed read of a map (an in-page
-## error ends the program); elsewhere an answer the OS cannot give still
-## maps (the `SIGBUS` guard takes a failed read). Seen failing with
+## placeholder: a failed mapped read stops the whole file until reopened, so
+## an unpluggable disk is not mapped; elsewhere an answer the OS cannot give
+## still maps (the `SIGBUS` guard takes a failed read). Seen failing with
 ## 0.12.0's rule in `driveAnswer` (all but `DRIVE_REMOTE` local):
 ## "placeholder (on access): naLocal". The whole Windows probe
 ## (`windowsAnswer`) runs here against a made-up machine (its current
@@ -104,7 +104,7 @@ proc main*() =
       doAssert driveAnswer(DriveFixed, 0x20, bus, hpDevice) == naUnknown, "hot-plug " & $bus
 
   block what_auto_does_with_an_answer:
-    # Windows (no guard): only a local answer maps.
+    # Windows (unpluggable): only a local answer maps.
     doAssert unmappedByDefault(naNetwork, mapUnknown = false)
     doAssert unmappedByDefault(naUnknown, mapUnknown = false)
     doAssert not unmappedByDefault(naLocal, mapUnknown = false)

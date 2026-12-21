@@ -32,13 +32,14 @@
 ## view is registered there too, with its file's handle, the `state` of its
 ## range and the status of a failed read. A vectored exception handler,
 ## installed with the first map, answers an in-page error inside a live view
-## as `SIGBUS` is answered on POSIX: it sets the cut to 0 and the failed flag,
-## stores the NTSTATUS (`guardStatus`), unmaps the view and reserves its range
-## so the faulting read goes on over zeros. The whole file then reads as gone
-## until it is opened again. Any other exception passes on to the handlers
-## after it. Seen on windows-latest with a detached virtual disk (status
-## 0xC000026E). `unguard` returns how the range is to be released, read after
-## its wait, and the close does that.
+## by setting the cut to 0 and the failed flag (POSIX lowers the cut to the
+## faulting page), stores the NTSTATUS (`guardStatus`), unmaps the view and
+## reserves its range so the faulting read goes on over zeros. The whole file
+## then reads as gone until it is opened again (readable 0; every read fails).
+## Any other exception passes on to the handlers after it. Seen on
+## windows-latest with a detached virtual disk (status 0xC000026E). `unguard`
+## returns how the range is to be released, read after its wait, and the close
+## does that.
 ##
 ## The OS gives zeros, not a fault, for the bytes between a new end and the
 ## end of its page: a read of those alone is not seen as cut until some read

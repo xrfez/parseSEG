@@ -331,18 +331,19 @@ proc cutShort*(f: SeismicFile): bool =
   ## (zero rows, `dcTruncated`) and calls that read headers, keys or raw
   ## bytes from the file raise `SegTruncatedError`: close it and open it
   ## again. False for a closed file, on Windows for a cut (a mapped file cannot
-  ## be cut; a failed read there is `readFailed`), and when a read failed with the size unchanged (`readFailed`):
-  ## that is an I/O error, not a cut.
+  ## be cut; a failed read there is `readFailed`), and when a read failed
+  ## with the size unchanged (`readFailed`): that is an I/O error, not a cut.
   f.mapped and f.map.src.cutShort
 
 proc readFailed*(f: SeismicFile): bool =
   ## A read of the file failed (an I/O error: a network share or disk that
-  ## failed) and its size was unchanged. Mapped: from the page that failed
-  ## on, reads fail until the file is opened again (rows with `dcIo`,
-  ## `SegTruncatedError` from header calls). Unmapped: that read failed and
-  ## later reads try again. Either way it stays true for this open, through
-  ## any map of it, as `cutShort` does, and either flag stops the editor:
-  ## open the file again to edit it. No system call.
+  ## failed) and its size was unchanged. Mapped, on Windows: the whole file
+  ## reads as gone (readable 0; every read fails) until it is opened again.
+  ## Mapped, on POSIX: reads fail from the faulting page on until then.
+  ## Either way, rows with `dcIo` and `SegTruncatedError` from header calls.
+  ## Unmapped: that read failed and later reads try again. It stays true for
+  ## this open, through any map of it, as `cutShort` does, and either flag
+  ## stops the editor: open the file again to edit it. No system call.
   f.mapped and f.map.src.readFailed
 
 proc stopCause*(f: SeismicFile): StopCause =

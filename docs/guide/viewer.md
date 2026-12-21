@@ -456,10 +456,11 @@ and delete all shared, and a link is followed to its target. What that means in 
   "the requested operation cannot be performed on a file with a user-mapped section open"
   (error 1224), so on a local disk
   a mapped read never meets a cut. A network share that goes away, or a removable disk
-  pulled out, can still make a mapped read fail, and parseSEG guards that on Windows as on Linux:
-  the whole file then reads as gone until it is opened again (`readFailed`; seen on
-  windows-latest with a detached virtual disk, status 0xC000026E, and a message that names
-  a failed read gives that status). `faAuto` still reads such disks unmapped. Unmapped,
+  pulled out, can still make a mapped read fail. parseSEG guards that: on Windows the
+  whole file then reads as gone until it is opened again (readable 0; every read fails;
+  `readFailed`). Seen on windows-latest with a detached virtual disk, status 0xC000026E,
+  and a message that names a failed read gives that status. On POSIX the cut falls to
+  the faulting page. `faAuto` still reads such disks unmapped. Unmapped,
   a cut is allowed and found by the next read that must fetch past it (`cutShort`,
   `dcTruncated`), as in the next section.
 - The writers that make a file by writing a temporary one next to it and renaming it
@@ -475,8 +476,8 @@ and delete all shared, and a link is followed to its target. What that means in 
 
 Another program can cut short a file the viewer has open: a recorder that writes it
 again, `cp` over it, a sync tool. Reading the map past the new end raises `SIGBUS` on
-Linux and macOS, which ends a program (Windows refuses to cut a mapped file, but a mapped read
-that fails there is guarded the same way). parseSEG
+Linux and macOS, which ends a program (Windows refuses to cut a mapped file; a failed
+mapped read there stops the whole file until it is opened again). parseSEG
 takes that fault for its own maps: the OS gives zeros there instead, and each read checks
 what it read against the cut.
 
@@ -529,12 +530,14 @@ What a viewer can rely on:
   that sink to the caller.
 - `f.cutShort` says whether the file was cut, from any thread that may read the file.
 - A read the OS cannot do (an I/O error: a network share that went away, a server that
-  timed out, a failing disk) faults the same way, the file's size unchanged. The guard
-  takes it too: from the page that failed on, the map reads as cut, `f.readFailed` is
-  true (`cutShort` stays false: the file is no shorter), sample rows fail with `dcIo` ("a read of the
-  file failed"), header calls raise `SegTruncatedError` that says "could not be read past
-  byte ..." and `openSeismic` raises `IOError`. It lasts as long as the file is open,
-  also when the share comes back: open the file again.
+  timed out, a failing disk) is taken by the guard, the file's size unchanged. On POSIX
+  the cut falls to the faulting page and reads from that page on fail. On Windows the
+  cut is 0: the whole file reads as gone (readable 0; every read fails) until it is
+  opened again. `f.readFailed` is true (`cutShort` stays false: the file is no shorter),
+  sample rows fail with `dcIo` ("a read of the file failed"), header calls raise
+  `SegTruncatedError` that says "could not be read past byte ..." and `openSeismic`
+  raises `IOError`. It lasts as long as the file is open, also when the share comes
+  back: open the file again.
 
 A cut becomes known when a read reaches a page wholly past the new end, or when
 `cutShort` asks the OS for the file's size (one `fstat`, about 0.5 µs; reads make no
@@ -603,7 +606,8 @@ nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS cannot tell, the
 mapped there: the guard turns a failed read into failed calls.
 
 On **Windows**, a failed read of a mapped file is guarded: the whole file reads as gone
-until it is opened again, as on Linux. A disk that is unplugged would still lose the file
+until it is opened again (readable 0; every read fails). POSIX lowers the cut to the
+faulting page instead. A disk that is unplugged would still lose the file
 for the rest of the open, so `faAuto` maps a file only on a disk that cannot be unplugged
 while the file is open: a fixed drive with a direct drive letter whose device says that neither it
 nor its media can be hot-plugged, on a bus other than USB, FireWire, SD or MMC. A USB
@@ -633,10 +637,10 @@ What each gives:
 
 | | `faMapped` | `faUnmapped` |
 |---|---|---|
-| A read that fails (I/O error) | the guard turns the fault into failed reads, from that page on, for as long as the file is open (`readFailed`); open it again | that call fails: rows `dcIo` ("could not be read; read them again"), header, key and field calls and `openSeismic` raise `IOError` ("... try again"), the next call reads again; `readFailed` stays true, and the editor refuses every edit of this open (open the file again to edit) and its `close` raises |
+| A read that fails (I/O error) | the guard turns the fault into failed reads for as long as the file is open (`readFailed`): on POSIX from the faulting page on, on Windows the whole file (cut 0); open it again | that call fails: rows `dcIo` ("could not be read; read them again"), header, key and field calls and `openSeismic` raise `IOError` ("... try again"), the next call reads again; `readFailed` stays true, and the editor refuses every edit of this open (open the file again to edit) and its `close` raises |
 | A read that waits (a hung share) | waits inside the page fault | waits inside `pread` |
 | A cut | found by the first read of a page past it, or `cutShort` | found by a read that must fetch past it, or `cutShort`; bytes already in parseSEG's cache read as they were |
-| Signals | a process-wide `SIGBUS` handler (POSIX) | none: an unmapped file installs no handler |
+| Signals | a process-wide `SIGBUS` handler (POSIX) or a vectored exception handler (Windows) | none: an unmapped file installs no handler |
 | Memory | the OS's page cache | up to 64 MiB a file in parseSEG's cache, besides the OS's, and what reads in progress hold (up to 8 MiB of samples for each read or prefetch chunk, 4 MiB for a header loop, an index cache file whole while it is read) |
 | Cost | as fast as memory once cached | a copy of every byte read and a system call per request (below) |
 
