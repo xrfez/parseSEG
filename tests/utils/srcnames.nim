@@ -43,7 +43,9 @@ func exportedNames*(source: string): seq[string] =
       let ind = line.len - line.strip(trailing = false).len
       after = identAt(line, ind, name)
       if after > 0 and after < line.len and line[after] == '*':
-        let rest = line[after + 1 .. ^1].strip
+        var rest = line[after + 1 .. ^1].strip
+        if rest.startsWith("{.") and ".}" in rest: # `Name* {.acyclic.} = ref object`
+          rest = rest[rest.find(".}") + 2 .. ^1].strip
         if not (rest.startsWith("=") or rest.startsWith("[")) or rest.startsWith("=="):
           after = -1
       else: after = -1
