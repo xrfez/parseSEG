@@ -34,6 +34,11 @@ when defined(parseSegCacheZeroHook):
       raises: [].}
       ## Tests: called after the keys' length is read and before their bytes,
       ## with the cache's bytes and its guard. Nil does nothing.
+    onCacheReadBack*: proc (mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.
+      raises: [].}
+      ## Tests: called by `writeIndexCache` after the new file is held for
+      ## its read-back and before its checksum, with its bytes and its
+      ## guard. Nil does nothing.
     hookMem: ptr UncheckedArray[byte]
     hookSize: int64
     hookGuard: MapGuard
@@ -188,7 +193,8 @@ proc writeIndexCache*(path: string, k: CacheKey, ix: TraceIndex, walkLog: int, k
   ## Writes `ix` as the cache `path` for `k`, with the first `walkLog`
   ## entries of its log (the walk's), through a new temporary file next to
   ## `path`, synced to disk (POSIX) and renamed when complete. Raises
-  ## `IOError`/`OSError`.
+  ## `IOError`/`OSError`, and publishes nothing, when the file cannot be
+  ## written or read back (also a mapped read of it that failed).
   var log: DiagLog # the walk's diagnostics, not later ones (a cache miss)
   for i in 0 ..< min(walkLog, ix.log.len): log.add ix.log[i]
   let head = k.cacheHeader(keys)
@@ -217,8 +223,14 @@ proc writeIndexCache*(path: string, k: CacheKey, ix: TraceIndex, walkLog: int, k
       var h: Hold # unmapped: the whole file, read back once
       if m.readCache != nil and m.readCache.hold(0, m.size, h) == rsFailed:
         raise newException(IOError, "cannot read back " & tmp & ": " & m.readCache.errorText)
+      when defined(parseSegCacheZeroHook):
+        if onCacheReadBack != nil: onCacheReadBack(m.memory, m.size, m.mapGuard)
       if n > 0: trailer[1] = checksum(cast[ptr UncheckedArray[byte]](addr m.memory[start]), int(n))
       else: trailer[1] = checksum(nil, 0)
+      # A mapped read that failed under the checksum summed zeros: nothing is
+      # published, as the unmapped read-back above refuses its failure.
+      if m.readable < m.size:
+        raise newException(IOError, "cannot read back " & tmp & ": " & $m.stopCause)
     finally:
       m.close()
     if not open(o, tmp, fmAppend): raise newException(IOError, "cannot write " & tmp)

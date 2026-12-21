@@ -4,6 +4,12 @@
 ## Seen failing with the readable check taken out of `readIndexCache`:
 ## "the cache was used: srcX 0.0".
 ##
+## A cache save whose read-back view is zeroed before its checksum (a mapped
+## read that failed) publishes nothing: the save raises `IOError` and leaves
+## neither the cache nor its temporary file. Seen failing with the readable
+## check taken out of `writeIndexCache`: "a cache of a failed read-back was
+## saved".
+##
 ## Separate binary: needs -d:parseSegCacheZeroHook (tcachezero.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegCacheZeroHook from tcachezero.nims
@@ -95,5 +101,23 @@ proc main*() =
   doAssert f.log.has("a read failed"), $f.log
   doAssert f.len == n and bits(f.index.keys[0].srcX) == bits(real), "kept zeroed keys"
   f.close()
+  onCacheKeysLen = nil
+
+  block a_failed_read_back_publishes_nothing:
+    let saved = dir / "saved.pidx"
+    var g = openSeismic(path, keys = true)
+    onCacheReadBack = zeroView
+    var msg = ""
+    try:
+      g.saveIndex(saved)
+    except IOError as e:
+      msg = e.msg
+    onCacheReadBack = nil
+    g.close()
+    doAssert hooked == 2, "the read-back view was not zeroed"
+    doAssert not fileExists(saved), "a cache of a failed read-back was saved"
+    doAssert "cannot read back" in msg and "a read failed" in msg, msg
+    for _, p in walkDir(dir):
+      doAssert not p.extractFilename.startsWith("saved.pidx"), "left behind: " & p
 
 when isMainModule: main()
