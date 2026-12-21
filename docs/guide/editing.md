@@ -286,4 +286,5 @@ Joined survey coordinates are written with the same editor (`writeGeometry`), so
 journaled and undoable too; see [conversion.md](conversion.md#write-the-geometry-into-the-file).
 Its counts are of the traces whose spans reached the file, each with its own values; spans
 dropped or left unwritten (as `endBatch` describes) count nothing. Once a stop is recorded the
-spans tried before it are read back, not credited in order. A fatal line says how many.
+spans tried before it are read back, not credited in order. A fatal line says how many,
+also when a header read meets a cut and the call raises `SegTruncatedError`.

@@ -769,6 +769,37 @@ when defined(linux):
     doAssert o.traceKeys(t0).rcvX == 1_000_000, "the first write did not land"
     o.close()
 
+  proc anAutoFlushStopStillReportsTheTraces() =
+    ## 4096 changed traces fill the batch, so the last write flushes it. The
+    ## file is cut inside that flush's journal sync, and the size check sees
+    ## the cut (not blinded): the batch is dropped, then the pass's last
+    ## check raises `SegTruncatedError`. The fatal line is still logged.
+    ## Seen failing with that line after the `try`: the error, and no
+    ## "4096 traces' geometry was not written".
+    const n = 4096
+    let model = tmp / "geomflush.sgy"
+    manyTraces(model, n)
+    for access in [faMapped, faUnmapped]:
+      let what = $access
+      let p = tmp / "geomflush_now.sgy"
+      copyFile(model, p)
+      var f = openSeismic(p, keys = true, opts = OpenOptions(access: access))
+      var ix = f.index
+      var ed = openEditor(move f)
+      for t in 0 ..< n:
+        ix.keys[t].rcvX = float64(1_000_000 + t)
+        ix.keys[t].rcvY = 2_000_000
+      let cutAt = ed.file.traceEntry(0).offset
+      armSync(ed.journalPath, p, cutAt, nil)
+      doAssertRaises(SegTruncatedError):
+        discard ed.writeGeometry(ix)
+      doAssert ed.log.has("4096 traces' geometry was not written", sevFatal),
+        what & ": " & $ed.log
+      doAssert cutAtSync.path.len > 0 and getFileSize(p) == cutAt,
+        what & ": never cut, or grown back: " & $getFileSize(p)
+      cutAtSync = ("", 0'i64, nil)
+      doAssertRaises(IOError): ed.close()
+
   proc aFaultOnTheBinaryUpdate() =
     ## `copyWithGeometry` of a SEG-Y file without traces, in metres, joined
     ## to a survey in feet: the only write is the binary header's measurement
@@ -1409,6 +1440,9 @@ proc main*() =
 
     block a_failed_read_back_stops_the_count:
       aFailedReadBackStopsTheCount()
+
+    block an_auto_flush_stop_still_reports_the_traces:
+      anAutoFlushStopStillReportsTheTraces()
 
     block a_fault_on_the_binary_update:
       aFaultOnTheBinaryUpdate()

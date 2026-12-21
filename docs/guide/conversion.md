@@ -312,7 +312,8 @@ synced, a file found cut before the batch's first write) or not written (a write
 a write that meets a cut or failed read: see the editor's `endBatch`) counts nothing. Once
 a stop is recorded the spans tried before it are read back, not credited in order, and a
 read that fails stops that read. A fatal line in the editor's log says how many traces'
-geometry was not written. Inside the
+geometry was not written, also when a header read meets a cut and the call raises
+`SegTruncatedError`. Inside the
 caller's batch the caller's pending edits are written first and the batch goes on.
 `copyWithGeometry` and `convertWithGeometry` report their counts and the "geometry written"
 line (and the binary header's measurement system) only once the output is in place: a

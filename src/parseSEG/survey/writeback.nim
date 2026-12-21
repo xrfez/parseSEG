@@ -965,9 +965,10 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   ## written (a write error, or the stop met by a write: see `endBatch`)
   ## counts nothing. Once a stop is recorded, the spans tried before it are
   ## read back, so a miss before the stop is not counted as landed, and a
-  ## read that fails stops that read. A fatal line in `ed.log` says how many.
-  ## Raises `ValueError` for an index without keys or of another trace count,
-  ## SEG-2 (not supported yet) or a closed file.
+  ## read that fails stops that read. A fatal line in `ed.log` says how many,
+  ## also when this call raises. Raises `ValueError` for an index without
+  ## keys or of another trace count, SEG-2 (not supported yet) or a closed
+  ## file, and `SegTruncatedError` when a header read meets a cut.
   ix.requireKeys()
   if ix.kind != ed.file.kind:
     raise newException(ValueError, "the index is not of the editor's file")
@@ -994,16 +995,18 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
     if batched: discard ed.flushPending()
     else: discard ed.endBatch()
     ed.settle(queue, l0, u0, result, missed)
-  if missed > 0:
-    ed.logVar.report(sevFatal, ed.file.stopCause.code, $missed & " traces' geometry was " &
-      "not written (see the errors above)", loc = Location(file: ed.file.path))
+    if missed > 0:
+      ed.logVar.report(sevFatal, ed.file.stopCause.code, $missed &
+        " traces' geometry was not written (see the errors above)",
+        loc = Location(file: ed.file.path))
 
 proc writeGeometry*(ed: var HeaderEditor, fields = GeometryFields()): GeometryChanges =
   ## Writes the joined geometry of the editor's own index into its file, in
   ## place: for an editor made from an open file (`openEditor(f)`) whose
   ## keys were joined by `applySurvey`. As `writeGeometry(ed, ix, fields)`
   ## otherwise. Raises `ValueError` when the editor's index holds no keys
-  ## (open the file with `keys = true`), for SEG-2 or a closed file.
+  ## (open the file with `keys = true`), for SEG-2 or a closed file, and
+  ## `SegTruncatedError` when a header read meets a cut.
   ed.file.index.requireKeys()
   ed.writeGeometry(ed.file.index, fields)
 

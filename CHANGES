@@ -8,7 +8,8 @@
   own values: a failed write of the only changed trace no longer counts one trace, and a
   failed write between two that land no longer credits another trace's values. A stop does
   not credit the first landed spans in order: the spans tried before it are read back, and
-  a read that fails stops that read (the rest count unwritten). Spans dropped
+  a read that fails stops that read (the rest count unwritten). A header read that meets a
+  cut raises `SegTruncatedError`; the fatal line is still logged. Spans dropped
   or not written are named in one fatal line ("N traces' geometry was not
   written"). `copyWithGeometry` and `convertWithGeometry` give their counts, the
   "geometry written" summary and the binary measurement system line only once the output
