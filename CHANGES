@@ -15,6 +15,14 @@
   editor's "N of M" line does: the field whose own call failed only at the automatic
   flush it caused is among them (a fault on that flush's first write said 4095 of 4096, one
   on its last write gave no line).
+- `writeGeometry`'s fatal line says "N traces' geometry was not written or not confirmed
+  (M may be in the file: reading them back failed)" when a read-back of spans the editor
+  wrote failed, instead of calling them not written.
+- A finished output whose temporary file another program removed before it was moved into
+  place is a fatal `dcIo` line ("cannot move the output into place: ... no longer
+  exists"): `copyWithGeometry` and `convertWithGeometry` no longer report counts and
+  "geometry written", nor the converters success, for an output that is not there, and a
+  writer's `close` raises `IOError`.
 
 ## 0.26.0
 

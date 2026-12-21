@@ -9,6 +9,8 @@
 ## counted into its slot, spins while `parsesegHoldHandler` is set. Seen
 ## failing without the count (`unguard` returning at once): "close did not
 ## wait for the handler inside the slot".
+##
+## Separate binary: needs -d:parseSegGuardTestHook (tguardslot.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegGuardTestHook from tguardslot.nims
 

@@ -909,7 +909,7 @@ func code(cause: StopCause): DiagCode =
   if cause == scShrink: dcTruncated else: dcIo
 
 proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten0: int,
-    tally: var GeometryChanges, missed: var int) =
+    tally: var GeometryChanges, missed, unconfirmed: var int) =
   # Settles the spans of `queue` (oldest first; the editor's pending writes
   # are its newest spans) the editor wrote, dropped or refused since it held
   # `landed0` landed and `unwritten0` unwritten edits: those that reached
@@ -918,7 +918,9 @@ proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten
   # one fails only at the stop, and its bytes are not kept to read back: the
   # first spans landed. Unmapped, which spans reached the file is read back,
   # also once a stop is recorded (a miss before it is not the span that
-  # landed). A read that fails stops that read; the rest count unwritten.
+  # landed). A read that fails stops that read; the rest count unwritten,
+  # and those of them the editor landed also in `unconfirmed`: they may be
+  # in the file.
   privateAccess(HeaderEditor)
   let landed = ed.landed - landed0
   let wrote = landed + ed.unwritten - unwritten0
@@ -943,7 +945,9 @@ proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten
         same = equalMem(addr mem[at], addr queue[k].bytes[0], n)
       except IOError:
         failed = true # this read failed: the rest are not read
-      if failed: break
+      if failed:
+        unconfirmed += landed - counted # the editor wrote them; none read back
+        break
       if same:
         tally.count(queue[k].changed)
         inc counted
@@ -966,9 +970,11 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   ## counts nothing. Once a stop is recorded, the spans tried before it are
   ## read back, so a miss before the stop is not counted as landed, and a
   ## read that fails stops that read. A fatal line in `ed.log` says how many,
-  ## also when this call raises. Raises `ValueError` for an index without
-  ## keys or of another trace count, SEG-2 (not supported yet) or a closed
-  ## file, and `SegTruncatedError` when a header read meets a cut.
+  ## also when this call raises, and how many of them were written but could
+  ## not be read back ("not confirmed": they may be in the file). Raises
+  ## `ValueError` for an index without keys or of another trace count, SEG-2
+  ## (not supported yet) or a closed file, and `SegTruncatedError` when a
+  ## header read meets a cut.
   ix.requireKeys()
   if ix.kind != ed.file.kind:
     raise newException(ValueError, "the index is not of the editor's file")
@@ -979,6 +985,7 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   let unmapped = ed.file.unsafeCache != nil
   var queue: seq[QueuedSpan] = @[]
   var missed = 0
+  var unconfirmed = 0 # of `missed`, written but not read back
   try:
     eachChange(ed.file, ix.keys, fields, p, i, e, buf, changed):
       let loc = Location(file: ed.file.path, trace: i,
@@ -987,17 +994,20 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
       queue.add QueuedSpan(at: e.offset, changed: changed,
         bytes: if unmapped: buf else: @[])
       discard ed.writeBytes(e.offset, buf, "trace " & $i & " geometry", loc)
-      ed.settle(queue, l0, u0, result, missed)
+      ed.settle(queue, l0, u0, result, missed, unconfirmed)
     ed.logVar.add p.log
     result.unwritable = p.changes.unwritable
   finally:
     let (l0, u0) = (ed.landed, ed.unwritten)
     if batched: discard ed.flushPending()
     else: discard ed.endBatch()
-    ed.settle(queue, l0, u0, result, missed)
+    ed.settle(queue, l0, u0, result, missed, unconfirmed)
     if missed > 0:
+      let maybe = if unconfirmed == 0: ""
+        else: " or not confirmed (" & $unconfirmed & " may be in the file: reading them " &
+          "back failed)"
       ed.logVar.report(sevFatal, ed.file.stopCause.code, $missed &
-        " traces' geometry was not written (see the errors above)",
+        " traces' geometry was not written" & maybe & " (see the errors above)",
         loc = Location(file: ed.file.path))
 
 proc writeGeometry*(ed: var HeaderEditor, fields = GeometryFields()): GeometryChanges =

@@ -28,6 +28,8 @@
 ## timed from there waited correctly yet took 15.9-17.9 ms (seen under wine
 ## with `sleep(16)` for `sleep(1)`: 17.1 ms, the holder 15.1 ms inside
 ## before the close began).
+##
+## Separate binary: needs -d:parseSegGuardTestHook (tguardviews.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegGuardTestHook from tguardviews.nims
 

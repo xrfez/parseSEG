@@ -5,6 +5,8 @@
 ## be read. A later hold tries again. Seen failing with a commit past the cut
 ## that failed silently: "past a known cut: rsCut" (the hold said the bytes
 ## were there; on Windows a read of them is an access violation).
+##
+## Separate binary: needs -d:parseSegFailCommits (tcommitfail.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegFailCommits from tcommitfail.nims
 

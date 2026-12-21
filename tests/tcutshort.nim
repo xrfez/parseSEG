@@ -861,7 +861,8 @@ when defined(linux):
     ## `pwrite`s land; after the first, a `pread` of the first span fails; after
     ## the second the file is cut, so the third hold finds it shorter. The cache
     ## keeps nothing, so the settlement reads the file. Seen failing if that read
-    ## goes on after it fails: source X/Y 1.
+    ## goes on after it fails: source X/Y 1. The fatal line says that the two
+    ## landed spans are not confirmed: seen failing with "not written" alone.
     const span = 65536'i64 # at or above the cache's block, stress build included
     let model = tmp / "geomread.sgy"
     manyTraces(model, 500)
@@ -895,6 +896,8 @@ when defined(linux):
       resetIoHooks()
     doAssert c.traces == 0 and c.receiverXy == 0 and c.sourceXy == 0 and c.receiverZ == 0, $c
     doAssert ed.log.has("3 traces' geometry was not written", sevFatal), $ed.log
+    doAssert ed.log.has("3 traces' geometry was not written or not confirmed (2 may be " &
+      "in the file: reading them back failed)", sevFatal), $ed.log
     doAssertRaises(IOError): ed.close()
     doAssert getFileSize(p) == cutAt, "the file was grown back past the stop"
     var o = openSeismic(p, keys = true)
@@ -1038,20 +1041,45 @@ when defined(linux):
           else:
             doAssert not r.log.hasErrors, what & ": " & $r.log
 
+when defined(linux):
+  proc unmappedCells() =
+    ## The cells that open their files unmapped themselves: they run in the
+    ## unmapped build too (`nim testUnmapped`, the read cache's stress build).
+    block a_plain_write_error_misses_only_its_span:
+      aPlainWriteErrorMissesOnlyItsSpan()
+
+    block geometry_counts_only_landed_traces:
+      geometryCountsOnlyLandedTraces()
+
+    block geometry_after_a_stop_reads_the_spans_back:
+      geometryAfterAStopReadsTheSpansBack()
+
+    block a_failed_read_back_stops_the_count:
+      aFailedReadBackStopsTheCount()
+
+    block a_failed_read_back_is_the_stop:
+      aFailedReadBackIsTheStop()
+
+    block read_backs_past_a_cut_store_nothing:
+      readBacksPastACutStoreNothing()
+
 proc main*() =
   when not defined(posix):
     echo "tcutshort: skipped: only POSIX can cut a mapped file"
 
     quit 0
 
-  when defined(parseSegUnmapped):
-    echo "tcutshort: skipped: every file is unmapped in this build (tunmapped covers them)"
-
-    quit 0
-
   tmp = scratchDir(if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort")
 
   createDir(tmp)
+
+  when defined(parseSegUnmapped):
+    # Every other open is unmapped in this build (tunmapped covers those).
+    when defined(linux) and guarded:
+      unmappedCells()
+    echo "tcutshort: ok (only the cells that open files unmapped: every file is unmapped)"
+
+    quit 0
 
   copies = 0
 
@@ -1568,17 +1596,7 @@ proc main*() =
     block writes_that_meet_a_stop:
       writesThatMeetAStop()
 
-    block a_plain_write_error_misses_only_its_span:
-      aPlainWriteErrorMissesOnlyItsSpan()
-
-    block geometry_counts_only_landed_traces:
-      geometryCountsOnlyLandedTraces()
-
-    block geometry_after_a_stop_reads_the_spans_back:
-      geometryAfterAStopReadsTheSpansBack()
-
-    block a_failed_read_back_stops_the_count:
-      aFailedReadBackStopsTheCount()
+    unmappedCells()
 
     block an_auto_flush_stop_still_reports_the_traces:
       anAutoFlushStopStillReportsTheTraces()
@@ -1606,12 +1624,6 @@ proc main*() =
 
     block a_refresh_that_meets_the_stop:
       aRefreshThatMeetsTheStop(pageSize)
-
-    block a_failed_read_back_is_the_stop:
-      aFailedReadBackIsTheStop()
-
-    block read_backs_past_a_cut_store_nothing:
-      readBacksPastACutStoreNothing()
 
     block a_reload_that_meets_the_stop_in_a_source_header:
       aReloadThatMeetsTheStopInASourceHeader(pageSize)

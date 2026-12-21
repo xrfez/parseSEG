@@ -99,6 +99,16 @@ proc main*() =
     finishOutput(tmp, dir / "missing" / "out.bin", keep = true, log2)
     doAssert log2.isFatal and "cannot move the output into place" in log2[0].msg
     removeFile(tmp)
+    # A complete output removed by another program before it is moved into
+    # place is no success: seen failing with nothing logged (callers then
+    # reported their counts for an output that is not there).
+    var log3: DiagLog
+    finishOutput(tmp, dst, keep = true, log3)
+    doAssert log3.isFatal and "no longer exists" in log3[0].msg, $log3
+    doAssert readFile(dst) == "complete"
+    var log4: DiagLog
+    finishOutput(tmp, dst, keep = false, log4) # nothing to remove: nothing to say
+    doAssert log4.len == 0, $log4
 
   block civil_days_match_std_times:
     # `daysFromCivil` (the keys' per-trace date) against `std/times` for the

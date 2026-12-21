@@ -292,4 +292,5 @@ journaled and undoable too; see [conversion.md](conversion.md#write-the-geometry
 Its counts are of the traces whose spans reached the file, each with its own values; spans
 dropped or left unwritten (as `endBatch` describes) count nothing. Once a stop is recorded the
 spans tried before it are read back, not credited in order. A fatal line says how many,
-also when a header read meets a cut and the call raises `SegTruncatedError`.
+also when a header read meets a cut and the call raises `SegTruncatedError`; when a read-back
+fails, the spans written but not read back are named "not confirmed": they may be in the file.

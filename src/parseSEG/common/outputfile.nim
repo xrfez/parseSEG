@@ -108,11 +108,15 @@ proc sameAsInput*(src, dst: string, log: var DiagLog): bool {.raises: [].} =
 
 proc finishOutput*(tmp, path: string, keep: bool, log: var DiagLog) {.raises: [].} =
   ## Renames the complete output `tmp` (from `createTempFor`) to `path` when
-  ## `keep`, else removes `tmp`. A failure to do either is logged as fatal;
-  ## an output that cannot be moved into place is removed.
+  ## `keep`, else removes `tmp`. A failure to do either is logged as fatal,
+  ## also a `tmp` to keep that no longer exists (another program removed
+  ## it: `path` is as it was); an output that cannot be moved into place is
+  ## removed.
   try:
     if not fileExists(tmp):
-      discard
+      if keep:
+        log.report(sevFatal, dcIo, "cannot move the output into place: " & tmp &
+          " no longer exists", loc = Location(file: path))
     elif keep:
       moveFileShared(tmp, path)
     else:
