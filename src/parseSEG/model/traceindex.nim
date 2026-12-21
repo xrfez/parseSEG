@@ -1914,8 +1914,8 @@ proc saveIndex*(f: SeismicFile, path: string) =
   ## copy (`demuxPath`), a file whose keys were read through a vendor map's
   ## layout (`OpenOptions.vendors`: a cache is read without the map), keys changed by `applyGeometry`/`applySurvey` (the
   ## cache holds the file's own index), a file that changed since it was
-  ## opened, a file in memory (`openSeismicBytes`), or `path` naming the file
-  ## itself; `IOError`/`OSError` if the cache cannot be written.
+  ## opened, a file found cut short or with a failed read (`stopCause`), a file
+  ## in memory (`openSeismicBytes`), or `path` naming the file itself; `IOError`/`OSError` if the cache cannot be written.
   f.requireOpen()
   if f.inMemory:
     raise newException(ValueError, f.path & " lives in memory, which has no index cache " &

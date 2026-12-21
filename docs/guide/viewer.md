@@ -90,7 +90,8 @@ except SegCancelledError:
   wrong index. Save again after such an open. A cache saved from a sampled open does not
   serve `verify: vfFull`.
 - Save right after opening: `saveIndex` refuses an index whose keys `applySurvey` or
-  `applyGeometry` changed, a file changed since it was opened, and the temporary
+  `applyGeometry` changed, a file changed since it was opened, a file found cut short
+  or with a failed read, and the temporary
   demultiplexed copy of multiplexed SEG-D (those files are never cached).
 - The same hook drives conversions and exports: `convertFile(src, dst, opts, progress)`
   returns a fatal `dcCancelled` diagnostic and writes nothing; `exportHeaders(f, path,
