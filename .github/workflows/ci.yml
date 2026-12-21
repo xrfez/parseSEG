@@ -121,6 +121,74 @@ jobs:
       - name: Run test suite
         run: nim test
 
+  # A real failed read of a mapped file, which only a real Windows gives
+  # (tests/twinvhd.nim says what it asserts): a virtual disk is made and
+  # attached at V:, a SEG-Y file is written on it and opened mapped, and the
+  # disk is detached while a thread reads the file. The process must live,
+  # the file must read as stopped (`readFailed`, nothing readable) and
+  # opening it again must raise. Needs an administrator (diskpart): the
+  # hosted runners are. On pushes to devel and from the "Run workflow"
+  # button only.
+  vhd:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/devel')
+    runs-on: windows-latest
+    timeout-minutes: 20 # a disk command that waits on the open file must not hold a runner
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Nim
+        uses: jiro4989/setup-nim-action@v2
+        with:
+          nim-version: '2.4.0' # the build uses its bundled atlas and nimony NIF library
+
+      - name: Fetch dependencies (Atlas)
+        run: atlas rep atlas.lock
+
+      # The build `nim test` makes: MinGW gcc, no -d:release, no test hook.
+      - name: Build the test
+        run: nim c --hints:off -o:bin/twinvhd.exe tests/twinvhd.nim
+
+      - name: Make a virtual disk and attach it at V
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'parseseg-vhd'
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $vhd = Join-Path $work 'disk.vhd'
+          $select = "select vdisk file=`"$vhd`""
+          Set-Content -Encoding ascii -Path (Join-Path $work 'create.txt') -Value @(
+            "create vdisk file=`"$vhd`" maximum=256 type=expandable",
+            $select, 'attach vdisk', 'create partition primary',
+            'format fs=ntfs quick label=PSEGVHD', 'assign letter=V')
+          Set-Content -Encoding ascii -Path (Join-Path $work 'attach.txt') -Value @(
+            $select, 'attach vdisk')
+          Set-Content -Encoding ascii -Path (Join-Path $work 'detach.txt') -Value @(
+            $select, 'detach vdisk')
+          diskpart /s (Join-Path $work 'create.txt')
+          if ($LASTEXITCODE -ne 0) { throw "diskpart could not make the disk (exit $LASTEXITCODE)" }
+          if (-not (Test-Path 'V:\')) { throw 'the virtual disk is not at V:' }
+
+      # The test detaches and attaches the disk once itself after it wrote
+      # the file (no page of it stays in the system's cache), then detaches
+      # it under the reader. Its exit code says which of four things happened.
+      - name: Detach the disk under a mapped file
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'parseseg-vhd'
+          $env:PARSESEG_VHD_DIR = 'V:\'
+          $env:PARSESEG_VHD_DETACH = 'diskpart /s "' + (Join-Path $work 'detach.txt') + '"'
+          $env:PARSESEG_VHD_ATTACH = 'diskpart /s "' + (Join-Path $work 'attach.txt') + '"'
+          & bin\twinvhd.exe
+          $code = $LASTEXITCODE
+          if ($code -eq 0) { Write-Host 'The guard held: the file stopped and the process lived.' }
+          elseif ($code -eq 1) { Write-Host '::error::An assertion of tests/twinvhd.nim failed: its message is above.' }
+          elseif ($code -eq 3) { Write-Host '::error::The disk could not be detached or attached: nothing was tested.' }
+          elseif ($code -eq 4) { Write-Host '::error::The disk went and no read failed: nothing was tested.' }
+          else { Write-Host ('::error::The process ended with 0x{0:X8}: the failed read was not guarded.' -f $code) }
+          exit $code
+
   # The command line tool on Windows.
   native:
     strategy:
