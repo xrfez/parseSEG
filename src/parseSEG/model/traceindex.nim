@@ -30,7 +30,7 @@
 ## a temporary demultiplexed copy (`segd/demux`) and maps and indexes that
 ## instead (`demuxPath`); the copy is deleted on `close`.
 
-import std/[algorithm, math, os, times, locks, strutils]
+import std/[algorithm, math, os, times, locks]
 import ../common/[errors, diagnostics, endians, seismickind, progress, tensors]
 import ../io/[records, memsource]
 import ../segy/[reader as segyreader, fields]
@@ -200,16 +200,12 @@ proc requireOpen*(f: SeismicFile) {.inline.} =
   ## exported by `parseSEG`.
   if not f.mapped: raiseClosed()
 
-func statusNote(f: SeismicFile): string =
-  # Windows: the NTSTATUS of the failed mapped read, for a message ("" when none is stored).
-  let status = f.map.src.mapGuard.guardStatus
-  if status == 0: "" else: ", status 0x" & toHex(status.BiggestInt, 8)
-
 proc raiseCut(f: SeismicFile) {.noinline, noreturn.} =
   let left = f.map.src.readable
   let what = if f.map.src.stopCause == scReadFailed:
       " could not be read past byte " & $left & " (an I/O error: a network share or " &
-        "disk that failed; " & $f.map.src.size & " bytes mapped" & statusNote(f) & ")"
+        "disk that failed; " & $f.map.src.size & " bytes mapped" &
+          f.map.src.mapGuard.statusNote & ")"
     else:
       " was cut short while it was open (" & $f.map.src.size & " bytes mapped, " & $left &
         " left)"
@@ -424,7 +420,7 @@ proc requireWholeOpen(f: SeismicFile) =
   of scReadFailed:
     raise newException(IOError, f.path & " could not be read past byte " &
       $f.map.src.readable & " while it was opened (an I/O error: a network share or " &
-      "disk that failed" & statusNote(f) & "); open it again")
+      "disk that failed" & f.map.src.mapGuard.statusNote & "); open it again")
   of scNone: discard
 
 var memoryOpens: int # opens of files in memory, for `SeismicFile.memId`; under `mapLock`
@@ -1470,7 +1466,9 @@ template decodeLoop(f: SeismicFile, count: int, sel: ptr UncheckedArray[int], po
     when failedRows isnot typeof(nil):
       failedRows[].add k
     else:
-      log.report(sevError, diagCodeOf(st), decodeMessages[st], e.offset,
+      var text = decodeMessages[st]
+      if st == dsReadFailed: text.add f.unsafeGuard.statusNote
+      log.report(sevError, diagCodeOf(st), text, e.offset,
         Location(file: f.path, record: if f.idx.kind == skSeg2: 0 else: int(e.record),
           trace: i))
     inc failed

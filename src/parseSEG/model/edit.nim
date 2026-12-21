@@ -87,6 +87,7 @@ import ../segy/[reader as segyreader]
 import ../segd/[reader as segdreader]
 import ./[traceindex, headerfields]
 import ../private/[fieldaccess, readcache]
+from ../private/mapguard import statusNote
 import ../private/sharedfile
 
 
@@ -819,8 +820,9 @@ proc finish(ed: var HeaderEditor) =
     let cause = ed.file.stopCause
     if ed.unwritten > 0: raiseUnwritten(ed, cause)
     if cause != scNone:
-      raise newException(IOError, ed.file.path & ": " & $cause &
-        " while editing; open the file again")
+      var msg = ed.file.path & ": " & $cause & " while editing"
+      if cause == scReadFailed: msg.add ed.file.unsafeGuard.statusNote
+      raise newException(IOError, msg & "; open the file again")
     if not synced:
       raise newException(IOError, "the journal " & ed.journalPath &
         " cannot be synced; the batch's pending edits were not written")

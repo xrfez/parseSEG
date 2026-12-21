@@ -6,7 +6,7 @@ import ../common/[errors, diagnostics]
 import ../model/traceindex
 import ../version
 import ./[decodeentry, progressticker]
-from ./mapguard import StopCause
+from ./mapguard import StopCause, statusNote
 
 type
   Seg2Note* = enum
@@ -66,7 +66,8 @@ proc reportCut*(log: var DiagLog, f: SeismicFile, loc: Location) {.raises: [].} 
     case f.stopCause
     of scReadFailed:
       log.report(sevFatal, dcIo, "a read of " & f.path & " failed while it was converted " &
-        "(an I/O error: a network share or disk that failed)", loc = loc)
+        "(an I/O error: a network share or disk that failed" & f.unsafeGuard.statusNote & ")",
+        loc = loc)
     of scShrink:
       log.report(sevFatal, dcTruncated, f.path & " was cut short by another program while " &
         "it was converted", loc = loc)

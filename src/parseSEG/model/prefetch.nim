@@ -811,7 +811,9 @@ proc take[T](p: var Prefetcher[T], c: var PrefetchChunk[T], into: bool) =
     let fr = s.fails[k]
     let trace = sh.traceOf(s.first + fr.row)
     let e = sh.entries[trace]
-    c.log.report(sevError, diagCodeOf(fr.status), decodeMessages[fr.status],
+    var text = decodeMessages[fr.status]
+    if fr.status == dsReadFailed: text.add sh.guard.statusNote
+    c.log.report(sevError, diagCodeOf(fr.status), text,
       e.offset, Location(file: p.path, trace: trace,
         # SEG-2: `record` indexes the codecs; the file is one record.
         record: if sh.codecs[e.record].kind == skSeg2: 0 else: int(e.record)))

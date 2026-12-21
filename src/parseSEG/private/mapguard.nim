@@ -54,7 +54,7 @@
 ## a cut that `lowerGuardCut` is told of (`cutShort` asks the size) fails the
 ## reads past it as with the guard.
 
-import std/atomics
+import std/[atomics, strutils]
 when defined(posix):
   import std/[locks, posix]
 elif defined(windows):
@@ -575,6 +575,18 @@ proc guardStatus*(g: MapGuard): uint32 {.inline, raises: [].} =
   ## Windows: the NTSTATUS of the failed read that replaced the view (the
   ## in-page error's own status); 0 until one, and on POSIX.
   if g == nil: 0'u32 else: g.status.load(moAcquire)
+
+func statusNote*(g: MapGuard): string =
+  ## The stored NTSTATUS for a message that names a failed mapped read:
+  ## "" when none is stored (`guardStatus` 0), otherwise ", status 0x" and
+  ## eight hex digits.
+  let status = g.guardStatus
+  if status == 0: "" else: ", status 0x" & toHex(status.BiggestInt, 8)
+
+proc noteGuardStatus*(g: MapGuard, status: uint32) {.raises: [].} =
+  ## Tests: stores `status` as the NTSTATUS of a failed read (`guardStatus`).
+  ## The Windows handler stores the real status itself.
+  if g != nil: g.status.store(status, moRelease)
 
 proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
   ## Records an unmapped read (`pread`) that failed: the failure bit only.

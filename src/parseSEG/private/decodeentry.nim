@@ -247,7 +247,9 @@ proc decodeEntry*[T: SampleType](mem: ptr UncheckedArray[byte], size: int64, gua
   case st
   of dsOk: discard
   of dsUndecodable: raiseFormat(decodeMessages[st], e.offset)
-  of dsTruncated, dsCut, dsReadFailed: raiseTruncated(decodeMessages[st], e.sampleOffset)
+  of dsTruncated, dsCut: raiseTruncated(decodeMessages[st], e.sampleOffset)
+  of dsReadFailed:
+    raiseTruncated(decodeMessages[st] & guard.statusNote, e.sampleOffset)
   of dsNotRead: raise newException(IOError, decodeMessages[st])
 
 proc adviseTraces*(mem: ptr UncheckedArray[byte], size: int64,

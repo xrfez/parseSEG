@@ -151,6 +151,7 @@ proc main*() =
         doAssert false, "a header of a file whose read failed"
       except SegTruncatedError as e:
         doAssert "could not be read past byte 0" in e.msg, e.msg
+        doAssert (", status 0x" & toHex(g.guardStatus.BiggestInt, 8)) in e.msg, e.msg
       # Other parts of the range: reserved, not committed; a read commits zeros.
       doAssert volatileLoad(addr mem[0]) == 0 and volatileLoad(addr mem[size - 1]) == 0
       f.close()

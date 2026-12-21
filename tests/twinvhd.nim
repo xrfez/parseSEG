@@ -209,6 +209,7 @@ when defined(windows) and mapsGuarded:
       doAssert false, "a header of a file whose read failed"
     except SegTruncatedError as e:
       doAssert "could not be read past byte 0" in e.msg, e.msg
+      doAssert (", status 0x" & toHex(g.guardStatus.BiggestInt, 8)) in e.msg, e.msg
     doAssert volatileLoad(addr mem[0]) == 0 and volatileLoad(addr mem[size - 1]) == 0,
       "the view's range does not read as zeros"
     f.close()

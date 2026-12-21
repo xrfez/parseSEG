@@ -260,7 +260,8 @@ proc flush*(s: MemFileSource) =
   elif s.mapped:
     if s.guard.viewReplaced:
       raise newException(IOError, "cannot write " & s.name &
-        " back: a read of its map failed and the map is gone; open it again")
+        " back: a read of its map failed and the map is gone" & s.guard.statusNote &
+        "; open it again")
     s.mf.flush()
   when defined(parseSegFlushHook):
     if afterFlush != nil: afterFlush(s.guard)
