@@ -891,19 +891,10 @@ proc initSegyFileForSeg2(c: var SegdToSegy, f: SeismicFile, t0: Seg2Trace, dt: f
     result.extended.addEndText()
     result.binary.numExtTextHeaders = int16(result.extended.recordCount)
 
-proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(),
-    progress: Progress = nil): DiagLog =
-  ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
-  ## file (see the module doc for the mapping). Undecodable traces are
-  ## skipped with an error. The index's, the writer's and the conversion's
-  ## diagnostics are all in the result; a fatal one means the output is
-  ## incomplete. Before the success return it asks the source's live stop, so
-  ## a cut or a failed read (`cutShort`, `readFailed`), including one the reads
-  ## did not meet because the cache still held the bytes, is the one fatal
-  ## line (`dcTruncated` or `dcIo`). The caller removes the sink. Raises
-  ## `ValueError` when `f` is not SEG-2 or has no keys.
-  ## `progress` as for `convertSegy` (done: the share of traces written, in
-  ## bytes of the file).
+proc seg2ToSegy(f: SeismicFile, sink: RecordSink, opts: ConvertOptions,
+    progress: Progress): DiagLog =
+  # `convertSeg2ToSegy` without its last question: whichever way this
+  # returns, the wrapper asks the source's stop once.
   f.requireKind(skSeg2)
   if not f.hasKeys: raise newException(ValueError, "open the file with keys = true")
   var c = SegdToSegy(opts: opts, loc: Location(file: sink.name))
@@ -1019,4 +1010,22 @@ proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(
   except CatchableError as x:
     result.report(sevFatal, dcIo, "closing: " & x.msg, loc = c.loc)
   result.add w.log
-  result.reportCut(f, c.loc)
+
+proc convertSeg2ToSegy*(f: SeismicFile, sink: RecordSink, opts = ConvertOptions(),
+    progress: Progress = nil): DiagLog =
+  ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
+  ## file (see the module doc for the mapping). Undecodable traces are
+  ## skipped with an error. The index's, the writer's and the conversion's
+  ## diagnostics are all in the result; a fatal one means the output is
+  ## incomplete, and the caller removes the sink. However the conversion
+  ## ended, the source's live stop is asked once after it: a cut or a failed
+  ## read (`cutShort`, `readFailed`), including one the reads did not meet
+  ## because the cache still held the bytes, is the one fatal line
+  ## (`dcTruncated` or `dcIo`), which says what happened to the source and
+  ## nothing about the sink. A conversion that ended for another cause (a
+  ## cancel, a write error on the sink, no decodable trace) keeps that cause
+  ## as its fatal line. Raises `ValueError` when `f` is not SEG-2 or has no
+  ## keys. `progress` as for `convertSegy` (done: the share of traces written,
+  ## in bytes of the file).
+  result = seg2ToSegy(f, sink, opts, progress)
+  result.reportCut(f, Location(file: sink.name))

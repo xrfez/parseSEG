@@ -59,15 +59,17 @@ proc reportCut*(log: var DiagLog, f: SeismicFile, loc: Location) {.raises: [].} 
   # A fatal diagnostic when reads of `f` stopped while it was converted
   # (`stopCause`, which asks the OS once): another program cut it short, or
   # a read failed. What was read past the stop is zeros or nothing, so the
-  # output is not kept. Nothing more when the log is already fatal.
+  # output is not kept; the line says only what happened to the source: who
+  # owns the output knows what became of it. Nothing more when the log is
+  # already fatal: a conversion that ended for another cause keeps that cause.
   if not log.isFatal:
     case f.stopCause
     of scReadFailed:
       log.report(sevFatal, dcIo, "a read of " & f.path & " failed while it was converted " &
-        "(an I/O error: a network share or disk that failed); nothing is written", loc = loc)
+        "(an I/O error: a network share or disk that failed)", loc = loc)
     of scShrink:
       log.report(sevFatal, dcTruncated, f.path & " was cut short by another program while " &
-        "it was converted; nothing is written", loc = loc)
+        "it was converted", loc = loc)
     of scNone: discard
 
 proc closeQuietly*(f: var SeismicFile) {.raises: [].} =

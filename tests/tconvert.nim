@@ -12,12 +12,22 @@
 ##
 ## `hidden_cut_on_the_success_path` (Linux): the source is cut after the
 ## open, while the read cache still holds the bytes, so no read meets it.
-## `convertSeg2ToSegy` asks the live stop before it returns: one fatal
+## `convertSeg2ToSegy` asks the live stop after its conversion: one fatal
 ## `dcTruncated`, and the caller removes the sink. Seen failing with a
-## clean log and a kept sink (the success path never called `reportCut`).
+## clean log and a kept sink (the ask after the conversion left out). The
+## line says what happened to the source and nothing about the sink, which
+## may hold bytes then. Seen failing with the line ending "; nothing is
+## written" (`reportCut`'s old words), here and in the stop cells above.
 ## The same cut on `convertFile` (SEG-2 to SEG-Y), `convertToSeg2` and
 ## `convertSeg2ToSegd`, injected on the write pass after the cache is full,
 ## is already that line and the output is removed.
+##
+## `another_cause_on_a_cut_source` (Linux): no trace of the source decodes
+## and the source is cut after the open. No read of it ended the conversion,
+## so "no decodable traces" stays the one fatal line and the cut is not a
+## second one, from `convertSeg2ToSegy` and from `convertFile`, which
+## removes its output. Seen failing with `reportCut` reporting on a log that
+## is already fatal (its `not log.isFatal` removed): two fatal lines.
 
 # test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
@@ -235,12 +245,18 @@ when defined(linux):
               (dcTruncated, "was cut short by another program while it was converted")
             else: (dcIo, "failed while it was converted")
           doAssert first.code == code and words in first.msg, what & ": " & $log
+          doAssert "written" notin first.msg, what & ": " & first.msg # the source only
           doAssert log.errorsAndWorse == 1, what & ": " & $log
           doAssert not fileExists(dst) and tmpFiles(dir).len == 0, what
           removeFile(src)
           removeFile(src & ".stand")
     network(nil)
     for p in [small, largeSgy, large]: removeFile(p)
+
+  proc firstFatal(log: DiagLog): Diagnostic =
+    result = Diagnostic()
+    for d in log.items:
+      if d.severity == sevFatal: return d
 
   proc oneFatalCut(log: DiagLog, what: string) =
     var first = Diagnostic()
@@ -264,6 +280,10 @@ when defined(linux):
       let log = convertSeg2ToSegy(f, sink)
       sink.close()
       oneFatalCut(log, "convertSeg2ToSegy")
+      # The sink is the caller's, and holds bytes when no read met the cut: the
+      # line speaks of the source only.
+      doAssert log.firstFatal.msg == src & " was cut short by another program while it was " &
+        "converted", log.firstFatal.msg
       # The caller removes a sink the line calls fatal, as `finishOutput` does.
       if log.isFatal: removeFile(dst)
       doAssert not fileExists(dst), "convertSeg2ToSegy kept the sink"
@@ -300,6 +320,63 @@ when defined(linux):
     doAssert not fileExists(sgd) and tmpFiles(share).len == 0, "convertSeg2ToSegd"
     network(nil)
     removeFile(src3)
+
+  proc undecodable(path: string) =
+    ## Gives every trace of the SEG-2 file `path` a sample format code no
+    ## codec knows (byte 12 of its Trace Descriptor Block).
+    var offsets: seq[int64] = @[]
+    var f = openSeismic(path)
+    for e in f.index.entries: offsets.add e.offset
+    f.close()
+    var s = readFile(path)
+    for o in offsets: s[int(o) + 12] = char(99)
+    writeFile(path, s)
+
+  proc anotherCauseOnACutSource(tmp: string) =
+    proc keptCause(log: DiagLog, what: string) =
+      let first = log.firstFatal
+      doAssert first.code == dcValidation and "no decodable traces" in first.msg,
+        what & ": " & $log
+      doAssert log.count(sevFatal) == 1, what & ": " & $log
+      doAssert not log.noted("cut short"), what & ": " & $log
+    block direct:
+      let src = tmp / "cause.sg2"
+      let dst = tmp / "cause.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      undecodable(src)
+      var f = openSeismic(src, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert posix.truncate(src.cstring, 800) == 0
+      let sink = openDiskSink(dst)
+      let log = convertSeg2ToSegy(f, sink)
+      sink.close()
+      keptCause(log, "convertSeg2ToSegy")
+      doAssert f.cutShort, "the cut was not there to ask"
+      removeFile(dst) # the caller's, as after any fatal line
+      f.close()
+      removeFile(src)
+    block through_convertFile:
+      let share = tmp / NetworkMark
+      createDir(share)
+      network(NetworkMark)
+      let src = share / "cause.sg2"
+      let dst = share / "cause.sgy"
+      copyFile(demoDir() / "line.sg2", src)
+      undecodable(src)
+      # Cut on the write pass, after the open: its second report of half or more.
+      var seen = 0
+      var done = false
+      let hook: Progress = proc (walked, total: int64): bool =
+        if seen < 2 and total > 0 and walked * 2 >= total:
+          inc seen
+          if seen == 2:
+            done = true
+            doAssert posix.truncate(src.cstring, 800) == 0
+        true
+      keptCause(convertFile(src, dst, ConvertOptions(), hook), "convertFile")
+      doAssert done, "convertFile: the source was not cut"
+      doAssert not fileExists(dst) and tmpFiles(share).len == 0, "convertFile"
+      network(nil)
+      removeFile(src)
 
 proc main*() =
   let tmp = scratchDir("parseseg_tconvert")
@@ -689,5 +766,7 @@ proc main*() =
       conversionsThatMeetAStop(tmp)
     block hidden_cut_on_the_success_path:
       hiddenCutOnTheSuccessPath(tmp)
+    block another_cause_on_a_cut_source:
+      anotherCauseOnACutSource(tmp)
 
 when isMainModule: main()
