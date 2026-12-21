@@ -127,7 +127,10 @@ proc convertFile*(srcPath, dstPath: string, opts = ConvertOptions(),
   ## another program cuts short, or a read of it that fails, while it is
   ## converted (SEG-2 input, and any input to SEG-2) gives one fatal line that
   ## says so (`dcTruncated` or `dcIo`), whatever read met it, and nothing is
-  ## written. For survey geometry in the output use `convertWithGeometry`.
+  ## written. A cut or failed read met while the input is being opened fails
+  ## the open instead: one fatal `dcIo` line with the open's words ("... was
+  ## cut short while it was opened"), and nothing is written. For survey
+  ## geometry in the output use `convertWithGeometry`.
   ##
   ## `progress` is called about every MiB of input with the bytes read and
   ## the input's size, and once at the end. Conversions that read the input

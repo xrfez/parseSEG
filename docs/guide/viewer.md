@@ -520,7 +520,9 @@ What a viewer can rely on:
 - `openSeismic` raises `IOError` for a file cut while it is being opened. The editor
   refuses edits once the cut is known, and its `close` and `release` raise `IOError`
   (edits past the new end did not reach the file; the journal has them). A conversion
-  from a source cut meanwhile is fatal and writes nothing.
+  from a source cut meanwhile is fatal: `convertFile` and the other converters that write a
+  path remove their output; `convertSeg2ToSegy`, which writes into the caller's sink, leaves
+  that sink to the caller.
 - `f.cutShort` says whether the file was cut, from any thread that may read the file.
 - A read the OS cannot do (an I/O error: a network share that went away, a server that
   timed out, a failing disk) faults the same way, the file's size unchanged. The guard

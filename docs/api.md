@@ -323,7 +323,10 @@ short by another program, or a failed read) ends the import with a fatal diagnos
   These conversions read an open file (`openSeismic`): when another program cuts it short
   or a read of it fails meanwhile, mapped or unmapped, the first fatal line says so
   (`dcTruncated` "cut short by another program", `dcIo` "a read ... failed"), not the
-  error of the read that met it, and the output is removed. The line says what happened
+  error of the read that met it, and the output is removed. A cut or failed read met while
+  `convertFile`, `convertToSeg2` or `convertSeg2ToSegd` opens its source fails that open
+  instead: one fatal `dcIo` line with the open's words ("... was cut short while it was
+  opened"), and nothing is written. The line says what happened
   to the source and nothing about the output. A cut the reads did not meet, because the
   cache still held the bytes, is that same line: `convertSeg2ToSegy` asks the live stop
   once after its conversion, however it ended, and writes into the caller's sink (the

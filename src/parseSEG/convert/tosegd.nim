@@ -1237,7 +1237,9 @@ proc convertSeg2ToSegd*(srcPath, dstPath: string, opts = SegdConvertOptions(),
   ## complete. `progress` spans every pass (see `convertFile`); when it
   ## cancels, the result holds a fatal `dcCancelled` diagnostic and nothing
   ## is written; so does an input cut short (`dcTruncated`) or one whose
-  ## read failed (`dcIo`) while it is converted.
+  ## read failed (`dcIo`) while it is converted. A cut or failed read met
+  ## while `srcPath` is opened fails the open instead: a fatal `dcIo` line
+  ## with the open's words.
   var c = Seg2Conv(loc: Location(file: dstPath))
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
   let r = opts.revision

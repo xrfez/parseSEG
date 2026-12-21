@@ -349,7 +349,8 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
   ## (see `convertFile`); when it cancels, the result holds a fatal
   ## `dcCancelled` diagnostic and nothing is written; so does an input cut
   ## short (`dcTruncated`) or one whose read failed (`dcIo`) while it is
-  ## converted.
+  ## converted. A cut or failed read met while `srcPath` is opened fails the
+  ## open instead: a fatal `dcIo` line with the open's words.
   var c = Seg2Conv(loc: Location(file: dstPath))
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
   var f: SeismicFile
