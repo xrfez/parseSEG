@@ -1034,8 +1034,8 @@ proc writeInPlace(path: string, g: SurveyGeometry, fields: GeometryFields, overw
     log, written: var DiagLog, progress: Progress = nil): GeometryChanges =
   # Joins `g` to the file at `path` and writes the geometry into its headers
   # through a writable map, without a journal: the file is new output that
-  # its caller drops whole when anything fails (a write error or the stop
-  # met by a write raises), so there is nothing to undo
+  # its caller drops whole when anything fails (a write error, or the stop
+  # met by a write or by the flush, raises), so there is nothing to undo
   # (journaling it and removing the journal afterwards was a third of the
   # time, and 770 bytes of journal per trace on disk meanwhile). The survey's
   # `pointCodeWarnings` go to `log` once, with the join; what was written
@@ -1071,6 +1071,9 @@ proc writeInPlace(path: string, g: SurveyGeometry, fields: GeometryFields, overw
           $system & " (" & (if system == 1: "metres" else: "feet") & ", the survey's grid " &
           "unit '" & g.gridUnit.name & "')", loc = Location(file: path))
     f.flush()
+    # flush looks before FlushViewOfFile. A view replaced during that call,
+    # which still returns, leaves a stop the output must not survive.
+    f.requireWritten(path, "")
   finally:
     f.close()
 
