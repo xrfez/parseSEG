@@ -98,11 +98,12 @@ proc busAction(): pointer =
   cast[pointer](a.sa_handler)
 
 when defined(linux):
-  # `fstat(2)`, `stat(2)`, `fsync(2)` and `pwrite(2)` of this program, interposed for
-  # `writes_that_meet_a_stop`: a size check that does not see a cut (but the
-  # `SIGBUS` handler does, when asked; `stat` only when asked too), a cut made
-  # inside the journal's sync,
-  # and writes that fail over a range of offsets. Off unless armed.
+  # `fstat(2)`, `stat(2)`, `fsync(2)`, `pwrite(2)` and `pread(2)` of this program,
+  # interposed for `writes_that_meet_a_stop`: a size check that does not see a cut
+  # (but the `SIGBUS` handler does, when asked; `stat` only when asked too), a cut
+  # made inside the journal's sync, writes that fail over a range of offsets, a
+  # cut after the Nth successful `pwrite`, and reads that fail over a range (armed
+  # at once, or after the Nth successful `pwrite`). Off unless armed.
   {.passL: "-ldl".}
   {.emit: """/*INCLUDESECTION*/
   #include <dlfcn.h>
@@ -124,6 +125,12 @@ when defined(linux):
   static int parsesegHandlerSees = 0, parsesegBlindStat = 0;
   static int (*parsesegRealStat)(const char *, struct stat *) = 0;
   static long long parsesegFailWritesFrom = -1, parsesegFailWritesTo = 0x7fffffffffffffffll;
+  static long long parsesegCutAfter = -1, parsesegCutTo = 0;
+  static int parsesegCutLeft = 0;
+  static long long parsesegFailReadsFrom = -1, parsesegFailReadsTo = 0;
+  static long long parsesegReadFailAfter = -1, parsesegReadFailFrom = -1, parsesegReadFailTo = 0;
+  static int parsesegReadFailLeft = 0;
+  static ssize_t (*parsesegRealPread)(int, void *, size_t, off_t) = 0;
   int fstat(int fd, struct stat *st) {
     /* The blinded file reports its old size, except inside the SIGBUS
        handler (SIGBUS blocked) when `parsesegHandlerSees`. */
@@ -173,7 +180,29 @@ when defined(linux):
       errno = EIO;
       return -1;
     }
-    return parsesegRealPwrite(fd, p, n, at);
+    ssize_t r = parsesegRealPwrite(fd, p, n, at);
+    if (r > 0) {
+      if (parsesegReadFailAfter >= 0 && --parsesegReadFailLeft == 0) {
+        parsesegFailReadsFrom = parsesegReadFailFrom;
+        parsesegFailReadsTo = parsesegReadFailTo;
+        parsesegReadFailAfter = -1;
+      }
+      if (parsesegCutAfter >= 0 && --parsesegCutLeft == 0) {
+        if (ftruncate(fd, (off_t) parsesegCutTo) != 0) errno = EIO;
+        parsesegCutAfter = -1;
+      }
+    }
+    return r;
+  }
+  ssize_t pread(int fd, void *p, size_t n, off_t at) {
+    if (!parsesegRealPread)
+      parsesegRealPread = (ssize_t (*)(int, void *, size_t, off_t)) dlsym(((void *) -1l), "pread");
+    if (parsesegFailReadsFrom >= 0 && (long long) at + (long long) n > parsesegFailReadsFrom &&
+        (long long) at < parsesegFailReadsTo) {
+      errno = EIO;
+      return -1;
+    }
+    return parsesegRealPread(fd, p, n, at);
   }
   static void parsesegBlind(dev_t dev, ino_t ino, off_t size, int handlerSees, int byPath) {
     parsesegBlindDev = dev; parsesegBlindSize = size; parsesegHandlerSees = handlerSees;
@@ -185,11 +214,26 @@ when defined(linux):
   static void parsesegFailWrites(long long from, long long to) {
     parsesegFailWritesFrom = from; parsesegFailWritesTo = to;
   }
+  static void parsesegArmCut(long long after, long long size) {
+    /* After `after` successful pwrites, truncate that file (`after` < 0: off). */
+    parsesegCutAfter = after; parsesegCutLeft = (int) after; parsesegCutTo = size;
+  }
+  static void parsesegArmReadFail(long long after, long long from, long long to) {
+    /* After `after` successful pwrites, preads of `from ..< to` fail. */
+    parsesegReadFailAfter = after; parsesegReadFailLeft = (int) after;
+    parsesegReadFailFrom = from; parsesegReadFailTo = to; parsesegFailReadsFrom = -1;
+  }
+  static void parsesegFailReads(long long from, long long to) {
+    parsesegFailReadsFrom = from; parsesegFailReadsTo = to;
+  }
   """.}
   proc blindC(dev: Dev, ino: Ino, size: Off, handlerSees, byPath: cint) {.
     importc: "parsesegBlind", nodecl.}
   proc armSyncC(dev: Dev, ino: Ino) {.importc: "parsesegArmSync", nodecl.}
   proc failWritesC(a, b: int64) {.importc: "parsesegFailWrites", nodecl.}
+  proc armCutC(after, size: int64) {.importc: "parsesegArmCut", nodecl.}
+  proc armReadFailC(after, a, b: int64) {.importc: "parsesegArmReadFail", nodecl.}
+  proc failReadsC(a, b: int64) {.importc: "parsesegFailReads", nodecl.}
 
   proc failWritesFrom(at: int64) =
     ## From now on a `pwrite` that reaches byte `at` or later fails (-1: none).
@@ -198,6 +242,13 @@ when defined(linux):
   proc failWritesIn(a, b: int64) =
     ## From now on a `pwrite` of bytes in `a ..< b` fails.
     failWritesC(a, b)
+
+  proc resetIoHooks() =
+    ## Clears the write, cut-after-write and read-fail hooks.
+    failWritesFrom(-1)
+    armCutC(-1, 0)
+    armReadFailC(-1, -1, 0)
+    failReadsC(-1, 0)
 
   var cutAtSync: tuple[path: string, size: int64, cache: ptr ReadCache]
     ## What the armed journal sync does: cut `path` to `size`, and drop what
@@ -629,6 +680,94 @@ when defined(linux):
           doAssert o.traceKeys(0).rcvX == 1_000_000 and o.traceKeys(2).rcvZ == 55, what
         else: doAssert nested or readFile(p) == original, what
         o.close()
+
+  proc geometryAfterAStopReadsTheSpansBack() =
+    ## Unmapped, once a stop is recorded, `writeGeometry` reads the spans tried
+    ## before it back instead of crediting the first landed ones in order. Three
+    ## traces change one kind of value each (receiver X/Y, source X/Y, elevation).
+    ## The first `pwrite` fails with the file whole (no stop), the second lands,
+    ## and the file is cut after that write so the third hold finds it shorter.
+    ## The cache keeps nothing, so that hold reads the file. Seen failing on
+    ## 8f01c6f: receiver X/Y 1 and source X/Y 0, the file holding the source write.
+    let model = tmp / "geomstop.sgy"
+    manyTraces(model, 3)
+    let p = tmp / "geomstop_now.sgy"
+    copyFile(model, p)
+    var f = openSeismic(p, keys = true, opts = OpenOptions(access: faUnmapped))
+    var ix = f.index
+    var ed = openEditor(move f)
+    ed.file.unsafeCache.setBudget(0)
+    ix.keys[0].rcvX = 1_000_000
+    ix.keys[0].rcvY = 2_000_000
+    ix.keys[1].srcX = 3_000_000
+    ix.keys[1].srcY = 4_000_000
+    ix.keys[2].rcvZ = 55
+    let missed = ed.file.traceEntry(0)
+    let cutAt = ed.file.traceEntry(2).offset
+    failWritesIn(missed.offset, missed.offset + int64(missed.headerBytes))
+    armCutC(1, cutAt) # after the one pwrite that lands
+    var c: GeometryChanges
+    try:
+      c = ed.writeGeometry(ix)
+    finally:
+      resetIoHooks()
+    doAssert c.sourceXy == 1 and c.receiverXy == 0 and c.receiverZ == 0 and c.traces == 1, $c
+    doAssert ed.log.has("2 traces' geometry was not written", sevFatal), $ed.log
+    doAssertRaises(IOError): ed.close()
+    doAssert getFileSize(p) == cutAt, "the file was grown back past the stop"
+    var o = openSeismic(p, keys = true)
+    doAssert o.len == 2, "the cut trace is still in the file"
+    doAssert o.traceKeys(0).rcvX != 1_000_000, "the failed write was counted as landed"
+    doAssert o.traceKeys(1).srcX == 3_000_000, "the write that landed was not counted"
+    o.close()
+
+  proc aFailedReadBackStopsTheCount() =
+    ## Unmapped, a read-back that fails stops the count: a later span that did
+    ## land is not credited. Three changed traces sit in different cache blocks
+    ## (so a failed read of the first is not a read of the second). The first two
+    ## `pwrite`s land; after the first, a `pread` of the first span fails; after
+    ## the second the file is cut, so the third hold finds it shorter. The cache
+    ## keeps nothing, so the settlement reads the file. Seen failing if that read
+    ## goes on after it fails: source X/Y 1.
+    const span = 65536'i64 # at or above the cache's block, stress build included
+    let model = tmp / "geomread.sgy"
+    manyTraces(model, 500)
+    let p = tmp / "geomread_now.sgy"
+    copyFile(model, p)
+    var f = openSeismic(p, keys = true, opts = OpenOptions(access: faUnmapped))
+    var ix = f.index
+    proc traceFrom(at: int64): int =
+      for t in 0 ..< f.len:
+        if f.traceEntry(t).offset >= at: return t
+      -1
+    let t0 = 0
+    let t1 = traceFrom(span)
+    let t2 = traceFrom(2 * span)
+    doAssert t1 > t0 and t2 > t1, "the changed traces share a cache block"
+    var ed = openEditor(move f)
+    ed.file.unsafeCache.setBudget(0)
+    ix.keys[t0].rcvX = 1_000_000
+    ix.keys[t0].rcvY = 2_000_000
+    ix.keys[t1].srcX = 3_000_000
+    ix.keys[t1].srcY = 4_000_000
+    ix.keys[t2].rcvZ = 55
+    let first = ed.file.traceEntry(t0)
+    let cutAt = ed.file.traceEntry(t2).offset
+    armReadFailC(1, first.offset, first.offset + int64(first.headerBytes))
+    armCutC(2, cutAt)
+    var c: GeometryChanges
+    try:
+      c = ed.writeGeometry(ix)
+    finally:
+      resetIoHooks()
+    doAssert c.traces == 0 and c.receiverXy == 0 and c.sourceXy == 0 and c.receiverZ == 0, $c
+    doAssert ed.log.has("3 traces' geometry was not written", sevFatal), $ed.log
+    doAssertRaises(IOError): ed.close()
+    doAssert getFileSize(p) == cutAt, "the file was grown back past the stop"
+    var o = openSeismic(p, keys = true)
+    doAssert o.traceKeys(t1).srcX == 3_000_000, "the later write did not land"
+    doAssert o.traceKeys(t0).rcvX == 1_000_000, "the first write did not land"
+    o.close()
 
   proc aFaultOnTheBinaryUpdate() =
     ## `copyWithGeometry` of a SEG-Y file without traces, in metres, joined
@@ -1264,6 +1403,12 @@ proc main*() =
 
     block geometry_counts_only_landed_traces:
       geometryCountsOnlyLandedTraces()
+
+    block geometry_after_a_stop_reads_the_spans_back:
+      geometryAfterAStopReadsTheSpansBack()
+
+    block a_failed_read_back_stops_the_count:
+      aFailedReadBackStopsTheCount()
 
     block a_fault_on_the_binary_update:
       aFaultOnTheBinaryUpdate()

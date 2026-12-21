@@ -914,10 +914,11 @@ proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten
   # are its newest spans) the editor wrote, dropped or refused since it held
   # `landed0` landed and `unwritten0` unwritten edits: those that reached
   # the file count in `tally`, each with its own values, the others in
-  # `missed`; those still pending stay. Writes run in queue order and a
-  # mapped one fails only at the stop, after which nothing is read: then
-  # the first spans landed. Unmapped, a plain write error misses its own
-  # span only: which did is read back.
+  # `missed`; those still pending stay. Writes run in queue order. A mapped
+  # one fails only at the stop, and its bytes are not kept to read back: the
+  # first spans landed. Unmapped, which spans reached the file is read back,
+  # also once a stop is recorded (a miss before it is not the span that
+  # landed). A read that fails stops that read; the rest count unwritten.
   privateAccess(HeaderEditor)
   let landed = ed.landed - landed0
   let wrote = landed + ed.unwritten - unwritten0
@@ -926,7 +927,7 @@ proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten
   # In a batch only a stop refuses a span, and it drops the pending ones.
   assert wrote <= done and (kept == 0 or wrote == done), "a span refused with others pending"
   var counted = 0
-  if landed == wrote or ed.file.stopSeen or ed.file.unsafeCache == nil:
+  if landed == wrote or ed.file.unsafeCache == nil:
     for k in 0 ..< landed:
       tally.count(queue[k].changed)
     counted = landed
@@ -934,16 +935,18 @@ proc settle(ed: var HeaderEditor, queue: var seq[QueuedSpan], landed0, unwritten
     let mem = ed.file.unsafeMemory
     var held: Hold
     for k in 0 ..< wrote:
-      if counted < landed and not ed.file.stopSeen:
-        let (at, n) = (queue[k].at, queue[k].bytes.len)
-        var same = false
-        try:
-          ed.file.holdBytes(held, at, at + n)
-          same = equalMem(addr mem[at], addr queue[k].bytes[0], n)
-        except IOError: discard # a read that fails stops the editor: no more is read
-        if same and not ed.file.stopSeen:
-          tally.count(queue[k].changed)
-          inc counted
+      let (at, n) = (queue[k].at, queue[k].bytes.len)
+      var same = false
+      var failed = false
+      try:
+        ed.file.holdBytes(held, at, at + n)
+        same = equalMem(addr mem[at], addr queue[k].bytes[0], n)
+      except IOError:
+        failed = true # this read failed: the rest are not read
+      if failed: break
+      if same:
+        tally.count(queue[k].changed)
+        inc counted
   missed += done - counted
   queue = queue[done .. ^1]
 
@@ -960,8 +963,10 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   ## reached the file, each with its own values: a span dropped (a journal
   ## that cannot be synced, a stop before the batch's first write) or not
   ## written (a write error, or the stop met by a write: see `endBatch`)
-  ## counts nothing, and a fatal line in `ed.log` says how many. Raises
-  ## `ValueError` for an index without keys or of another trace count,
+  ## counts nothing. Once a stop is recorded, the spans tried before it are
+  ## read back, so a miss before the stop is not counted as landed, and a
+  ## read that fails stops that read. A fatal line in `ed.log` says how many.
+  ## Raises `ValueError` for an index without keys or of another trace count,
   ## SEG-2 (not supported yet) or a closed file.
   ix.requireKeys()
   if ix.kind != ed.file.kind:
