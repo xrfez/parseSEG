@@ -1,5 +1,10 @@
 ## Exact sample-0 time and where `TraceKeys.time` came from.
 ##
+## Always using the stored fraction lost edits to `time` in firstSampleUs
+## and SEG-D. Always rounding the float lost exact unedited header times.
+## Comparing only fractions missed a ten-second edit at a rounding boundary.
+## Keeping the stored fraction on the first trace also left GH#3 unchanged.
+##
 ## A stored sub-second of 500000 us with a float fraction below 0.5 was
 ## taken as a crossed second, so `firstSampleUs` was 1000000 us early
 ## (SEG-Y rev 2, 2024-01-01 00:00:00, Ext1 nanoseconds 499999500, delay 0).
@@ -104,7 +109,8 @@ proc rev2File(year = 24, julian = 1, hour = 0, minute = 0, second = 0): seq[byte
   doAssert writeSegd(sink, d).count(sevError) == 0
   sink.takeBytes()
 
-proc segyFile(rev: int, delay: int16, ns: int32, basis: int16, hasNs: bool): seq[byte] =
+proc segyFile(rev: int, delay: int16, ns: int32, basis: int16, hasNs: bool,
+    year = 2024): seq[byte] =
   var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
     revision: SegyRevision(major: uint8(rev)), extended: initExtendedTextHeader())
   f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: uint8(rev), samplesPerTrace: 4,
@@ -118,7 +124,7 @@ proc segyFile(rev: int, delay: int16, ns: int32, basis: int16, hasNs: bool): seq
   var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
   var t = SegyTrace(numSamples: 4, sampleInterval: 1000, samples: newSeq[byte](16))
   t.header = SegyTraceHeader(fieldRecord: 10, traceNumberInField: 1, traceSeqFile: 1,
-    numSamples: 4, sampleInterval: 1000, year: 2024, dayOfYear: 1, hour: 0, minute: 0,
+    numSamples: 4, sampleInterval: 1000, year: int16(year), dayOfYear: 1, hour: 0, minute: 0,
     second: 0, timeBasisCode: basis, delayRecordingTime: delay, traceIdCode: 1)
   if hasNs:
     t.hasExt1 = true
@@ -194,6 +200,62 @@ proc writeKeys(rows: openArray[TraceKeys]): seq[TraceKeys] =
 
 proc main*() =
   let civil = daysFromCivil(2024, 1, 1) * 86400
+
+  block edited_clocks:
+    const Fraction = 300_000'i64
+    let gps = utcUsToGpsUs(civil * 1_000_000 + Fraction)
+    let sources = [keysOf(rev3File(gps, 2500, true), "stamp"),
+      keysOf(rev3File(0, 2500, false, gps), "gh3"),
+      keysOf(segyFile(2, 4, 300_000_123, 4, true), "ns"),
+      keysOf(segyFile(1, 5, 0, 4, false), "seconds")]
+    for original in sources:
+      let delay = if original.timeOrigin == toFirstSample: 0'i64
+                  else: int64(round(original.t0Ms * 1000))
+      for shift in [0.45, 10.0, 1e-6, -1e-6]:
+        var rows = [original, original, original]
+        if shift == 10.0:
+          rows[1].time = float64(civil) + shift
+        else:
+          rows[1].time += shift
+        let want = int64(round(rows[1].time * 1e6)) + delay
+        let label = $original.timeOrigin & " shift " & $shift
+        var d = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1))
+        var y = openSeismicWriterBytes(SegyOutputOptions())
+        for i, k in rows.mpairs:
+          k.channel = float64(i + 1)
+          d.writeTrace(k, [1'f32])
+          y.writeTrace(k, [1'f32])
+        let segd = keysAll(d.finishBytes(), "edited.sgd")
+        let segy = keysAll(y.finishBytes(), "edited.sgy")
+        doAssert segd.len == rows.len and segy.len == rows.len
+        for i, k in rows:
+          let expected = if i == 1: want else: original.firstSampleUs.get
+          doAssert k.firstSampleUs.get == expected, label & " firstSampleUs"
+          doAssert segd[i].firstSampleUs.get == expected, label & " SEG-D"
+          doAssert abs(segy[i].firstSampleUs.get - expected) <= 1, label & " SEG-Y"
+
+  block shifted_nanoseconds:
+    # The header rounds down, but the float rounds up. Moving the clock
+    # by whole seconds still makes the float authoritative.
+    var k = keysOf(segyFile(2, 0, 499, 4, true, 1980), "ns")
+    k.time += 10.0
+    doAssert k.firstSampleUs.get == int64(round(k.time * 1e6)), "whole-second edit"
+
+  block unchanged_clocks:
+    proc check(k: TraceKeys, want: int64) =
+      var same = k
+      same.time = k.time
+      doAssert same.firstSampleUs.get == want, $k.timeOrigin & " at " & $want
+    for year in [1970, 1980, 2004, 2024, 2038, 2039, 2060, 2100, 2500, 9999]:
+      let base = daysFromCivil(year, 1, 1) * 86400 * 1_000_000
+      check(keysOf(segyFile(1, 5, 0, 4, false, year), "sy1"), base + 5000)
+      for i in 0..<128:
+        let us = base + i * 7811
+        let gps = utcUsToGpsUs(us)
+        check(keysOf(rev3File(gps, 2500, true), "stamp"), us)
+        check(keysOf(rev3File(0, 2500, false, gps), "gh3"), us + 2500)
+        let ns = int32(i * 7_811_000 + 499 + i mod 3)
+        check(keysOf(segyFile(2, 4, ns, 4, true, year), "ns"), base + nearest(ns) + 4000)
 
   block both_segy_key_paths:
     # keysOf walks raw header bytes; traceKeys re-encodes the decoded header.
@@ -350,6 +412,12 @@ proc main*() =
       doAssert c.gh3 == a.gh3, "GH#3 moved for d " & $d
       doAssert c.gh1 == a.gh1, "GH#1 moved for d " & $d
       doAssert b2[64 .. 95] == b1[64 .. 95], "GH#3 file bytes moved for d " & $d
+
+      var moved = a.k
+      moved.time += 0.45
+      let shifted = shotOf(writeShot(moved))
+      doAssert shifted.tz == ShotUs + 450_000, "GH#3 ignored the first trace edit"
+      doAssert shifted.k.firstSampleUs == moved.firstSampleUs
 
   block record_time_zero_rev2:
     const ShotT = 1_700_000_020.125

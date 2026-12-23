@@ -74,9 +74,8 @@ type
       ## differently, and does not carry it over. `tcrCaller` (the default,
       ## also for SEG-D and SEG-2) is a code the caller chose for the output.
     timePack: uint32
-      # Origin in the low 3 bits, the microsecond within that POSIX second
-      # in the next 20. Occupies the 4 bytes that padded `channel`, so the
-      # object stays 184 bytes.
+      # Origin (3 bits), microseconds within 32 seconds (25 bits) and
+      # the float's rounding error (4 bits). Fits the padding before channel.
     channel*: float64
       ## Channel (trace) number in the field record: SEG-Y the layout's `chan`
       ## (bytes 13-16; NaN when 0, and when a Layout stanza keeps something
@@ -89,7 +88,8 @@ type
       ## 157-168) in their time basis; SEG-D: GH#1, for Rev 3 the trace's
       ## Timestamp block or the GH#3 time zero (see the module documentation).
       ## Time zero, except when a Timestamp block supplied it (`timeOrigin`).
-      ## `firstSampleUs` is sample 0 in whole microseconds.
+      ## Changing `time` by a microsecond or more replaces the recorded
+      ## fraction for `firstSampleUs` and writing. The origin stays the same.
     t0Ms*: float64
       ## Time of sample 0 in ms (in ms also for SEG-Y depth data, whose "time"
       ## fields hold depths). SEG-Y: the delay recording time (the layout's
@@ -117,6 +117,10 @@ func initTraceKeys*(): TraceKeys =
 const
   OriginBits = 3
   OriginMask = 0x7'u32
+  WindowSeconds = 32
+  WindowUs = WindowSeconds * 1_000_000
+  ErrorShift = OriginBits + 25
+  ErrorBias = 8
 
 static: doAssert sizeof(TraceKeys) == 184
 
@@ -125,34 +129,48 @@ func timeOrigin*(k: TraceKeys): TimeOrigin {.inline.} =
   ## headers did not give a time.
   TimeOrigin(k.timePack and OriginMask)
 
-func fractionUs(utcUs: int64): int {.inline.} =
-  var sub = int(utcUs mod 1_000_000)
-  if sub < 0: sub += 1_000_000
-  sub
+func clockStep(time: float64): float64 {.inline.} =
+  # The float can round to a different microsecond than the header. Measure
+  # that error in quarter microseconds, widening the step with the float's
+  # own spacing at distant dates. Even three half-ULPs in the GPS conversion
+  # take at most six steps. Subtract the whole seconds before the fraction.
+  0.25e-6 + abs(time) / float64(1'i64 shl 54)
 
 proc noteRecordedTime*(k: var TraceKeys, origin: TimeOrigin, utcUs: int64) =
-  ## Records where `time` came from and the exact microsecond within that
-  ## POSIX second, taken from `utcUs` (UTC microseconds since 1970 of the
-  ## recorded instant, not of sample 0). Does not change `time`. A caller
-  ## who only sets `time` leaves the origin `toNone`.
-  k.timePack = uint32(origin.ord) or (uint32(fractionUs(utcUs)) shl OriginBits)
+  ## Records where `time` came from and the exact microsecond of the
+  ## recorded instant `utcUs` (UTC microseconds since 1970). Set `time`
+  ## first. A caller who only sets `time` leaves the origin `toNone`.
+  let sub = floorMod(utcUs, WindowUs.int64)
+  let base = float64(floorDiv(utcUs, WindowUs.int64)) * WindowSeconds
+  let offset = (k.time - base) - float64(sub) * 1e-6
+  let error = round(offset / clockStep(k.time))
+  k.timePack = uint32(origin.ord) or (uint32(sub) shl OriginBits) or
+    (uint32(int(error + ErrorBias) and 15) shl ErrorShift)
 
-func recordedUs(k: TraceKeys): Option[int64] =
-  # The recorded instant in UTC microseconds. Remove the stored sub-second
-  # first, then round to the whole second: a float64 POSIX time can sit on
-  # either side of a boundary, and a 0.5 test takes a stored fraction of
-  # 500000 us for that crossing.
+func recordedUs(k: TraceKeys): Option[int64] {.inline.} =
   if k.timeOrigin == toNone or k.time.isNaN: return none(int64)
-  let sub = int64(k.timePack shr OriginBits)
-  let sec = int64(round(k.time - float64(sub) / 1e6))
-  some(sec * 1_000_000 + sub)
+  let sub = int64((k.timePack and ((1'u32 shl ErrorShift) - 1)) shr OriginBits)
+  let fraction = float64(sub) * 1e-6
+  # Recover the nearest window even if the float crossed its boundary.
+  let base = round((k.time - fraction) / WindowSeconds) * WindowSeconds
+  let error = int(k.timePack shr ErrorShift) - ErrorBias
+  let step = clockStep(k.time)
+  let offset = (k.time - base) - fraction
+  # Allow half a step of quantization plus rounding at the halfway point.
+  if abs(offset - float64(error) * step) <= 0.51 * step:
+    result = some(int64(base) * 1_000_000 + sub)
+  else:
+    result = some(int64(round(k.time * 1e6)))
 
-func delayUs(k: TraceKeys): Option[int64] =
+func delayUs(k: TraceKeys): Option[int64] {.inline.} =
   if k.t0Ms.isNaN: return none(int64)
   some(int64(round(k.t0Ms * 1000.0)))
 
-func firstSampleUs*(k: TraceKeys): Option[int64] =
+func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
   ## UTC microseconds since 1970 of sample 0, exact where the file is exact.
+  ## An edit of at least one microsecond to `time` uses the new value
+  ## rounded once to microseconds. Assigning the same value keeps the
+  ## file's exact instant.
   ## A first-sample timestamp (`toFirstSample`) is that instant; a time-zero
   ## source (`toRecordTimeZero`, `toHeaderSeconds`, `toHeaderSubsec`) adds
   ## `t0Ms`, rounded to the nearest microsecond. None when the time is

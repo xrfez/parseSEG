@@ -474,6 +474,8 @@ not invent a time). That time zero is written in General Header #1 and General H
 Each trace's
 Timestamp block (0x42) holds the first-sample instant: `firstSampleUs` when the keys carry
 an origin, otherwise `keys.time` plus `t0Ms` (caller-built keys: `time` is time zero).
+If you change `keys.time` by at least one microsecond, both the SEG-D and SEG-Y
+writers use the new clock. The origin still tells them whether it includes the delay.
 A re-read trace then has origin `toFirstSample`, and its `time` is the first sample
 (the origin says so). A trace without a Timestamp block reads back the record's time zero. Metres or feet are written as a P1/11 axis record when no CRS
 text is given, which `summary.coordinateUnits` reads.

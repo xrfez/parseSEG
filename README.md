@@ -96,6 +96,9 @@ for row in f.traceHeaders(3): echo row.field, " = ", row.value, " @", row.offset
 Use `f.headerKeysInto(traces, dst)` to read the file's own keys into a buffer after
 applying survey geometry. It reads the headers from the open file without reopening its path.
 
+Changing `time` on keys read from a file by at least one microsecond updates
+`firstSampleUs` and the time written to SEG-D and SEG-Y. The time origin stays the same.
+
 ### Large files: read ahead, threads, index cache
 
 ```nim

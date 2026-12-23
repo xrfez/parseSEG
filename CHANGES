@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Changing `TraceKeys.time` by at least one microsecond on keys read from a
+  file now updates `firstSampleUs` and SEG-D output. Both used to keep the
+  old fraction even when SEG-Y output followed the edit.
+
 - SEG-D Rev 3 conversion to SEG-Y or SEG-2 subtracts the known delay from the
   first-sample Timestamp when writing the clock. Writing SEG-Y from keys uses
   the same rule and tries the ±10000 time scalars when smaller scalars lose

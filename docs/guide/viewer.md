@@ -1171,6 +1171,10 @@ microseconds. Sample skew, time-drift blocks and relative time mode are not
 applied. SEG-2 stays `toNone`. The leap-second offset comes from the current table
 ([below](#leap-seconds-the-file-replacing-it-adding-one)).
 
+If you change `time` by at least one microsecond, `firstSampleUs` rounds the new
+clock once to microseconds and applies the same delay rule. Assigning the same
+value keeps the exact instant from the file.
+
 | `timeOrigin` | Where `time` came from | `firstSampleUs` |
 |---|---|---|
 | `toNone` | Unknown, keys a caller built, or SEG-2 | none |
