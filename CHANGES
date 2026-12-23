@@ -16,8 +16,10 @@
     "the trace has no Timestamp block").
   - SEG-Y and SEG-2 files converted from such a file state the record's time zero as the
     clock, not the time of sample 0.
-  - One station and one source in two channel sets with different delays groups as
-    `gkUnknown`, no longer as `gkReceiver`: the traces' `time` is now equal.
+  - For files with Timestamps, the delay is unchanged from 0.27.0.
+  - Repeating a component for one station and one source in two channel sets with
+    different delays groups as `gkUnknown`, no longer as `gkReceiver`: the traces'
+    `time` is now equal. Distinct components still group as `gkShot`.
 - SEG-D Rev 3 written from keys takes the record's time zero from the first trace's sample 0,
   in whole UTC microseconds, minus its delay. An undated trace starts at that zero plus its
   channel set's delay. A trace with only a float clock equal to the first trace's follows the
@@ -31,8 +33,8 @@
 - SEG-D Rev 3 conversion to SEG-Y or SEG-2 subtracts the known delay from the
   first-sample Timestamp when writing the clock. Writing SEG-Y from keys uses
   the same rule and tries the ±10000 time scalars when smaller scalars lose
-  precision or range. SEG-2 rounds its file clock to whole microseconds, with
-  a carry into the next second when needed.
+  precision or range. SEG-2 rounds its file clock to whole microseconds. SEG-D
+  first-sample Timestamps carry into the next second when rounding needs it.
 
 ## 0.27.0
 

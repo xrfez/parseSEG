@@ -2480,6 +2480,11 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
     if o.name.startsWith("timestamp."):
       probe.extensions = @(SegdTimestampHeader(blockType: TimestampBlockType).encoded)
       break
+  for o in overrides:
+    if o.name == "timestamp.timeZeroOfData" and
+        ((o.value.kind == fvInt and o.value.intVal == 0) or
+        (o.value.kind == fvFloat and o.value.floatVal == 0)):
+      refuse(o.name & ": zero means not set for trace channel " & $num)
   probe.overrideSegd(overrides)
   var raw = newSeq[byte](dataBytes(s.segdOpts.format, n))
   encodeSamples(s.segdOpts.format, samples, raw)
@@ -2637,8 +2642,9 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## fields (`SubsetPatch`); the traces carry the file number and, in Rev 3,
   ## their Timestamp block. The override `timestamp.timeZeroOfData` (GPS
   ## microseconds, as stored) of a `writeTrace` sets the trace's Timestamp
-  ## when the trace has one; otherwise the override is refused. A value that
-  ## does not fit, or an unknown field name, is a `ValueError` here.
+  ## when the trace has one; zero (the standard's "not set") and a trace
+  ## without a Timestamp are refused. A value that does not fit, or an unknown
+  ## field name, is a `ValueError` here.
   ##
   ## Nothing of a record is written before it ends. A first trace that
   ## `writeTrace` refuses leaves no record: the caller starts another with
@@ -2903,8 +2909,9 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## If every trace starts at record time zero plus its channel set's start
   ## to the microsecond, the writer omits Timestamp blocks (0x42). Then
   ## `time` reads back as record time zero (`toRecordTimeZero`). Otherwise,
-  ## or with a `timestamp.timeZeroOfData` override (GPS microseconds), every
-  ## trace has a Timestamp and `time` reads back as the first sample
+  ## or with a `timestamp.timeZeroOfData` override (GPS microseconds; zero
+  ## means not set and is refused), every trace has a Timestamp and `time`
+  ## reads back as the first sample
   ## (`toFirstSample`).
   ## `orientation` (`some` of a `TraceOrientation`, or none) writes one
   ## Orientation header (0x60) last in that trace's extensions. Its

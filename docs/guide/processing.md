@@ -477,7 +477,8 @@ time zero plus its channel set's delay.
 If every trace starts at record time zero plus its channel set's delay to the
 microsecond, the set start alone gives the delay. The writer omits Timestamp blocks (0x42)
 and `time` reads back as record time zero (`toRecordTimeZero`). Otherwise, or if you override
-`timestamp.timeZeroOfData` (GPS microseconds), every trace in the record carries a Timestamp
+`timestamp.timeZeroOfData` (GPS microseconds; zero means not set and is refused), every trace
+in the record carries a Timestamp
 and `time` reads back as the first sample (`toFirstSample`).
 If you change `keys.time` by at least one microsecond, both the SEG-D and SEG-Y writers use
 the new clock. The origin still tells them whether it includes the delay.

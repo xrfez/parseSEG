@@ -19,6 +19,8 @@
 ## - record_timestamps: always writing 0x42 gave two extensions at both
 ##   2.5 and 0 ms. Ignoring a later trace lost both stamps. An empty
 ##   override probe refused timestamp.timeZeroOfData before writing.
+## - timestamp_zero_override: accepting zero hid the second trace's 60 s
+##   clock on reread because zero means "not set".
 ## - nanosecond_clocks: record zero rounded from the float `keys.time` for
 ##   every origin but `toFirstSample` kept the 0x42 block in 241 of 2000
 ##   records, and the SEG-Y converted from them had those shots 2500 us late.
@@ -86,6 +88,20 @@ proc openOut(path: string, o: SegdOutputOptions): SeismicWriter =
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdwriter")
+
+  block timestamp_zero_override:
+    var w = openSeismicWriterBytes(opts(2))
+    var first = shot(1, 1, true)
+    first.time = ShotTime
+    w.writeTrace(first, [1'f32, 2])
+    var second = shot(1, 2, true)
+    second.time = ShotTime + 60
+    expect("trace channel 2"):
+      w.writeTrace(second, [1'f32, 2],
+        [headerOverride("timestamp.timeZeroOfData", 0)])
+    w.writeTrace(second, [1'f32, 2],
+      [headerOverride("timestamp.timeZeroOfData", utcUsToGpsUs(1_709_273_288_000_000'i64))])
+    doAssert w.finishBytes().len > 0
 
   block record_timestamps:
     const ShotUs = 1_709_273_228_000_000'i64
