@@ -52,7 +52,8 @@
 ## replaces its 3200 bytes in place, after a tape label when the file has
 ## one, journaled like a field edit. More than 40 lines, a line longer than
 ## 80 characters, a control character, or an encoding the reader would not
-## detect, raises `ValueError` before any byte changes.
+## detect, raises `ValueError` before any byte changes. So does a textual
+## header at byte zero that the reader would take for a tape label.
 ##
 ## The journal is NIF, one entry per line, so it can be read back even when
 ## the last line was cut short:
@@ -88,6 +89,7 @@ import ../segd/[reader as segdreader]
 import ./[traceindex, headerfields]
 import ../private/[fieldaccess, readcache]
 from ../private/mapguard import statusNote
+from ../private/textlabel import tapeLabelReadBackFault
 import ../private/sharedfile
 
 
@@ -1181,8 +1183,10 @@ proc replaceTextHeader*(ed: var HeaderEditor, lines: openArray[string],
   ## who wants the standard's cards passes them. `encoding` none keeps the
   ## file's present encoding; `some(teEbcdic)` or `some(teAscii)` forces one.
   ## An encoding the reader would not detect, forced or the file's own, raises
-  ## `ValueError` before any write. Flushes an open batch, as
-  ## `beginBatch` documents for `setFileField`. Journaled like a field edit,
+  ## `ValueError` before any write. A header at byte zero the reader would
+  ## take for a tape label raises `ValueError` before any file or journal write.
+  ## Flushes an open batch, as `beginBatch` documents for `setFileField`.
+  ## Journaled like a field edit,
   ## so `rollbackJournal` undoes it. Extended textual headers, the binary
   ## header and traces are left alone. Raises `ValueError` for more lines, a
   ## longer line, or a control character (the message names the line), before
@@ -1195,11 +1199,15 @@ proc replaceTextHeader*(ed: var HeaderEditor, lines: openArray[string],
     return ed.refuseName("text", "not a SEG-Y file", Location(file: ed.file.path))
   let enc = if encoding.isSome: encoding.get else: ed.file.index.segy.text.encoding
   let bytes = textualHeaderBytes(lines, enc)
+  let at = int64(ed.file.index.segy.tapeLabel.len)
+  if at == 0:
+    let fault = tapeLabelReadBackFault(bytes)
+    if fault.len > 0:
+      raise newException(ValueError, fault)
   let detected = detectTextEncoding(bytes)
   if detected != enc:
     raise newException(ValueError, "text header: written as " & textEncodingName(enc) &
       " it would be read back as " & textEncodingName(detected) & "; start line 1 with C")
-  let at = int64(ed.file.index.segy.tapeLabel.len)
   let before = ed.edits
   let missed = ed.unwritten
   result = ed.writeBytes(at, bytes, "text", Location(file: ed.file.path, field: "text"))

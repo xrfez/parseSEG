@@ -144,6 +144,9 @@ let undo = rollbackJournal("survey.sgy", "survey.sgy.edits.nif")   # undo everyt
 doAssert not undo.isFatal
 ```
 
+`replaceTextHeader` raises `ValueError` before writing to the file or journal if the reader
+would take the replacement at byte zero for a SEG-Y tape label.
+
 ### Convert
 
 ```nim

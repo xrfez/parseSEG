@@ -16,6 +16,7 @@
 
 ### Fixed
 
+- `replaceTextHeader` rejects text the SEG-Y reader would take for a tape label.
 - `saveIndex` publishes no cache whose mapped read-back failed before its checksum: it
   raises `IOError` ("cannot read back ...: a read failed"). It stored a checksum of zeros,
   which the next open refused and walked the file again.

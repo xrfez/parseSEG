@@ -195,11 +195,8 @@ func readBackFault(lines: openArray[string], encoding: TextEncoding): string =
   # "" when the reader's own detection would keep this encoding and not
   # assume a tape label. A label wins when both would apply.
   let bytes = encodeText(paddedCards(lines), encoding)
-  if bytes.len > LabelBytes and wouldTakeTapeLabel(
-      bytes.toOpenArray(0, LabelBytes - 1),
-      bytes.toOpenArray(LabelBytes, bytes.high)):
-    return "line 1 should start with C: as written, this header would be " &
-      "taken for a tape label"
+  let tapeFault = tapeLabelReadBackFault(bytes)
+  if tapeFault.len > 0: return tapeFault
   let detected = detectTextEncoding(bytes)
   if detected != encoding:
     return "line 1 should start with C: as written, this header would be " &

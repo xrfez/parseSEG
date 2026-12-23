@@ -16,3 +16,9 @@ func wouldTakeTapeLabel*(head, following: openArray[byte]): bool =
   ## A label may also be kept after a peek at the binary header; this does not
   ## do that peek.
   looksLikeTapeLabel(head) and startsWithC(following)
+
+func tapeLabelReadBackFault*(header: openArray[byte]): string =
+  ## Checks a full encoded textual header at the start of a file.
+  if wouldTakeTapeLabel(header.toOpenArray(0, LabelBytes - 1),
+      header.toOpenArray(LabelBytes, header.high)):
+    result = "line 1 should start with C: as written, this header would be taken for a tape label"

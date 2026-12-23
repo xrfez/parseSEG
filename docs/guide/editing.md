@@ -67,11 +67,12 @@ encoding the file already uses (EBCDIC or ASCII); `some(teEbcdic)` or `some(teAs
 one (`import std/options`). An encoding the reader would not detect, forced or the file's
 own, raises `ValueError` before any write (start line 1 with `C`). More than 40 lines, a
 line longer than 80 characters, or a control character (the message names the line), raises
-`ValueError` before any byte changes. Another standard
-is refused (`false`, the reason in `ed.log`). An open batch is flushed first; a write that
-does not reach the file returns `false` and leaves the open view unchanged. The edit is
-journaled, so `rollbackJournal` undoes it. Extended textual headers, the binary header and
-traces are left alone.
+`ValueError` before any byte changes. If the reader would take the replacement at byte zero
+for a tape label, the editor raises `ValueError` before writing to the file or journal.
+Another standard is refused (`false`, the reason in `ed.log`). An open batch is flushed
+first. A write that does not reach the file returns `false` and leaves the open view
+unchanged. The edit is journaled, so `rollbackJournal` undoes it. Extended textual headers,
+the binary header and traces are left alone.
 
 ```nim
 import std/os

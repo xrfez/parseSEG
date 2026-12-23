@@ -814,6 +814,43 @@ proc main*() =
     doAssert ew.file.textHeader.split('\n')[39] == full[39]
     ew.close()
 
+  # Seen fail first with the tape-label check absent: replaceTextHeader
+  # returned true instead of raising ValueError.
+  block replace_text_header_rejects_tape_label:
+    let path = tmp / "text_label_collision.sgy"
+    writeTinySegy(path, teAscii)
+    let journal = path & ".edits.nif"
+    let original = readBytes(path)
+    let lines = ["1   SY rest of card one", repeat(' ', TapeLabelSize - CardWidth) & "C"]
+    let expected = "line 1 should start with C: as written, " &
+      "this header would be taken for a tape label"
+    var ed = openEditor(path)
+    let originalJournal = readFile(journal)
+    for enc in [none(TextEncoding), some(teAscii)]:
+      var message = ""
+      try:
+        discard ed.replaceTextHeader(lines, enc)
+      except ValueError as e:
+        message = e.msg
+      doAssert message == expected, "expected tape-label ValueError, got " & repr(message)
+      doAssert readBytes(path) == original
+      doAssert readFile(journal) == originalJournal
+      doAssert ed.edits == 0
+    ed.close()
+
+    let labelled = tmp / "text_after_label.sgy"
+    writeTinySegy(labelled, teAscii, label = true)
+    let before = readBytes(labelled)
+    var el = openEditor(labelled)
+    doAssert el.replaceTextHeader(lines)
+    el.close()
+    let after = readBytes(labelled)
+    assertOutside(before, after, TapeLabelSize, TextHeaderSize)
+    var f = openSeismic(labelled)
+    doAssert f.index.segy.tapeLabel == before[0 ..< TapeLabelSize]
+    doAssert f.index.segy.text.card(1).startsWith(lines[0])
+    f.close()
+
   block replace_text_header_rejects_bad_lines_and_other_kinds:
     let path = tmp / "text_reject.sgy"
     writeTinySegy(path, teEbcdic)

@@ -201,7 +201,8 @@ standard's cards passes them. `encoding` none keeps the file's present encoding;
 `some(teEbcdic)` or `some(teAscii)` forces one. An encoding the reader would not detect,
 forced or the file's own, raises `ValueError` before any write. Raises `ValueError` for more
 lines, a longer line, or a control character (the message names the line), before any byte
-changes; another standard is refused (false, a
+changes. A replacement at byte zero that the reader would take for a tape label raises
+`ValueError` before any file or journal write. Another standard is refused (false, a
 diagnostic in `log`). Flushes an open batch; false when a write of that flush did not reach
 the file (the index's copy of the header stays as it was). Journaled, so `rollbackJournal`
 undoes it. Extended textual headers, the binary header and traces are left alone.
