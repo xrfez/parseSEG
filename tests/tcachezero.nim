@@ -4,11 +4,14 @@
 ## Seen failing with the readable check taken out of `readIndexCache`:
 ## "the cache was used: srcX 0.0".
 ##
-## A cache save whose read-back view is zeroed before its checksum (a mapped
-## read that failed) publishes nothing: the save raises `IOError` and leaves
-## neither the cache nor its temporary file. Seen failing with the readable
-## check taken out of `writeIndexCache`: "a cache of a failed read-back was
-## saved".
+## A cache save whose read-back records a failed read (`noteFailedView`) and
+## leaves the view mapped publishes nothing: the save raises `IOError` and
+## leaves neither the cache nor its temporary file. Zeroed bytes are not
+## needed: the block proves the save asks the stop after its read-back. On
+## Windows a read-only view cannot be made writable, and unmapping it here
+## would close a range the guard still calls a view. Seen failing with the
+## readable check taken out of `writeIndexCache`: "a cache of a failed
+## read-back was saved".
 ##
 ## Separate binary: needs -d:parseSegCacheZeroHook (tcachezero.nims), which no combined build has.
 
@@ -75,6 +78,12 @@ proc zeroView(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises:
   g.noteFailedView()
   inc hooked
 
+proc noteReadBack(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises: [].} =
+  ## Records a failed read of the save's read-back and leaves the view mapped.
+  doAssert g != nil and size > 0 and mem != nil
+  g.noteFailedView()
+  inc hooked
+
 proc has(log: DiagLog, text: string): bool =
   for d in log:
     if text in d.msg: return true
@@ -106,7 +115,7 @@ proc main*() =
   block a_failed_read_back_publishes_nothing:
     let saved = dir / "saved.pidx"
     var g = openSeismic(path, keys = true)
-    onCacheReadBack = zeroView
+    onCacheReadBack = noteReadBack
     var msg = ""
     try:
       g.saveIndex(saved)
@@ -114,7 +123,7 @@ proc main*() =
       msg = e.msg
     onCacheReadBack = nil
     g.close()
-    doAssert hooked == 2, "the read-back view was not zeroed"
+    doAssert hooked == 2, "the read-back did not record the failed read"
     doAssert not fileExists(saved), "a cache of a failed read-back was saved"
     doAssert "cannot read back" in msg and "a read failed" in msg, msg
     for _, p in walkDir(dir):
