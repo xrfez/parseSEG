@@ -11,6 +11,8 @@
 ##
 ## A write from keys stored time zero in the SEG-D Rev 3 Timestamp block,
 ## so a trace with `t0Ms` 2.5 read back 2500 us early.
+## Always writing a Timestamp made a single-shot record read back with
+## origin `toFirstSample` even when the channel set gave the exact start.
 ##
 ## The generic reader and the index walk must agree on `firstSampleUs`.
 ## Skipping `noteRecordedTime` in `noteHeaderClock` left the origin
@@ -350,7 +352,7 @@ proc main*() =
         doAssert got.isSome, $basis & " ns " & $ns
         doAssert got.get == want, $basis & " ns " & $ns & " got " & $got.get & " want " & $want
 
-  block segd_timestamp_is_first_sample:
+  block segd_set_start_is_first_sample_delay:
     var rows: seq[TraceKeys] = @[]
     for origin in [toNone, toFirstSample, toRecordTimeZero, toHeaderSeconds, toHeaderSubsec]:
       for t0 in [0.0, 2.5, -2.5]:
@@ -359,7 +361,8 @@ proc main*() =
     doAssert back.len == rows.len
     for i, k in rows:
       let want = expectFirstUs(k)
-      doAssert back[i].timeOrigin == toFirstSample, $k.timeOrigin & " t0 " & $k.t0Ms
+      doAssert back[i].timeOrigin == toRecordTimeZero, $k.timeOrigin & " t0 " & $k.t0Ms
+      doAssert back[i].t0Ms == k.t0Ms
       let got = back[i].firstSampleUs
       doAssert got.isSome, $k.timeOrigin & " t0 " & $k.t0Ms
       doAssert got.get == want, $k.timeOrigin & " t0 " & $k.t0Ms & " got " & $got.get &
@@ -370,13 +373,13 @@ proc main*() =
     # rewrite that stored keys.time would move GH#1 as well as GH#3.
     const ShotT = 1_700_000_020.125
     const ShotUs = 1_700_000_020_125_000'i64
-    proc writeShot(k: TraceKeys): seq[byte] =
+    proc writeShot(k: TraceKeys, overrides: openArray[HeaderOverride] = []): seq[byte] =
       var w = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: 1000,
         numSamples: 1))
       var t = k
       if t.record.isNaN: t.record = 1
       t.intervalUs = 1000
-      w.writeTrace(t, [1'f32])
+      w.writeTrace(t, [1'f32], overrides)
       w.finishBytes()
     proc shotOf(b: seq[byte]): tuple[k: TraceKeys, tz: int64, gh3, gh1: seq[byte]] =
       var f = openSeismicBytes(b, "shot", keys = true)
@@ -398,14 +401,20 @@ proc main*() =
       let b1 = writeShot(k)
       let a = shotOf(b1)
       doAssert a.tz == ShotUs, "d " & $d & " tz " & $a.tz
-      doAssert a.k.timeOrigin == toFirstSample
+      doAssert a.k.timeOrigin == toRecordTimeZero and a.k.time == ShotT
       doAssert a.k.firstSampleUs.get == ShotUs + int64(round(d * 1000.0)), $d
       var bare = openSeismicBytes(b1, "nokeys")
       doAssert not bare.hasKeys
       doAssert bare.recordTimeZeroUs(0).get == ShotUs
       bare.close()
-      let b2 = writeShot(a.k)
+      # Rewriting stamped keys must give the same headers as the plain shot.
+      let stamp = utcUsToGpsUs(ShotUs + int64(round(d * 1000.0)))
+      let stamped = shotOf(writeShot(k, [headerOverride("timestamp.timeZeroOfData", stamp)]))
+      doAssert stamped.k.timeOrigin == toFirstSample
+      doAssert stamped.k.firstSampleUs == a.k.firstSampleUs
+      let b2 = writeShot(stamped.k)
       let c = shotOf(b2)
+      doAssert c.k.timeOrigin == toRecordTimeZero and c.k.time == ShotT
       doAssert c.tz == ShotUs, "rewrite d " & $d & " tz " & $c.tz
       doAssert c.k.firstSampleUs.get == a.k.firstSampleUs.get, $d
       doAssert c.k.t0Ms == a.k.t0Ms, $d

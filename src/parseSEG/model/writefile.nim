@@ -296,12 +296,14 @@ type
   SegdKeyTrace = object
     keys: TraceKeys
     channelType: SegdChannelType
+    timestampOverride: bool
     samples: seq[byte]
     overrides: seq[HeaderOverride]
     orientation: Option[TraceOrientation]
     t0Us: int32
     channel: int ## The trace number in its channel set (assigned when kept).
     recorded: float64 ## This trace's time, or the record's when the trace has none.
+    sample0UtcUs: int64
 
   SegdSetChannels = object
     ## The trace numbers a record's channel set has taken.
@@ -376,7 +378,8 @@ type
     segdOpts: SegdOutputOptions
     segdHaveRec: bool     ## A record from keys is in progress (buffered).
     segdRecNo: int64
-    segdRecTime: float64 ## UTC POSIX seconds of the buffered record; NaN if none.
+    segdRecTime: float64                    ## First trace's clock or option in POSIX seconds.
+    segdZeroUtcUs: int64
     segdPending: seq[SegdKeyTrace]
     segdExternal: seq[byte] ## The buffered record's external header (set by its first trace).
     segdSource: SegdSourceFix
@@ -1962,16 +1965,12 @@ proc positionBlock(x, y, z: float64, valid: bool, stanza: uint16): SegdPositionB
 const
   SegdTimeMin = -631152000.0 ## 1950-01-01T00:00:00 UTC: the earliest GH#1 year.
   SegdTimeMax = 2524608000.0 ## 2050-01-01T00:00:00 UTC: past the latest GH#1 year.
-  BlockTypeTimestamp = 0x42'u8 ## Timestamp header: instant of sample 0.
   BlockTypeSourceInfo = 0x20'u8 ## Additional Source Info: source event time.
 
-func segdExtCount(hasPos, hasOrient, hasSrc, hasSrcInfo, hasSrcPos: bool): int {.inline.} =
-  # THE#1, optional receiver Position (3), optional Source Description,
-  # optional Additional Source Info, optional source Position (3), Timestamp,
-  # optional Orientation. The flags are the channel set's skeleton, so every
-  # trace of the set has this count. A shot gather passes the source flags false.
-  1 + (if hasPos: 3 else: 0) + (if hasSrc: 1 else: 0) + (if hasSrcInfo: 1 else: 0) +
-    (if hasSrcPos: 3 else: 0) + 1 + (if hasOrient: 1 else: 0)
+func segdExtCount(hasPos, hasOrient, hasSrc, hasSrcInfo, hasSrcPos, stamped: bool): int {.inline.} =
+  # THE#1 plus the optional blocks. Each Position takes three blocks.
+  1 + 3 * ord(hasPos) + ord(hasSrc) + ord(hasSrcInfo) + 3 * ord(hasSrcPos) +
+    ord(stamped) + ord(hasOrient)
 
 proc checkRotation(v: float32, what: string) =
   if v.isNaN or v == Inf or v == -Inf:
@@ -2033,30 +2032,6 @@ proc t0Of(k: TraceKeys): int32 =
   if us < float64(low(int32)) or us > float64(high(int32)):
     refuse("start time " & $k.t0Ms & " ms does not fit a SEG-D Rev 3 channel set")
   int32(us)
-
-proc firstSampleGpsUs(k: TraceKeys, recorded: float64): int64 =
-  # 0x42 is the instant of sample 0, not time zero. An origin uses
-  # `firstSampleUs`; caller-built keys (`toNone`) have `time` as time zero,
-  # so add `t0Ms`. `recorded` is that time, or the record's when the trace
-  # has none.
-  if k.timeOrigin != toNone:
-    let us = k.firstSampleUs
-    if us.isSome: return utcUsToGpsUs(us.get)
-  let delay = if k.t0Ms.isNaN: 0'i64 else: int64(round(k.t0Ms * 1000.0))
-  utcUsToGpsUs(int64(round(recorded * 1e6)) + delay)
-
-proc ghTimeZeroGpsUs(k: TraceKeys, recTime: float64): int64 =
-  # GPS µs of the record time zero (GH#3, and GH#1's whole second). A
-  # re-read Rev 3 trace has origin `toFirstSample` and `time` at sample 0,
-  # so the shot is that instant minus `t0Ms` (integer µs; NaN is 0). Any
-  # other origin, or a first-sample instant that is not known, is `recTime`,
-  # as before. Does not change `recorded`.
-  if k.timeOrigin == toFirstSample:
-    let fs = k.firstSampleUs
-    if fs.isSome:
-      let delay = if k.t0Ms.isNaN: 0'i64 else: int64(round(k.t0Ms * 1000.0))
-      return utcUsToGpsUs(fs.get - delay)
-  unixToTimestamp(recTime)
 
 proc checkStation(line, point: float64, what: string): bool =
   # True when the station is known. A line and a point that are both 0, or
@@ -2232,6 +2207,9 @@ proc flushSegdKeys(s: var WriterState) =
   let fmt = opts.format
   let crs = crsToWrite(opts)
   let stanza: uint16 = if crs.len > 0: 1 else: 0
+  doAssert not s.segdRecTime.isNaN, "a SEG-D record was buffered without a recording time"
+  let tzGps = utcUsToGpsUs(s.segdZeroUtcUs)
+  var stamped = false
   var setType: seq[SegdChannelType] = @[]
   var setCount: seq[int] = @[]
   var setT0: seq[int32] = @[]
@@ -2248,6 +2226,9 @@ proc flushSegdKeys(s: var WriterState) =
       setPos.add false
       found = setType.len - 1
     setOf[i] = found
+    # The whole record can use set starts only if they give every first sample.
+    stamped = stamped or p.timestampOverride or
+      utcUsToGpsUs(p.sample0UtcUs) != tzGps + setT0[found]
     inc setCount[found]
     if p.keys.hasReceiverXY: setPos[found] = true
   let rg = opts.receiverGather
@@ -2280,7 +2261,7 @@ proc flushSegdKeys(s: var WriterState) =
   for i, p in s.segdPending:
     let si = setOf[i]
     let exts = segdExtCount(setPos[si], setOrient[si], setSrc[si], setInfo[si],
-      setSrcPos[si])
+      setSrcPos[si], stamped)
     let ch = p.channel
     var t = SegdTrace(layout: slRev3, index: i, numSamples: opts.numSamples)
     var hdr = SegdTraceHeader(scanTypeNumber: 1, traceHeaderExtensions: uint8(exts),
@@ -2325,11 +2306,9 @@ proc flushSegdKeys(s: var WriterState) =
     if rg:
       extBytes.add sourceExtBytes(p.keys, fileNo, p.recorded, s.segdRecTime, stanza,
         setSrc[si], setInfo[si], setSrcPos[si])
-    # The reader takes a trace's time from this block when it is present,
-    # ahead of General Header #3, and takes it as the instant of sample 0.
-    # General Header #3 keeps the record's time zero.
-    extBytes.add SegdTimestampHeader(timeZeroOfData: firstSampleGpsUs(p.keys, p.recorded),
-      blockType: BlockTypeTimestamp).encoded
+    if stamped:
+      extBytes.add SegdTimestampHeader(timeZeroOfData: utcUsToGpsUs(p.sample0UtcUs),
+        blockType: TimestampBlockType).encoded
     if setOrient[si]:
       extBytes.add orientationBlock(p.orientation.get, p.recorded).encoded
     t.extensions = extBytes
@@ -2351,12 +2330,7 @@ proc flushSegdKeys(s: var WriterState) =
     rec.generalBlocks.add @(positionBlock(src.x, src.y, src.z, true, stanza).encoded)
   let nOpt = rec.generalBlocks.len div SegdBlockSize
   let additional = 2 + nOpt
-  let recTime = s.segdRecTime
-  doAssert not recTime.isNaN, "a SEG-D record was buffered without a recording time"
-  # GH#1 holds whole seconds of the time General Header #3 holds: the record
-  # time zero. A re-read `toFirstSample` trace subtracts `t0Ms` in integer µs.
-  let tzGps = ghTimeZeroGpsUs(s.segdPending[0].keys, recTime)
-  let civil = fromUnix(int64(floor(timestampToUnix(tzGps)))).utc
+  let civil = fromUnix(floorDiv(s.segdZeroUtcUs, 1_000_000'i64)).utc
   var gh1 = SegdGeneralHeader1(formatCode: ord(fmt), recordType: 8, recordLength: BcdAllF,
     year: civil.year mod 100, julianDay: civil.yearday + 1, hour: civil.hour,
     minute: civil.minute, second: civil.second,
@@ -2407,7 +2381,7 @@ proc flushSegdKeys(s: var WriterState) =
       descaleMultiplier: 1.0, channelsInSet: uint32(setCount[j]),
       samplingInterval: uint32(opts.sampleIntervalUs), arrayForming: 1,
       traceHeaderExtensions: uint8(segdExtCount(setPos[j], setOrient[j], setSrc[j],
-        setInfo[j], setSrcPos[j])), verticalStack: 1,
+        setInfo[j], setSrcPos[j], stamped)), verticalStack: 1,
       blockType1: BlockTypeChannelSet1, blockType2: BlockTypeChannelSet2,
       blockType3: BlockTypeChannelSet3)
     for i in 0 ..< d.description.len: d.description[i] = ' '
@@ -2502,17 +2476,35 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
   s.noteSetT0(channelType, t0)
   # A bad override fails here, before the trace joins the record.
   var probe = SegdTrace(layout: slRev3, ext1Rev3: some(SegdTraceHeaderExt1Rev3()))
+  for o in overrides:
+    if o.name.startsWith("timestamp."):
+      probe.extensions = @(SegdTimestampHeader(blockType: TimestampBlockType).encoded)
+      break
   probe.overrideSegd(overrides)
   var raw = newSeq[byte](dataBytes(s.segdOpts.format, n))
   encodeSamples(s.segdOpts.format, samples, raw)
   var ov = newSeq[HeaderOverride](overrides.len)
   for i, o in overrides: ov[i] = o
+  # An unknown delay is stored as zero. Use that delay for exact clocks too.
+  let exact = if k.t0Ms.isNaN:
+      var timed = k
+      timed.t0Ms = 0
+      timed.firstSampleUs
+    else: k.firstSampleUs
+  let sample0UtcUs =
+    if exact.isSome: exact.get
+    elif s.segdHaveRec and recorded == s.segdRecTime: s.segdZeroUtcUs + t0
+    else: int64(round(recorded * 1e6)) + t0
+  # Keep the subtraction in UTC so a leap second in the delay cannot move record zero.
+  if not s.segdHaveRec: s.segdZeroUtcUs = sample0UtcUs - t0
   if (not k.rcvZ.isNaN and not k.hasReceiverXY) or (not k.srcZ.isNaN and not k.hasSourceXY):
     inc s.segdNoZ
   s.noteChannel(channelType, num)
   if not s.segdHaveRec: s.segdExternal = @externalHeader # the record's first trace sets it
   s.segdPending.add SegdKeyTrace(keys: k, channelType: channelType, samples: raw,
-    overrides: ov, orientation: orientation, t0Us: t0, channel: num, recorded: recorded)
+    timestampOverride: probe.extensions.len > 0,
+    overrides: ov, orientation: orientation, t0Us: t0, channel: num, recorded: recorded,
+    sample0UtcUs: sample0UtcUs)
   s.segdHaveRec = true
   s.segdRecNo = recNo
 
@@ -2643,10 +2635,10 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ##
   ## `patch` gives the record its own identity: file number, time and header
   ## fields (`SubsetPatch`); the traces carry the file number and, in Rev 3,
-  ## their Timestamp block. A trace's Timestamp field can be set by the
-  ## override `timestamp.timeZeroOfData` (GPS microseconds, as stored) of its
-  ## `writeTrace`. A value that does not fit, or an unknown field name, is a
-  ## `ValueError` here.
+  ## their Timestamp block. The override `timestamp.timeZeroOfData` (GPS
+  ## microseconds, as stored) of a `writeTrace` sets the trace's Timestamp
+  ## when the trace has one; otherwise the override is refused. A value that
+  ## does not fit, or an unknown field name, is a `ValueError` here.
   ##
   ## Nothing of a record is written before it ends. A first trace that
   ## `writeTrace` refuses leaves no record: the caller starts another with
@@ -2809,7 +2801,8 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## The SEG-Y fields are those of the standard layout, which `openSeismic`
   ## reads back into the same keys (`record`, `channel`, `ensemble`,
   ## `offset`, `srcPoint`, coordinates, elevations and midpoint, `t0Ms`,
-  ## `intervalUs`, `time`, and from Rev 1 `inline` and `crossline`):
+  ## `intervalUs`, `time` (as the shot time for `toFirstSample` keys), and
+  ## from Rev 1 `inline` and `crossline`):
   ##
   ## - NaN keys leave their fields 0 (read back as NaN for coordinates,
   ##   points and channels, as 0 for elevations, the record, the ensemble
@@ -2899,35 +2892,28 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## channel, so `tsUnknown` reads back `tsLive`. An auxiliary channel type
   ## reads back as `tsAuxiliary` (including `tsUnknown`, and `tsAuxiliary`
   ## itself), so `tsLive` or `tsDead` with one is refused, as is
-  ## `tsAuxiliary` with seismic or EM. The record's time zero is the first
-  ## trace's `keys.time` when that is set, otherwise `SegdOutputOptions.time`;
-  ## with neither, the record is refused (the message names both). When that
-  ## trace's origin is `toFirstSample`, the time zero written is its
-  ## first-sample instant minus `t0Ms` (integer microseconds; a NaN `t0Ms`
-  ## is 0): a re-read Rev 3 trace has `time` at sample 0, and this keeps
-  ## the shot. This applies only when that trace's first-sample instant is
-  ## known (`firstSampleUs` is some); otherwise the time zero is
-  ## `SegdOutputOptions.time`. It is written in General Header #1 (year,
-  ## julian day and the whole second of that time) and in General Header
-  ## #3's timestamp.
-  ## The Timestamp block (0x42) holds the first-sample instant:
-  ## `firstSampleUs` when the keys carry an origin, otherwise `keys.time`
-  ## plus `t0Ms` (caller-built keys: `time` is time zero; a trace with no
-  ## `time` uses the record's). The reader takes a trace's time from that
-  ## block when it is present, else from General Header #3, so a re-read
-  ## Rev 3 trace has origin `toFirstSample` and its `time` is the first
-  ## sample (the origin says so). A trace without a Timestamp block reads
-  ## back the record's time zero. Traces of one record may
-  ## differ. The writer never invents a time.
+  ## `tsAuxiliary` with seismic or EM. The record's clock comes from the first
+  ## trace's `keys.time` when set, otherwise `SegdOutputOptions.time`. A record
+  ## with neither is refused. The writer uses exact clocks from the keys when
+  ## available and rounds caller clocks to UTC microseconds. Time zero is the
+  ## first trace's sample 0 minus its delay, with a NaN `t0Ms` treated as 0.
+  ## General Header #1 stores its date and whole second, and General Header #3
+  ## stores its timestamp. An undated trace, or a trace with only a float
+  ## clock equal to the first trace's, starts at that zero plus its set's delay.
+  ## If every trace starts at record time zero plus its channel set's start
+  ## to the microsecond, the writer omits Timestamp blocks (0x42). Then
+  ## `time` reads back as record time zero (`toRecordTimeZero`). Otherwise,
+  ## or with a `timestamp.timeZeroOfData` override (GPS microseconds), every
+  ## trace has a Timestamp and `time` reads back as the first sample
+  ## (`toFirstSample`).
   ## `orientation` (`some` of a `TraceOrientation`, or none) writes one
-  ## Orientation header (0x60) after the Timestamp block of that trace. Its
+  ## Orientation header (0x60) last in that trace's extensions. Its
   ## timestamp is `time` when that is set, otherwise the trace's recording
   ## time. A trace given none gets no Orientation block, so a file written
   ## without one is unchanged. Every trace of a channel set must be given an
   ## orientation, or none of them: a mix is refused, and the message names
   ## the channel set and the first trace without one (a filler block would
-  ## be a fake attitude). A file whose channel sets were already uniform
-  ## stays byte-identical. Metres or feet are
+  ## be a fake attitude). Metres or feet are
   ## written as a P1/11 axis record when `crsText` is empty, which
   ## `summary.coordinateUnits` reads; a caller-supplied `crsText` is written
   ## in 0x55 blocks as given. Raises `ValueError` for a closed writer, a

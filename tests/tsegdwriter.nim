@@ -16,8 +16,19 @@
 ## - lengths_are_n_times_dt: the window was (N - 1) x dt again (12 samples at
 ##   1 ms wrote 11 ms in the record length and the channel set end; the
 ##   2000 ms file came back as 1998 ms)
+## - record_timestamps: always writing 0x42 gave two extensions at both
+##   2.5 and 0 ms. Ignoring a later trace lost both stamps. An empty
+##   override probe refused timestamp.timeZeroOfData before writing.
+## - nanosecond_clocks: record zero rounded from the float `keys.time` for
+##   every origin but `toFirstSample` kept the 0x42 block in 241 of 2000
+##   records, and the SEG-Y converted from them had those shots 2500 us late.
+## - record_clocks: f20f93f used the first trace's float time for an undated
+##   trace after a Timestamp, so the record kept 0x42 and the trace started
+##   one delay late.
+## - leap_second_before_sample_zero: the delay taken off in GPS microseconds
+##   put record zero one second off.
 
-import std/[assertions, math, os, strutils]
+import std/[assertions, math, options, os, strutils]
 
 import parseSEG
 
@@ -75,6 +86,245 @@ proc openOut(path: string, o: SegdOutputOptions): SeismicWriter =
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdwriter")
+
+  block record_timestamps:
+    const ShotUs = 1_709_273_228_000_000'i64
+    proc checkRecord(delayUs: int, offsets: openArray[int], stamped: bool, override = false) =
+      # Three general headers, one three-block descriptor per channel type,
+      # then just THE#1 and any Timestamp in each trace's extensions.
+      var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+      for i, offset in offsets:
+        var k = initTraceKeys()
+        k.record = 1
+        k.time = ShotTime + float64(offset) / 1e6
+        k.t0Ms = float64(delayUs) / 1000
+        let ct = [sctSeismic, sctEm, sctTimeBreak][i]
+        if override and i == 1:
+          k.time = ShotTime
+          let stamp = utcUsToGpsUs(ShotUs + offset + delayUs)
+          w.writeTrace(k, [1'f32, 2], [headerOverride("timestamp.timeZeroOfData", stamp)],
+            channelType = ct)
+        elif i == 1 and offset == 0:
+          # The same microsecond and an unrelated override still need no stamp.
+          k.time += 0.00000025
+          w.writeTrace(k, [1'f32, 2], [headerOverride("trace.traceEdit", 0)], channelType = ct)
+        else:
+          w.writeTrace(k, [1'f32, 2], channelType = ct)
+      let raw = w.finishBytes()
+      let count = if stamped: 2 else: 1
+      var at = (1 + offsets.len) * 3 * SegdBlockSize
+      for i, offset in offsets:
+        let cs = (1 + i) * 3 * SegdBlockSize
+        doAssert beI32(raw, cs + 4) == delayUs
+        doAssert beI32(raw, cs + 8) == delayUs + 2000
+        doAssert int(raw[cs + 27]) == count, "descriptor count at delay " & $delayUs
+        doAssert int(raw[at + 9]) == count
+        at += SegdTraceHeaderSize + SegdBlockSize
+        doAssert raw[at - 1] == 0x40
+        if stamped:
+          doAssert beI64(raw, at) == utcUsToGpsUs(ShotUs + offset + delayUs)
+          at += SegdBlockSize
+          doAssert raw[at - 1] == 0x42
+        at += dataBytes(sd8058, 2)
+      doAssert at == raw.len
+      var f = openSeismicBytes(raw, "times", keys = true)
+      doAssert f.len == offsets.len and f.log.count(sevError) == 0
+      for i, offset in offsets:
+        let k = f.traceKeys(i)
+        doAssert k.t0Ms == float64(delayUs) / 1000
+        doAssert k.firstSampleUs.get == ShotUs + offset + delayUs
+        if stamped:
+          doAssert k.timeOrigin == toFirstSample
+        else:
+          doAssert k.timeOrigin == toRecordTimeZero and k.time == ShotTime
+      f.close()
+
+    checkRecord(2500, [0], false)
+    checkRecord(0, [0], false)
+    checkRecord(-2500, [0, 0], false)
+    checkRecord(2500, [0, 1_000_000], true)
+    checkRecord(2500, [0, 1], true)
+    checkRecord(2500, [0, 1, 0], true, override = true)
+
+  block nanosecond_clocks:
+    # Shots on a clock finer than a microsecond, one trace each, 2.5 ms delay.
+    # The counts step through a microsecond's fractions, the half included.
+    let segy = tmp / "clock.sgy"
+    let segd = tmp / "clock.sgd"
+    let back = tmp / "clock_back.sgy"
+    const Shots = 2000
+    var y = openSeismicWriter(segy, SegyOutputOptions(measurementSystem: 1))
+    for i in 0 ..< Shots:
+      var k = initTraceKeys()
+      k.record = float64(i + 1)
+      k.channel = 1
+      k.intervalUs = 1000
+      k.time = ShotTime + float64(i)
+      k.t0Ms = 2.5
+      y.writeTrace(k, [1'f32, 2], [headerOverride("ext1.nanoseconds", 123_456_000 + i * 49_983)])
+    discard y.close()
+    var src = openSeismic(segy, keys = true)
+    doAssert src.len == Shots
+    var w = openOut(segd, opts(2, units = cuUnknown))
+    for i in 0 ..< Shots:
+      doAssert src.traceKeys(i).timeOrigin == toHeaderSubsec
+      w.writeTrace(src.traceKeys(i), [1'f32, 2])
+    discard w.close()
+    var d = openSeismic(segd, keys = true)
+    doAssert d.len == Shots and d.log.count(sevError) == 0
+    var stamped = 0
+    for i in 0 ..< Shots:
+      doAssert d.traceKeys(i).firstSampleUs == src.traceKeys(i).firstSampleUs
+      if d.traceKeys(i).timeOrigin == toFirstSample: inc stamped
+    doAssert stamped == 0, $stamped & " of " & $Shots & " records hold a 0x42 block"
+    # Two 3-block headers, then the trace header, THE#1 and the samples: no more.
+    doAssert getFileSize(segd) == Shots * (6 * SegdBlockSize + SegdTraceHeaderSize +
+      SegdBlockSize + dataBytes(sd8058, 2))
+    d.close()
+    doAssert convertFile(segd, back).count(sevError) == 0
+    var b = openSeismic(back, keys = true)
+    doAssert b.len == Shots
+    for i in 0 ..< Shots:
+      let ns = 123_456_000'i64 + i * 49_983
+      let want = (int64(ShotTime) + i) * 1_000_000 + int64(round(float64(ns) / 1000))
+      let got = b.traceKeys(i)
+      doAssert got.t0Ms == 2.5
+      doAssert got.firstSampleUs.get == want + 2500, "shot " & $i & " is " &
+        $(got.firstSampleUs.get - want - 2500) & " us late"
+    b.close()
+    src.close()
+
+  block record_clocks:
+    type SecondClock = enum
+      copied, undated, copiedFloat, unknownDelay, otherSet
+
+    proc timedKeys(origin: TimeOrigin, time: float64, clockUs: int64,
+        delayUs: int): TraceKeys =
+      result = initTraceKeys()
+      result.time = time
+      result.t0Ms = float64(delayUs) / 1000
+      result.noteRecordedTime(origin, clockUs)
+
+    const DelayUs = 2500
+    const OtherDelayUs = -5000
+    for start in [1_130_000_000.0, 1_433_139_628.0, 2_285_128_828.0]: # 2005, 2015, 2042
+      let fallback = start + 0.123_456_7
+      for origin in TimeOrigin:
+        for mode in SecondClock:
+          var w = openSeismicWriterBytes(opts(2, units = cuUnknown, time = fallback))
+          var zeros: seq[int64] = @[]
+          var delays: seq[array[2, int]] = @[]
+          let sameSet = mode notin {unknownDelay, otherSet}
+          let ct = if sameSet: sctSeismic else: sctEm
+          let headerBytes = (if sameSet: 6 else: 9) * SegdBlockSize
+          let plainBytes = headerBytes +
+            2 * (SegdTraceHeaderSize + SegdBlockSize + dataBytes(sd8058, 2))
+          for i in 0..<400:
+            let useOptions = origin == toNone and mode == undated and i == 0
+            let clock = fallback + float64(i) * 1.000_123_456_7
+            let seconds = floor(clock)
+            # File keys keep the exact fraction, even if scaling the entire
+            # float to microseconds would round that fraction differently.
+            let zeroUs = case origin
+              of toNone: int64(round(clock * 1e6))
+              of toHeaderSeconds: int64(seconds) * 1_000_000
+              else: int64(seconds) * 1_000_000 + int64(round((clock - seconds) * 1e6))
+            let firstDelay = if mode == unknownDelay and i mod 2 == 0: 0 else: DelayUs
+            let secondDelay = case mode
+              of unknownDelay: 0
+              of otherSet: OtherDelayUs
+              else: firstDelay
+            let firstTime = case origin
+              of toFirstSample: clock + float64(firstDelay) / 1e6
+              of toHeaderSeconds: seconds
+              else: clock
+            let firstClock = if origin == toFirstSample: zeroUs + firstDelay else: zeroUs
+            var first = timedKeys(origin, firstTime, firstClock, firstDelay)
+            if firstDelay == 0: first.t0Ms = NaN
+            if useOptions: first.time = NaN
+            var second = first
+            case mode
+            of copied: discard
+            of copiedFloat: second = timedKeys(toNone, first.time, 0, secondDelay)
+            of undated: second.time = NaN
+            of unknownDelay, otherSet:
+              let secondTime = if origin == toFirstSample:
+                  clock + float64(secondDelay) / 1e6
+                else: firstTime
+              let secondClock = if origin == toFirstSample: zeroUs + secondDelay else: zeroUs
+              second = timedKeys(origin, secondTime, secondClock, secondDelay)
+              if mode == unknownDelay: second.t0Ms = NaN
+            first.record = float64(i + 1)
+            second.record = first.record
+            w.writeTrace(first, [1'f32, 2])
+            w.writeTrace(second, [1'f32, 2], channelType = ct)
+            zeros.add zeroUs
+            delays.add [firstDelay, secondDelay]
+          let raw = w.finishBytes()
+          let label = $origin & " / " & $mode & " / " & $start
+          var f = openSeismicBytes(raw, "clock", keys = true)
+          doAssert f.len == 2 * zeros.len and f.log.count(sevError) == 0, label
+          for i, zeroUs in zeros:
+            let label = label & " record " & $(i + 1)
+            doAssert f.index.segdRecords[i].gh3.timeZero == utcUsToGpsUs(zeroUs),
+              label & ": wrong GH#3 zero"
+            for j, delayUs in delays[i]:
+              let got = f.traceKeys(2 * i + j)
+              doAssert got.t0Ms == float64(delayUs) / 1000, label & ": wrong delay"
+              doAssert got.firstSampleUs.get == zeroUs + delayUs,
+                label & ": wrong sample 0 for trace " & $(j + 1)
+            doAssert f.traceKeys(2 * i).timeOrigin == toRecordTimeZero and
+              f.traceKeys(2 * i + 1).timeOrigin == toRecordTimeZero,
+              label & ": unexpected 0x42 block"
+          doAssert raw.len == zeros.len * plainBytes, label & ": unexpected header bytes"
+          f.close()
+
+  block distinct_exact_clocks:
+    const ZeroUs = 1_709_273_228_123_456'i64
+    const DelayUs = 2500
+    # Two nanosecond clocks around a rounding midpoint can share one float.
+    const Clock = 1_709_273_228.123_456_5
+    var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+    for offset in 0..1:
+      var k = initTraceKeys()
+      k.record = 1
+      k.time = Clock
+      k.t0Ms = 2.5
+      k.noteRecordedTime(toHeaderSubsec, ZeroUs + offset)
+      w.writeTrace(k, [1'f32, 2])
+    let raw = w.finishBytes()
+    var at = 6 * SegdBlockSize
+    for offset in 0..1:
+      doAssert raw[at + 9] == 2, "exact clocks 1 us apart must keep both stamps"
+      at += SegdTraceHeaderSize + SegdBlockSize
+      doAssert raw[at + SegdBlockSize - 1] == 0x42
+      doAssert beI64(raw, at) == utcUsToGpsUs(ZeroUs + DelayUs + offset)
+      at += SegdBlockSize + dataBytes(sd8058, 2)
+    doAssert at == raw.len
+
+  block leap_second_before_sample_zero:
+    # The second inserted before 2017-01-01 lies between record zero and sample
+    # 0. The set start (the delay) cannot hold it, so the Timestamp stays, and
+    # record zero is the clock the keys gave.
+    const NewYearUs = 1_483_228_800_000_000'i64
+    for (zeroUs, delayUs) in [(NewYearUs - 1000, 2500), (NewYearUs + 1000, -2500)]:
+      for known in [false, true]:
+        var k = initTraceKeys()
+        k.record = 1
+        k.time = float64(zeroUs) / 1e6
+        k.t0Ms = float64(delayUs) / 1000
+        if known: k.noteRecordedTime(toRecordTimeZero, zeroUs)
+        var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+        w.writeTrace(k, [1'f32, 2])
+        var f = openSeismicBytes(w.finishBytes(), "leap", keys = true)
+        let got = f.traceKeys(0)
+        doAssert f.index.segdRecords[0].gh3.timeZero == utcUsToGpsUs(zeroUs),
+          "record zero is off by " &
+          $(f.index.segdRecords[0].gh3.timeZero - utcUsToGpsUs(zeroUs)) & " us"
+        doAssert got.timeOrigin == toFirstSample
+        doAssert got.t0Ms == float64(delayUs) / 1000
+        doAssert got.firstSampleUs.get == zeroUs + delayUs
+        f.close()
 
   block round_trip_records:
     # Two records: seismic, a dead seismic trace, time break and a reference

@@ -169,7 +169,7 @@ func delayUs(k: TraceKeys): Option[int64] {.inline.} =
 func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
   ## UTC microseconds since 1970 of sample 0, exact where the file is exact.
   ## An edit of at least one microsecond to `time` uses the new value
-  ## rounded once to microseconds. Assigning the same value keeps the
+  ## rounded once to microseconds (within 1 µs). Assigning the same value keeps the
   ## file's exact instant.
   ## A first-sample timestamp (`toFirstSample`) is that instant; a time-zero
   ## source (`toRecordTimeZero`, `toHeaderSeconds`, `toHeaderSubsec`) adds

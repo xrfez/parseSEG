@@ -418,7 +418,8 @@ binary header's trace sorting and measurement system) takes traces built from `T
 `writeTrace(w, keys, samples, overrides)` fills the standard layout's fields from the keys
 (record, channel, CDP, offset, source point, coordinates, elevations, midpoint, start time
 with a time scalar, interval, recording time, inline and crossline), which `openSeismic`
-reads back as the same keys; overrides then set the rest (the fold, say). The first trace
+reads back as the same keys (for `toFirstSample` keys `time` reads back as the shot time: the
+first sample minus the known delay); overrides then set the rest (the fold, say). The first trace
 sets the binary header's interval; its count is that of the traces written (the largest
 when they differ).
 
@@ -466,33 +467,37 @@ by `keys.record`, one channel set per channel type, in the order written. `Trace
 channel-type field, so pass one (`sctSeismic` when omitted; `sctTimeBreak`, `sctUpHole`,
 `sctSourceRefPilot`, `sctSourceRefSweep` and the other Rev 3 codes the reader knows). A record
 is held until the next record number or `close`, then written whole; record numbers must not
-go backwards. A record's time zero is its first trace's `keys.time`, or `SegdOutputOptions.time`
-when that trace has none, except when that trace's origin is `toFirstSample`: then it is
-the first-sample instant minus `t0Ms` (integer microseconds; a NaN `t0Ms` is 0), so writing
-keys just read back keeps the shot. This applies only when that trace's first-sample instant is known (`firstSampleUs` is some); otherwise the time zero is `SegdOutputOptions.time`. A record with neither time is refused (the writer does
-not invent a time). That time zero is written in General Header #1 and General Header #3.
-Each trace's
-Timestamp block (0x42) holds the first-sample instant: `firstSampleUs` when the keys carry
-an origin, otherwise `keys.time` plus `t0Ms` (caller-built keys: `time` is time zero).
-If you change `keys.time` by at least one microsecond, both the SEG-D and SEG-Y
-writers use the new clock. The origin still tells them whether it includes the delay.
-A re-read trace then has origin `toFirstSample`, and its `time` is the first sample
-(the origin says so). A trace without a Timestamp block reads back the record's time zero. Metres or feet are written as a P1/11 axis record when no CRS
+go backwards. The record's clock comes from its first trace's `keys.time` when set, otherwise
+`SegdOutputOptions.time`. A record with neither is refused. The writer uses exact clocks from
+the keys when available and rounds caller clocks to UTC microseconds. Time zero is the first
+trace's sample 0 minus its delay, with a NaN `t0Ms` treated as 0. This also applies when that
+trace's `time` is at sample 0 (`toFirstSample`). Both general headers use that zero. An
+undated trace, or a trace with only a float clock equal to the first trace's, starts at record
+time zero plus its channel set's delay.
+If every trace starts at record time zero plus its channel set's delay to the
+microsecond, the set start alone gives the delay. The writer omits Timestamp blocks (0x42)
+and `time` reads back as record time zero (`toRecordTimeZero`). Otherwise, or if you override
+`timestamp.timeZeroOfData` (GPS microseconds), every trace in the record carries a Timestamp
+and `time` reads back as the first sample (`toFirstSample`).
+If you change `keys.time` by at least one microsecond, both the SEG-D and SEG-Y writers use
+the new clock. The origin still tells them whether it includes the delay.
+
+Metres or feet are written as a P1/11 axis record when no CRS
 text is given, which `summary.coordinateUnits` reads.
 An unset depth index (0) is written, and reads back, as 1, because the standard forbids 0. A trace
 with `status` `tsUnknown` is written as a live trace and reads back `tsLive` on a seismic or EM
 channel; on an auxiliary channel type it reads back `tsAuxiliary`. A channel number that is given
 twice in one channel set is refused; NaN assigns the lowest number the set has not used. A window
 whose end does not fit the channel set's end time is refused, and so is a window longer than
-2^32 - 1 µs (refused when the writer opens). The record length and each channel set's end time
-are N x dt (Rev 3: TE = TF + NS x SR): 12 samples at 1 ms are 12 ms, where 0.14.0 to 0.17.0
-wrote (N - 1) x dt. An infinite coordinate or elevation is refused, and so
+2^32 - 1 µs (refused when the writer opens). A channel set ends at its start plus the sample
+count times the interval. Two samples at 1 ms with a 2.5 ms delay span 2.5 to 4.5 ms.
+An infinite coordinate or elevation is refused, and so
 are coordinates with units unknown and no `crsText`. A recording time outside 1950-2049 is refused.
 Pass `orientation = some(att)` to give a trace a SEG-D Orientation header (0x60): the three
 rotations and the reference orientation
 in radians, the orientation type and the flags (`initTraceOrientation`). Its timestamp is
 `att.time` when that is set, otherwise the trace's recording time. A trace given none gets
-no block, so files are written as in 0.14.0 (but for the length fields below). Every trace of a channel set
+no Orientation block. Every trace of a channel set
 must be given an orientation, or none of them: a mix is refused, and the message names the
 channel set and the first trace without one (a filler block would be a fake attitude).
 NaN or an infinite rotation is
@@ -514,8 +519,8 @@ record or `close`). If any trace of the set has a source description or a source
 every trace gets those blocks: 0/0 and an invalid position where the trace has none. If any
 source-bearing trace is not at the record's time zero, every trace of the set gets
 Additional Source Info; a shot at record time zero is written with time 0, which the
-standard reads as at record time zero. The Timestamp block holds the first-sample instant, which is what `traceKeys`
-reads back (`time` is then the first sample; the origin says so). The file keeps
+standard reads as at record time zero. A gather with distinct shot times keeps a Timestamp
+for each trace's first sample. The file keeps
 write order. Sort by source line then source point before writing (one system sorts by shot
 time); the writer does not sort. A record of only auxiliary traces is allowed, for example a
 vibrator pilot recorded for several sweeps: pass `sctSourceRefPilot`, `sctSourceRefSweep` or

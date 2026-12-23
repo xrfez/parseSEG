@@ -53,7 +53,8 @@ The trace keys survive a conversion to SEG-Y: the converters write them as
 `writeTrace(w, keys, samples)` does, so `openSeismic` reads the same `TraceKeys` from the
 output, among them a fractional source point (99.5), a start time that is negative,
 fractional or beyond 32.767 s (with the time scalar, from Rev 1), and the fraction of the
-recording time's second (Rev 2). Rev 0 holds less: whole numbers, whole milliseconds within
+recording time's second (Rev 2). For a trace whose `time` was its first sample (`toFirstSample`),
+`time` reads back as the shot time instead. Rev 0 holds less: whole numbers, whole milliseconds within
 ±32767 and trace codes 1-8; what was rounded is noted, a start time that was clamped is a
 warning.
 

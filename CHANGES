@@ -1,11 +1,33 @@
 # Changes
 
-## Unreleased
+## 0.28.0
 
+### Changed
+
+- SEG-D Rev 3 written from keys now omits Timestamp blocks (0x42) when every trace
+  starts at record time zero plus its channel set's delay to the microsecond.
+  Each trace then uses 32 fewer bytes. On reread, `TraceKeys.time` is the record's
+  time zero (`timeOrigin = toRecordTimeZero`). The delay (`t0Ms`) and `firstSampleUs`
+  stay the same. A record with a different start has Timestamps on every trace, as before.
+  For callers:
+  - The keys writer now accepts the override `timestamp.timeZeroOfData`, which it refused
+    before. It gives every trace of the record a Timestamp.
+  - A `like:` copy of a file written without Timestamps refuses that override (`ValueError`,
+    "the trace has no Timestamp block").
+  - SEG-Y and SEG-2 files converted from such a file state the record's time zero as the
+    clock, not the time of sample 0.
+  - One station and one source in two channel sets with different delays groups as
+    `gkUnknown`, no longer as `gkReceiver`: the traces' `time` is now equal.
+- SEG-D Rev 3 written from keys takes the record's time zero from the first trace's sample 0,
+  in whole UTC microseconds, minus its delay. An undated trace starts at that zero plus its
+  channel set's delay. A trace with only a float clock equal to the first trace's follows the
+  same rule. With a clock finer than a microsecond, time zero can differ by 1 µs from before.
+  Within half a microsecond of a leap second, the stored GH#3 second can differ by one second.
+  The instant read back in that case stays the same.
 - Changing `TraceKeys.time` by at least one microsecond on keys read from a
   file now updates `firstSampleUs` and SEG-D output. Both used to keep the
-  old fraction even when SEG-Y output followed the edit.
-
+  old fraction even when SEG-Y output followed the edit. Code that calls
+  `noteRecordedTime` sets `time` first.
 - SEG-D Rev 3 conversion to SEG-Y or SEG-2 subtracts the known delay from the
   first-sample Timestamp when writing the clock. Writing SEG-Y from keys uses
   the same rule and tries the ±10000 time scalars when smaller scalars lose

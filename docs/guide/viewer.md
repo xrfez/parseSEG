@@ -1172,7 +1172,7 @@ applied. SEG-2 stays `toNone`. The leap-second offset comes from the current tab
 ([below](#leap-seconds-the-file-replacing-it-adding-one)).
 
 If you change `time` by at least one microsecond, `firstSampleUs` rounds the new
-clock once to microseconds and applies the same delay rule. Assigning the same
+clock once to microseconds (within 1 µs) and applies the same delay rule. Assigning the same
 value keeps the exact instant from the file.
 
 | `timeOrigin` | Where `time` came from | `firstSampleUs` |
@@ -1183,7 +1183,11 @@ value keeps the exact instant from the file.
 | `toHeaderSeconds` | Header clock of whole seconds (SEG-D GH#1, SEG-Y without a fraction) | that instant plus `t0Ms` |
 | `toHeaderSubsec` | Header clock with a sub-second part (SEG-Y nanoseconds) | that instant plus `t0Ms` |
 
-`time` of a re-read SEG-D Rev 3 trace is its first sample (`toFirstSample`).
+When writing SEG-D Rev 3 from keys, the writer omits Timestamps if every trace starts at
+record time zero plus its channel set's delay to the microsecond. On reread, `time` is then
+record time zero (`toRecordTimeZero`). A different start or a Timestamp override keeps
+Timestamps for the whole record, so `time` is the first sample (`toFirstSample`).
+Use `firstSampleUs` for sample 0 in either case.
 `recordTimeZeroUs` (the shot instant in UTC microseconds) is deprecated: compute it from
 `firstSampleUs` minus the delay (`t0Ms`).
 

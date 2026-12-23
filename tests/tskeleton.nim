@@ -7,7 +7,7 @@
 ## - mixed_orientation: the refusal removed (close wrote the file; expected
 ##   ValueError containing "give every trace of a channel set an orientation, or none")
 ## - uniform_option_sets: a filler block written on a uniform shot gather
-##   (checksum of the bare file was not 2804808630)
+##   (the bare file gained an extension on each trace)
 
 import std/[assertions, math, os, strutils]
 
@@ -190,21 +190,21 @@ proc main*() =
       doAssert e.msg.find("give every trace of a channel set an orientation, or none") >= 0, e.msg
 
   block uniform_option_sets:
-    # Shot gathers that were already uniform, checksummed before the skeleton.
+    # Uniform shot gathers use the set start alone, without a Timestamp per trace.
     const want = [
-      ("bare", 972'i64, 2804808630'u32),
-      ("norcv", 584'i64, 699064518'u32),
-      ("nosrc", 680'i64, 101546848'u32),
-      ("feet", 580'i64, 2791501907'u32),
-      ("crs", 580'i64, 2280562458'u32),
-      ("tworec", 1160'i64, 1181900870'u32),
-      ("dead", 580'i64, 4010361477'u32),
-      ("natime", 580'i64, 2701964292'u32),
-      ("fmt", 580'i64, 4054038917'u32),
-      ("aux", 584'i64, 754805421'u32),
-      ("frac", 580'i64, 2481940808'u32),
-      ("units", 324'i64, 1016372755'u32),
-      ("three", 972'i64, 4237364105'u32)]
+      ("bare", 876'i64, 1181273739'u32),
+      ("norcv", 520'i64, 2250750493'u32),
+      ("nosrc", 616'i64, 1396025517'u32),
+      ("feet", 548'i64, 1819623355'u32),
+      ("crs", 548'i64, 3516062582'u32),
+      ("tworec", 1096'i64, 1260322134'u32),
+      ("dead", 548'i64, 3940403861'u32),
+      ("natime", 548'i64, 2885950496'u32),
+      ("fmt", 548'i64, 2085808609'u32),
+      ("aux", 520'i64, 1499397074'u32),
+      ("frac", 548'i64, 2389173852'u32),
+      ("units", 292'i64, 2801480871'u32),
+      ("three", 876'i64, 2751081897'u32)]
     writeOpt("bare"):
       proc (w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])

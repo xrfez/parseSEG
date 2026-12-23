@@ -134,6 +134,11 @@ To write geometry joined from survey files (`applySurvey`) or edited in memory, 
 input's headers do not hold, pass the trace's keys: `w.writeTrace(f, i, t, 0, f.index.keys[i])`
 (open the input with `keys = true`).
 
+When writing SEG-D Rev 3 from keys, record time zero is the first trace's sample 0 minus
+its delay. Undated traces start at record time zero plus their channel set's delay. The writer
+omits Timestamp blocks if those set delays give every trace's start and no Timestamp is overridden.
+Use `firstSampleUs` for the first sample's UTC time on reread, with or without a Timestamp.
+
 ### Edit headers in place
 
 Edits are journaled and can be undone:

@@ -2,6 +2,7 @@
 ## (`SegdOutputOptions.receiverGather`).
 ##
 ## Seen to fail first, by breaking the writer and restoring it:
+## - shot_stays: redundant Timestamps grew the shot from 876 to 972 bytes
 ## - round_trip: source blocks left out of the trace extensions (gather kind
 ##   was not receiver: the sources were unknown)
 ## - receiver_must_agree: the receiver check removed (a second receiver was
@@ -100,13 +101,12 @@ proc main*() =
   let tmp = scratchDir("parseseg_treceivergather")
 
   block shot_stays:
-    # A shot gather written today is the 0.14.0 file (but for its two length
-    # fields, now N x dt), and the one-source rule
-    # still refuses a second source. Explicit receiverGather = false matches.
+    # Explicit receiverGather = false gives the same unstamped shot.
+    # The one-source rule still refuses a second source.
     let path = tmp / "bare.sgd"
     writeBare(path)
-    doAssert getFileSize(path) == 972
-    doAssert fileSum(path) == 2804808630'u32
+    doAssert getFileSize(path) == 876
+    doAssert fileSum(path) == 1181273739'u32
     let again = tmp / "bare_false.sgd"
     writeBare(again, receiverGather = false)
     doAssert readFile(path) == readFile(again)
