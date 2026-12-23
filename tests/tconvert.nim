@@ -519,8 +519,9 @@ proc main*() =
 
   sampleBlock invalid_targets_and_inputs:
     let sw = exampleDir / "Sweep0.sgy"
+    # Float64 needs Rev 2.
     for o in [ConvertOptions(revision: SegyRevision(major: 1), byteOrder: boLittle),
-        ConvertOptions(revision: SegyRevision(major: 1), format: st6), # float64 needs Rev 2
+        ConvertOptions(revision: SegyRevision(major: 1), format: st6),
         ConvertOptions(revision: SegyRevision(major: 3))]:
       doAssert convertFile(sw, tmp / "bad.sgy", o).isFatal
     doAssert convertFile(tmp / "missing", tmp / "x.sgy").isFatal
@@ -761,6 +762,7 @@ proc main*() =
             log = w.close()
           let label = name & " " & kind & " SEG-Y " & $rev & " " & path
           doAssert log.errorsAndWorse == 0, label & " " & $log
+          doAssert not log.noted("unknown SEG-D trace delay"), label & " has a known delay"
           var g = openSeismic(dst, keys = true)
           doAssert g.len == shots.len, label
           for i, offset in shots:
@@ -781,6 +783,7 @@ proc main*() =
           else: convertFile(srcPath, sg2, ConvertOptions(target: skSeg2))
         let label = name & " " & kind & " SEG-2 " & target
         doAssert log.errorsAndWorse == 0, label & " " & $log
+        doAssert not log.noted("unknown SEG-D trace delay"), label & " has a known delay"
         var g = openSeismic(sg2, keys = true)
         doAssert g.len == shots.len, label
         for i in 0..<shots.len:

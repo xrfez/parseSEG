@@ -1167,8 +1167,10 @@ With `keys = true`, `traceKeys(i)` gives what an annotation bar or a base map ne
 Unknown values are NaN. `time` is the trace's UTC time in POSIX seconds (fractional):
 time zero, except when a SEG-D Rev 3 Timestamp block supplied it. `timeOrigin`
 says which header that was. `firstSampleUs` is sample 0 in whole UTC
-microseconds. Sample skew, time-drift blocks and relative time mode are not
-applied. SEG-2 stays `toNone`. The leap-second offset comes from the current table
+microseconds. For a Rev 3 Timestamp, sample 0 includes the signed first timing
+word and the skew at the channel set's sample interval. Relative Timestamps can
+give delays and leave `time` as NaN and `firstSampleUs` as `none`. Time-drift
+blocks are ignored. SEG-2 stays `toNone`. The leap-second offset comes from the current table
 ([below](#leap-seconds-the-file-replacing-it-adding-one)).
 
 If you change `time` by at least one microsecond, `firstSampleUs` rounds the new
@@ -1178,7 +1180,7 @@ value keeps the exact instant from the file.
 | `timeOrigin` | Where `time` came from | `firstSampleUs` |
 |---|---|---|
 | `toNone` | Unknown, keys a caller built, or SEG-2 | none |
-| `toFirstSample` | SEG-D Rev 3 Timestamp (0x42): time of sample 0 | that instant |
+| `toFirstSample` | SEG-D Rev 3 Timestamp (0x42) plus first timing word and skew | that instant |
 | `toRecordTimeZero` | SEG-D Rev 3 GH#3 time zero | that instant plus `t0Ms` |
 | `toHeaderSeconds` | Header clock of whole seconds (SEG-D GH#1, SEG-Y without a fraction) | that instant plus `t0Ms` |
 | `toHeaderSubsec` | Header clock with a sub-second part (SEG-Y nanoseconds) | that instant plus `t0Ms` |
@@ -1188,8 +1190,17 @@ record time zero plus its channel set's delay to the microsecond. On reread, `ti
 record time zero (`toRecordTimeZero`). A different start or a Timestamp override keeps
 Timestamps for the whole record, so `time` is the first sample (`toFirstSample`).
 Use `firstSampleUs` for sample 0 in either case.
-`recordTimeZeroUs` (the shot instant in UTC microseconds) is deprecated: compute it from
-`firstSampleUs` minus the delay (`t0Ms`).
+
+`t0Ms` is the channel set start for unstamped SEG-D traces and for stamped Rev 3 traces
+with a nonzero set start. With a Timestamp and a zero set start, the delay is sample 0
+minus the source time in that trace's Additional Source Info. A zero in that block means
+record zero when it follows the trace's named source description. Without that source
+time, the delay is zero if sample 0 equals record zero and NaN otherwise. The absolute
+sample clock is available even when the delay is NaN.
+
+With a known delay, subtract `t0Ms` from `firstSampleUs` in matching units to get the
+trace's reference instant. For a SEG-D Rev 3 record's zero, read GH#3 `timeZero` and
+convert the GPS microseconds with `gpsUsToUtcUs`. `recordTimeZeroUs` is deprecated.
 
 `sampleTimeUs(k, n)` is sample `n` in UTC microseconds. `sampleAtUs(k, us)` is
 the fractional sample index (NaN when the start or the interval is missing).

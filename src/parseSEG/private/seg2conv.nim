@@ -13,7 +13,7 @@ type
     # Kinds of information a conversion drops; each is noted once.
     snSegyHeaders, snSegyExtended, snSegyTrailer, snSegyExtensions, snSegdHeaders,
     snSegdGeneral, snSegdTrailer, snSegdExtensions, snTraceSort, snIntervalRounded,
-    snDelayRounded, snLocalCoordinates, snReordered, snNoInterval
+    snDelayRounded, snLocalCoordinates, snReordered, snNoInterval, snSegdUnknownDelay
 
   Seg2Conv* = object
     log*: DiagLog

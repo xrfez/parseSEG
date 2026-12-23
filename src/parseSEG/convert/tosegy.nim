@@ -56,13 +56,13 @@
 ## | energySourcePoint, or shotpointNumber with shotpointScalar | source point (a fractional one in the scaled shotpoint alone; Rev 0: rounded) |
 ## | traceIdCode | dead 2, else by channel and sensor (Rev 0 seismic 1, unsupported codes 0) |
 ## | numSamples, sampleInterval (Ext1 `ext*`) | trace sample count, channel set interval (µs) |
-## | delayRecordingTime, timeScalar | channel set start time (ms; Rev 0: whole ms, no scalar) |
+## | delayRecordingTime, timeScalar | `TraceKeys.t0Ms` (ms; Rev 0: whole ms, no scalar) |
 ## | sourceX/Y, groupX/Y, cdpX/Y, offset (scaled; Ext1 f64) | `TraceKeys` coordinates, offset, midpoint |
 ## | receiverElevation, sourceSurfaceElevation (scaled; Ext1 f64) | `TraceKeys` z |
 ## | year, dayOfYear, hour, minute, second, timeBasisCode (Ext1 nanoseconds) | UTC clock |
 ##
-## The UTC clock is the trace's Timestamp minus its known delay, the
-## GH#3 time zero (Rev 3), or the GH#1 date and time.
+## The UTC clock comes from the trace keys. For a first-sample clock, subtract
+## the delay. An unknown delay is written as zero and noted once per file.
 ##
 ## What a field cannot hold is reported: a start time or source point that
 ## was rounded (once, as info), start times beyond the delay recording time
@@ -167,6 +167,7 @@ type
     lnSegdIntervalRounding ## Rev 1 target: SEG-D intervals rounded to whole µs.
     lnSegdLinePoint ## Rev 1 target: SEG-D line and point not carried.
     lnSegdTimeRange ## A SEG-D record time outside years 1-9999.
+    lnSegdUnknownDelay ## Unknown SEG-D delay written as zero.
     lnStartRounding ## A start time rounded to what the delay recording time holds.
     lnSourcePointRounding ## Rev 0 target: a fractional source point rounded.
     lnSeg2Text ## SEG-2 file strings that do not fit the textual header.
@@ -630,9 +631,11 @@ proc toSegyTrace(c: var SegdToSegy, rec: SegdRecord, t: SegdTrace, inRecord: int
   if c.join.survey != nil:
     discard k.applySurvey(c.join.survey[], c.join.fields, c.join.overwrite)
   let rev = c.opts.revision
-  # As the record gives them, also for a channel set the keys do not know.
+  # Use the record's interval even for a channel set the keys do not know.
   k.intervalUs = wholeInterval(rec.sampleIntervalUs(t))
-  k.t0Ms = rec.startTimeMs(t)
+  if k.t0Ms.isNaN:
+    k.t0Ms = 0.0
+    c.log.note(c.seen, lnSegdUnknownDelay, "unknown SEG-D trace delay written as 0", c.loc)
   result = SegyTrace(index: c.nOut, numSamples: t.numSamples, sampleInterval: k.intervalUs)
   result.keysToHeaders(k, t.numSamples, c.nOut + 1, rev, ext1 = rev.major >= 2)
   template h: untyped = result.header
@@ -770,7 +773,8 @@ proc convertSegdToSegy*(src: RecordSource, sink: RecordSink, opts = ConvertOptio
     recordFormats: set[SegdSampleFormat] = {}, progress: Progress = nil): DiagLog =
   ## Converts the SEG-D stream at `src` to one SEG-Y file (see the module
   ## doc for the mapping). A first-sample Timestamp gives the clock after
-  ## subtracting its known delay. `recordFormats`, the formats of all records (from
+  ## subtracting its known delay. An unknown delay is written as zero and
+  ## noted once per file. `recordFormats`, the formats of all records (from
   ## a header scan; `convertFile` does one), lets the default format choice
   ## hold every record exactly; without it the first record decides. Either
   ## way every trace is checked after encoding, and traces not written

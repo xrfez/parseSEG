@@ -99,6 +99,11 @@ applying survey geometry. It reads the headers from the open file without reopen
 Changing `time` on keys read from a file by at least one microsecond updates
 `firstSampleUs` and the time written to SEG-D and SEG-Y. The time origin stays the same.
 
+For a SEG-D Rev 3 trace with a Timestamp and a zero channel set start, `t0Ms` comes
+from the source time in the trace's own header. With no stated source, it is zero
+when sample 0 equals record zero and NaN otherwise. `firstSampleUs` gives the absolute
+sample clock independently of the delay.
+
 ### Large files: read ahead, threads, index cache
 
 ```nim

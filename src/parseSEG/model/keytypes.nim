@@ -34,7 +34,7 @@ type
     ## Where `TraceKeys.time` came from. `toNone` for keys a caller built
     ## (`initTraceKeys`) and when the headers did not give a time.
     toNone           ## Unknown, or not recorded.
-    toFirstSample    ## SEG-D Rev 3 Timestamp (0x42): time of sample 0.
+    toFirstSample ## SEG-D Rev 3 Timestamp (0x42) plus first timing word and skew.
     toRecordTimeZero ## SEG-D Rev 3 GH#3 time zero (microseconds).
     toHeaderSeconds  ## Header clock of whole seconds (SEG-D GH#1, SEG-Y without a fraction).
     toHeaderSubsec   ## Header clock with a sub-second part (SEG-Y nanoseconds).
@@ -86,18 +86,19 @@ type
       ## When the trace was recorded, in UTC POSIX seconds (fractional); NaN if
       ## unknown. SEG-Y: the layout's date and time fields (trace bytes
       ## 157-168) in their time basis; SEG-D: GH#1, for Rev 3 the trace's
-      ## Timestamp block or the GH#3 time zero (see the module documentation).
-      ## Time zero, except when a Timestamp block supplied it (`timeOrigin`).
+      ## corrected Timestamp or the GH#3 time zero (see the module documentation).
+      ## `timeOrigin` distinguishes sample 0 from time zero. A relative Timestamp
+      ## leaves the UTC clock unknown.
       ## Changing `time` by a microsecond or more replaces the recorded
       ## fraction for `firstSampleUs` and writing. The origin stays the same.
     t0Ms*: float64
       ## Time of sample 0 in ms (in ms also for SEG-Y depth data, whose "time"
       ## fields hold depths). SEG-Y: the delay recording time (the layout's
       ## `delay`: bytes 109-110) times the time scalar (bytes 215-216, Rev 1
-      ## and later; 0 means 1); SEG-D: the channel set's start time; SEG-2:
-      ## DELAY × 1000. 0 when the field is unset, NaN when the headers cannot
-      ## give it (an unknown SEG-D channel set, a SEG-Y Layout stanza that
-      ## keeps something else in the delay's bytes).
+      ## and later; 0 means 1). SEG-D uses the channel set's start time. With
+      ## a Rev 3 Timestamp and zero set start, it uses sample 0 minus the
+      ## trace's own source time, or zero if sample 0 equals record zero.
+      ## SEG-2 uses DELAY × 1000. NaN when the headers cannot give a delay.
     intervalUs*: float64
       ## The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time
       ## data), exactly as `sampleIntervalUs(f, trace)` resolves it; NaN when
@@ -177,7 +178,8 @@ func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
   ## unknown, the origin was not recorded (`toNone`, the default for keys a
   ## caller built), or a time-zero source has no `t0Ms`.
   ##
-  ## Sample skew, time-drift blocks and relative time mode are not applied.
+  ## A SEG-D Rev 3 Timestamp includes the first timing word and sample skew.
+  ## Relative Timestamps have no UTC clock. Time-drift blocks are ignored.
   let rec = k.recordedUs
   if rec.isNone: return none(int64)
   if k.timeOrigin == toFirstSample: return rec
@@ -188,8 +190,7 @@ func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
 func sampleTimeUs*(k: TraceKeys, n: int64): Option[int64] =
   ## UTC microseconds of sample `n` (0 is sample 0): `firstSampleUs` plus
   ## `n` sample intervals, rounded to the nearest microsecond. None when the
-  ## first-sample time or the interval is unknown. Sample skew, time-drift
-  ## blocks and relative time mode are not applied.
+  ## first-sample UTC time or the interval is unknown.
   let t0 = k.firstSampleUs
   if t0.isNone or k.intervalUs.isNaN: return none(int64)
   some(t0.get + int64(round(float64(n) * k.intervalUs)))
@@ -198,8 +199,7 @@ func sampleAtUs*(k: TraceKeys, us: int64): float64 =
   ## Fractional sample index of UTC microseconds `us` (0 is sample 0). NaN
   ## when the first-sample time is unknown or the interval is unknown or 0.
   ## The inverse of `sampleTimeUs` when `n` times the interval is a whole
-  ## number of microseconds. Sample skew, time-drift blocks and relative
-  ## time mode are not applied.
+  ## number of microseconds.
   let t0 = k.firstSampleUs
   if t0.isNone or k.intervalUs.isNaN or k.intervalUs == 0.0: return NaN
   float64(us - t0.get) / k.intervalUs

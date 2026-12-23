@@ -14,7 +14,7 @@
 ## | `SOURCE_` / RECEIVER_STATION_NUMBER, LINE_ID | `TraceKeys` source / receiver point, receiver (else source) line |
 ## | `SOURCE_` / RECEIVER_LOCATION | `TraceKeys` x y (z when known) |
 ## | RECEIVER | component 11 HYDROPHONE, 12 VERTICAL_GEOPHONE, 13 `SH_`, 14 SV_HORIZONTAL_GEOPHONE |
-## | SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y delay recording time (time scalar applied, Rev 1 on), SEG-D channel set start time |
+## | SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
 ## | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (trace edit 1-2: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 ## | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 ## | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
@@ -23,8 +23,9 @@
 ## | file: NOTE | where the data came from, then the SEG-Y textual header's non-blank cards |
 ##
 ## The clock comes from the SEG-Y trace's date and time in its time basis,
-## or SEG-D's Timestamp, GH#3 time zero or GH#1 date and time. A SEG-D
-## Timestamp is reduced by its known delay and rounded to whole microseconds.
+## or SEG-D's trace keys. A first-sample clock is reduced by its delay and
+## rounded to whole microseconds. An unknown SEG-D delay is written as zero
+## and noted once per file.
 ##
 ## Everything else (other SEG-Y header fields, extended text, trailers,
 ## SEG-D general/extended/external headers and vendor blocks) is reported
@@ -258,7 +259,11 @@ proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
   of skSegd:
     template rec: untyped = f.index.segdRecords[e.record]
     let st = SegdTrace(layout: rec.layout, scanType: int(e.scanType), channelSet: e.channelSetIndex)
-    put("DELAY", rec.startTimeMs(st) / 1000)
+    if k.t0Ms.isNaN:
+      put("DELAY", 0.0)
+      c.note(snSegdUnknownDelay, "unknown SEG-D trace delay written as 0")
+    else:
+      put("DELAY", k.t0Ms / 1000)
     var tt = f.traceTypeOf(i, NaN)
     let edit = f.findTraceField(i, "trace.traceEdit")
     if tt == "SEISMIC_DATA" and edit.isSome and edit.get.toFloat in [1.0, 2.0]: tt = "DEAD"
@@ -348,7 +353,8 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
     progress: Progress = nil): DiagLog {.raises: [].} =
   ## Converts the SEG-Y, SEG-D or SEG-2 file `srcPath` to the SEG-2 file
   ## `dstPath`. The file clock comes from trace 0, with its delay removed
-  ## when its Timestamp gives sample 0. Never raises: problems, including I/O
+  ## when its Timestamp gives sample 0. An unknown SEG-D delay is written as
+  ## zero and noted once per file. Never raises: problems, including I/O
   ## failures, are in the result (the input's own diagnostics first). The
   ## output is written to a new temporary file next to `dstPath` and renamed
   ## when complete. `progress` spans the index walk and the writing pass

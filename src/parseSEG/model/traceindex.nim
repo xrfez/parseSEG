@@ -1253,11 +1253,10 @@ proc startTimeMs*(f: SeismicFile, trace: int): float64 =
   v[0]
 
 proc recordTimeZeroUs*(f: SeismicFile, trace: int): Option[int64]
-    {.deprecated: "an application computes it: firstSampleUs minus the delay " &
-    "(t0Ms) of the trace; the library delivers the header rows and trace keys".} =
-  ## Deprecated: compute the instant from the trace keys, `firstSampleUs`
-  ## minus the delay (`t0Ms`), and read the header rows (`traceHeaders`)
-  ## for the rest.
+    {.deprecated: "read SEG-D Rev 3 record zero from GH#3; firstSampleUs minus t0Ms " &
+    "gives the trace's reference instant".} =
+  ## Deprecated. Read SEG-D Rev 3 record zero from GH#3. When a delay is
+  ## known, `firstSampleUs` minus `t0Ms` gives the trace's reference instant.
   ##
   ## The UTC microsecond instant of the time zero of trace `trace`'s record.
   ##

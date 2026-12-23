@@ -168,7 +168,9 @@ type
     raw*: array[SegdBlockSize, byte]
 
   SegdTimestampHeader* = object
-    ## Timestamp header (0x42): time of the first sample (Extended Recording Mode).
+    ## Timestamp header (0x42). Add the first timing word and sample skew for
+    ## sample 0. The value is GPS microseconds in absolute mode and microseconds
+    ## from record zero in relative mode.
     timeZeroOfData* {.at: 1.}: int64
     undef9* {.at: 9.}: array[23, byte]
     blockType* {.at: 32.}: uint8

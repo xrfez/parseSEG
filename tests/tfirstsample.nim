@@ -26,14 +26,24 @@
 ## `record_time_zero_stable` on the GH#3 bytes and `recordTimeZeroUs`.
 ## Returning none from `recordTimeZeroUs` fails that block and the
 ## Rev 2 and SEG-Y blocks.
+## The released SEG-D reader used only the set start for delay and only the
+## raw Timestamp for sample 0. Reverting those rules fails the raw stamped
+## records below. Rereading the set start in either converter drops the
+## stated delay. Omitting the unknown-delay note or logging it per trace
+## fails the conversion's diagnostic count.
+## Removing the Timestamp overflow clamp or accepting a saturated UTC clock
+## makes an out-of-range Timestamp fail to read safely.
 
-import std/[assertions, math, options, times]
+import std/[assertions, base64, math, options, os, strutils, times]
 
 import parseSEG
 
 import parseSEG/io/[memsink, memsource]
 
-import parseSEG/common/years
+import parseSEG/common/[endians, years]
+from parseSEG/model/keys import traceKeys
+
+import ./utils/testutils
 
 # `recordTimeZeroUs` is deprecated; this file still tests it.
 {.push warning[Deprecated]: off.}
@@ -86,7 +96,109 @@ proc rev3File(stamp: int64, startUs: int32, withStamp: bool,
   w.close()
   sink.takeBytes()
 
-proc rev2File(year = 24, julian = 1, hour = 0, minute = 0, second = 0): seq[byte] =
+const RawTimeZeroUtc = 1_704_067_200_000_000'i64
+
+type RawStampedTrace = object
+  offset: int64
+  word: int32
+  skew: uint8
+  info: Option[int64]
+  named: bool
+  infoType: uint8 = 0x20
+
+proc sourceBlocks(b: var seq[byte], at: int, named: bool, info: Option[int64],
+    infoType: uint8) =
+  if named:
+    b.putBeU24(at + 3, 100) # source line and point, fixed point with zero fractions
+    b.putBeU24(at + 8, 200)
+    b[at + 18] = 1 # source ID
+    b[at + 22] = 1 # depth index
+  b[at + SegdBlockSize - 1] = 0x1F
+  if info.isSome:
+    b.putBeI64(at + SegdBlockSize, info.get)
+    b[at + SegdBlockSize + 9] = 1
+    b[at + 2 * SegdBlockSize - 1] = infoType
+
+proc rawStamped(traces: openArray[RawStampedTrace], startUs = 0'i32,
+    timeZero = utcUsToGpsUs(RawTimeZeroUtc), base = utcUsToGpsUs(RawTimeZeroUtc),
+    relative = false, general = none(int64)): seq[byte] =
+  # A single Rev 3 channel set. Two extension slots after the Timestamp are
+  # available for local source blocks, with unassigned bytes kept zero.
+  const
+    Gh2 = SegdBlockSize
+    Gh3 = 2 * SegdBlockSize
+    General = 3 * SegdBlockSize
+    Extensions = 4
+    TraceSize = SegdTraceHeaderSize + Extensions * SegdBlockSize + 4
+  let extra = if general.isSome: 2 else: 0
+  let cs = General + extra * SegdBlockSize
+  let headerSize = cs + 3 * SegdBlockSize
+  let size = headerSize + traces.len * TraceSize
+  result = newSeq[byte](size)
+  result[1] = 1
+  result.putBeU16(2, 0x8058) # demux IEEE float
+  result[10] = 0x24
+  result[11] = uint8((extra + 2) shl 4)
+  result[12] = 1 # day 001
+  result[22] = 32 # 2 ms base scan, deliberately different from the set
+  result.putBeU16(25, 0x8FFF)
+  result[27] = 1
+  result[28] = 1
+  result[Gh2 + 10] = 3
+  result.putBeU32(Gh2 + 16, 1000)
+  result[Gh2 + 31] = 0x02
+  result.putBeI64(Gh3, timeZero)
+  result.putBeU64(Gh3 + 8, uint64(size))
+  result.putBeU64(Gh3 + 16, uint64(size))
+  result.putBeU32(Gh3 + 24, uint32(headerSize))
+  result[Gh3 + 29] = uint8(relative)
+  result[Gh3 + 31] = 0x03
+  if general.isSome: result.sourceBlocks(General, true, general, 0x20)
+  result[cs] = 1
+  result.putBeU16(cs + 1, 1)
+  result[cs + 3] = 0x10
+  result.putBeI32(cs + 4, startUs)
+  if startUs != 0: result.putBeI32(cs + 8, startUs + 1000)
+  result.putBeU32(cs + 12, 1)
+  result.putBeF32(cs + 16, 1'f32)
+  result.putBeU24(cs + 20, uint32(traces.len))
+  result.putBeU24(cs + 23, 1000)
+  result[cs + 27] = Extensions
+  result[cs + 29] = 1
+  result[cs + 31] = 0x30
+  result[cs + 63] = 0x31
+  result[cs + 95] = 0x32
+  for i, tr in traces:
+    let at = headerSize + i * TraceSize
+    result[at + 1] = 1
+    result[at + 2] = 1
+    result[at + 3] = 1
+    result[at + 5] = uint8(i + 1)
+    result.putBeI24(at + 6, tr.word)
+    result[at + 9] = Extensions
+    result[at + 10] = tr.skew
+    let ext = at + SegdTraceHeaderSize
+    result[ext + 9] = 1
+    result.putBeU32(ext + 24, 1)
+    result[ext + 31] = 0x40
+    let stamp = ext + SegdBlockSize
+    result.putBeI64(stamp, base + tr.offset)
+    result[stamp + 31] = 0x42
+    result.sourceBlocks(stamp + SegdBlockSize, tr.named, tr.info, tr.infoType)
+    result.putBeF32(at + TraceSize - 4, 1'f32)
+
+const Release027Gather =
+  # Written by 0.27.0 from 1 ms, one-sample keys with 2.5 ms delay and clocks 60 s apart.
+  "AAGAWAAAAAAAACRAAQAAAAAAAAAAABAAAI//AQEAAAAAAAEAAAAAAAAAAwAAAAAAAAANrAAAAAAAAAAAAAAAAgAE" &
+  "7njHiWiAAAAAAAAAAbAAAAAAAAABsAAAAQAAAAADKChPR1A6UDEvMTEgQ1JTKSkKSEMsMSw2LDEsbWV0clVlCiAg" &
+  "ICAgICAgICAgICAgICAgICAgICAgICAgICAgVQEAARAAAAnEAAANrAAAAAE/gAAAAAACAAPoAQIAAQAwAAAAAAAA" &
+  "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADEAAAAAICAgICAgICAgICAgICAgICAgICAgICAgICAgMgABAQEAAQAA" &
+  "AAIAAAAAAAABAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAABAAAAAQAAAEAABO54x4lyRAAAAAAAAAAAAAAAAAAA" &
+  "AAAAAAAAAAAAQj+AAAAAAQEBAAIAAAACAAAAAAAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAgAAAAEAAABA" &
+  "AATueMsc+UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEI/gAAA"
+
+proc rev2File(year = 24, julian = 1, hour = 0, minute = 0, second = 0,
+    fakeStamp = false): seq[byte] =
   var r = SegdRecord(layout: slRev2, format: some(sd8058),
     revision: SegdRevision(major: 2, minor: 0))
   r.gh1 = SegdGeneralHeader1(fileNumber: 1, formatCode: 8058, year: year,
@@ -95,14 +207,20 @@ proc rev2File(year = 24, julian = 1, hour = 0, minute = 0, second = 0): seq[byte
     scanTypesPerRecord: 1, channelSetsPerScanType: 1)
   r.gh2 = some SegdGeneralHeader2(extFileNumber: 1, revisionMajor: 2, revisionMinor: 0,
     extRecordLength: 1000, blockNumber: 2)
+  let the = if fakeStamp: 2'u8 else: 0'u8
   let c = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, startTime: 1,
-    endTime: 2, channelCount: 1, channelType: 1, gainControl: 1, traceHeaderExtensions: 0,
+    endTime: 2, channelCount: 1, channelType: 1, gainControl: 1, traceHeaderExtensions: the,
     verticalStack: 1, arrayForming: 1)
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[c])]
   r.traceCount = 1
   var t = SegdTrace(index: 0, numSamples: 1)
   t.header = SegdTraceHeader(fileNumber: 1, scanTypeNumber: 1, channelSetNumber: 1,
-    traceNumber: 1)
+    traceNumber: 1, traceHeaderExtensions: the)
+  if fakeStamp:
+    t.ext1 = some(SegdTraceHeaderExt1(samplesPerTrace: 1))
+    t.extensions = newSeq[byte](SegdBlockSize)
+    t.extensions.putBeI64(0, utcUsToGpsUs(RawTimeZeroUtc + 2500))
+    t.extensions[^1] = 0x42 # a proprietary extension in a Rev 2 record
   t.samples = newSeq[byte](dataBytes(sd8058, 1))
   encodeSamples(sd8058, [1.0'f32], t.samples)
   var d = SegdData()
@@ -295,8 +413,117 @@ proc main*() =
     let k = keysOf(rev3File(stamp, 2500, true), "stamp")
     doAssert k.timeOrigin == toFirstSample
     doAssert k.time == timestampToUnix(stamp)
+    doAssert k.t0Ms == 2.5, "a released nonzero set start wins beside a Timestamp"
     doAssert k.firstSampleUs.get == stampUs # start time is not added
     doAssert k.firstSampleUs.get != gpsUsToUtcUs(utcUsToGpsUs(1_700_000_000_000_000'i64)) + 2500
+
+  block released_gather:
+    let rows = keysAll(toBytes(decode(Release027Gather)), "release027")
+    doAssert rows.len == 2
+    for i, k in rows:
+      doAssert k.timeOrigin == toFirstSample and k.t0Ms == 2.5, "0.27.0 stamped set start"
+      doAssert k.firstSampleUs == some(RawTimeZeroUtc + int64(i) * 60_000_000 + 2500)
+
+  block stated_rev3_timing:
+    let shot = utcUsToGpsUs(RawTimeZeroUtc)
+    let stated = RawStampedTrace(offset: 2500, named: true, info: some(0'i64))
+    let generalOnly = RawStampedTrace(offset: 2500)
+    let clock = some(RawTimeZeroUtc + 2500)
+    let atZero = some(RawTimeZeroUtc)
+    let unknown = none(int64)
+    var failures: seq[string] = @[]
+    proc check(name: string, bytes: seq[byte], delays: openArray[float64],
+        clocks: openArray[Option[int64]]) =
+      for stored in [false, true]:
+        var f = openSeismicBytes(bytes, name, keys = stored)
+        doAssert f.len == clocks.len and f.log.count(sevError) == 0, name & " " & $f.log
+        var headers = newSeq[TraceKeys](f.len)
+        var keys = newSeq[TraceKeys](f.len)
+        var starts = newSeq[float64](f.len)
+        f.headerKeysInto(0..<f.len, headers)
+        f.traceKeysInto(0..<f.len, keys)
+        f.startTimeMsInto(0..<f.len, starts)
+        for i, want in delays:
+          let k = if stored: f.traceKeys(i) else: keys[i]
+          let label = name & " trace " & $i & " stored=" & $stored
+          if k.t0Ms != want and not (k.t0Ms.isNaN and want.isNaN):
+            failures.add label & " delay " & $k.t0Ms & " expected " & $want
+          if k.firstSampleUs != clocks[i] or (clocks[i].isNone and not k.time.isNaN):
+            failures.add label & " clock " & $k.firstSampleUs & " expected " & $clocks[i]
+          doAssert k.firstSampleUs == headers[i].firstSampleUs, label
+          for delay in [headers[i].t0Ms, starts[i], f.startTimeMs(i)]:
+            doAssert k.t0Ms == delay or (k.t0Ms.isNaN and delay.isNaN), label
+        f.close()
+    check("own zero info", rawStamped([stated]), [2.5], [clock])
+    check("no info", rawStamped([generalOnly]), [NaN], [clock])
+    check("general info only", rawStamped([generalOnly], general = some(shot)), [NaN], [clock])
+    check("zero at record zero", rawStamped([RawStampedTrace()]), [0.0], [atZero])
+    check("gather with local infos", rawStamped([stated,
+      RawStampedTrace(offset: 60004, named: true, info: some(shot + 56004), infoType: 0x1A)]),
+      [2.5, 4.0], [clock, some(RawTimeZeroUtc + 60004)])
+    check("first source only", rawStamped([RawStampedTrace(named: true, info: some(0'i64)),
+      RawStampedTrace(offset: 60000, info: some(0'i64)),
+      RawStampedTrace(offset: 120000)]), [0.0, NaN, NaN],
+      [atZero, some(RawTimeZeroUtc + 60000), some(RawTimeZeroUtc + 120000)])
+    check("named late shot", rawStamped([
+      RawStampedTrace(offset: 60000, named: true, info: some(shot + 60000))]),
+      [0.0], [some(RawTimeZeroUtc + 60000)])
+    check("stated source takes precedence at record zero", rawStamped([
+      RawStampedTrace(info: some(shot + 2500))]), [-2.5], [atZero])
+    check("timing word and set skew", rawStamped([
+      RawStampedTrace(offset: 2500, word: 256, skew: 128, named: true, info: some(0'i64))]),
+      [4.0], [some(RawTimeZeroUtc + 4000)])
+    check("negative timing word", rawStamped([
+      RawStampedTrace(offset: 2500, word: -256, skew: 128, named: true, info: some(0'i64))]),
+      [2.0], [some(RawTimeZeroUtc + 2000)])
+    check("fractional microseconds", rawStamped([
+      RawStampedTrace(offset: 2500, word: 1, skew: 1, named: true, info: some(0'i64))]),
+      [2.5078125], [some(RawTimeZeroUtc + 2508)])
+    check("legacy nonzero set start", rawStamped([stated], startUs = -4500), [-4.5], [clock])
+    check("relative clock", rawStamped([stated, RawStampedTrace()], timeZero = 0, base = 0,
+      relative = true), [2.5, 0.0], [unknown, unknown])
+    check("present zero Timestamp", rawStamped([RawStampedTrace()], base = 0),
+      [NaN], [some(gpsUsToUtcUs(0))])
+    check("Timestamp exceeds int64", rawStamped([RawStampedTrace(word: 256)],
+      timeZero = high(int64), base = high(int64)), [NaN], [unknown])
+
+    let dir = scratchDir("parseseg_tfirstsample_convert")
+    let src = dir / "input.sgd"
+    writeBytes(src, rawStamped([stated, generalOnly, generalOnly]))
+    for target in [skSegy, skSeg2]:
+      let dst = dir / (if target == skSegy: "out.sgy" else: "out.sg2")
+      let log = convertFile(src, dst, ConvertOptions(target: target,
+        revision: SegyRevision(major: 2, minor: 1)))
+      doAssert log.count(sevError) == 0 and log.count(sevFatal) == 0, $log
+      var notes = 0
+      for d in log.items:
+        if d.severity == sevInfo and "unknown SEG-D trace delay" in d.msg: inc notes
+      if notes != 1: failures.add $target & " unknown-delay notes " & $notes & " expected 1"
+      var f = openSeismic(dst, keys = true)
+      doAssert f.len == 3, $f.log
+      for i in 0..<f.len:
+        let k = f.traceKeys(i)
+        let wantDelay = if i == 0: 2.5 else: 0.0
+        if k.t0Ms != wantDelay:
+          failures.add $target & " trace " & $i & " delay " & $k.t0Ms & " expected " & $wantDelay
+        if target == skSeg2 and f.seg2Trace(i).delay != some(wantDelay / 1000.0):
+          failures.add "SEG-2 trace " & $i & " missing or incorrect DELAY keyword"
+        let wantClock = if i == 0 or target == skSeg2: RawTimeZeroUtc else: clock.get
+        if k.time.isNaN or int64(round(k.time * 1e6)) != wantClock:
+          failures.add $target & " trace " & $i & " clock expected " & $wantClock
+        if target == skSegy and k.firstSampleUs != clock:
+          failures.add $target & " trace " & $i & " sample 0 expected " & $clock
+      f.close()
+    doAssert failures.len == 0, failures.join("\n")
+
+  block stamped_trace_without_a_channel_set_interval:
+    let source = openMemorySource(rawStamped([RawStampedTrace(offset: 2500, skew: 128)]), "skew")
+    let d = readSegd(source, headersOnly = true)
+    var trace = d.records[0].traces[0]
+    trace.channelSet = 1 # the record's only descriptor is at index 0
+    let k = traceKeys(d.records[0].record, trace)
+    doAssert k.t0Ms.isNaN
+    doAssert k.firstSampleUs == some(RawTimeZeroUtc + 3500), "unknown set uses the base interval"
 
   block rev3_time_zero:
     let gh3 = 1_700_000_000_000_000'i64
@@ -305,13 +532,17 @@ proc main*() =
     doAssert k.time == timestampToUnix(utcUsToGpsUs(gh3))
     doAssert k.t0Ms == 2.5
     doAssert k.firstSampleUs.get == gh3 + 2500
+    let dated = keysOf(rev3File(0, 2500, false, gh3Us = 0), "dated-gh1")
+    doAssert dated.timeOrigin == toHeaderSeconds
+    doAssert dated.firstSampleUs == some(RawTimeZeroUtc + 2500)
 
   block rev2_header_seconds:
-    let k = keysOf(rev2File(), "rev2")
-    doAssert k.timeOrigin == toHeaderSeconds
-    doAssert k.time == float64(civil)
-    doAssert k.t0Ms == 2.0
-    doAssert k.firstSampleUs.get == civil * 1_000_000 + 2000
+    for fakeStamp in [false, true]:
+      let k = keysOf(rev2File(fakeStamp = fakeStamp), "rev2")
+      doAssert k.timeOrigin == toHeaderSeconds, "the Timestamp block type is Rev 3 only"
+      doAssert k.time == float64(civil)
+      doAssert k.t0Ms == 2.0
+      doAssert k.firstSampleUs.get == civil * 1_000_000 + 2000
 
   block segy_delay:
     let k = keysOf(segyFile(1, 5, 0, 4, false), "sy1")

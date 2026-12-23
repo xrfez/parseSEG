@@ -39,8 +39,9 @@
 ## (a Layout stanza may move them; one that keeps something else in their
 ## bytes leaves `t0Ms` NaN and the code 0), the interval always at bytes
 ## 117-118 and Extension 1's, where the reader reads it; SEG-D from the
-## trace's channel set (start time, interval, channel type) and its trace
-## edit code (`segdStatus`); SEG-2 from DELAY, SAMPLE_INTERVAL and
+## trace's channel set (start time, interval, channel type), its own source
+## info for a Rev 3 Timestamp with zero set start, and its trace edit code
+## (`segdStatus`); SEG-2 from DELAY, SAMPLE_INTERVAL and
 ## TRACE_TYPE. `inline` and `crossline` are SEG-Y only (the layout's `iline`
 ## and `xline`).
 ##
@@ -55,15 +56,16 @@
 ##   Year 0 is unknown; years 1-99 (Rev 0 files) are 1950-2049.
 ## - SEG-D Rev 1/2: the record's GH#1 date and time (1 s resolution; years
 ##   1950-2049).
-## - SEG-D Rev 3: the trace's Timestamp block (0x42) when it has one, else
-##   the GH#3 time zero (both GPS µs), else GH#1 as for Rev 1/2.
+## - SEG-D Rev 3: sample 0 from the trace's Timestamp block (0x42) plus its
+##   signed first timing word and sample skew, else the GH#3 time zero (GPS µs),
+##   else GH#1 as for Rev 1/2. Relative Timestamps give no UTC clock.
 ## - SEG-2: ACQUISITION_DATE/TIME (`Seg2File.acquisitionTime`).
 ##
 ## `timeOrigin` says which of those supplied `time`. `toNone` when it is
 ## unknown, for keys a caller built, and for SEG-2 (that reader is not
-## classified). `firstSampleUs` is sample 0 in whole UTC microseconds: a
-## Timestamp block is that instant, and the others add `t0Ms`. Sample skew,
-## time-drift blocks and relative time mode are not applied.
+## classified). `firstSampleUs` is sample 0 in whole UTC microseconds. It
+## rounds a first-sample clock or adds `t0Ms` to a time-zero clock. Time-drift
+## blocks are ignored.
 
 import std/[math, tables, hashes, strutils]
 import ../segy/[reader as segyreader, fields]
@@ -154,25 +156,58 @@ proc sourceFrom(area: openArray[byte], k: var TraceKeys): int =
         k.srcIndex = int16(s.sourcePointIndex)
         return at
 
-proc noteSegdTime(rec: SegdRecord, t: SegdTrace, k: var TraceKeys) =
-  # `k.time` as before, and where it came from. A zero timestamp falls
-  # through, as it always did.
-  if rec.isRev3:
-    let at = findBlock(t.extensions, 0x42'u8)
-    if at >= 0:
-      let ts = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
-        at + SegdBlockSize - 1))
-      if ts.timeZeroOfData != 0:
-        k.time = timestampToUnix(ts.timeZeroOfData)
-        k.noteRecordedTime(toFirstSample, gpsUsToUtcUs(ts.timeZeroOfData))
-        return
-    if rec.gh3.timeZero != 0:
-      k.time = timestampToUnix(rec.gh3.timeZero)
-      k.noteRecordedTime(toRecordTimeZero, gpsUsToUtcUs(rec.gh3.timeZero))
-      return
-  k.time = generalHeaderUtc(rec.gh1)
-  if not k.time.isNaN:
-    k.noteRecordedTime(toHeaderSeconds, int64(k.time) * 1_000_000)
+func traceSourceTime(area: openArray[byte], srcAt: int, recordZero: int64): Option[int64] =
+  # A zero Additional Source Info can be padding in a receiver gather. It
+  # states record zero only in the group of the trace's named source.
+  var namedSource = false
+  for at, bt in blocks(area):
+    if isSourceBlock(bt):
+      namedSource = at == srcAt
+    elif bt in {0x20'u8, 0x1A'u8}:
+      let info = decodeBlock[SegdAdditionalSourceInfo](
+        area.toOpenArray(at, at + SegdBlockSize - 1))
+      if info.time != 0:
+        return some(info.time)
+      if namedSource:
+        return some(recordZero)
+
+func sinceUs(stamp, reference: int64, correction: float64): float64 =
+  # Subtract in the file's time scale. Splitting at a second avoids both
+  # overflowing int64 and losing nearby instants to float cancellation.
+  float64(stamp div 1_000_000 - reference div 1_000_000) * 1e6 +
+    float64(stamp mod 1_000_000 - reference mod 1_000_000) + correction
+
+proc noteSegdTime(rec: SegdRecord, t: SegdTrace, srcAt: int, k: var TraceKeys) =
+  var at = -1
+  if rec.isRev3: at = findBlock(t.extensions, 0x42'u8)
+  if at >= 0:
+    let stamp = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
+      at + SegdBlockSize - 1)).timeZeroOfData
+    # The header decoder uses the unsigned Rev 1/2 layout. Rev 3 uses i16.u8.
+    var wordMs = t.header.firstTimingWord
+    if wordMs >= 32768.0: wordMs -= 65536.0
+    let intervalUs = if k.intervalUs.isNaN: rec.baseScanIntervalUs else: k.intervalUs
+    let correction = wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0
+    if k.t0Ms == 0.0:
+      let source = traceSourceTime(t.extensions, srcAt, rec.gh3.timeZero)
+      if source.isSome:
+        k.t0Ms = sinceUs(stamp, source.get, correction) / 1000.0
+      elif sinceUs(stamp, rec.gh3.timeZero, correction) != 0.0:
+        k.t0Ms = NaN
+    if rec.gh3.relativeTimeMode != 1:
+      let whole = int64(round(correction))
+      let corrected = clamp(stamp, low(int64) - min(whole, 0), high(int64) - max(whole, 0)) + whole
+      let utcUs = gpsUsToUtcUs(corrected)
+      if utcUs notin [low(int64), high(int64)]:
+        k.time = timestampToUnix(corrected) + (correction - float64(whole)) / 1e6
+        k.noteRecordedTime(toFirstSample, utcUs)
+  elif rec.isRev3 and rec.gh3.timeZero != 0:
+    k.time = timestampToUnix(rec.gh3.timeZero)
+    k.noteRecordedTime(toRecordTimeZero, gpsUsToUtcUs(rec.gh3.timeZero))
+  else:
+    k.time = generalHeaderUtc(rec.gh1)
+    if not k.time.isNaN:
+      k.noteRecordedTime(toHeaderSeconds, int64(k.time) * 1_000_000)
 
 func knownSet(rec: SegdRecord, t: SegdTrace): bool =
   # The trace's channel set is one of the record's descriptors.
@@ -196,10 +231,12 @@ func segdStatus*(rec: SegdRecord, t: SegdTrace): TraceStatus =
   else: tsUnknown
 
 proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
-  ## The keys of a SEG-D trace in record `rec`.
+  ## The keys of a SEG-D trace in record `rec`. The delay is the channel
+  ## set's start when the trace has no Timestamp or that start is not zero.
+  ## A stamped Rev 3 trace with a zero set start gets it from its own source
+  ## info, or zero if sample 0 equals record zero, else it is unknown (NaN).
   result = initTraceKeys()
   result.record = float64(rec.fileNumber)
-  noteSegdTime(rec, t, result)
   if knownSet(rec, t):
     result.t0Ms = rec.startTimeMs(t)
     result.intervalUs = rec.sampleIntervalUs(t)
@@ -209,6 +246,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
   if t.header.traceNumber != BcdAllF: result.channel = float64(t.header.traceNumber)
   if rec.isRev3:
     let srcInTrace = sourceFrom(t.extensions, result)
+    noteSegdTime(rec, t, srcInTrace, result)
     let srcAt = if srcInTrace >= 0: srcInTrace else: sourceFrom(rec.generalBlocks, result)
     if t.ext1Rev3.isSome:
       let e = t.ext1Rev3.get
@@ -227,6 +265,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
       srcAt = if srcInTrace >= 0: -1 else: srcAt)
     result.deriveGeometry()
   else:
+    noteSegdTime(rec, t, -1, result)
     if rec.sourceHeaders.len > 0:
       let s = rec.sourceHeaders[0]
       if isStation(s.sourceLineNumber, s.sourcePointNumber):

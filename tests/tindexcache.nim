@@ -233,8 +233,8 @@ proc main*() =
   block stale_version_or_schema:
     let (p, cache) = fresh("version.sgy")
     let s = readFile(cache)
-    doAssert "(version 3)" in s
-    writeFile(cache, s.replace("(version 3)", "(version 4)"))
+    doAssert "(version 4)" in s
+    writeFile(cache, s.replace("(version 4)", "(version 3)"))
     rebuiltBecause(p, cache, "another version")
     let i = s.find("(schema \"") + 9
     var t = s
