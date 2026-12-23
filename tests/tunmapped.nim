@@ -14,7 +14,8 @@
 ##   then a cold `pread` EIO: the call is false, the batch drops, the log
 ##   names the failed read.
 ## - `network_file_systems_are_read_unmapped`: `statfs` interposed to say NFS
-##   (and FUSE, SMB): `faAuto` opens unmapped there, mapped elsewhere.
+##   (and FUSE, SMB, OrangeFS, BeeGFS): `faAuto` opens unmapped there, mapped
+##   elsewhere.
 ## - `same_results_mapped_and_unmapped`: every input file, both ways, and
 ##   every result byte for byte: index, keys, samples (ranges, windows,
 ##   selections, the prefetcher), headers, fields, statics, bytes, the header
@@ -409,7 +410,8 @@ else:
       let p = d / "survey.sgy"
       copyFile(demoDir() / "survey.sgy", p)
       const auto = OpenOptions(access: faAuto) # the default, but in `-d:parseSegUnmapped`
-      for magic in [0x6969, 0xFE534D42, 0x65735546]: # NFS, SMB2/3, FUSE
+      for magic in [0x6969, 0xFE534D42, 0x65735546, 0x20030528, 0x19830326]:
+        # NFS, SMB2/3, FUSE, OrangeFS, BeeGFS
         network("share_nfs", clong(magic))
         var f = openSeismic(p, opts = auto)
         doAssert f.access == faUnmapped, $magic

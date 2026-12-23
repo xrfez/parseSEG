@@ -600,10 +600,10 @@ g.close()
 ```
 
 How `faAuto` decides: Linux asks `statfs` for the file system's type (NFS, SMB/CIFS, AFS,
-Coda, NCP, Ceph, 9P, Lustre, GPFS, OCFS2, GFS2 and FUSE: sshfs, rclone, gvfs mounts,
-s3fs, virtiofs); macOS and the BSDs take a file system without `MNT_LOCAL`, or of type
-nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS cannot tell, the file is
-mapped there: the guard turns a failed read into failed calls.
+Coda, NCP, Ceph, 9P, Lustre, OrangeFS, BeeGFS, GPFS, OCFS2, GFS2 and FUSE: sshfs,
+rclone, gvfs mounts, s3fs, virtiofs); macOS and the BSDs take a file system without
+`MNT_LOCAL`, or of type nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one. When the OS
+cannot tell, the file is mapped there: the guard turns a failed read into failed calls.
 
 On **Windows**, a failed read of a mapped file is guarded: the whole file reads as gone
 until it is opened again (readable 0; every read fails). POSIX lowers the cut to the

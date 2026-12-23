@@ -4,6 +4,7 @@
 
 ### Added
 
+- Linux: `faAuto` reads a file on OrangeFS or BeeGFS unmapped, as on NFS, Ceph and Lustre.
 - Windows: a read of a mapped file that fails (an in-page error: a disk or share gone) no
   longer ends the process. A vectored exception handler, installed with the first map (not
   with `-d:parseSegNoMapGuard`), stops the whole file as a failed read (`readFailed`, every

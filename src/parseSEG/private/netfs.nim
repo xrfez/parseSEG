@@ -3,9 +3,9 @@
 ## network, so a share that fails or hangs makes it fail or wait there.
 ##
 ## - Linux: `statfs` `f_type`: NFS, SMB, CIFS and SMB2/3, AFS, Coda, NCP,
-##   Ceph, 9P (WSL's Windows drives, VM shares), Lustre, GPFS, OCFS2, GFS2,
-##   and FUSE (sshfs, rclone, gvfs, s3fs, virtiofs: a daemon in user space
-##   that can fail or hang like a server).
+##   Ceph, 9P (WSL's Windows drives, VM shares), Lustre, OrangeFS, BeeGFS,
+##   GPFS, OCFS2, GFS2, and FUSE (sshfs, rclone, gvfs, s3fs, virtiofs: a
+##   daemon in user space that can fail or hang like a server).
 ## - macOS and the BSDs: `statfs` without `MNT_LOCAL`, or a file system type
 ##   of nfs, smbfs, afpfs, webdav, cifs, ftp or a FUSE one (macfuse,
 ##   osxfuse, fusefs).
@@ -59,6 +59,32 @@ func unmappedByDefault*(answer: NetworkAnswer, mapUnknown = mapsUnknown): bool =
   of naNetwork: true
   of naLocal: false
   of naUnknown: not mapUnknown
+
+# Linux: `statfs` `f_type` values of network file systems, as a pure function
+# (tested on every OS). Any other number is a local file system.
+const networkMagics = [
+  0x6969'u32,     # NFS
+  0x517B'u32,     # SMB (smbfs)
+  0xFF534D42'u32, # CIFS
+  0xFE534D42'u32, # SMB2/3
+  0x5346414F'u32, # AFS (kAFS)
+  0x6B414653'u32, # AFS (OpenAFS)
+  0x73757245'u32, # Coda
+  0x564C'u32,     # NCP (NetWare)
+  0x00C36400'u32, # Ceph
+  0x01021997'u32, # 9P (v9fs)
+  0x0BD00BD0'u32, # Lustre
+  0x20030528'u32, # OrangeFS
+  0x19830326'u32, # BeeGFS
+  0x47504653'u32, # GPFS
+  0x7461636F'u32, # OCFS2
+  0x01161970'u32, # GFS2
+  0x65735546'u32] # FUSE
+
+func linuxMagicAnswer*(fType: uint32): NetworkAnswer =
+  ## What a Linux `statfs` `f_type` says. A listed network file system is
+  ## `naNetwork`; any other number is `naLocal` (the default).
+  if fType in networkMagics: naNetwork else: naLocal
 
 # Windows: the decisions, as pure functions (tested on every OS).
 const
@@ -292,28 +318,11 @@ when defined(linux):
   proc c_statfs(path: cstring, buf: ptr StatFs): cint {.importc: "statfs",
     header: "<sys/vfs.h>".}
 
-  const networkMagics = [
-    0x6969'u32,     # NFS
-    0x517B'u32,     # SMB (smbfs)
-    0xFF534D42'u32, # CIFS
-    0xFE534D42'u32, # SMB2/3
-    0x5346414F'u32, # AFS (kAFS)
-    0x6B414653'u32, # AFS (OpenAFS)
-    0x73757245'u32, # Coda
-    0x564C'u32,     # NCP (NetWare)
-    0x00C36400'u32, # Ceph
-    0x01021997'u32, # 9P (v9fs)
-    0x0BD00BD0'u32, # Lustre
-    0x47504653'u32, # GPFS
-    0x7461636F'u32, # OCFS2
-    0x01161970'u32, # GFS2
-    0x65735546'u32] # FUSE
-
   proc onNetworkFileSystem*(path: string): NetworkAnswer {.raises: [].} =
     ## Where `path` lies (see the module documentation).
     var st: StatFs
     if c_statfs(path.cstring, addr st) != 0: return naUnknown
-    if uint32(st.f_type) in networkMagics: naNetwork else: naLocal
+    linuxMagicAnswer(uint32(st.f_type))
 
 elif defined(macosx) or defined(freebsd) or defined(openbsd) or defined(netbsd):
   type StatFs {.importc: "struct statfs", header: "<sys/mount.h>".} = object

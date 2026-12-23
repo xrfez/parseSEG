@@ -39,6 +39,10 @@
 ## ("a case-only variant: volume opened 2 times"). Leaving the result-clearing
 ## guard out of `finalPathVia` kept the partial text ("still too small after
 ## the retry: \\?\C:\partial").
+## Linux `statfs` magics: OrangeFS and BeeGFS are network file systems, and an
+## unknown number stays local. Seen failing with those two left out of the
+## list ("OrangeFS: naLocal", "BeeGFS: naLocal") and with the default flipped
+## to network ("unknown ext: naNetwork").
 
 import std/[assertions, os, strutils]
 
@@ -391,6 +395,31 @@ proc main*() =
       doAssert windowsAnswer("x", calls) == want, what
       doAssert plugQueries == asked + 1, "hot-plug not asked: " & what
       doAssert queries == opens - 1 and closes == queries, "volume handle leaked: " & what
+
+  block linux_statfs_magics:
+    # Each listed `f_type` is a network file system. An unknown number (ext2)
+    # stays local, the default.
+    for (magic, name) in [
+        (0x6969'u32, "NFS"),
+        (0x517B'u32, "SMB"),
+        (0xFF534D42'u32, "CIFS"),
+        (0xFE534D42'u32, "SMB2"),
+        (0x5346414F'u32, "AFS"),
+        (0x6B414653'u32, "OpenAFS"),
+        (0x73757245'u32, "Coda"),
+        (0x564C'u32, "NCP"),
+        (0x00C36400'u32, "Ceph"),
+        (0x01021997'u32, "9P"),
+        (0x0BD00BD0'u32, "Lustre"),
+        (0x20030528'u32, "OrangeFS"),
+        (0x19830326'u32, "BeeGFS"),
+        (0x47504653'u32, "GPFS"),
+        (0x7461636F'u32, "OCFS2"),
+        (0x01161970'u32, "GFS2"),
+        (0x65735546'u32, "FUSE")]:
+      doAssert linuxMagicAnswer(magic) == naNetwork, name & ": " & $linuxMagicAnswer(magic)
+    doAssert linuxMagicAnswer(0xEF53'u32) == naLocal,
+      "unknown ext: " & $linuxMagicAnswer(0xEF53'u32)
 
   block resolve_on_this_os:
     let local = demoDir() / "survey.sgy"
