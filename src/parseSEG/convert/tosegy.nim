@@ -97,7 +97,7 @@
 ## 5 → 6 in Rev 2), int32 for mixed integer formats, else float64 (Rev 2) or
 ## float32. Trace strings with no slot are listed in one info note.
 
-import std/[math, os, strutils, times]
+import std/[math, os, strutils]
 import ../common/[endians, errors, diagnostics, progress]
 import ../io/[records, diskio, memsink, memsource]
 import ../segy/[reader as segyreader, writer as segywriter, textheader, binheader, traceheader,

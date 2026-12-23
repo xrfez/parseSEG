@@ -33,6 +33,9 @@
 ## writer used the Timestamp as the clock, so sample 0 moved by the delay.
 ## The range warning checked the Timestamp, and the delay scalars stopped
 ## at ±1000. Skipping the carry after rounding made the clock one second early.
+## Seen failing with the delay subtraction taken out of `clockTime`
+## (private/segyencode.nim): stamped sources are late by the delay, and the
+## plain single-shot sources still match.
 ##
 ## The cells that read a mapped source run only where files open mapped:
 ## not without the guard, and not in the build that opens every file
@@ -711,40 +714,43 @@ proc main*() =
     let dst = tmp / "clock.sgy"
     let sg2 = tmp / "clock.sg2"
     var failures: seq[string] = @[]
-    for (name, zero, delayUs, shots) in [
-        ("shot", Year, 2500'i64, @[0'i64]),
-        ("gather", Year, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
-        ("negative across New Year", Year, -2500'i64, @[0'i64]),
-        ("gather across New Year", Year - 1000, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
-        ("fraction carries to a full second", Boundary, 3'i64, @[0'i64]),
-        ("zero set start", Year + 125_000, 0'i64, @[0'i64])]:
+    # Stamped sources ask for sample 0's Timestamp. A plain single shot has none.
+    proc runCase(srcPath, kind, name: string, zero, delayUs: int64, shots: openArray[int64],
+        stamped: bool) =
       let delayMs = float64(delayUs) / 1000
-      var sw = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
-        receiverGather: true))
+      var sw = openSeismicWriter(srcPath, SegdOutputOptions(sampleIntervalUs: 1000,
+        numSamples: 1, receiverGather: true))
       for offset in shots:
         var k = initTraceKeys()
         k.record = 1
         k.time = float64(zero + offset) / float64(Second)
         k.t0Ms = delayMs
-        sw.writeTrace(k, [1'f32])
-      doAssert sw.close().errorsAndWorse == 0
-      var f = openSeismic(src, keys = true)
-      doAssert f.len == shots.len
+        if stamped:
+          let sample0 = zero + offset + delayUs
+          sw.writeTrace(k, [1'f32],
+            [headerOverride("timestamp.timeZeroOfData", utcUsToGpsUs(sample0))])
+        else:
+          sw.writeTrace(k, [1'f32])
+      doAssert sw.close().errorsAndWorse == 0, name & " " & kind
+      var f = openSeismic(srcPath, keys = true)
+      doAssert f.len == shots.len, name & " " & kind
       for i, offset in shots:
         let k = f.traceKeys(i)
-        doAssert k.timeOrigin == toFirstSample and k.t0Ms == delayMs
-        doAssert k.firstSampleUs == some(zero + offset + delayUs), name
+        let origin = if stamped: toFirstSample else: toRecordTimeZero
+        doAssert k.timeOrigin == origin and k.t0Ms == delayMs, name & " " & kind
+        doAssert k.firstSampleUs == some(zero + offset + delayUs), name & " " & kind
       for rev in [SegyRevision(major: 1), SegyRevision(major: 2, minor: 1)]:
         let opts = ConvertOptions(revision: rev)
         for path in ["convertFile", "convertJoined", "convertWithGeometry", "convertSegdToSegy",
             "writeTrace(keys)"]:
           var log: DiagLog
           case path
-          of "convertFile": log = convertFile(src, dst, opts)
-          of "convertJoined": log = convertJoined(src, dst, opts, GeometryJoin())
-          of "convertWithGeometry": log = convertWithGeometry(src, dst, SurveyGeometry(), opts)
+          of "convertFile": log = convertFile(srcPath, dst, opts)
+          of "convertJoined": log = convertJoined(srcPath, dst, opts, GeometryJoin())
+          of "convertWithGeometry":
+            log = convertWithGeometry(srcPath, dst, SurveyGeometry(), opts)
           of "convertSegdToSegy":
-            let input = openDiskSource(src)
+            let input = openDiskSource(srcPath)
             let output = openDiskSink(dst)
             log = convertSegdToSegy(input, output, opts)
             input.close()
@@ -753,7 +759,7 @@ proc main*() =
             var w = openSeismicWriter(dst, SegyOutputOptions(revision: rev))
             for i in 0..<f.len: w.writeTrace(f.traceKeys(i), [1'f32])
             log = w.close()
-          let label = name & " SEG-Y " & $rev & " " & path
+          let label = name & " " & kind & " SEG-Y " & $rev & " " & path
           doAssert log.errorsAndWorse == 0, label & " " & $log
           var g = openSeismic(dst, keys = true)
           doAssert g.len == shots.len, label
@@ -771,9 +777,9 @@ proc main*() =
           g.close()
       f.close()
       for target in ["convertToSeg2", "convertFile"]:
-        let log = if target == "convertToSeg2": convertToSeg2(src, sg2)
-          else: convertFile(src, sg2, ConvertOptions(target: skSeg2))
-        let label = name & " SEG-2 " & target
+        let log = if target == "convertToSeg2": convertToSeg2(srcPath, sg2)
+          else: convertFile(srcPath, sg2, ConvertOptions(target: skSeg2))
+        let label = name & " " & kind & " SEG-2 " & target
         doAssert log.errorsAndWorse == 0, label & " " & $log
         var g = openSeismic(sg2, keys = true)
         doAssert g.len == shots.len, label
@@ -785,6 +791,16 @@ proc main*() =
           if clock != zero:
             failures.add label & " sample 0 of " & $i & " is off by " & $(clock - zero) & " us"
         g.close()
+    for (name, zero, delayUs, shots) in [
+        ("shot", Year, 2500'i64, @[0'i64]),
+        ("gather", Year, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
+        ("negative across New Year", Year, -2500'i64, @[0'i64]),
+        ("gather across New Year", Year - 1000, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
+        ("fraction carries to a full second", Boundary, 3'i64, @[0'i64]),
+        ("zero set start", Year + 125_000, 0'i64, @[0'i64])]:
+      runCase(src, "stamped", name, zero, delayUs, shots, true)
+      if shots.len == 1:
+        runCase(tmp / "clock_plain.sgd", "plain", name, zero, delayUs, shots, false)
     for (delay, want) in [(0.0625, -10000'i16), (90_000_000.0, 10000'i16),
         (2.5, -1000'i16), (0.06255, -1000'i16), (3.2768, -1000'i16)]:
       var k = initTraceKeys()
