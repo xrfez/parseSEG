@@ -2642,9 +2642,10 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## fields (`SubsetPatch`); the traces carry the file number and, in Rev 3,
   ## their Timestamp block. The override `timestamp.timeZeroOfData` (GPS
   ## microseconds, as stored) of a `writeTrace` sets the trace's Timestamp
-  ## when the trace has one; zero (the standard's "not set") and a trace
-  ## without a Timestamp are refused. A value that does not fit, or an unknown
-  ## field name, is a `ValueError` here.
+  ## when the trace has one; a trace without a Timestamp is refused. Zero is
+  ## the standard's "not set": it is written as given, and the trace reads
+  ## back at the record's time. A value that does not fit, or an unknown field
+  ## name, is a `ValueError` here.
   ##
   ## Nothing of a record is written before it ends. A first trace that
   ## `writeTrace` refuses leaves no record: the caller starts another with

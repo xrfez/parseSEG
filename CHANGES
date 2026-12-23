@@ -11,7 +11,7 @@
   stay the same. A record with a different start has Timestamps on every trace, as before.
   For callers:
   - The keys writer now accepts the override `timestamp.timeZeroOfData`, which it refused
-    before. It gives every trace of the record a Timestamp.
+    before. It gives every trace of the record a Timestamp. Zero ("not set") is refused.
   - A `like:` copy of a file written without Timestamps refuses that override (`ValueError`,
     "the trace has no Timestamp block").
   - SEG-Y and SEG-2 files converted from such a file state the record's time zero as the
@@ -33,8 +33,8 @@
 - SEG-D Rev 3 conversion to SEG-Y or SEG-2 subtracts the known delay from the
   first-sample Timestamp when writing the clock. Writing SEG-Y from keys uses
   the same rule and tries the ±10000 time scalars when smaller scalars lose
-  precision or range. SEG-2 rounds its file clock to whole microseconds. SEG-D
-  first-sample Timestamps carry into the next second when rounding needs it.
+  precision or range. For such a clock SEG-2 rounds to whole microseconds,
+  with a carry into the next second when needed.
 
 ## 0.27.0
 
