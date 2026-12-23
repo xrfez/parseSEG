@@ -29,7 +29,8 @@
 ## - `convertSegdToSegy`: SEG-D (Rev 1, 2.x, 3.x) to SEG-Y. Every record's
 ##   traces go out in file order, one SEG-Y trace per SEG-D trace (auxiliary
 ##   traces included, with their trace identification code). The mapping is
-##   the table below. Everything SEG-Y has no place for (general, extended
+##   the table below. Dead traces (SEG-D edits 1 and 2 on non-auxiliary
+##   channels) keep code 2 in every revision. Everything SEG-Y has no place for (general, extended
 ##   and external headers, vendor blocks, the general trailer) is reported,
 ##   once per kind, as an info diagnostic.
 ## - `convertSeg2ToSegy`: SEG-2 to SEG-Y, one SEG-Y trace per SEG-2 trace
@@ -53,7 +54,7 @@
 ## | fieldRecord (Ext1 extFieldRecord) | file number |
 ## | traceNumberInField, traceInEnsemble | trace number (Rev 3: with extTraceNumber) / index in record |
 ## | energySourcePoint, or shotpointNumber with shotpointScalar | source point (a fractional one in the scaled shotpoint alone; Rev 0: rounded) |
-## | traceIdCode | channel type (seismic: by sensor type, 11-14; Rev 0, which defines 1-8: seismic 1, others without a code 0) |
+## | traceIdCode | dead 2, else by channel and sensor (Rev 0 seismic 1, unsupported codes 0) |
 ## | numSamples, sampleInterval (Ext1 `ext*`) | trace sample count, channel set interval (µs) |
 ## | delayRecordingTime, timeScalar | channel set start time (ms; Rev 0: whole ms, no scalar) |
 ## | sourceX/Y, groupX/Y, cdpX/Y, offset (scaled; Ext1 f64) | `TraceKeys` coordinates, offset, midpoint |
@@ -632,7 +633,8 @@ proc toSegyTrace(c: var SegdToSegy, rec: SegdRecord, t: SegdTrace, inRecord: int
   result.keysToHeaders(k, t.numSamples, c.nOut + 1, rev, ext1 = rev.major >= 2)
   template h: untyped = result.header
   h.traceInEnsemble = int32(inRecord)
-  h.traceIdCode = codeIn(traceIdOf(rec, t, k.sensorType), rev)
+  if k.status != tsDead:
+    h.traceIdCode = codeIn(traceIdOf(rec, t, k.sensorType), rev)
   h.traceNumberInField = int32(if t.layout == slRev3 and t.ext1Rev3.isSome:
                                  traceNumber(t.header, t.ext1Rev3.get)
                                elif t.header.traceNumber >= 0: t.header.traceNumber

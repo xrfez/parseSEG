@@ -149,6 +149,8 @@ would take the replacement at byte zero for a SEG-Y tape label.
 
 ### Convert
 
+SEG-D to SEG-Y conversion preserves dead traces as trace identification code 2.
+
 ```nim
 let log = convertFile("shot.sgd", "shot.sgy")      # any standard to SEG-Y (lossless format by default)
 for d in log: echo d                               # what the target had no place for

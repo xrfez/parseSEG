@@ -8,10 +8,15 @@
 ##   optional-use code written as 0)
 ## - the `traceCodeRev` test left out (keys read from a Rev 0 file with its
 ##   optional code 12 written as Rev 1's vertical geophone, 12)
+## - SEG-D conversion overwrote the dead code from keys with the sensor
+##   code on every path when the status check was removed.
 
 import std/[assertions, os]
 
 import parseSEG
+import parseSEG/convert
+import parseSEG/io/diskio
+import parseSEG/segy/reader as segyreader
 
 import ./utils/testutils
 
@@ -47,7 +52,63 @@ proc carried(fromMajor, toMajor: int, code: int16, status: TraceStatus): int16 =
   doAssert k.traceCodeRev == [tcrRev0, tcrRev1, tcrRev2][fromMajor]
   codeOf(writtenKeys(toMajor, 0, k)).traceCode
 
+proc segdCodes() =
+  let tmp = scratchDir("parseseg_tracecode")
+  let src = tmp / "edits.sgd"
+  let dst = tmp / "codes.sgy"
+  let samples = [1'f32, 2, 3, 4]
+  # Round trip a dead SEG-Y trace through the SEG-D keys writer (edit 1).
+  var dead = codeOf(writtenKeys(1, 0, callerKeys(2, tsDead)))
+  dead.time = 1_700_000_000
+  var w = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 4))
+  w.writeTrace(dead, samples)
+  for i, edit in [2, 0, 3]:
+    var live = callerKeys(1, tsLive)
+    live.channel = float64(i + 2)
+    live.sensorType = 2
+    w.writeTrace(live, samples, overrides = [headerOverride("trace.traceEdit", edit)])
+  for ct in [sctWaterBreak, sctSignatureUnfiltered]:
+    w.writeTrace(callerKeys(0, tsAuxiliary), samples,
+      overrides = [headerOverride("trace.traceEdit", 2)], channelType = ct)
+  doAssert not w.close().isFatal
+  var f = openSeismic(src, keys = true)
+  for i, edit in [1, 2, 0, 3, 2, 2]:
+    doAssert f.traceField(i, "trace.traceEdit").toFloat == float64(edit)
+  for i in 0..1:
+    doAssert codeOf(writtenKeys(1, 0, f.traceKeys(i))).traceCode == 2
+  f.close()
+
+  var failures: seq[string] = @[]
+  for (major, minor) in [(0, 0), (1, 0), (2, 0), (2, 1)]:
+    let opts = ConvertOptions(revision: options(major, minor).revision)
+    let live = if major == 0: 1 else: 12
+    let signature = if major == 0: 0 else: 9
+    for path in ["convertFile", "convertJoined", "convertWithGeometry", "convertSegdToSegy"]:
+      let label = path & " Rev " & $major & "." & $minor
+      let log = case path
+        of "convertFile": convertFile(src, dst, opts)
+        of "convertJoined": convertJoined(src, dst, opts, GeometryJoin())
+        of "convertWithGeometry": convertWithGeometry(src, dst, initSurveyGeometry(), opts)
+        else:
+          let input = openDiskSource(src)
+          let output = openDiskSink(dst)
+          let report = convertSegdToSegy(input, output, opts)
+          input.close()
+          output.close()
+          report
+      doAssert not log.isFatal, label & $log
+      let y = readSegy(dst)
+      doAssert y.traces.len == 6, label
+      for i, expected in [2, 2, live, live, 8, signature]:
+        let actual = y.traces[i].header.traceIdCode
+        if actual != expected:
+          failures.add label & " trace " & $i & " expected " & $expected & " got " & $actual
+        for j, sample in samples:
+          doAssert y.samples[int(i), int(j)] == sample, label
+  doAssert failures.len == 0, $failures
+
 proc main*() =
+  segdCodes()
   for (major, minor) in [(0, 0), (1, 0), (2, 0), (2, 1)]:
     let what = "Rev " & $major & "." & $minor
     # An explicit code with an unknown status: written as given.

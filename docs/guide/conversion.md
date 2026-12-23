@@ -107,6 +107,11 @@ become) are tabulated in the module docs of `src/parseSEG/convert/`: `tosegy.nim
 `tosegd.nim` and `toseg2.nim`, one per target standard. Multiplexed SEG-D is
 demultiplexed on the way (`demultiplexSegd` does only that).
 
+In every SEG-Y revision, a dead SEG-D trace gets trace identification code 2 (bytes 29–30).
+SEG-D trace header byte 12 marks edits 1 and 2 as dead on non-auxiliary channels.
+Edit 3 keeps the live sensor code. Auxiliary traces keep their channel codes even when zeroed.
+The dead flag does not change the samples.
+
 Streams: `convertSegy(src, sink)`, `convertSegdToSegy(src, sink)` and
 `convertSegdRevision(src, sink)` work on any `RecordSource`/`RecordSink`, tape images and
 tape devices included.
