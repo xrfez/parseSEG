@@ -1,6 +1,8 @@
 # Changes
 
-## Unreleased
+## 0.27.0
+
+On Windows a failed read of a mapped file stops that file instead of ending the process. Dead traces stay dead from SEG-D to SEG-Y, and a new text header that would read as a tape label is refused.
 
 ### Added
 
