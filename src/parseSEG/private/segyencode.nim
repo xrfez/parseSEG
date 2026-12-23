@@ -76,6 +76,22 @@ func scaledTime*(ms: float64, scalar: int16): int16 =
   ## `scalar` (0 for NaN; clamped to int16).
   int16(clamp(scaled(ms, scalar), -32768, 32767))
 
+func delayScalar(k: TraceKeys): int16 =
+  result = timeScalarFor([k.t0Ms])
+  if k.timeOrigin == toFirstSample and
+      abs(applyScalar(scaledTime(k.t0Ms, result), result) - k.t0Ms) > 1e-6:
+    for scalar in [-10000'i16, 10000]:
+      if abs(applyScalar(scaledTime(k.t0Ms, scalar), scalar) - k.t0Ms) <= 1e-6:
+        result = scalar
+        break
+
+func clockTime*(k: TraceKeys): float64 =
+  ## UTC POSIX seconds to write beside the delay. With a first-sample
+  ## timestamp and a known delay, subtract the delay from the timestamp.
+  result = k.time
+  if k.timeOrigin == toFirstSample and not k.t0Ms.isNaN:
+    result -= k.t0Ms / 1000
+
 func wholeInterval*(us: float64): float64 =
   ## `us` as the whole number it is to 1e-9 of its value, else unchanged: an
   ## interval kept in another unit and converted back (ms × 1000, s × 1e6)
@@ -132,6 +148,8 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
   ## `timeScalar` is the scalar of the times in bytes 95-114 (Rev 1 and
   ## later) when the caller stores more times than `t0Ms` there; 0 picks
   ## the one that suits `t0Ms`. `datum` goes into both datum elevations.
+  ## For a first-sample timestamp, the clock is the timestamp minus the
+  ## known delay. The clock and delay together give the first sample.
   ## Never raises: values a field cannot hold are rounded and clamped, an
   ## interval that is NaN is written as 0, and a count over 65535 without
   ## `ext1` as 0 (callers refuse or skip those).
@@ -157,7 +175,7 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
     h.cdpY = 0
     h.delayRecordingTime = clampI16(k.t0Ms)
   elif timeScalar != 0 or not k.t0Ms.isNaN:
-    h.timeScalar = if timeScalar != 0: timeScalar else: timeScalarFor([k.t0Ms])
+    h.timeScalar = if timeScalar != 0: timeScalar else: delayScalar(k)
     h.delayRecordingTime = scaledTime(k.t0Ms, h.timeScalar)
   let dt = wholeInterval(k.intervalUs)
   let whole = dt == round(dt) and dt >= 0 and dt <= 65535
@@ -167,8 +185,14 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
     if not k.inline.isNaN: h.inlineNumber = clampI32(k.inline)
     if not k.crossline.isNaN: h.crosslineNumber = clampI32(k.crossline)
   var nanos = 0'i32
-  if not k.time.isNaN and k.time > -62135596800.0 and k.time < 253402300800.0:
-    let whole = floor(k.time)
+  let clock = k.clockTime
+  if not clock.isNaN and clock > -62135596800.0 and clock < 253402300800.0:
+    var whole = floor(clock)
+    var frac = clock - whole
+    # Floating subtraction can leave a whole-second clock just below its second.
+    if k.timeOrigin == toFirstSample and frac > 0.9999995:
+      whole += 1
+      frac = 0
     let d = fromUnix(int64(whole)).utc
     h.year = int16(d.year)
     h.dayOfYear = int16(d.yearday + 1)
@@ -176,7 +200,7 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
     h.minute = int16(d.minute)
     h.second = int16(d.second)
     h.timeBasisCode = 4 # UTC
-    nanos = int32(min(round((k.time - whole) * 1e9), 999_999_999.0))
+    nanos = int32(min(round(frac * 1e9), 999_999_999.0))
   t.hasExt1 = ext1
   t.proprietary.setLen 0
   if ext1:

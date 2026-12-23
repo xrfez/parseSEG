@@ -150,6 +150,8 @@ would take the replacement at byte zero for a SEG-Y tape label.
 ### Convert
 
 SEG-D to SEG-Y conversion preserves dead traces as trace identification code 2.
+When a SEG-D Rev 3 Timestamp gives the first-sample time, SEG-Y and SEG-2
+conversion write the Timestamp minus the known delay as the clock.
 
 ```nim
 let log = convertFile("shot.sgd", "shot.sgy")      # any standard to SEG-Y (lossless format by default)

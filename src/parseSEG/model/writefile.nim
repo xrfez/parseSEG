@@ -2817,8 +2817,8 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ##   are rounded where the field is an integer, coordinates and
   ##   elevations get the finest scalar that fits (Rev 2: also unscaled in
   ##   Trace Header Extension 1, with the offset, record, ensemble, a
-  ##   fractional interval and the time's nanoseconds); `t0Ms` gets the
-  ##   finest time scalar that holds it;
+  ##   fractional interval and the time's nanoseconds); `t0Ms` gets a time
+  ##   scalar chosen for precision;
   ## - Rev 0 has fewer fields: `t0Ms` is a whole ms (rounded) in an int16, a
   ##   fractional source point is rounded, and the midpoint, `inline` and
   ##   `crossline` are not written (bytes 181-240 are unassigned there; the
@@ -2836,7 +2836,7 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ##   (dead) or 0 (unknown; also auxiliary, which SEG-Y has no general code
   ##   for). `component` is not written as a code: outside SEG-Y it is a
   ##   group index or sensor type;
-  ## - `time` is written in UTC (time basis 4);
+  ## - `time` is UTC (basis 4), with the known delay subtracted for `toFirstSample` keys;
   ## - an `intervalUs` within 1e-9 of a whole number is that number (1001 µs
   ##   kept as 1.001 ms and multiplied back is 1000.9999999999999).
   ##

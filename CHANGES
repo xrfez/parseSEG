@@ -1,5 +1,13 @@
 # Changes
 
+## Unreleased
+
+- SEG-D Rev 3 conversion to SEG-Y or SEG-2 subtracts the known delay from the
+  first-sample Timestamp when writing the clock. Writing SEG-Y from keys uses
+  the same rule and tries the ±10000 time scalars when smaller scalars lose
+  precision or range. SEG-2 rounds its file clock to whole microseconds, with
+  a carry into the next second when needed.
+
 ## 0.27.0
 
 On Windows a failed read of a mapped file stops that file instead of ending the process. Dead traces stay dead from SEG-D to SEG-Y, and a new text header that would read as a tape label is refused.

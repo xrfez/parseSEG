@@ -352,6 +352,8 @@ short by another program, or a failed read) ends the import with a fatal diagnos
   - the trace's `TraceKeys` are written as `writeTrace(w, keys, samples)` writes them, so
     they read back from the output (a fractional source point, a start time with its time
     scalar, the time's nanoseconds in Rev 2);
+  - for `toFirstSample` keys, the written UTC clock is the first-sample time minus the
+    known delay. The same rule applies to the clock of trace 0 in `convertToSeg2`.
   - samples are exact by default, through a lossless format choice;
   - `applyDescale` writes millivolts instead of recorded values;
   - Rev 2 targets carry float64 coordinates, offsets and midpoints in Trace Header

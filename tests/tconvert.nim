@@ -29,13 +29,18 @@
 ## removes its output. Seen failing with `reportCut` reporting on a log that
 ## is already fatal (its `not log.isFatal` removed): two fatal lines.
 ##
+## `rev3_clock_and_delay_are_stated_once`: on 0.27.0 the converters and keys
+## writer used the Timestamp as the clock, so sample 0 moved by the delay.
+## The range warning checked the Timestamp, and the delay scalars stopped
+## at ±1000. Skipping the carry after rounding made the clock one second early.
+##
 ## The cells that read a mapped source run only where files open mapped:
 ## not without the guard, and not in the build that opens every file
 ## unmapped (`-d:parseSegUnmapped`), where the mapped rig stops no read.
 
 # test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
-import std/[assertions, os, math, strutils]
+import std/[assertions, options, os, math, strutils]
 
 import parseSEG/common/[diagnostics, endians, outputfile]
 
@@ -44,14 +49,16 @@ import parseSEG/io/diskio
 import parseSEG/segy/[reader as segyreader, fields]
 
 import parseSEG/segd/[reader as segdreader, writer as segdwriter]
+import parseSEG/segd/blocks
 
 import parseSEG/seg2/[writer as seg2writer]
 
 import parseSEG/segy/[writer as segywriter, textheader, exttext]
 
 import parseSEG/convert
+import parseSEG/survey/writeback
 
-import parseSEG/model/[traceindex, headerfields, keytypes, fieldvalues]
+import parseSEG/model/[traceindex, headerfields, keytypes, fieldvalues, writefile]
 
 import ./utils/testutils
 
@@ -694,6 +701,157 @@ proc main*() =
     writeFile(dir / "junk.sgy", "not seismic data")
     doAssert convertFile(dir / "junk.sgy", dir / "junk_out.sgy").isFatal
     for p in tmpFiles(dir): doAssert p in [src, dir / "out.sgy.tmp"], p # the planted link
+
+  block rev3_clock_and_delay_are_stated_once:
+    const
+      Second = 1_000_000'i64
+      Year = 1_704_067_200 * Second # 2024-01-01 UTC
+      Boundary = 2_147_483_647 * Second
+    let src = tmp / "clock.sgd"
+    let dst = tmp / "clock.sgy"
+    let sg2 = tmp / "clock.sg2"
+    var failures: seq[string] = @[]
+    for (name, zero, delayUs, shots) in [
+        ("shot", Year, 2500'i64, @[0'i64]),
+        ("gather", Year, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
+        ("negative across New Year", Year, -2500'i64, @[0'i64]),
+        ("gather across New Year", Year - 1000, 2500'i64, @[0'i64, 60 * Second, 120 * Second]),
+        ("fraction carries to a full second", Boundary, 3'i64, @[0'i64]),
+        ("zero set start", Year + 125_000, 0'i64, @[0'i64])]:
+      let delayMs = float64(delayUs) / 1000
+      var sw = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
+        receiverGather: true))
+      for offset in shots:
+        var k = initTraceKeys()
+        k.record = 1
+        k.time = float64(zero + offset) / float64(Second)
+        k.t0Ms = delayMs
+        sw.writeTrace(k, [1'f32])
+      doAssert sw.close().errorsAndWorse == 0
+      var f = openSeismic(src, keys = true)
+      doAssert f.len == shots.len
+      for i, offset in shots:
+        let k = f.traceKeys(i)
+        doAssert k.timeOrigin == toFirstSample and k.t0Ms == delayMs
+        doAssert k.firstSampleUs == some(zero + offset + delayUs), name
+      for rev in [SegyRevision(major: 1), SegyRevision(major: 2, minor: 1)]:
+        let opts = ConvertOptions(revision: rev)
+        for path in ["convertFile", "convertJoined", "convertWithGeometry", "convertSegdToSegy",
+            "writeTrace(keys)"]:
+          var log: DiagLog
+          case path
+          of "convertFile": log = convertFile(src, dst, opts)
+          of "convertJoined": log = convertJoined(src, dst, opts, GeometryJoin())
+          of "convertWithGeometry": log = convertWithGeometry(src, dst, SurveyGeometry(), opts)
+          of "convertSegdToSegy":
+            let input = openDiskSource(src)
+            let output = openDiskSink(dst)
+            log = convertSegdToSegy(input, output, opts)
+            input.close()
+            output.close()
+          else:
+            var w = openSeismicWriter(dst, SegyOutputOptions(revision: rev))
+            for i in 0..<f.len: w.writeTrace(f.traceKeys(i), [1'f32])
+            log = w.close()
+          let label = name & " SEG-Y " & $rev & " " & path
+          doAssert log.errorsAndWorse == 0, label & " " & $log
+          var g = openSeismic(dst, keys = true)
+          doAssert g.len == shots.len, label
+          for i, offset in shots:
+            let got = g.traceKeys(i)
+            doAssert got.t0Ms == delayMs, label & " delay " & $got.t0Ms
+            let clock = zero + offset
+            # Rev 1 only holds the whole-second portion of the clock.
+            let stored = if rev.major == 1: clock div Second * Second else: clock
+            let first = got.firstSampleUs
+            doAssert first.isSome, label
+            let error = first.get - stored - delayUs
+            if error != 0:
+              failures.add label & " sample 0 of " & $i & " is off by " & $error & " us"
+          g.close()
+      f.close()
+      for target in ["convertToSeg2", "convertFile"]:
+        let log = if target == "convertToSeg2": convertToSeg2(src, sg2)
+          else: convertFile(src, sg2, ConvertOptions(target: skSeg2))
+        let label = name & " SEG-2 " & target
+        doAssert log.errorsAndWorse == 0, label & " " & $log
+        var g = openSeismic(sg2, keys = true)
+        doAssert g.len == shots.len, label
+        for i in 0..<shots.len:
+          let got = g.traceKeys(i)
+          doAssert abs(got.t0Ms - delayMs) < 1e-9, label & " delay " & $got.t0Ms
+          # The file-wide clock belongs to shot 0. Every trace keeps its delay.
+          let clock = int64(round(got.time * float64(Second)))
+          if clock != zero:
+            failures.add label & " sample 0 of " & $i & " is off by " & $(clock - zero) & " us"
+        g.close()
+    for (delay, want) in [(0.0625, -10000'i16), (90_000_000.0, 10000'i16),
+        (2.5, -1000'i16), (0.06255, -1000'i16), (3.2768, -1000'i16)]:
+      var k = initTraceKeys()
+      k.time = float64(Year div Second)
+      k.noteRecordedTime(toFirstSample, Year)
+      k.intervalUs = 1000
+      k.t0Ms = delay
+      var w = openSeismicWriter(dst, SegyOutputOptions())
+      w.writeTrace(k, [1'f32])
+      doAssert w.close().errorsAndWorse == 0
+      let actual = readSegy(dst).traces[0].header.timeScalar
+      if actual != want:
+        failures.add "delay " & $delay & " ms uses scalar " & $actual & ", expected " & $want
+    # A caller can clear the delay, or provide a time already based at the shot.
+    for (origin, delay, clockOffset, scalar) in [
+        (toFirstSample, NaN, 0'i64, 0'i16),
+        (toRecordTimeZero, 0.0625, 0'i64, -1000'i16),
+        (toHeaderSubsec, 2.5, -1'i64, -1000'i16)]:
+      var k = initTraceKeys()
+      k.intervalUs = 1000
+      k.t0Ms = delay
+      k.time = float64(Year + clockOffset) / float64(Second)
+      k.noteRecordedTime(origin, Year + clockOffset)
+      let rev = SegyRevision(major: 2, minor: 1)
+      var w = openSeismicWriter(dst, SegyOutputOptions(revision: rev))
+      w.writeTrace(k, [1'f32])
+      doAssert w.close().errorsAndWorse == 0
+      let d = readSegy(dst)
+      if d.traces[0].header.timeScalar != scalar:
+        failures.add $origin & " changed the legacy delay scalar"
+      var g = openSeismic(dst, keys = true)
+      let clock = g.traceKeys(0).time
+      if clock.isNaN or int64(round(clock * float64(Second))) != Year + clockOffset:
+        failures.add $origin & " changed the clock"
+      g.close()
+    block legacy_clock:
+      # SEG-Y input keeps its existing whole-second behavior when sent to SEG-2.
+      var k = initTraceKeys()
+      k.intervalUs = 1000
+      k.time = float64(Year div Second) - 0.00000025
+      k.noteRecordedTime(toHeaderSubsec, Year)
+      var w = openSeismicWriter(dst, SegyOutputOptions(revision: SegyRevision(major: 2, minor: 1)))
+      w.writeTrace(k, [1'f32])
+      doAssert w.close().errorsAndWorse == 0
+      doAssert readSegy(dst).traces[0].header.year == 2023, "legacy SEG-Y clock"
+      doAssert convertToSeg2(dst, sg2).errorsAndWorse == 0
+      var g = openSeismic(sg2, keys = true)
+      doAssert g.traceKeys(0).time == float64(Year div Second - 1), "legacy SEG-2 clock"
+      g.close()
+    # A valid Timestamp can put the clock beyond SEG-Y's last year after
+    # subtracting a negative delay. Put that raw Timestamp in the fixture.
+    var d = readSegd(src)
+    d.records[0].record.scanTypes[0].descriptorsRev3[0].startTime = -2500
+    let stamp = 253_402_300_799_999_000'i64
+    let ts = SegdTimestampHeader(timeZeroOfData: utcUsToGpsUs(stamp), blockType: 0x42)
+    template ext: untyped = d.records[0].traces[0].extensions
+    let at = findBlock(ext, 0x42'u8)
+    doAssert at >= 0
+    ext[at ..< at + SegdBlockSize] = ts.encoded
+    writeSegdFile(d, src)
+    let log = convertFile(src, dst)
+    doAssert log.errorsAndWorse == 0, $log
+    if not log.noted("outside years 1-9999"):
+      failures.add "out-of-range shifted clock was not reported"
+    if readSegy(dst).traces[0].header.year != 0:
+      failures.add "out-of-range shifted clock was written"
+    doAssert failures.len == 0, "\n" & failures.join("\n")
 
   block keys_survive_the_conversion_to_segy:
     # SEG-2 traces (and, through SEG-D Rev 3.0, SEG-D traces) whose keys need

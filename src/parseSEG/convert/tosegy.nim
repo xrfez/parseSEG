@@ -59,7 +59,10 @@
 ## | delayRecordingTime, timeScalar | channel set start time (ms; Rev 0: whole ms, no scalar) |
 ## | sourceX/Y, groupX/Y, cdpX/Y, offset (scaled; Ext1 f64) | `TraceKeys` coordinates, offset, midpoint |
 ## | receiverElevation, sourceSurfaceElevation (scaled; Ext1 f64) | `TraceKeys` z |
-## | year, dayOfYear, hour, minute, second, timeBasisCode (Ext1 nanoseconds) | `TraceKeys.time`: the trace's Timestamp block or the GH#3 time zero (Rev 3), else GH#1; UTC |
+## | year, dayOfYear, hour, minute, second, timeBasisCode (Ext1 nanoseconds) | UTC clock |
+##
+## The UTC clock is the trace's Timestamp minus its known delay, the
+## GH#3 time zero (Rev 3), or the GH#1 date and time.
 ##
 ## What a field cannot hold is reported: a start time or source point that
 ## was rounded (once, as info), start times beyond the delay recording time
@@ -572,8 +575,9 @@ proc noteLosses(c: var SegdToSegy, h: SegyTraceHeader, k: TraceKeys) =
   if rev.major == 0 and not k.srcPoint.isNaN and k.srcPoint != round(k.srcPoint):
     c.log.note(c.seen, lnSourcePointRounding, "Rev 0 holds the source point as a whole " &
       "number (trace bytes 17-20); fractional points were rounded", c.loc)
-  if not k.time.isNaN and not (k.time > -62135596800.0 and k.time < 253402300800.0):
-    c.log.note(c.seen, lnSegdTimeRange, "a record's time is outside years 1-9999; the trace " &
+  let clock = k.clockTime
+  if not clock.isNaN and not (clock > -62135596800.0 and clock < 253402300800.0):
+    c.log.note(c.seen, lnSegdTimeRange, "a trace's clock is outside years 1-9999; the trace " &
       "time fields are left 0", c.loc)
 
 proc reportStarts(log: var DiagLog, clamped: Losses, loc: Location) =
@@ -765,7 +769,8 @@ func seg2TraceId(t: Seg2Trace, k: TraceKeys): int16 =
 proc convertSegdToSegy*(src: RecordSource, sink: RecordSink, opts = ConvertOptions(),
     recordFormats: set[SegdSampleFormat] = {}, progress: Progress = nil): DiagLog =
   ## Converts the SEG-D stream at `src` to one SEG-Y file (see the module
-  ## doc for the mapping). `recordFormats`, the formats of all records (from
+  ## doc for the mapping). A first-sample Timestamp gives the clock after
+  ## subtracting its known delay. `recordFormats`, the formats of all records (from
   ## a header scan; `convertFile` does one), lets the default format choice
   ## hold every record exactly; without it the first record decides. Either
   ## way every trace is checked after encoding, and traces not written

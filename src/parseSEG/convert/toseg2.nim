@@ -18,9 +18,13 @@
 ## | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (trace edit 1-2: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 ## | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 ## | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
-## | file: ACQUISITION_DATE / _TIME | trace 0's `TraceKeys.time`: SEG-Y date and time in its time basis; SEG-D trace timestamp, GH#3 time zero or GH#1 (two-digit years 1950-2049) |
+## | file: ACQUISITION_DATE / _TIME | trace 0's clock |
 ## | file: TRACE_SORT, UNITS | SEG-Y sorting code and measurement system (SEG-D: AS_ACQUIRED, NONE) |
 ## | file: NOTE | where the data came from, then the SEG-Y textual header's non-blank cards |
+##
+## The clock comes from the SEG-Y trace's date and time in its time basis,
+## or SEG-D's Timestamp, GH#3 time zero or GH#1 date and time. A SEG-D
+## Timestamp is reduced by its known delay and rounded to whole microseconds.
 ##
 ## Everything else (other SEG-Y header fields, extended text, trailers,
 ## SEG-D general/extended/external headers and vendor blocks) is reported
@@ -35,8 +39,9 @@ import ../common/[endians, errors, diagnostics, outputfile, progress]
 import ../segy/[reader as segyreader, samples as segysamples]
 import ../segd/[reader as segdreader, headers as segdheaders, samples as segdsamples, blocks]
 import ../seg2/[reader as seg2reader, writer as seg2writer]
-import ../model/[traceindex, headerfields]
+import ../model/[traceindex, headerfields, keytypes]
 import ../private/[progressticker, seg2conv]
+from ../private/segyencode import clockTime
 from ../private/mapguard import StopCause
 
 type
@@ -70,12 +75,18 @@ func seg2FormatFor(c: TraceCodec): Seg2SampleFormat =
   of skSeg2: c.seg2Format.get
   of skUnknown: s2Float32
 
-proc dateText(unix: float64): (string, string) =
+proc dateText(unix: float64, roundToUs: bool): (string, string) =
   # ACQUISITION_DATE (dd/mm/yyyy) and ACQUISITION_TIME (hh:mm:ss[.ffffff]).
-  let whole = floor(unix)
+  var whole = floor(unix)
+  var frac = unix - whole
+  if roundToUs:
+    # Round the fraction at its own scale, carrying into the second before formatting.
+    const UsPerSecond = 1_000_000
+    let us = int(round(frac * UsPerSecond))
+    whole += float64(us div UsPerSecond)
+    frac = float64(us mod UsPerSecond) / UsPerSecond
   let dt = fromUnix(int64(whole)).utc
   var clock = intToStr(dt.hour, 2) & ":" & intToStr(dt.minute, 2) & ":" & intToStr(dt.second, 2)
-  let frac = unix - whole
   if frac > 0:
     var s = formatFloat(frac, ffDecimal, 6)
     s.trimZeros()
@@ -94,11 +105,6 @@ proc segyTimeMs(f: SeismicFile, i: int, name: string): float64 =
   let scalar = if f.index.segy.revision.major >= 1: f.segyNum(i, "trace.timeScalar") else: 0
   if scalar > 0: v * scalar elif scalar < 0: v / -scalar else: v
 
-proc firstTraceTime(f: SeismicFile): float64 =
-  # UTC seconds of trace 0, as its keys give it (one century pivot, the
-  # SEG-Y time basis, SEG-D timestamps); NaN when not set.
-  if f.len > 0: f.traceKeys(0).time else: NaN
-
 func printable(s: string): string =
   result = s
   for c in result.mitems:
@@ -108,7 +114,6 @@ proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
   # The File Descriptor Block strings of a SEG-Y or SEG-D input.
   var note = @["Converted from " & $f.kind & " " & f.path.extractFilename & " by " &
     ConverterName]
-  var t = NaN
   case f.kind
   of skSegy:
     template s: untyped = f.index.segy
@@ -131,7 +136,6 @@ proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
       of 1: "METERS"
       of 2: "FEET"
       else: "NONE"
-    t = f.firstTraceTime
     for n in 1..40:
       let card = s.text.card(n).printable.strip
       let body = if card.len >= 3 and card[0] == 'C': card[3 .. ^1].strip else: card
@@ -151,7 +155,6 @@ proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
         " by " & ConverterName
       note.add "SEG-D manufacturer code " & $rec.gh1.manufacturerCode & " serial " &
         $rec.gh1.manufacturerSerial & ", format " & $rec.gh1.formatCode
-      t = f.firstTraceTime
     for rec in f.index.segdRecords:
       if rec.extended.len > 0 or rec.external.len > 0:
         c.note(snSegdHeaders, "SEG-D extended/external headers are not carried into SEG-2")
@@ -166,8 +169,10 @@ proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
         of slRev3: rec.trailerRev3.len > 0
       if trailer: c.note(snSegdTrailer, "SEG-D general trailers are not carried into SEG-2")
   of skSeg2, skUnknown: discard
+  let k = f.traceKeys(0)
+  let t = k.clockTime
   if finite(t) and t > -62135596800.0 and t < 253402300800.0:
-    let (d, clock) = dateText(t)
+    let (d, clock) = dateText(t, roundToUs = k.timeOrigin == toFirstSample)
     fdb["ACQUISITION_DATE"] = d
     fdb["ACQUISITION_TIME"] = clock
   fdb["NOTE"] = note.join(fdb.lineTerm)
@@ -342,7 +347,8 @@ proc writeSeg2From(c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2Conv
 proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
     progress: Progress = nil): DiagLog {.raises: [].} =
   ## Converts the SEG-Y, SEG-D or SEG-2 file `srcPath` to the SEG-2 file
-  ## `dstPath` (see the module doc). Never raises: problems, including I/O
+  ## `dstPath`. The file clock comes from trace 0, with its delay removed
+  ## when its Timestamp gives sample 0. Never raises: problems, including I/O
   ## failures, are in the result (the input's own diagnostics first). The
   ## output is written to a new temporary file next to `dstPath` and renamed
   ## when complete. `progress` spans the index walk and the writing pass

@@ -112,6 +112,12 @@ SEG-D trace header byte 12 marks edits 1 and 2 as dead on non-auxiliary channels
 Edit 3 keeps the live sensor code. Auxiliary traces keep their channel codes even when zeroed.
 The dead flag does not change the samples.
 
+For a SEG-D Rev 3 first-sample Timestamp, the SEG-Y clock is the Timestamp
+minus the known delay. Writing SEG-Y from keys uses the same rule. Rev 1
+stores the clock to whole seconds and Rev 2.1 can store its fraction. SEG-2
+uses trace 0's clock rounded to whole microseconds for the entire file and
+stores each trace's delay separately.
+
 Streams: `convertSegy(src, sink)`, `convertSegdToSegy(src, sink)` and
 `convertSegdRevision(src, sink)` work on any `RecordSource`/`RecordSink`, tape images and
 tape devices included.
