@@ -21,7 +21,8 @@ Haswell 2013 / AMD Zen 1 2017) or `--passC:-march=native` for the build machine:
 sample decoders run up to about 2x faster than in a baseline x86-64 build (big-endian
 IEEE SEG-Y: 11 → 22 GB/s, SEG-D 8058: 11 → 23 GB/s, little-endian IEEE and 9058: 17 → 23
 GB/s, one thread). Use the baseline (no `-march`, or `-march=x86-64`) only for CPUs or VMs
-without AVX2. `nim cli` builds for x86-64-v3; `nim nimPortable` is the baseline build.
+without AVX2, and on Windows with MinGW's gcc (its bug 54412 crashes AVX code; zig cc and
+clang are fine). `nim cli` builds for x86-64-v3; `nim nimPortable` is the baseline build.
 
 The examples use four small files that `tools/demofiles.nim` writes with the library's own
 writers (`nim c -r --path:src tools/demofiles.nim <dir>`; `tests/tdocs.nim` writes them next

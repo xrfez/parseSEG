@@ -63,6 +63,8 @@ switch("passC", "-march=x86-64-v3")   # AVX2: Intel 2013+ / AMD Zen 2017+
 
 With x86-64-v3, the sample decoders run up to about 2x faster than a baseline build. Big-endian IEEE SEG-Y goes from 11 to 22 GB/s, and SEG-D 8058 from 11 to 23 GB/s. Leave the flag out for CPUs or VMs without AVX2: a v3 build crashes there with an illegal instruction.
 
+On Windows, use these flags with zig cc or clang, not with MinGW's gcc: a gcc with [bug 54412](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=54412) does not keep the stack aligned for AVX code, and the program can crash in unrelated places. With such a gcc, leave the flag out.
+
 The library does not set `-march` itself, because a library's `passC` applies to your whole program and cannot be undone. Threads and ORC, which parseSEG needs, are on by default in Nim 2.
 
 ## Usage
