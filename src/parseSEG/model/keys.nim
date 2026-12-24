@@ -366,7 +366,7 @@ proc traceKeys*(f: SegyFile, t: SegyTrace): TraceKeys =
 type
   StationKey* = object
     ## A survey station: line, point and point index (see `stationKey`).
-    line*, point*: float64
+    line*, point*: float64 ## Line and point numbers, rounded to 1/100 by `stationKey`.
     index*: int16 ## 0 in a table entry matches any index.
 
   Coordinates* = object
@@ -379,7 +379,7 @@ type
 
   GeometryTable* = object
     ## Source and receiver coordinates by station.
-    sources*, receivers*: Table[StationKey, Coordinates]
+    sources*, receivers*: Table[StationKey, Coordinates] ## Positions by `stationKey`.
 
 func hash*(k: StationKey): Hash =
   ## Consistent with `==` (0.0 and -0.0 hash alike).
