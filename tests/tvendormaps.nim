@@ -271,15 +271,38 @@ proc main*() =
     c.revision = VendorRevision(major: 2, minor: 10)
     doAssert r.decodeInto(c, area(vtExternalHeader), [1'u8], blk, l)
 
+  block design_page_example_loads:
+    # The file format sketch of the design page is a map a reader can start from. Seen to
+    # fail with the repeated fields counted from 0 ("(at) must be 1..1000000") and with the
+    # field that holds the count left out ("(ref nChannels) names no field").
+    let page = readFile(here / ".." / "docs" / "design" / "vendor_maps.md")
+    let first = page.find("(.nif27)")
+    doAssert first >= 0
+    var r: VendorRegistry
+    r.addMap loadVendorMap(page.substr(first, page.find("```", first) - 1))
+    doAssert checkVendorMap(r.maps[0]).len == 0
+    var b = newSeq[byte](32)
+    b[15] = 2
+    putBeU32(b, 16, 7)
+    putBeF32(b, 20, 1.5)
+    var blk: VendorBlock
+    var l: DiagLog
+    var c = ctxAcme()
+    c.revision = VendorRevision(major: 3, minor: 0)
+    doAssert r.decodeInto(c, area(vtExtendedHeader, 1), b, blk, l)
+    doAssert l.len == 0, $l[0]
+    doAssert blk["chanId[0]"].intVal == 7 and blk["gain[0]"].floatVal == 1.5 and
+      "gain[1]" in blk
+
   sampleBlock rev3_user_blocks_by_type:
-    # INOVA (manufacturer 50) user blocks 0xB0-0xB8 on every trace of the Rev 3
+    # Manufacturer 50: user blocks 0xB0-0xB8 on every trace of the Rev 3
     # fixture, handed over by block type.
     let d = readSegd(exampleDir / "inova_rev30_5traces.sgd")
     let rec = d.records[0].record
     var r: VendorRegistry
     r.addMap loadVendorMap("""(.nif27)
-  (vendormap "inova-b0" (match (format segd) (rev 3.0 3.1) (manufacturer 50))
-    (target (kind block) (type 0xB0) (where traceHeader) (name inovaB0)
+  (vendormap "user-b0" (match (format segd) (rev 3.0 3.1) (manufacturer 50))
+    (target (kind block) (type 0xB0) (where traceHeader) (name userB0)
       (field first (at 1) (enc u32)) (field kind (at 32) (enc u8)))
     (target (kind block) (type 0x16) (where generalHeader) (name explosive)
       (field depth (at 15) (enc u16) (unit "cm"))))""")
