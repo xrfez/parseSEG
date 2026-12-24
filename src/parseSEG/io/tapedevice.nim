@@ -4,8 +4,9 @@
 ## positioning, status). Real drives implement it in `tape_linux` and
 ## `tape_windows`. `MemoryTape` implements it in memory; it is both the
 ## memory backend and the mock drive used to test tape logic without
-## hardware. `DeviceSource`/`DeviceSink` adapt any `TapeDevice` to the record
-## layer.
+## hardware. `openImageTape` (in `tapeimage`) opens a read-only device backed
+## by an image file. `DeviceSource`/`DeviceSink` adapt any `TapeDevice` to the
+## record layer.
 
 import records
 

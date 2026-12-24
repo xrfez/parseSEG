@@ -6,7 +6,7 @@
 ## listed on the opening thread, and releasing it on another made ORC write
 ## outside that thread's list (AddressSanitizer: heap-buffer-overflow).
 ## Seen failing with `{.acyclic.}` taken off `MemFileSource`, `DiskSource`,
-## `DiskSink`, `TapeImageSource` or `TapeImageSink` (the opening thread's
+## `DiskSink`, `TapeImageSource`, `TapeImageSink` or `ImageTape` (the opening thread's
 ## roots: 1, not 0), and with the `MapRef` of `openMapped` made before the
 ## source that raised (1000 failed opens: 96 000 bytes left). `nim asan`
 ## runs this file under ASan/LSan; it also passes under TSan.
@@ -96,6 +96,7 @@ proc main*() =
       disk: DiskSource
       mem: MemFileSource
       tapeIn: TapeImageSource
+      image: ImageTape
       sink: DiskSink
       tapeOut: TapeImageSink
       roots: Atomic[int]
@@ -113,6 +114,7 @@ proc main*() =
         m.tapeOut.writeRecord([1'u8, 2, 3])
         m.tapeOut.close()
         m.tapeIn = openTapeImageSource(d / "out.tap")
+        m.image = openImageTape(d / "out.tap")
         var buf: seq[byte]
         doAssert m.disk.readRecord(buf, 4096) == rkData
         doAssert m.mem.readRecord(buf, 4096) == rkData
@@ -125,9 +127,13 @@ proc main*() =
         proc touch(x: RecordSink): int {.noinline.} =
           var held = @[x]
           held[0].name.len
+        proc touch(x: ImageTape): int {.noinline.} =
+          var held = @[x]
+          held[0].name.len
         var n = 0
         for _ in 1 .. 3:
           n += touch(m.disk) + touch(m.mem) + touch(m.tapeIn) + touch(m.sink) + touch(m.tapeOut)
+          n += touch(m.image)
         doAssert n > 0
       m.roots.store(GC_prepareOrc())
     let m = createShared(Made)
@@ -139,6 +145,7 @@ proc main*() =
     m.mem.close()
     m.sink.close()
     m.tapeIn.close()
+    m.image.close()
     reset(m[])
     deallocShared(m)
 
