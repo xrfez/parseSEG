@@ -2732,7 +2732,8 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, src: SeismicFile, trace: i
   ## when incomplete), and its traces share the first trace's sample count,
   ## unless written with their own source counts; the record length, channel
   ## set end times and trace header extension counts follow. A count of 0,
-  ## or a SEG-D 8015 count that is not a multiple of 4, is refused. `src` is a file of the output's standard, normally
+  ## or a SEG-D 8015 count that is not a multiple of 4, is refused. `src`
+  ## is a file of the output's standard, normally
   ## `like`, and must be open. Raises `ValueError` for a closed writer or
   ## file, another standard, a trace out of range, a sample count the
   ## output cannot take, a broken SEG-D rule, or a SEG-Y writer opened from
