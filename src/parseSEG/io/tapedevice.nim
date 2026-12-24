@@ -61,7 +61,8 @@ method spaceToEndOfData*(d: TapeDevice) {.base, raises: [CatchableError].} =
 method spaceFiles*(d: TapeDevice; count: int) {.base, raises: [CatchableError].} =
   ## Positive `count`: skips forward past `count` tape marks. Negative: moves
   ## backward over `-count` tape marks and stops on their BOT side.
-  ## Raises `TapeEndError` if a boundary is reached before all marks are found.
+  ## Raises `TapeEndError` if a boundary the driver recognizes is reached before all marks
+  ## are found, and another error where it does not know the boundary.
   raiseAssert "spaceFiles not implemented for this device"
 
 method position*(d: TapeDevice): int64 {.base, raises: [CatchableError].} =

@@ -135,6 +135,7 @@ method close*(s: TapeImageSource) {.raises: [CatchableError].} =
 proc openImageTape*(path: string; padOdd = true): ImageTape =
   ## Opens an image at the beginning of tape. Use `padOdd = false` for E11 images.
   ## Read and spacing operations raise `IOError` with the file and byte on damaged framing.
+  ## The size is taken here: an image that grows later reads as cut.
   ## Close the device when done.
   let f = openImageFile(path)
   try:
@@ -248,6 +249,7 @@ method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
   ## Reports position and write protection. After a backward skip leaves the block number
   ## unknown, reads the length words from the start of the section to recover it.
   ## A damaged next length word leaves `atEndOfData` false. The next read reports the damage.
+  ## Raises `IOError` when the image cannot be read or is closed.
   t.requireOpen()
   var offset = t.offset
   var word: uint32

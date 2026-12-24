@@ -2487,7 +2487,7 @@ Raises: CatchableError.
 method spaceFiles(t: LinuxTape; count: int)
 ```
 
-Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends first, and `OSError` on another failure.
+Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends first, and `OSError` on another failure or where the driver does not know its file number.
 
 Raises: CatchableError.
 
@@ -2769,7 +2769,7 @@ Raises: CatchableError.
 method spaceFiles(d: TapeDevice; count: int)
 ```
 
-Positive `count`: skips forward past `count` tape marks. Negative: moves backward over `-count` tape marks and stops on their BOT side. Raises `TapeEndError` if a boundary is reached before all marks are found.
+Positive `count`: skips forward past `count` tape marks. Negative: moves backward over `-count` tape marks and stops on their BOT side. Raises `TapeEndError` if a boundary the driver recognizes is reached before all marks are found, and another error where it does not know the boundary.
 
 Raises: CatchableError.
 
@@ -3150,7 +3150,7 @@ Raises: CatchableError.
 proc openImageTape(path: string; padOdd = true): ImageTape
 ```
 
-Opens an image at the beginning of tape. Use `padOdd = false` for E11 images. Read and spacing operations raise `IOError` with the file and byte on damaged framing. Close the device when done.
+Opens an image at the beginning of tape. Use `padOdd = false` for E11 images. Read and spacing operations raise `IOError` with the file and byte on damaged framing. The size is taken here: an image that grows later reads as cut. Close the device when done.
 
 Raises: IOError, IOError.
 
@@ -3220,7 +3220,7 @@ Raises: CatchableError.
 method status(t: ImageTape): TapeStatus
 ```
 
-Reports position and write protection. After a backward skip leaves the block number unknown, reads the length words from the start of the section to recover it. A damaged next length word leaves `atEndOfData` false. The next read reports the damage.
+Reports position and write protection. After a backward skip leaves the block number unknown, reads the length words from the start of the section to recover it. A damaged next length word leaves `atEndOfData` false. The next read reports the damage. Raises `IOError` when the image cannot be read or is closed.
 
 Raises: CatchableError.
 

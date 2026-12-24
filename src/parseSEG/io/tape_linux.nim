@@ -138,7 +138,7 @@ method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
 
 method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
   ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
-  ## first, and `OSError` on another failure.
+  ## first, and `OSError` on another failure or where the driver does not know its file number.
   try:
     if count > 0: t.op(MTFSF, count, "MTFSF")
     elif count < 0: t.op(MTBSF, -count, "MTBSF")

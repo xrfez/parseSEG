@@ -208,7 +208,8 @@ Reads and spacing operations report damaged framing with an `IOError` that gives
 path and byte offset.
 
 `TapeDevice` can rewind, skip tape marks and jump to the end of recorded data. A skip that runs
-out of recorded data or reaches the beginning before finding its marks raises `TapeEndError`. On
+out of recorded data or reaches the beginning before finding its marks raises `TapeEndError`,
+or `OSError` where the Linux driver does not know its file number and so not the boundary. On
 Windows the drive reports whether the head is at the beginning, and the file number is tracked
 from rewind. On an image, `status().fileNumber + 1` gives the one-based section number.
 If the next length word is damaged, `status()` reports the position with `atEndOfData` false.
@@ -252,11 +253,12 @@ without that capability. Tape images are read-only.
 
 If the drive reports a wrong position, or its end of data stands in front of older data
 (a tape written or erased in its middle), a write can overwrite recorded data. A successful
-proof does not rule out either fault. Before confirming, compare the last section's content (`point.blocks`
-through `sectionContent`) and, where known, `point.sectionNumber` with what the tape should
-hold. On Linux, call `rewind` before `findAppendPoint` to make the number known. It stays
-`-1` past the first section if the driver option `MT_ST_FAST_MTEOM` is set. On Windows it
-is always `-1` past the first section.
+proof does not rule out either fault. Before confirming, compare the last section's content
+(`point.blocks` through `sectionContent`) and, where known, `point.sectionNumber` with what
+the tape should hold. The number is the driver's own count, so the content decides. On Linux,
+call `rewind` before `findAppendPoint` to let the driver count from the start. It stays `-1`
+past the first section if the driver option `MT_ST_FAST_MTEOM` is set. On Windows it is
+always `-1` past the first section.
 
 ## Survey files: give the traces their geometry
 
