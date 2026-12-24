@@ -2,16 +2,21 @@
 
 ## Unreleased
 
+### Added
+
+- `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
+
 ### Fixed
 
 - A SEG-D `like:` copy now raises `ValueError` for a zero `timestamp.timeZeroOfData`
   override in both whole records and subsets. This matches writing from keys.
 - A new SEG-D subset time (`SubsetPatch.time`) sets one record time in General
   Header #1 and, in Rev 3, General Header #3. Each kept Timestamp becomes that
-  time plus its channel set's start. If a kept Rev 3 trace has a Timestamp and
-  states its shot time in its own source info, `writeTrace` raises `ValueError`
-  naming the trace before any of the record is written. To move a gather, write
-  it from its keys with the new times.
+  time plus its channel set's start. For a Rev 3 channel set starting at zero,
+  `writeTrace` raises `ValueError` naming any trace that states its own shot time
+  in the input headers. The check runs before applying geometry from keys.
+  To move a gather whose traces state their shots, write it from its keys with
+  the new times.
 - SEG-D Rev 3 Orientation headers written from keys default to the shot time.
   Explicit orientation times round to whole UTC microseconds before conversion to GPS.
 - SEG-D Rev 3 records written from keys with Timestamps now have zero channel set start

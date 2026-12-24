@@ -3,6 +3,10 @@
 ## `ValueError` ("a SEG-D trace keeps its sample count"), with no truncation
 ## and no header rewrite.
 ## Seen failing on import: the top-level calls ran the tests, including mainTen.
+## Seen failing with the shot check after geometry write-back: naming the unnamed
+## middle trace with keys raised "trace 1 states its own shot".
+## Seen failing with the zero set start check removed: the 2.5 ms subset raised
+## "trace 1 states its own shot".
 
 import std/[assertions, os, strutils]
 
@@ -1196,6 +1200,46 @@ proc mainTen*() =
     for b in patched: sum = (sum xor uint32(b)) * 16_777_619'u32
     doAssert patched.len == 412 and sum == 1_684_623_628'u32,
       "padding patch differs from v0.28.0: " & $sum
+
+  block padding_with_geometry:
+    let raw = subsetTimeGather(0, [true, false, true], legacy = true)
+    var f = openSeismicBytes(raw, "legacy gather")
+    defer: f.close()
+    let time = 1_709_274_228.25
+    var keys = initTraceKeys()
+    keys.srcLine = 9
+    keys.srcPoint = 33
+    var w = openSeismicWriterBytes(f, "patched padding with geometry")
+    w.startSubset(f, [1], SubsetPatch(time: time))
+    w.writeTrace(f, 1, [1'f32, 2], keys)
+    let patched = w.finishBytes()
+    var sum = 2_166_136_261'u32
+    for b in patched: sum = (sum xor uint32(b)) * 16_777_619'u32
+    doAssert patched.len == 412 and sum == 1_126_661_190'u32,
+      "geometry patch differs from v0.28.0: " & $sum
+    var g = openSeismicBytes(patched, "patched padding with geometry", keys = true)
+    defer: g.close()
+    let got = g.traceKeys(0)
+    doAssert got.srcLine == 9 and got.srcPoint == 33
+    doAssert got.time == time and got.t0Ms == 0
+
+  block nonzero_set_start:
+    var raw = subsetTimeGather(0, [true, true, true], legacy = true)
+    let setAt = findBlock(raw, BlockTypeChannelSet1)
+    raw.putBeI32(setAt + 4, 2500)
+    raw.putBeI32(setAt + 8, 4500)
+    var f = openSeismicBytes(raw, "legacy gather with set delay", keys = true)
+    defer: f.close()
+    doAssert f.traceKeys(1).t0Ms == 2.5
+    let time = 1_709_274_228.25
+    var w = openSeismicWriterBytes(f, "patched delayed trace")
+    w.startSubset(f, [1], SubsetPatch(time: time))
+    w.writeTrace(f, 1, [1'f32, 2])
+    var g = openSeismicBytes(w.finishBytes(), "patched delayed trace", keys = true)
+    defer: g.close()
+    let got = g.traceKeys(0)
+    doAssert got.firstSampleUs.get == 1_709_274_228_252_500'i64
+    doAssert got.t0Ms == 2.5
 
 proc main*() =
   mainOne()

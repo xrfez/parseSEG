@@ -292,11 +292,12 @@ Options and rules:
   own count leaves those headers unchanged.
 - **A subset's time.** `SubsetPatch.time` sets one time in General Header #1 and, in
   Rev 3, General Header #3. Each kept Timestamp becomes the new time plus its
-  channel set's start. If a kept Rev 3 trace has a Timestamp and states its shot
-  time in its own source info, `writeTrace` raises `ValueError` naming the trace
-  before any of the record is written. Use `abandonRecord` to drop a record with
-  traces already buffered. To move a gather, write it from its keys with the new
-  times.
+  channel set's start. For a Rev 3 set starting at zero, `writeTrace` checks the
+  input trace's headers before writing geometry from keys. If the trace has a
+  Timestamp and states its shot time in its own source info, `writeTrace`
+  raises `ValueError` naming the trace before any of the record is written.
+  Use `abandonRecord` to drop a record with traces already buffered. To move a
+  gather whose traces state their shots, write it from its keys with the new times.
 - **Which traces.** SEG-Y and SEG-2 traces can be written in any order and any subset (a
   declared Rev 2 trace count becomes the number written). SEG-D records are written
   whole, each record's traces in input order: a record ends when a trace of another record

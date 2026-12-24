@@ -18,12 +18,15 @@
 ##   2000 ms file came back as 1998 ms)
 ## - zero_like_override: removing the shared override check accepted integer
 ##   and floating zero on both the whole-record and subset paths.
+##   Checking for a stated shot without a new subset time masked the zero override error.
 ## - orientation_clock: converting the float before rounding to UTC microseconds
 ##   put the orientation one second early at the 2017 leap boundary.
 ## - shot_out_of_range: an extreme override accepted an unrepresentable shot.
 ## - stamped_resize: recomputing the stamped end changed 0/0 to 0/3000.
 ## - subset_time: moving shots instead of refusing a new record time accepted
 ##   all five stamped subsets. Removing the refusal also accepts them.
+## - continuous_cuts: checking after the keys were written refused trace 0
+##   as stating its own shot when cutting the first of three records.
 ## - record_timestamps: keeping the delay in stamped descriptors gave 2500/4500.
 ##   Omitting the trace's description or source info broke the raw block walk.
 ## - record_timestamps: always writing 0x42 gave two extensions at both
@@ -327,6 +330,47 @@ proc main*() =
       w.startSubset(f, toSeq(0..<f.len))
       for i in 0..<f.len: w.writeTrace(f, i, SubsetRow)
       doAssert w.finishBytes() == raw, name & ": output must contain only the next record"
+
+  block continuous_cuts:
+    let samples = [1'f32, 2, 3, 4, 5, 6]
+    var o = opts(samples.len)
+    o.receiverGather = true
+    var source = openSeismicWriterBytes(o)
+    var k = initTraceKeys()
+    k.record = 1
+    k.time = ShotTime
+    let stamp = utcUsToGpsUs(int64(ShotTime) * 1_000_000)
+    source.writeTrace(k, samples, [headerOverride("timestamp.timeZeroOfData", stamp)])
+    var raw = source.finishBytes()
+    block:
+      var f = openSeismicBytes(raw, "stamped recording")
+      defer: f.close()
+      let e = f.traceEntry(0)
+      let start = int(e.offset) + SegdTraceHeaderSize + SegdBlockSize
+      let stop = int(e.offset) + int(e.headerBytes) - 1
+      let at = findBlock(raw.toOpenArray(start, stop), 0x20)
+      doAssert at >= 0
+      raw.putBeI64(start + at, 0) # The recording did not state a shot.
+    var f = openSeismicBytes(raw, "continuous recording")
+    defer: f.close()
+    var w = openSeismicWriterBytes(f, "three cuts")
+    for i in 0..2:
+      let time = ShotTime + float64(2 * i) / 1000
+      k.srcLine = 9
+      k.srcPoint = float64(33 + i)
+      w.startSubset(f, [0], SubsetPatch(fileNumber: i + 1, time: time))
+      w.writeTrace(f, 0, samples.toOpenArray(2 * i, 2 * i + 1), k)
+    var g = openSeismicBytes(w.finishBytes(), "three cuts", keys = true)
+    defer: g.close()
+    doAssert g.len == 3 and g.recordCount == 3
+    let data = g.readTraces(0..2, float32)
+    for i in 0..2:
+      let keys = g.traceKeys(i)
+      doAssert keys.record == float64(i + 1)
+      doAssert keys.srcLine == 9 and keys.srcPoint == float64(33 + i)
+      doAssert keys.firstSampleUs.get == int64(ShotTime) * 1_000_000 + 2000 * i
+      doAssert keys.t0Ms == 0
+      doAssert data[i, 0] == samples[2 * i] and data[i, 1] == samples[2 * i + 1]
 
   block nanosecond_clocks:
     # Shots on a clock finer than a microsecond, one trace each, 2.5 ms delay.

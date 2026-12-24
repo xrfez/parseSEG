@@ -148,6 +148,11 @@ times when the sample count changes. Both writers reject zero for
 `timestamp.timeZeroOfData`. Orientation headers default to the shot time.
 Use `firstSampleUs` for the first sample's UTC time on reread, with or without a Timestamp.
 
+To cut a SEG-D recording into shots, pass each shot's time to `startSubset` via
+`SubsetPatch.time` and its geometry to `writeTrace` via the keys. For a Rev 3
+channel set starting at zero, the input trace's Timestamp and source info
+determine whether it already states a shot time and the new time is refused.
+
 ### Edit headers in place
 
 Edits are journaled and can be undone:

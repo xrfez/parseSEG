@@ -148,10 +148,9 @@ type
       ## General Header #1 holds whole seconds (the fraction is dropped there).
       ## Rev 3 General Header #3 holds the time zero to the microsecond. Each
       ## kept trace's Timestamp becomes `time` plus its channel set's start.
-      ## If a kept trace has a Timestamp and states its shot time in its own
-      ## source info, `writeTrace` raises `ValueError` naming that trace. No
-      ## bytes of the record are written. To move a gather, write it from
-      ## its keys with the new times.
+      ## For a Rev 3 set starting at zero, `writeTrace` raises `ValueError`
+      ## if the input trace states its shot time before geometry write-back.
+      ## The error names the trace. No bytes of the record are written.
       ##
       ## The first timing word and other block times stay as stored. Override
       ## a nonzero first timing word if sample zero should match the Timestamp.
@@ -990,12 +989,8 @@ proc loadSegyTrace(src: SeismicFile, trace: int, h: openArray[byte], t: var Segy
   t.numSamples = int(e.numSamples)
   t.offset = e.offset
 
-template withTemplateHeaders(s: var WriterState, src: SeismicFile, trace, minimum: int,
-    keys: ptr TraceKeys, fields: GeometryFields, h, body: untyped) =
-  # Runs `body` with `h`, a copy of trace `trace`'s header bytes, with
-  # `keys` the keys' geometry written in (write-back). The copy is checked
-  # against a cut of the file (`SegTruncatedError`) before any of it can
-  # reach the output: bytes read past a cut are zeros.
+proc copyTemplateHeaders(s: var WriterState, src: SeismicFile, trace, minimum: int) =
+  # Copies a trace's header bytes, checking for a cut of the input file.
   let (a, n) = src.headerBytes(trace, minimum)
   src.requireUncutFirst()
   s.hdr.setLen n
@@ -1004,9 +999,6 @@ template withTemplateHeaders(s: var WriterState, src: SeismicFile, trace, minimu
     src.holdBytes(held, a, a + n)
     copyMem(addr s.hdr[0], addr src.unsafeMemory[a], n)
   src.requireUncut()
-  if keys != nil: s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
-  template h: untyped = s.hdr.toOpenArray(0, n - 1)
-  body
 
 proc noteCount(s: var WriterState, n: int) =
   # A trace of `n` samples was written.
@@ -1070,8 +1062,9 @@ proc writeSegy[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
       "(writeTrace(w, keys, samples)), not template traces")
   let n = samples.len
   template t: untyped = s.segyTrace
-  withTemplateHeaders(s, src, trace, TraceHeaderSize, keys, fields, h):
-    loadSegyTrace(src, trace, h, t)
+  s.copyTemplateHeaders(src, trace, TraceHeaderSize)
+  if keys != nil: s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
+  loadSegyTrace(src, trace, s.hdr, t)
   if s.segyRevOn:
     t.sampleInterval = readSampleInterval(src.index.segy, t)
     if n != t.numSamples: t.numSamples = n
@@ -1659,17 +1652,14 @@ proc applyRecordPatch(rec: var SegdRecord, p: SubsetPatch) =
     rec.gh1.second = civil.second
     if rec.layout == slRev3: rec.gh3.timeZero = unixToTimestamp(p.time)
 
-proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64, trace: int) =
+proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64) =
   # The subset's file number and, in Rev 3, its time plus the channel set's start.
   if p.fileNumber >= 0:
     t.header.fileNumber = if p.fileNumber < 10000: int(p.fileNumber) else: BcdAllF
     t.header.extFileNumber = uint32(p.fileNumber)
   if t.layout == slRev3:
     var gps = low(int64)
-    if not p.time.isNaN:
-      if traceShotTime(t.extensions, 0).isSome:
-        refuse("SubsetPatch.time: trace " & $trace & " states its own shot")
-      gps = unixToTimestamp(p.time) + startUs
+    if not p.time.isNaN: gps = unixToTimestamp(p.time) + startUs
     patchBlocks(t.extensions, p.fileNumber, gps)
 
 proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
@@ -1855,10 +1845,16 @@ proc writeSegd[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
   let srcN = int(e.numSamples)
   if int(e.headerBytes) < SegdTraceHeaderSize:
     refuse("the headers of trace " & $trace & " lie outside the file")
-  # The overrides are checked before the record's headers can be written.
-  var t: SegdTrace
-  withTemplateHeaders(s, src, trace, SegdTraceHeaderSize, keys, fields, h):
-    t = loadSegdTrace(src, trace, src.index.segdRecords[r], h)
+  s.copyTemplateHeaders(src, trace, SegdTraceHeaderSize)
+  template rec: untyped = src.index.segdRecords[r]
+  # Read only the original extensions, and only where the reader uses source time.
+  let extAt = min(s.hdr.len, SegdTraceHeaderSize + SegdBlockSize)
+  let ownShot = rec.isRev3 and not s.subPatch.time.isNaN and
+    (s.subset.len > 0 or s.likeKept.len > 0) and
+    rec.startTimeMs(int(e.scanType), e.channelSetIndex) == 0 and
+    traceShotTime(s.hdr.toOpenArray(extAt, s.hdr.high), rec.gh3.timeZero).isSome
+  if keys != nil: s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
+  var t = loadSegdTrace(src, trace, rec, s.hdr)
   # A finished subset record ends when a trace that starts a record comes.
   if s.subset.len == 0 and s.likeKept.len > 0 and s.likePos == s.likeKept.len and
       (trace == 0 or int(src.index.entries[trace - 1].record) != r):
@@ -1903,7 +1899,8 @@ proc writeSegd[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
       if n != srcN: setTraceCount(t, n)
       let startUs = if s.likeRec.layout == slRev3: int64(s.likeRec.scanTypes[
         sets[at].scan].descriptorsRev3[sets[at].chan].startTime) else: 0'i64
-      t.applyTracePatch(s.subPatch, startUs, trace)
+      if ownShot: refuse("SubsetPatch.time: trace " & $trace & " states its own shot")
+      t.applyTracePatch(s.subPatch, startUs)
       if overrides.hasVendorOverride: s.ensureVendorContext("subset", s.likeRec)
       t.overrideSegd(overrides, s.vendor, s.vctx)
       if fresh: s.likeSets = sets
@@ -2643,7 +2640,8 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## `patch` gives the record its own identity: file number, time and header
   ## fields (`SubsetPatch`). In Rev 3 a new time sets each Timestamp to that
   ## time plus the channel set's start. `writeTrace` refuses a new record
-  ## time when a kept trace states its own shot (`SubsetPatch.time`). The override
+  ## time when a kept trace in a set starting at zero states its own shot in
+  ## the input headers (`SubsetPatch.time`). The override
   ## `timestamp.timeZeroOfData` (GPS microseconds, as stored) of a `writeTrace`
   ## sets the trace's Timestamp when the trace has one, after the patch, and
   ## leaves its source time. A missing Timestamp or a zero override raises
