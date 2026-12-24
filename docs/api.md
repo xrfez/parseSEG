@@ -503,7 +503,7 @@ Raises nothing.
 proc writeNif(log: DiagLog; filename: string)
 ```
 
-Writes `log` as a NIF file. Raises `IOError` if the file cannot be written.
+Writes `log` as a NIF file. Raises `IOError` if the file cannot be written, the final flush included, which leaves it incomplete.
 
 Raises: IOError.
 
@@ -1759,9 +1759,9 @@ Raises: CatchableError.
 proc patch(s: DiskSink; at: int; data: openArray[byte])
 ```
 
-Overwrites bytes at `at` already accepted by `writeRecord` (the back-patching of counts known at the end, as `MemSink.patch`). Bytes still in the buffer are patched there; bytes already flushed are patched in the file, and the file position returns to the end of what was flushed. Raises `IndexDefect` when the range is outside what was written, and `IOError` when the file cannot be patched.
+Overwrites bytes at `at` already accepted by `writeRecord` (the back-patching of counts known at the end, as `MemSink.patch`). Bytes still in the buffer are patched there; bytes already flushed are patched in the file, and the file position returns to the end of what was flushed. Raises `IndexDefect` when the range is outside what was written, and `IOError` when a pending write or the patch fails.
 
-Raises: IOError.
+Raises: IOError, IOError.
 
 ### `close`
 
@@ -4007,11 +4007,11 @@ proc exportHeaders(f: SeismicFile; path: string; raw = true;
                    progress: Progress = nil)
 ```
 
-Writes every named header field of `f` to the NIF file `path`, streamed through a buffer (memory does not grow with the file). `raw` adds each block's bytes, and each trace's whole header, as hex. The document is written to a new temporary file next to `path` and renamed when complete. Raises `IOError` if it cannot be written, and `ValueError` if `f` is closed or `path` is the seismic file itself. SEG-2 blocks also list their keyword strings (see the module doc).
+Writes every named header field of `f` to the NIF file `path`, streamed through a buffer (memory does not grow with the file). `raw` adds each block's bytes, and each trace's whole header, as hex. The document is written to a new temporary file next to `path` and renamed when complete. Raises `IOError` if writing or the final flush fails, and `ValueError` if `f` is closed or `path` is the seismic file itself. SEG-2 blocks also list their keyword strings (see the module doc).
 
 `progress` is called about every MiB of the file (the share of traces written, in bytes) and once at the end; when it returns false the export stops with `SegCancelledError` and nothing is written (like a failed write, a cancel raises: this call reports by exceptions). A file that another program cut short while it was open (`cutShort`) stops it with `SegTruncatedError`, also when the export finds the cut, and nothing is written.
 
-Raises: ValueError, SegTruncatedError, OSError, IOError, OSError, CatchableError.
+Raises: ValueError, SegTruncatedError, OSError, IOError, IOError, IOError, ValueError, SegTruncatedError, SegCancelledError, IOError.
 
 ### `importHeaders`
 
@@ -4019,7 +4019,7 @@ Raises: ValueError, SegTruncatedError, OSError, IOError, OSError, CatchableError
 proc importHeaders(path, nifPath: string; opts = ImportOptions()): ImportResult
 ```
 
-Applies the headers document `nifPath` to `path` as a patch: each entry is compared with the file as edited so far and written only when it differs, through the journaled editor (batched: one journal sync per few thousand edits). With `opts.outPath`, `path` is copied there first and the copy is edited (a journal left from an earlier copy is discarded). A document whose `(standard)`, `(traces)` or `(records)` disagree with the file is refused unless `opts.force`. Only the blocks the editor's setters name (`trace`, `ext1`, `gh1`, Rev 1/2 `gh3..`, `binary`) can be patched, and no SEG-2 block. Entry errors (unknown fields or traces) are logged, the first 50 one by one; refused edits are errors. Never raises: I/O and document problems are fatal diagnostics, and an import stopped by one keeps the edits written before it (journaled); a stop found before a batch's first write drops that batch's edits. A read that meets the file's stop (another program cut it short, or a read of it failed) ends the import with a fatal diagnostic at the file, not the document. The counts are the final outcomes, also when the import ends early: `applied` the fields that reached the file, and `refused` each field the editor refused, dropped (a failed journal sync, or a stop found before the batch's first write) or did not bring to the file (a write that failed or met the stop: the journal keeps it), once; a fatal diagnostic says how many accepted edits were not written, the field whose own call failed at the flush it caused among them (as the editor's line counts it). A field the editor accepts with nothing to write (a value finer than the field stores) already holds it: it counts as applied.
+Applies the headers document `nifPath` to `path` as a patch: each entry is compared with the file as edited so far and written only when it differs, through the journaled editor (batched: one journal sync per few thousand edits). With `opts.outPath`, `path` is copied there first and the copy is edited (a journal left from an earlier copy is discarded). A failed copy, its final flush included, is a fatal diagnostic and leaves `outPath` incomplete (on Windows it is removed). A document whose `(standard)`, `(traces)` or `(records)` disagree with the file is refused unless `opts.force`. Only the blocks the editor's setters name (`trace`, `ext1`, `gh1`, Rev 1/2 `gh3..`, `binary`) can be patched, and no SEG-2 block. Entry errors (unknown fields or traces) are logged, the first 50 one by one; refused edits are errors. Never raises: I/O and document problems are fatal diagnostics, and an import stopped by one keeps the edits written before it (journaled); a stop found before a batch's first write drops that batch's edits. A read that meets the file's stop (another program cut it short, or a read of it failed) ends the import with a fatal diagnostic at the file, not the document. The counts are the final outcomes, also when the import ends early: `applied` the fields that reached the file, and `refused` each field the editor refused, dropped (a failed journal sync, or a stop found before the batch's first write) or did not bring to the file (a write that failed or met the stop: the journal keeps it), once; a fatal diagnostic says how many accepted edits were not written, the field whose own call failed at the flush it caused among them (as the editor's line counts it). A field the editor accepts with nothing to write (a value finer than the field stores) already holds it: it counts as applied.
 
 Raises nothing.
 
@@ -4040,9 +4040,9 @@ Raises: ValueError.
 proc writeHeaderPatch(changes: openArray[HeaderChange]; path: string)
 ```
 
-Writes `changes` (their `new` values) as a NIF patch in the `exportHeaders` format, for `importHeaders` (a dry run first, preferably into a copy with `outPath`). The patch names no standard or counts, so `importHeaders` checks only its fields against the file. Consecutive changes of one block share a `(block ...)`. Written to a new temporary file next to `path` and renamed when complete. Raises `ValueError` for a malformed name or index (nothing is written) and `IOError` if `path` cannot be written.
+Writes `changes` (their `new` values) as a NIF patch in the `exportHeaders` format, for `importHeaders` (a dry run first, preferably into a copy with `outPath`). The patch names no standard or counts, so `importHeaders` checks only its fields against the file. Consecutive changes of one block share a `(block ...)`. Written to a new temporary file next to `path` and renamed when complete. Raises `ValueError` for a malformed name or index (nothing is written) and `IOError` if writing or the final flush fails, leaving `path` as it was.
 
-Raises: ValueError, IOError, OSError, IOError.
+Raises: ValueError, IOError, IOError, IOError.
 
 ## parseSEG/model/indextypes
 
@@ -6053,7 +6053,7 @@ proc saveIndex(f: SeismicFile; path: string)
 
 Writes `f`'s index to the index cache `path`, for `openSeismic(path, opts = OpenOptions(cache: path))` to read back instead of walking the file again: a viewer's second open of a large file is then about as fast as reading the cache. The cache holds everything the walk found (entries, codecs, file and record headers, the walk's diagnostics, keys when the file was opened with them), about 24 bytes per trace (plus 184 with keys), and stamps of the file (see `openSeismic`). Written through a new temporary file next to `path`, synced to disk (POSIX) and renamed when complete, so a crash leaves the previous cache or a whole new one.
 
-Raises `ValueError` for a closed or unrecognized file, a demultiplexed copy (`demuxPath`), a file whose keys were read through a vendor map's layout (`OpenOptions.vendors`: a cache is read without the map), keys changed by `applyGeometry`/`applySurvey` (the cache holds the file's own index), a file that changed since it was opened, a file found cut short or with a failed read (`stopCause`), a file in memory (`openSeismicBytes`), or `path` naming the file itself; `IOError`/`OSError` if the cache cannot be written or read back: then nothing is published.
+Raises `ValueError` for a closed or unrecognized file, a demultiplexed copy (`demuxPath`), a file whose keys were read through a vendor map's layout (`OpenOptions.vendors`: a cache is read without the map), keys changed by `applyGeometry`/`applySurvey` (the cache holds the file's own index), a file that changed since it was opened, a file found cut short or with a failed read (`stopCause`), a file in memory (`openSeismicBytes`), or `path` naming the file itself; `IOError`/`OSError` if the cache cannot be written, flushed or read back: then nothing is published.
 
 Raises: ValueError, OSError, IOError, CatchableError.
 
@@ -11418,7 +11418,7 @@ Raises: CatchableError.
 proc extractUserData(path: string; b: UserDataBlock; dest: string)
 ```
 
-Copies a User Data attachment from the disk file `path` to the file `dest`, in 4 MB chunks, without holding it in memory. Raises `ValueError` if the attachment's file offset is unknown (it was read from tape), `IOError` on I/O failure or a short file.
+Copies a User Data attachment from the disk file `path` to the file `dest`, in 4 MB chunks, without holding it in memory. Raises `ValueError` if the attachment's file offset is unknown (it was read from tape) or the attachment exceeds its records, and `IOError` on I/O failure, the final flush and close of `dest` included, or a short file. Writes into an existing `dest`; a failed write leaves the file incomplete.
 
 Raises: ValueError, IOError, IOError, IOError.
 
@@ -13083,9 +13083,9 @@ Raises: IOError, OSError.
 proc writeP1(f: P1File; path: string; opts = P1WriteOptions()): DiagLog
 ```
 
-Writes `f` to `path` through a new temporary file next to it, renamed on success.
+Writes `f` to `path` through a new temporary file next to it, renamed on success. An I/O failure, including the final flush, logs a fatal `dcIo`.
 
-Raises: IOError, OSError.
+Raises: Exception.
 
 ### `p1Text`
 
@@ -13841,9 +13841,9 @@ Raises: ValueError, IOError, OSError.
 proc writeSps(f: SpsFile; path: string; opts = SpsWriteOptions()): DiagLog
 ```
 
-Writes `f` to `path` through a temporary file next to it, renamed on success. Validation errors leave the destination untouched. This includes a picked-columns record with no raw text to write.
+Writes `f` to `path` through a temporary file next to it, renamed on success. Validation errors leave the destination untouched. This includes a picked-columns record with no raw text to write. An I/O failure, including the final flush, logs a fatal `dcIo`.
 
-Raises: ValueError, IOError, OSError.
+Raises: Exception.
 
 ### `spsText`
 
@@ -14069,7 +14069,7 @@ proc copyWithGeometry(srcPath, dstPath: string; g: SurveyGeometry;
                       progress: Progress = nil): GeometryCopy
 ```
 
-Writes a copy of `srcPath` to `dstPath`, in the same standard and layout, with the survey geometry `g` joined (`applySurvey`, `overwrite` as there) and written (`writeGeometry`; `result.changes` says what changed). Multiplexed SEG-D is written demultiplexed. `srcPath` is never changed. SEG-2 is not supported yet (a fatal diagnostic). Never raises: problems are in `result.log`, with an info summary; the join adds the survey's `pointCodeWarnings` there once. SEG-Y output gets the survey's grid unit (when known) in the binary header's measurement system (bytes 3255-3256), with an info entry when that changes it; in-place `writeGeometry` leaves the binary header alone. The output goes through a new temporary file next to `dstPath` and is renamed when complete; `result.changes`, the "geometry written" summary and the binary header's measurement system line are given only once it is in place (a write that fails or meets a stop, or a failed rename, leaves `dstPath` as it was). `progress` spans the passes over the input (index, copy, index of the copy; see `convertFile`); when it cancels, `result.log` holds a fatal `dcCancelled` diagnostic and nothing is written.
+Writes a copy of `srcPath` to `dstPath`, in the same standard and layout, with the survey geometry `g` joined (`applySurvey`, `overwrite` as there) and written (`writeGeometry`; `result.changes` says what changed). Multiplexed SEG-D is written demultiplexed. `srcPath` is never changed. SEG-2 is not supported yet (a fatal diagnostic). Never raises: problems are in `result.log`, with an info summary; the join adds the survey's `pointCodeWarnings` there once. SEG-Y output gets the survey's grid unit (when known) in the binary header's measurement system (bytes 3255-3256), with an info entry when that changes it; in-place `writeGeometry` leaves the binary header alone. The output goes through a new temporary file next to `dstPath` and is renamed when complete; `result.changes`, the "geometry written" summary and the binary header's measurement system line are given only once it is in place (a write or final flush failure, a stop, or a failed rename leaves `dstPath` as it was). `progress` spans the passes over the input (index, copy, index of the copy; see `convertFile`); when it cancels, `result.log` holds a fatal `dcCancelled` diagnostic and nothing is written.
 
 Raises nothing.
 

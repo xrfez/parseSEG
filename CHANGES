@@ -29,6 +29,13 @@
 
 ### Fixed
 
+- A disk that fills when the last bytes are written is now reported as the other
+  write errors of the call are: `exportHeaders`, `importHeaders` into a copy,
+  `writeHeaderPatch`, `writeSps`, `writeP1`, `copyWithGeometry`, `extractUserData`,
+  `DiagLog.writeNif`, `saveIndex`, and the commands `headers export`,
+  `headers import -o`, `survey -o`, `survey-apply -o` and `vendormap scaffold -o`.
+- `DiskSink.patch` reports a failed flush of pending records before it
+  patches the file, so a later close still reports the incomplete output.
 - A cancelled conversion reports "cancelled by the progress callback".
 - Converting SEG-D Rev 3 to Rev 2 no longer keeps the trace header blocks after
   extension #1 as raw Rev 2 extensions, where their position gave them another meaning

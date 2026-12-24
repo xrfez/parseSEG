@@ -1949,7 +1949,7 @@ proc saveIndex*(f: SeismicFile, path: string) =
   ## cache holds the file's own index), a file that changed since it was
   ## opened, a file found cut short or with a failed read (`stopCause`), a file
   ## in memory (`openSeismicBytes`), or `path` naming the file itself;
-  ## `IOError`/`OSError` if the cache cannot be written or read back: then
+  ## `IOError`/`OSError` if the cache cannot be written, flushed or read back: then
   ## nothing is published.
   f.requireOpen()
   if f.inMemory:

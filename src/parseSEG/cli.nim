@@ -843,7 +843,7 @@ proc vendormap(a: Args): int =
         (if outPath.len > 0: "; " & outPath & " not written" else: "")
     elif outPath.len == 0: stdout.write s.toNif(a.get("name"))
     else:
-      writeFile(outPath, s.toNif(a.get("name")))
+      writeFileChecked(outPath, s.toNif(a.get("name")))
       echo outPath, ": ", s.len, " unmapped vendor areas"
     result = if log.failed: 1 else: 0
   else: usage("expected vendormap check|list|apply|scaffold")

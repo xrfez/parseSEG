@@ -15,7 +15,7 @@
 ## fatal entry.
 
 from std/strutils import toHex
-import ../common/[errors, diagnostics, outputfile]
+import ../common/[errors, diagnostics]
 import records
 import ../private/sharedfile
 

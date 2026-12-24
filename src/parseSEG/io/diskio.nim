@@ -8,7 +8,6 @@
 when defined(posix):
   import std/posix
 import records
-import ../common/outputfile
 import ../private/sharedfile
 
 type
@@ -154,7 +153,7 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
   ## in the buffer are patched there; bytes already flushed are patched in the
   ## file, and the file position returns to the end of what was flushed.
   ## Raises `IndexDefect` when the range is outside what was written, and
-  ## `IOError` when the file cannot be patched.
+  ## `IOError` when a pending write or the patch fails.
   if s.failed:
     raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
   if at < 0 or data.len > int(s.offset) - at:
@@ -163,7 +162,11 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
   let flushed = s.offset - int64(s.used)
   if int64(at) < flushed:
     let nFile = min(data.len, int(flushed - at))
-    flushFile(s.f)
+    try:
+      flushChecked(s.f, s.name)
+    except IOError:
+      s.failed = true
+      raise
     let pos = getFilePos(s.f)
     var pending: ref IOError = nil
     try:

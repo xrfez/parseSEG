@@ -117,7 +117,7 @@ from ./keys import traceKeys, traceShotTime
 from ../survey/join import GeometryFields
 from ../survey/writeback import KeysPlan, planKeys, finishKeys
 import ../common/tensors
-import ../private/[tensorrows, fieldaccess, segyencode, readcache, segyrev]
+import ../private/[tensorrows, fieldaccess, segyencode, readcache, segyrev, sharedfile]
 import ../version
 
 type

@@ -58,7 +58,8 @@ A `Diagnostic` has:
 `$d` gives a one-line form (`warning badValue @4340 [record.sgd, record 0, field ...]: ...`).
 A `DiagLog` has `len`, `[]`, `items`, `count(severity)`, `hasErrors` (an error or fatal
 entry), `isFatal`, and `toNif` / `writeNif` (and `readDiagnostics` / `parseDiagnostics` to
-read them back).
+read them back). `writeNif` raises `IOError` on a write or final flush failure,
+which leaves the file incomplete.
 
 ## A damaged file, end to end
 
@@ -171,3 +172,11 @@ try:
 except SegFormatError as e:
   echo "not a diagnostics log: ", e.msg
 ```
+
+## A disk that fills at the last write
+
+A disk that fills when the last bytes are written is reported like any other write error.
+Header exports, NIF patches, SPS and P1 files, geometry copies and index caches then leave
+the existing file as it was. A header import into a copy, a SEG-Y User Data extraction, a
+diagnostic log and a vendor-map scaffold are written into the existing file, which a failed
+write leaves incomplete (on Windows a failed import copy is removed).
