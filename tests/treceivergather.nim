@@ -2,6 +2,9 @@
 ## (`SegdOutputOptions.receiverGather`).
 ##
 ## Seen to fail first, by breaking the writer and restoring it:
+## - stamped_shots: writing the old set window left 2500/4500 in the file.
+##   Omitting explicit shots lost the delay, including on unnamed traces.
+##   Using the sample clock for a rewritten shot shifted it by 2500 us.
 ## - shot_stays: redundant Timestamps grew the shot from 876 to 972 bytes
 ## - round_trip: source blocks left out of the trace extensions (gather kind
 ##   was not receiver: the sources were unknown)
@@ -99,6 +102,85 @@ proc node(record, channel, srcPoint: float64, seismic: bool): TraceKeys =
 
 proc main*() =
   let tmp = scratchDir("parseseg_treceivergather")
+
+  block edited_shot:
+    var w = openSeismicWriterBytes(rgOpts(2))
+    for i in 1..2:
+      var k = node(1, float64(i), float64(i), true)
+      k.time = ShotTime + float64(i - 1) * 60
+      k.t0Ms = 2.5
+      w.writeTrace(k, [1'f32, 2])
+    var f = openSeismicBytes(w.finishBytes(), "original", keys = true)
+    var edited = f.traceKeys(1)
+    edited.time += 0.45
+    var u = openSeismicWriterBytes(rgOpts(2))
+    u.writeTrace(f.traceKeys(0), [1'f32, 2])
+    u.writeTrace(edited, [1'f32, 2])
+    let raw = u.finishBytes()
+    var g = openSeismicBytes(raw, "edited", keys = true)
+    let first = int(g.traceEntry(1).offset) + SegdTraceHeaderSize
+    let at = first + findBlock(raw.toOpenArray(first, first + int(g.traceEntry(1).headerBytes) -
+      SegdTraceHeaderSize - 1), 0x20)
+    doAssert at >= first
+    doAssert beI64(raw, at) == utcUsToGpsUs(1_709_273_288_450_000'i64), "edited shot"
+    doAssert g.traceKeys(1).firstSampleUs.get == 1_709_273_288_452_500'i64
+    doAssert g.traceKeys(1).t0Ms == 2.5
+    g.close()
+    f.close()
+
+  block stamped_shots:
+    const ShotUs = 1_709_273_228_000_000'i64
+    const Row = [1'f32, 2]
+    for minor in [0'u8, 1'u8]:
+      var opts = rgOpts(2)
+      opts.revision = SegdRevision(major: 3, minor: minor)
+      opts.units = cuUnknown
+      for named in [3, 0, 1]:
+        var w = openSeismicWriterBytes(opts)
+        for i in 0..2:
+          var k = initTraceKeys()
+          k.record = 1
+          k.rcvLine = 2
+          k.rcvPoint = 10
+          k.time = ShotTime + float64(i * 60)
+          k.t0Ms = 2.5
+          if i < named:
+            k.srcLine = 7
+            k.srcPoint = float64(i + 1)
+          w.writeTrace(k, Row)
+        let raw = w.finishBytes()
+        let cs = 3 * SegdBlockSize
+        doAssert beI32(raw, cs + 4) == 0 and beI32(raw, cs + 8) == 0, "stamped window"
+        var f = openSeismicBytes(raw, "shots", keys = true)
+        doAssert f.len == 3 and f.log.count(sevWarning) == 0 and f.log.count(sevError) == 0, $f.log
+        var copy = openSeismicWriterBytes(opts)
+        for i in 0..2:
+          let k = f.traceKeys(i)
+          let shot = ShotUs + i * 60_000_000
+          doAssert k.srcPoint.isNaN == (i >= named)
+          doAssert k.t0Ms == 2.5 and k.firstSampleUs.get == shot + 2500, "shot " & $i
+          let at = int(f.traceEntry(i).offset) + SegdTraceHeaderSize + 2 * SegdBlockSize
+          doAssert raw[at - 1] == 0x1F and raw[at + SegdBlockSize - 1] == 0x20
+          doAssert beI64(raw, at) == utcUsToGpsUs(shot), "shot time " & $i
+          copy.writeTrace(k, Row)
+          # SEG-2 has one clock per file. Give each shot a file of its own.
+          let src = tmp / "shot.sgd"
+          var single = openSeismicWriter(src, f)
+          single.startSubset(f, [i])
+          single.writeTrace(f, i, Row)
+          doAssert single.close().count(sevError) == 0
+          for target in [skSegy, skSeg2]:
+            let dst = tmp / (if target == skSegy: "shot.sgy" else: "shot.sg2")
+            let log = convertFile(src, dst, ConvertOptions(target: target,
+              revision: SegyRevision(major: 2, minor: 1)))
+            doAssert log.count(sevError) == 0, $log
+            var converted = openSeismic(dst, keys = true)
+            let got = converted.traceKeys(0)
+            doAssert got.time == ShotTime + float64(i * 60) and got.t0Ms == 2.5
+            if target == skSegy: doAssert got.firstSampleUs.get == shot + 2500
+            converted.close()
+        doAssert copy.finishBytes() == raw, "rewritten gather with " & $named & " named"
+        f.close()
 
   block shot_stays:
     # Explicit receiverGather = false gives the same unstamped shot.

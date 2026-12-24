@@ -4,6 +4,11 @@
 
 ### Fixed
 
+- SEG-D Rev 3 records written from keys with Timestamps now have zero channel set start
+  and end times. Each trace states its shot time, even without a source station. Rewriting
+  the keys keeps the delay and the shot time separate.
+- Resizing a stamped set in a whole-record or subset `like:` copy keeps its original
+  start and end times, including nonzero times from older files.
 - SEG-D Rev 3 Timestamp clocks now include the signed first timing word and sample skew.
   Relative Timestamps supply delays when stated and leave the UTC clock unknown.
 - With a Timestamp and zero channel set start, `t0Ms` uses the trace header's own source

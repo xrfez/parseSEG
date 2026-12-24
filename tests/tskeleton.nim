@@ -6,6 +6,8 @@
 ##   trace header extensions != the descriptor's count)
 ## - mixed_orientation: the refusal removed (close wrote the file; expected
 ##   ValueError containing "give every trace of a channel set an orientation, or none")
+## - strict_receiver_gather: writing zero in the first and unnamed shots'
+##   Additional Source Info lost their explicit event times.
 ## - uniform_option_sets: a filler block written on a uniform shot gather
 ##   (the bare file gained an extension on each trace)
 
@@ -144,22 +146,16 @@ proc main*() =
     doAssert f.traceKeys(3).srcLine.isNaN and f.traceKeys(3).srcX.isNaN
     doAssert f.traceKeys(1).time == ShotTime + 60
     doAssert f.traceOrientation(3).get.rotationZ == 0.3'f32
-    # The shot at record time carries Additional Source Info with time 0.
-    let raw = readFile(path)
-    let rec = f.index.segdRecords[0]
-    var off = int(rec.headerBytes)
-    var sawZero, sawLater = false
-    for i in 0 .. 3:
-      let ext = off + SegdTraceHeaderSize
+    let raw = readBytes(path)
+    for i, offset in [0, 60, 120, 90]:
+      let ext = int(f.traceEntry(i).offset) + SegdTraceHeaderSize
+      var times: seq[int64] = @[]
       for b in 0 ..< the:
-        let at = ext + b * SegdBlockSize
-        if raw[at + SegdBlockSize - 1] == char(0x20):
-          var time = 0'i64
-          for k in 0 .. 7: time = (time shl 8) or int64(uint8(raw[at + k]))
-          if i == 0: sawZero = time == 0
-          elif time != 0: sawLater = true
-      off += SegdTraceHeaderSize + SegdBlockSize * int(the) + dataBytes(sd8058, 2)
-    doAssert sawZero and sawLater
+        let at = ext + int(b) * SegdBlockSize
+        if raw[at + SegdBlockSize - 1] == 0x20:
+          times.add beI64(raw, at)
+      doAssert times == @[utcUsToGpsUs(1_709_273_228_000_000'i64 + offset * 1_000_000)],
+        "explicit shot " & $i
     f.close()
 
   block mixed_orientation:

@@ -39,7 +39,7 @@
 ##   channel set that has channels and the sample count in an existing trace
 ##   header extension follow. A count of 0 is refused. A channel set with no
 ##   channels is left unchanged. A trace written with its own count leaves
-##   those headers unchanged.
+##   those headers unchanged. Rev 3 sets with Timestamps keep both set times.
 ##
 ## `overrides` (`HeaderOverride`) change named header fields of the written
 ## trace, so the input trace serves as a template: a stacked trace with a
@@ -76,7 +76,7 @@
 ## sets may then differ). The record length (the
 ## longest, over channel sets that have channels, of the trace length and the
 ## end time, so a negative start still covers the trace; a negative end time
-## is written as it is), each of those sets' end time (start plus count times
+## is written as it is), each unstamped set's end time (start plus count times
 ## the interval) and the sample count in each existing trace header extension
 ## follow; a count the headers cannot hold, or a count of 0, is refused the
 ## same way (a short-form record length of 000 is indeterminate, not 0). A
@@ -303,7 +303,7 @@ type
     t0Us: int32
     channel: int ## The trace number in its channel set (assigned when kept).
     recorded: float64 ## This trace's time, or the record's when the trace has none.
-    sample0UtcUs: int64
+    sample0GpsUs: int64
 
   SegdSetChannels = object
     ## The trace numbers a record's channel set has taken.
@@ -333,6 +333,8 @@ type
     ## SEG-2 key values that have no string to go in (`writeTrace` with keys).
     nsLine = "a source line other than the receiver line (SEG-2 has one LINE_ID)"
     nsZ = "an elevation without its location's X/Y"
+
+  StampedSets = HashSet[(int, int)] # Scan type and descriptor indexes.
 
   SubsetSet = object
     ## A channel set of a SEG-D record written from some of its traces.
@@ -392,6 +394,7 @@ type
     recMem: int           ## `recPath`'s `memoryId` (0 for a disk file).
     recIndex, recFirst, recLast, nextTrace: int
     recFormat: SegdSampleFormat
+    likeStamped: StampedSets
     likeTraces: seq[SegdTrace] ## Buffered traces of the like: record; written at its end.
     likeN: int                 ## The count the record's traces must share.
     likeSame: bool             ## Every buffered trace kept its source count.
@@ -1291,7 +1294,9 @@ proc setRev2End(c: var SegdChannelSetDescriptor, g1: SegdGeneralHeader1, n: int,
   if window != n:
     refuse(which & ": the channel set window would not read back as " & $n & " samples")
 
-proc setRev3End(c: var SegdChannelSetDescriptorRev3, n: int, which: string) =
+const TimestampBlockType = 0x42'u8
+
+proc setRev3End(c: var SegdChannelSetDescriptorRev3, n: int, which: string, stamped: bool) =
   if n < 0 or n > int(high(uint32)):
     refuse(which & ": " & $n & " samples do not fit a channel set")
   let interval = int64(c.samplingInterval)
@@ -1300,10 +1305,12 @@ proc setRev3End(c: var SegdChannelSetDescriptorRev3, n: int, which: string) =
   let endAt = int64(c.startTime) + int64(n) * interval
   if endAt < int64(low(int32)) or endAt > int64(high(int32)):
     refuse(which & ": an end time of " & $endAt & " µs does not fit a channel set")
-  c.endTime = int32(endAt)
+  # Keep the source window beside Timestamps, including legacy nonzero starts.
+  if not stamped: c.endTime = int32(endAt)
   c.numSamples = uint32(n)
 
-proc applySegdCount(rec: var SegdRecord, n, recNo: int, path: string) =
+proc applySegdCount(rec: var SegdRecord, n, recNo: int, path: string,
+    stamped = default(StampedSets)) =
   # Rewrites the headers a new sample count changes. The caller passes a copy.
   if n == 0:
     refuse(segdRec(recNo, path) & ": a sample count of 0 cannot be written")
@@ -1350,7 +1357,7 @@ proc applySegdCount(rec: var SegdRecord, n, recNo: int, path: string) =
           any = true
           let st = if c.scanTypeNumber > 0: c.scanTypeNumber else: i + 1
           let cs = if c.channelSetNumber > 0: int(c.channelSetNumber) else: j + 1
-          setRev3End(c[], n, segdRec(recNo, path) & ", " & setName(st, cs))
+          setRev3End(c[], n, segdRec(recNo, path) & ", " & setName(st, cs), (i, j) in stamped)
           let span = int64(n) * int64(c.samplingInterval)
           longest = max(longest, max(span, int64(c.endTime)))
     if not any:
@@ -1412,10 +1419,10 @@ proc rebuildSkew(rec: var SegdRecord, sets: openArray[SubsetSet]) =
   rec.gh1.skewBlocks = most
 
 proc applySubset(rec: var SegdRecord, sets: openArray[SubsetSet], recNo: int,
-    path: string) =
+    path: string, stamped = default(StampedSets)) =
   # Headers a subset changes: each channel set's channel count (0 when no kept
   # trace is in it), the Rev 2 skew bytes, the end time of a set whose count
-  # changed, and, when an end time changed or a set emptied, the record
+  # changed, and, when a count changed or a set emptied, the record
   # length. A set whose count is not known yet (-1) keeps its own. The
   # caller passes a copy.
   var recompute = false
@@ -1457,7 +1464,8 @@ proc applySubset(rec: var SegdRecord, sets: openArray[SubsetSet], recNo: int,
         else:
           c.channelsInSet = uint32(sets[at].kept)
           if sets[at].n > 0 and sets[at].n != sets[at].srcN:
-            setRev3End(c[], sets[at].n, segdRec(recNo, path) & ", " & setLabel(rec, i, j))
+            setRev3End(c[], sets[at].n, segdRec(recNo, path) & ", " & setLabel(rec, i, j),
+              (i, j) in stamped)
     for k in 0 ..< sets.len:
       # The trace length, whether the count changed or not: a set that starts
       # at a negative time ends before its traces do.
@@ -1492,7 +1500,7 @@ proc finishRecord(s: var WriterState) =
       refuse("SEG-D record " & $s.recIndex & " of " & s.recPath & " is incomplete: " &
         $s.likePos & " of the " & $s.likeKept.len & " traces of its subset were written")
     var rec = s.likeRec
-    applySubset(rec, s.likeSets, s.recIndex, s.recPath)
+    applySubset(rec, s.likeSets, s.recIndex, s.recPath, s.likeStamped)
     if rec.isRev3: noteRev3Sizes(rec, s.likeTraces)
     s.segd.writeRecordHeaders(rec)
     for t in s.likeTraces: s.segd.writeTrace(t)
@@ -1512,7 +1520,7 @@ proc finishRecord(s: var WriterState) =
       " were written (records are written whole)")
   var rec = s.likeRec
   if not s.likeSame:
-    applySegdCount(rec, s.likeN, s.recIndex, s.recPath)
+    applySegdCount(rec, s.likeN, s.recIndex, s.recPath, s.likeStamped)
     for t in s.likeTraces.mitems: setTraceCount(t, s.likeN)
     if rec.isRev3: noteRev3Sizes(rec, s.likeTraces)
   s.segd.writeRecordHeaders(rec)
@@ -1562,6 +1570,7 @@ proc startRecord(s: var WriterState, src: SeismicFile, trace, n: int, t: SegdTra
       if rec.gh3.dataSize != 0: rec.gh3.dataSize = uint64(data)
       if rec.gh3.recordSize != 0: rec.gh3.recordSize = uint64(data + rec.trailerRev3.len)
   s.likeRec = rec
+  s.likeStamped.clear()
   s.likeN = n
   s.likeSame = n == srcN
   s.likeTraces.setLen 0
@@ -1573,8 +1582,6 @@ proc startRecord(s: var WriterState, src: SeismicFile, trace, n: int, t: SegdTra
   s.recLast = last
   s.nextTrace = trace
   s.recFormat = fOut
-
-const TimestampBlockType = 0x42'u8
 
 func isSourceBlock(b: uint8): bool {.inline.} = b in 0x15'u8 .. 0x19'u8 or b == 0x1F'u8
 
@@ -1703,7 +1710,7 @@ proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
     let (st, cs) = (int(e.scanType), e.channelSetIndex)
     let known = st >= 0 and st < rec.scanTypes.len and cs >= 0 and
       cs < (if rec.layout == slRev2: rec.scanTypes[st].descriptors.len
-        else: rec.scanTypes[st].descriptorsRev3.len)
+      else: rec.scanTypes[st].descriptorsRev3.len)
     if not known: refuse("trace " & $k & " of " & src.path & " has no known channel set")
     var at = -1
     for i in 0 ..< sets.len:
@@ -1719,6 +1726,7 @@ proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
     rec.format = some(fOut)
   rec.applyRecordPatch(s.subPatch)
   s.likeRec = rec
+  s.likeStamped.clear()
   s.vctxKey = ""
   s.likeSets = sets
   s.likeSetOf = setOf
@@ -1917,6 +1925,8 @@ proc writeSegd[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
     t.samples = newSeq[byte](dataBytes(s.recFormat, n))
     # 8015 fractions as the input was read: its convention is the file's.
     encodeSamples(s.recFormat, samples, t.samples, src.index.codecs[r].twosComplement8015)
+    if t.layout == slRev3 and findBlock(t.extensions, TimestampBlockType) >= 0:
+      s.likeStamped.incl (int(e.scanType), e.channelSetIndex)
     s.likeTraces.add t
     if flip: s.likeSame = false
     s.nextTrace = trace + 1
@@ -1963,14 +1973,13 @@ proc positionBlock(x, y, z: float64, valid: bool, stanza: uint16): SegdPositionB
     blockType3: BlockTypePosition3)
 
 const
-  SegdTimeMin = -631152000.0 ## 1950-01-01T00:00:00 UTC: the earliest GH#1 year.
-  SegdTimeMax = 2524608000.0 ## 2050-01-01T00:00:00 UTC: past the latest GH#1 year.
+  SegdTimeMin = -631152000.0    ## 1950-01-01T00:00:00 UTC: the earliest GH#1 year.
+  SegdTimeMax = 2524608000.0    ## 2050-01-01T00:00:00 UTC: past the latest GH#1 year.
   BlockTypeSourceInfo = 0x20'u8 ## Additional Source Info: source event time.
 
-func segdExtCount(hasPos, hasOrient, hasSrc, hasSrcInfo, hasSrcPos, stamped: bool): int {.inline.} =
+func segdExtCount(hasPos, hasOrient, hasSrc, hasSrcPos, stamped: bool): int {.inline.} =
   # THE#1 plus the optional blocks. Each Position takes three blocks.
-  1 + 3 * ord(hasPos) + ord(hasSrc) + ord(hasSrcInfo) + 3 * ord(hasSrcPos) +
-    ord(stamped) + ord(hasOrient)
+  1 + 3 * ord(hasPos) + ord(hasSrc) + 3 * ord(hasSrcPos) + 2 * ord(stamped) + ord(hasOrient)
 
 proc checkRotation(v: float32, what: string) =
   if v.isNaN or v == Inf or v == -Inf:
@@ -2109,28 +2118,20 @@ proc noteReceiver(s: var WriterState, k: TraceKeys, hasSt, hasXY: bool, channel:
     refuse("SEG-D record " & $s.segdRecNo & " is one receiver; trace channel " & $channel &
       " (" & $ct & ") has a different receiver")
 
-proc sourceExtBytes(k: TraceKeys, fileNo: int64, recorded, recTime: float64,
-    stanza: uint16, hasSrc, hasInfo, hasSrcPos: bool): seq[byte] =
+proc sourceExtBytes(k: TraceKeys, fileNo, shotGpsUs: int64, stanza: uint16,
+    stamped, hasSrcPos: bool): seq[byte] =
   # This trace's source, in the order the reader and the standard use: a
   # Source Description, Additional Source Info, then the source Position.
-  # The flags are the channel set's skeleton, so every trace of the set
-  # carries the same blocks. A trace that does not name a source gets 0/0
-  # and an invalid position; time 0 means the shot is at record time zero.
-  result = @[]
-  if not hasSrc and not hasInfo and not hasSrcPos: return
+  # A 0/0 station leaves the source unnamed without losing its shot time.
   let hasSt = knownStation(k.srcLine, k.srcPoint)
-  if hasSrc:
-    let sb = SegdSourceDescription(extFileNumber: uint32(fileNo),
+  let sb = SegdSourceDescription(extFileNumber: uint32(fileNo),
       sourceLineNumber: if hasSt: k.srcLine else: 0.0,
       sourcePointNumber: if hasSt: k.srcPoint else: 0.0,
       sourcePointIndex: if hasSt: uint8(k.srcIndex) else: 0'u8,
       sourceSetNumber: 1, depthIndex: 1, blockType: 0x1F)
-    result.add sb.encoded
-  if hasInfo:
-    let atRecord = not (hasSt or k.hasSourceXY) or sameNum(recorded, recTime)
-    var info = SegdAdditionalSourceInfo(
-      time: if atRecord: 0'i64 else: unixToTimestamp(recorded),
-      blockType: BlockTypeSourceInfo)
+  result = @(sb.encoded)
+  if stamped:
+    var info = SegdAdditionalSourceInfo(time: shotGpsUs, blockType: BlockTypeSourceInfo)
     for i in 0 ..< info.errorDescription.len: info.errorDescription[i] = ' '
     result.add info.encoded
   if hasSrcPos:
@@ -2228,14 +2229,13 @@ proc flushSegdKeys(s: var WriterState) =
     setOf[i] = found
     # The whole record can use set starts only if they give every first sample.
     stamped = stamped or p.timestampOverride or
-      utcUsToGpsUs(p.sample0UtcUs) != tzGps + setT0[found]
+      p.sample0GpsUs != tzGps + setT0[found]
     inc setCount[found]
     if p.keys.hasReceiverXY: setPos[found] = true
   let rg = opts.receiverGather
   # One skeleton per channel set: Rev 3 requires every trace of a set to
   # carry the same number of header extensions, equal to the descriptor.
   var setSrc = newSeq[bool](setType.len)
-  var setInfo = newSeq[bool](setType.len)
   var setSrcPos = newSeq[bool](setType.len)
   var setOrient = newSeq[bool](setType.len)
   for j, ct in setType:
@@ -2243,6 +2243,9 @@ proc flushSegdKeys(s: var WriterState) =
     var missing = -1
     for i, p in s.segdPending:
       if setOf[i] != j: continue
+      if rg:
+        if knownStation(p.keys.srcLine, p.keys.srcPoint) or p.keys.hasSourceXY: setSrc[j] = true
+        if p.keys.hasSourceXY: setSrcPos[j] = true
       if p.orientation.isSome: anyOrient = true
       elif missing < 0: missing = i
     if anyOrient and missing >= 0:
@@ -2250,25 +2253,19 @@ proc flushSegdKeys(s: var WriterState) =
         ": give every trace of a channel set an orientation, or none; trace channel " &
         $s.segdPending[missing].channel & " has none")
     setOrient[j] = anyOrient
-    if not rg: continue
-    for i, p in s.segdPending:
-      if setOf[i] != j: continue
-      let bearing = knownStation(p.keys.srcLine, p.keys.srcPoint) or p.keys.hasSourceXY
-      if bearing: setSrc[j] = true
-      if p.keys.hasSourceXY: setSrcPos[j] = true
-      if bearing and not sameNum(p.recorded, s.segdRecTime): setInfo[j] = true
+    setSrc[j] = stamped or setSrc[j]
   var traces = newSeq[SegdTrace](s.segdPending.len)
   for i, p in s.segdPending:
     let si = setOf[i]
-    let exts = segdExtCount(setPos[si], setOrient[si], setSrc[si], setInfo[si],
+    let exts = segdExtCount(setPos[si], setOrient[si], setSrc[si],
       setSrcPos[si], stamped)
     let ch = p.channel
     var t = SegdTrace(layout: slRev3, index: i, numSamples: opts.numSamples)
     var hdr = SegdTraceHeader(scanTypeNumber: 1, traceHeaderExtensions: uint8(exts),
       traceEdit: case p.keys.status
-        of tsDead: 1'u8
-        of tsUnknown: 0'u8 # stored as live: SEG-D has no unknown seismic status
-        of tsLive, tsAuxiliary: 0'u8)
+      of tsDead: 1'u8
+      of tsUnknown: 0'u8 # stored as live: SEG-D has no unknown seismic status
+      of tsLive, tsAuxiliary: 0'u8)
     var fileSmall = 0
     var fileExt = 0'u32
     setBcdOrExt(fileSmall, fileExt, fileNo, 4)
@@ -2299,15 +2296,12 @@ proc flushSegdKeys(s: var WriterState) =
       let pos = if k.hasReceiverXY: positionBlock(k.rcvX, k.rcvY, k.rcvZ, true, stanza)
         else: positionBlock(0, 0, NaN, false, 0)
       extBytes.add pos.encoded
-    # Receiver position first, so it does not follow a source description.
-    # A receiver gather then puts this trace's source here: the reader takes
-    # a trace's source from a Source Description in the extensions before the
-    # general header, and a Position that follows it is that source's.
-    if rg:
-      extBytes.add sourceExtBytes(p.keys, fileNo, p.recorded, s.segdRecTime, stanza,
-        setSrc[si], setInfo[si], setSrcPos[si])
+    # A position after the source description belongs to the source.
+    if setSrc[si]:
+      extBytes.add sourceExtBytes(p.keys, fileNo, p.sample0GpsUs - p.t0Us, stanza,
+        stamped, setSrcPos[si])
     if stamped:
-      extBytes.add SegdTimestampHeader(timeZeroOfData: utcUsToGpsUs(p.sample0UtcUs),
+      extBytes.add SegdTimestampHeader(timeZeroOfData: p.sample0GpsUs,
         blockType: TimestampBlockType).encoded
     if setOrient[si]:
       extBytes.add orientationBlock(p.orientation.get, p.recorded).encoded
@@ -2375,17 +2369,18 @@ proc flushSegdKeys(s: var WriterState) =
   rec.gh3 = SegdGeneralHeader3(timeZero: tzGps, blockType: BlockTypeGeneralHeader3)
   var descs: seq[SegdChannelSetDescriptorRev3] = @[]
   for j, ct in setType:
-    let endUs = float64(setT0[j]) + span
     var d = SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: uint16(j + 1),
-      channelType: uint8(ord(ct)), startTime: setT0[j], numSamples: uint32(opts.numSamples),
+      channelType: uint8(ord(ct)), numSamples: uint32(opts.numSamples),
       descaleMultiplier: 1.0, channelsInSet: uint32(setCount[j]),
       samplingInterval: uint32(opts.sampleIntervalUs), arrayForming: 1,
       traceHeaderExtensions: uint8(segdExtCount(setPos[j], setOrient[j], setSrc[j],
-        setInfo[j], setSrcPos[j], stamped)), verticalStack: 1,
+        setSrcPos[j], stamped)), verticalStack: 1,
       blockType1: BlockTypeChannelSet1, blockType2: BlockTypeChannelSet2,
       blockType3: BlockTypeChannelSet3)
     for i in 0 ..< d.description.len: d.description[i] = ' '
-    d.endTime = int32(endUs) # in range: writeSegdKeys refuses a window past it
+    if not stamped:
+      d.startTime = setT0[j]
+      d.endTime = int32(float64(setT0[j]) + span)
     descs.add d
   rec.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: descs)]
   computeRev3Sizes(rec, traces)
@@ -2500,7 +2495,11 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
     if exact.isSome: exact.get
     elif s.segdHaveRec and recorded == s.segdRecTime: s.segdZeroUtcUs + t0
     else: int64(round(recorded * 1e6)) + t0
-  # Keep the subtraction in UTC so a leap second in the delay cannot move record zero.
+  let sampleGps = if probe.extensions.len > 0: beI64(probe.extensions, 0)
+    else: utcUsToGpsUs(sample0UtcUs)
+  if sampleGps < low(int64) + max(t0, 0) or sampleGps > high(int64) + min(t0, 0):
+    refuse("SEG-D shot time does not fit a timestamp for trace channel " & $num)
+  # Keep record zero in UTC, but subtract the trace delay on the file clock.
   if not s.segdHaveRec: s.segdZeroUtcUs = sample0UtcUs - t0
   if (not k.rcvZ.isNaN and not k.hasReceiverXY) or (not k.srcZ.isNaN and not k.hasSourceXY):
     inc s.segdNoZ
@@ -2509,7 +2508,7 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
   s.segdPending.add SegdKeyTrace(keys: k, channelType: channelType, samples: raw,
     timestampOverride: probe.extensions.len > 0,
     overrides: ov, orientation: orientation, t0Us: t0, channel: num, recorded: recorded,
-    sample0UtcUs: sample0UtcUs)
+    sample0GpsUs: sampleGps)
   s.segdHaveRec = true
   s.segdRecNo = recNo
 
@@ -2629,10 +2628,10 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## subset changes: each channel set's channel count (0 for a set with no
   ## kept trace, which keeps its descriptor); in Rev 2 the skew bytes, which
   ## are rebuilt from the kept channels (each keeps its own byte) with as
-  ## many skew blocks as the longest scan type needs; the end time and sample
-  ## count of a channel set whose traces are written with a new count; the
+  ## many skew blocks as the longest scan type needs; the new sample count
+  ## and, for a set without Timestamps, its corresponding end time; the
   ## record length (the longest trace length or end time over the sets that
-  ## have traces, recomputed only when an end time changed or a set emptied);
+  ## have traces, recomputed when a count changes or a set empties);
   ## the trace header sample counts of traces written with a new count; and,
   ## in Rev 3, the General Header #3 sizes. The traces of one channel set
   ## share one count; sets may differ. Otherwise the SEG-D rules of
@@ -2864,19 +2863,11 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## index and coordinates must agree, or this raises `ValueError` naming
   ## that trace's channel. Each trace's source is a Source Description
   ## block (0x1F) in its own header extensions, which is where the reader
-  ## and other software take a per-trace source; a Position block follows
-  ## it for that source's coordinates, and Additional Source Info follows
-  ## the description. Rev 3 requires every trace of a channel set to carry
-  ## the same header extensions, equal to the descriptor's count, so the
-  ## set's skeleton is fixed before the first trace is written (the record
-  ## is buffered until the next record or `close`). If any trace of the set
-  ## has a source description or a source position, every trace gets those
-  ## blocks: 0/0 and an invalid position where the trace has none. If any
-  ## source-bearing trace is not at record time zero, every trace of the set
-  ## gets Additional Source Info; a shot at record time zero, or a trace
-  ## with no source, is written with time 0 (at record time zero). The file
-  ## keeps write order. Sort by source line then source point before writing;
-  ## the writer does not sort.
+  ## and other software take a per-trace source. A Position block for the
+  ## source's coordinates follows any Additional Source Info. All traces
+  ## of the set have the descriptor's extension count. Missing stations
+  ## use 0/0 and missing positions use an invalid position block when
+  ## another trace in the set has one. The file keeps write order.
   ## An unset depth index (`depthIndex` 0) is written, and reads back, as 1
   ## (the standard forbids 0; 1 is the shallowest). The source description's
   ## depth index, which the keys do not carry, is written as 1. A reshoot
@@ -2912,8 +2903,10 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## `time` reads back as record time zero (`toRecordTimeZero`). Otherwise,
   ## or with a `timestamp.timeZeroOfData` override (GPS microseconds; zero
   ## means not set and is refused), every trace has a Timestamp and `time`
-  ## reads back as the first sample
-  ## (`toFirstSample`).
+  ## reads back as the first sample (`toFirstSample`). Then both channel
+  ## set times are zero. Each trace has a Source Description followed by
+  ## Additional Source Info giving sample 0 minus the delay, even without
+  ## a source station. An override must leave the shot time in int64 range.
   ## `orientation` (`some` of a `TraceOrientation`, or none) writes one
   ## Orientation header (0x60) last in that trace's extensions. Its
   ## timestamp is `time` when that is set, otherwise the trace's recording

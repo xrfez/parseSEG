@@ -281,11 +281,13 @@ Options and rules:
   with its own source count and the traces so far were too: those are accepted even
   when channel sets differ. The record length is the longest,
   over channel sets that have channels, of the trace length and the end time, so a
-  negative start still covers the trace; a negative end time is written as it is. Each
-  of those sets' end time and the sample count in an existing trace header extension
-  follow. A count of 0 is refused (a short-form record length of 000 is indeterminate,
-  not 0), and nothing of that record is written. A channel set with no channels is left
-  unchanged. A trace written with its own count leaves those headers unchanged.
+  negative start still covers the trace. Existing trace header extensions get the new
+  count. A Rev 3 channel set with Timestamps keeps its original start and end times
+  in both whole records and subsets, including nonzero times from older files.
+  Other sets get the new end time, even when negative. A count of 0 is refused (a
+  short-form record length of 000 is indeterminate, not 0), and nothing of that record
+  is written. A channel set with no channels is left unchanged. A trace written with its
+  own count leaves those headers unchanged.
 - **Which traces.** SEG-Y and SEG-2 traces can be written in any order and any subset (a
   declared Rev 2 trace count becomes the number written). SEG-D records are written
   whole, each record's traces in input order: a record ends when a trace of another record
@@ -478,8 +480,11 @@ If every trace starts at record time zero plus its channel set's delay to the
 microsecond, the set start alone gives the delay. The writer omits Timestamp blocks (0x42)
 and `time` reads back as record time zero (`toRecordTimeZero`). Otherwise, or if you override
 `timestamp.timeZeroOfData` (GPS microseconds; zero means not set and is refused), every trace
-in the record carries a Timestamp
-and `time` reads back as the first sample (`toFirstSample`).
+in the record carries a Timestamp and `time` reads back as the first sample (`toFirstSample`).
+Both channel set times are then zero. Each trace carries a Source Description followed by
+Additional Source Info with the shot time, even if the source station is unknown. The writer
+subtracts the delay from the Timestamp in whole microseconds. An override that puts the
+shot time outside the signed 64-bit range raises `ValueError`.
 If you change `keys.time` by at least one microsecond, both the SEG-D and SEG-Y writers use
 the new clock. The origin still tells them whether it includes the delay.
 
@@ -490,8 +495,9 @@ with `status` `tsUnknown` is written as a live trace and reads back `tsLive` on 
 channel; on an auxiliary channel type it reads back `tsAuxiliary`. A channel number that is given
 twice in one channel set is refused; NaN assigns the lowest number the set has not used. A window
 whose end does not fit the channel set's end time is refused, and so is a window longer than
-2^32 - 1 µs (refused when the writer opens). A channel set ends at its start plus the sample
-count times the interval. Two samples at 1 ms with a 2.5 ms delay span 2.5 to 4.5 ms.
+2^32 - 1 µs (refused when the writer opens). Without Timestamps a channel set ends at its
+start plus the sample count times the interval. Two samples at 1 ms with a 2.5 ms delay
+give set times of 2.5 and 4.5 ms without Timestamps and 0 and 0 with them.
 An infinite coordinate or elevation is refused, and so
 are coordinates with units unknown and no `crsText`. A recording time outside 1950-2049 is refused.
 Pass `orientation = some(att)` to give a trace a SEG-D Orientation header (0x60): the three
@@ -512,18 +518,16 @@ The receiver's line, point, index and coordinates must agree within the record; 
 differs is refused, and the message names that trace's channel. Each trace's source line,
 point and index go in a Source Description block (0x1F) in that trace's header extensions,
 which is where the reader, and other software, take a per-trace source (the general header
-holds one source for the whole record, so it cannot). A Position block follows the
-description for that shot's coordinates. Rev 3 requires every trace of a channel set to
+holds one source for the whole record, so it cannot). The shot's Position block follows
+the description and any Additional Source Info. Rev 3 requires every trace of a channel set to
 carry the same header extensions, equal to the descriptor's count, so the writer fixes the
 set's skeleton before it writes the first trace (the record is buffered until the next
 record or `close`). If any trace of the set has a source description or a source position,
-every trace gets those blocks: 0/0 and an invalid position where the trace has none. If any
-source-bearing trace is not at the record's time zero, every trace of the set gets
-Additional Source Info; a shot at record time zero is written with time 0, which the
-standard reads as at record time zero. A gather with distinct shot times keeps a Timestamp
-for each trace's first sample. The file keeps
-write order. Sort by source line then source point before writing (one system sorts by shot
-time); the writer does not sort. A record of only auxiliary traces is allowed, for example a
+every trace gets those blocks, with 0/0 and an invalid position where the trace has none.
+A gather with distinct shot times gives each trace a Timestamp for its first sample
+and an explicit shot time, including the first shot. The file keeps write order.
+Sort by source line then source point before writing if needed. A record of only auxiliary
+traces is allowed, for example a
 vibrator pilot recorded for several sweeps: pass `sctSourceRefPilot`, `sctSourceRefSweep` or
 another auxiliary channel type, and `tsAuxiliary`. The reader reports `gkReceiver` when a
 record has one receiver and more than one distinct source station (line, point, index and

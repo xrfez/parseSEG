@@ -16,6 +16,10 @@
 ## - lengths_are_n_times_dt: the window was (N - 1) x dt again (12 samples at
 ##   1 ms wrote 11 ms in the record length and the channel set end; the
 ##   2000 ms file came back as 1998 ms)
+## - shot_out_of_range: an extreme override accepted an unrepresentable shot.
+## - stamped_resize: recomputing the stamped end changed 0/0 to 0/3000.
+## - record_timestamps: keeping the delay in stamped descriptors gave 2500/4500.
+##   Omitting the trace's description or source info broke the raw block walk.
 ## - record_timestamps: always writing 0x42 gave two extensions at both
 ##   2.5 and 0 ms. Ignoring a later trace lost both stamps. An empty
 ##   override probe refused timestamp.timeZeroOfData before writing.
@@ -103,11 +107,20 @@ proc main*() =
       [headerOverride("timestamp.timeZeroOfData", utcUsToGpsUs(1_709_273_288_000_000'i64))])
     doAssert w.finishBytes().len > 0
 
+  block shot_out_of_range:
+    for (stamp, delay) in [(low(int64), 2.5), (high(int64), -2.5)]:
+      var w = openSeismicWriterBytes(opts(2))
+      var k = initTraceKeys()
+      k.record = 1
+      k.t0Ms = delay
+      expect("shot time"):
+        w.writeTrace(k, [1'f32, 2], [headerOverride("timestamp.timeZeroOfData", stamp)])
+
   block record_timestamps:
     const ShotUs = 1_709_273_228_000_000'i64
     proc checkRecord(delayUs: int, offsets: openArray[int], stamped: bool, override = false) =
       # Three general headers, one three-block descriptor per channel type,
-      # then just THE#1 and any Timestamp in each trace's extensions.
+      # then THE#1 and, when stamped, the source pair and Timestamp.
       var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
       for i, offset in offsets:
         var k = initTraceKeys()
@@ -127,17 +140,22 @@ proc main*() =
         else:
           w.writeTrace(k, [1'f32, 2], channelType = ct)
       let raw = w.finishBytes()
-      let count = if stamped: 2 else: 1
+      let count = if stamped: 4 else: 1
       var at = (1 + offsets.len) * 3 * SegdBlockSize
       for i, offset in offsets:
         let cs = (1 + i) * 3 * SegdBlockSize
-        doAssert beI32(raw, cs + 4) == delayUs
-        doAssert beI32(raw, cs + 8) == delayUs + 2000
+        doAssert beI32(raw, cs + 4) == (if stamped: 0 else: delayUs), "set start"
+        doAssert beI32(raw, cs + 8) == (if stamped: 0 else: delayUs + 2000), "set end"
         doAssert int(raw[cs + 27]) == count, "descriptor count at delay " & $delayUs
         doAssert int(raw[at + 9]) == count
         at += SegdTraceHeaderSize + SegdBlockSize
         doAssert raw[at - 1] == 0x40
         if stamped:
+          doAssert raw[at + SegdBlockSize - 1] == 0x1F
+          at += SegdBlockSize
+          doAssert raw[at + SegdBlockSize - 1] == 0x20
+          doAssert beI64(raw, at) == utcUsToGpsUs(ShotUs + offset), "source time"
+          at += SegdBlockSize
           doAssert beI64(raw, at) == utcUsToGpsUs(ShotUs + offset + delayUs)
           at += SegdBlockSize
           doAssert raw[at - 1] == 0x42
@@ -161,6 +179,36 @@ proc main*() =
     checkRecord(2500, [0, 1_000_000], true)
     checkRecord(2500, [0, 1], true)
     checkRecord(2500, [0, 1, 0], true, override = true)
+
+  block stamped_resize:
+    const Cs = 3 * SegdBlockSize
+    for (stamped, start, finish) in [(true, 0'i32, 0'i32), (true, 2500'i32, 4500'i32),
+        (false, 0'i32, 3000'i32)]:
+      var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+      for offset in [0, 60]:
+        var k = initTraceKeys()
+        k.record = 1
+        k.time = if stamped: ShotTime + float64(offset) else: ShotTime
+        k.t0Ms = if stamped: 2.5 else: 0.0
+        w.writeTrace(k, [1'f32, 2])
+      var src = w.finishBytes()
+      src.putBeI32(Cs + 4, start)
+      src.putBeI32(Cs + 8, if stamped: finish else: 0)
+      var f = openSeismicBytes(src, "resize")
+      for subset in [false, true]:
+        var u = openSeismicWriterBytes(f, "resized")
+        if subset: u.startSubset(f, [1])
+        if not subset: u.writeTrace(f, 0, [1'f32, 2, 3])
+        u.writeTrace(f, 1, [1'f32, 2, 3])
+        let raw = u.finishBytes()
+        doAssert beI32(raw, Cs + 12) == 3
+        doAssert beI32(raw, Cs + 4) == start
+        doAssert beI32(raw, Cs + 8) == finish, "stamped end " & $beI32(raw, Cs + 8)
+        var g = openSeismicBytes(raw, "resized", keys = true)
+        doAssert g.len == (if subset: 1 else: 2)
+        doAssert g.maxSamples == 3 and g.traceKeys(g.len - 1).t0Ms == (if stamped: 2.5 else: 0.0)
+        g.close()
+      f.close()
 
   block nanosecond_clocks:
     # Shots on a clock finer than a microsecond, one trace each, 2.5 ms delay.
@@ -311,8 +359,10 @@ proc main*() =
     let raw = w.finishBytes()
     var at = 6 * SegdBlockSize
     for offset in 0..1:
-      doAssert raw[at + 9] == 2, "exact clocks 1 us apart must keep both stamps"
-      at += SegdTraceHeaderSize + SegdBlockSize
+      doAssert raw[at + 9] == 4, "exact clocks 1 us apart must keep both stamps"
+      at += SegdTraceHeaderSize + 2 * SegdBlockSize
+      doAssert beI64(raw, at) == utcUsToGpsUs(ZeroUs + offset)
+      at += SegdBlockSize
       doAssert raw[at + SegdBlockSize - 1] == 0x42
       doAssert beI64(raw, at) == utcUsToGpsUs(ZeroUs + DelayUs + offset)
       at += SegdBlockSize + dataBytes(sd8058, 2)
@@ -513,7 +563,8 @@ proc main*() =
     expect("at least 1"):
       discard openOut(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 0))
     expect("groups of 4"):
-      discard openOut(path, SegdOutputOptions(format: sd8015, sampleIntervalUs: 1000, numSamples: 2))
+      discard openOut(path, SegdOutputOptions(format: sd8015, sampleIntervalUs: 1000,
+          numSamples: 2))
     expect("metres or feet"):
       discard openOut(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
         units: cuDegrees))

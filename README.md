@@ -142,6 +142,9 @@ input's headers do not hold, pass the trace's keys: `w.writeTrace(f, i, t, 0, f.
 When writing SEG-D Rev 3 from keys, record time zero is the first trace's sample 0 minus
 its delay. Undated traces start at record time zero plus their channel set's delay. The writer
 omits Timestamp blocks if those set delays give every trace's start and no Timestamp is overridden.
+With Timestamps, both channel set times are zero. Each trace gives its own shot time
+even when the source station is unknown. A `like:` copy keeps a stamped set's original
+times when the sample count changes.
 Use `firstSampleUs` for the first sample's UTC time on reread, with or without a Timestamp.
 
 ### Edit headers in place
