@@ -2600,7 +2600,7 @@ Raises: CatchableError.
 
 Tape drives as record sources and sinks.
 
-`TapeDevice` is the minimal drive interface (block read/write, tape marks, positioning, status). Real drives implement it in `tape_linux` and `tape_windows`. `MemoryTape` implements it in memory; it is both the memory backend and the mock drive used to test tape logic without hardware. `DeviceSource`/`DeviceSink` adapt any `TapeDevice` to the record layer.
+`TapeDevice` is the minimal drive interface (block read/write, tape marks, positioning, status). Real drives implement it in `tape_linux` and `tape_windows`. `MemoryTape` implements it in memory; it is both the memory backend and the mock drive used to test tape logic without hardware. `openImageTape` (in `tapeimage`) opens a read-only device backed by an image file. `DeviceSource`/`DeviceSink` adapt any `TapeDevice` to the record layer.
 
 ### `DefaultMaxBlockSize`
 
@@ -3070,7 +3070,7 @@ Raises: IOError, IOError.
 method readBlock(t: ImageTape; buf: var openArray[byte]; n: var int): RecordKind
 ```
 
-Reads a block or mark. A block larger than `buf` raises `IOError` at the same position.
+Reads a block or mark. A cut payload raises `IOError` before checking the buffer size. A block larger than `buf` raises `IOError` at the same position.
 
 Raises: CatchableError.
 
@@ -3130,7 +3130,7 @@ Raises: CatchableError.
 method status(t: ImageTape): TapeStatus
 ```
 
-Reports position and write protection. After a backward skip leaves the block number unknown, reads the length words from the start of the section to recover it. Raises `IOError` if it encounters damaged framing.
+Reports position and write protection. After a backward skip leaves the block number unknown, reads the length words from the start of the section to recover it. A damaged next length word leaves `atEndOfData` false. The next read reports the damage.
 
 Raises: CatchableError.
 

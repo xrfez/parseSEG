@@ -4,6 +4,8 @@
 ## Removing the short-buffer check fails positioning. Ending the read at the
 ## second mark fails the middle-mark read. Omitting the end-of-data jump fails
 ## the random walk. Removing the framing checks breaks the gap and damage fixtures.
+## Propagating a damaged next header from status loses the known position.
+## Checking the buffer before the image size reports a cut record as oversized.
 
 import std/[assertions, os, random, strutils, tempfiles]
 import parseSEG
@@ -64,9 +66,12 @@ proc compareSpace(image, memory: TapeDevice; count: int; context: string) =
 proc checkDamage(image: TapeDevice; path: string; offset: int; reason: string) =
   var n = -1
   var buf: array[16, byte]
+  let expected = TapeStatus(fileNumber: 1, blockNumber: 1, writeProtected: true)
   for operation in 0..2:
     image.rewind()
     doAssert image.readBlock(buf, n) == rkTapeMark
+    doAssert image.readBlock(buf, n) == rkData
+    doAssert image.status() == expected, reason & ": position before damage"
     try:
       case operation
       of 0: discard image.readBlock(buf, n)
@@ -77,6 +82,8 @@ proc checkDamage(image: TapeDevice; path: string; offset: int; reason: string) =
       doAssert false, reason & ": damage reported as an end of tape"
     except IOError as e:
       doAssert path & ": byte " & $offset & ":" in e.msg and reason in e.msg, e.msg
+    doAssert image.status() == expected, reason & ": position after failed operation " &
+      $operation
 
 when defined(posix):
   proc checkLargeImage(path: string) =
@@ -200,7 +207,9 @@ proc main*() =
     compareStatus(image, memory, "before first mark")
 
   block damaged_images:
+    const goodPrefix = "\0\0\0\0\x02\0\0\0ab\x02\0\0\0"
     for (suffix, offset, reason) in [
+        ("\xFF\xFF\xFF\x0F", 4, "ends inside a 268435455-byte record"),
         ("\x02\0", 0, "record header"),
         ("\x04\0\0\0ab", 4, "4-byte record"),
         ("\x01\0\0\0a", 5, "record padding"),
@@ -209,10 +218,10 @@ proc main*() =
         ("\x02\0\0\0ab\x03\0\0\0", 6, "does not match header"),
         ("\x02\0\0\x80", 0, "record class"),
         ("\xFE\xFF\xFF\xFF\xFF\xFF", 4, "record header")]:
-      writeFile(path, "\0\0\0\0" & suffix)
+      writeFile(path, goodPrefix & suffix)
       let image: TapeDevice = openImageTape(path)
       defer: image.close()
-      checkDamage(image, path, offset + 4, reason)
+      checkDamage(image, path, goodPrefix.len + offset, reason)
     doAssertRaises IOError:
       discard openImageTape(tmp / "missing.tap")
 

@@ -168,6 +168,8 @@ proc advance(t: ImageTape; buf: var openArray[byte]; n: var int;
     of rkData:
       let len = int(word)
       when reading:
+        if t.size - offset < len:
+          truncatedBlock(len, offset)
         if len > buf.len:
           raise newException(IOError, "block of " & $len &
             " bytes exceeds the " & $buf.len & "-byte read buffer")
@@ -190,7 +192,8 @@ proc advance(t: ImageTape; buf: var openArray[byte]; n: var int;
 
 method readBlock*(t: ImageTape; buf: var openArray[byte]; n: var int): RecordKind {.
     raises: [CatchableError].} =
-  ## Reads a block or mark. A block larger than `buf` raises `IOError` at the same position.
+  ## Reads a block or mark. A cut payload raises `IOError` before checking the buffer size.
+  ## A block larger than `buf` raises `IOError` at the same position.
   n = 0
   t.requireOpen()
   result = t.advance(buf, n, reading = true)
@@ -244,7 +247,7 @@ method spaceToEndOfData*(t: ImageTape) {.raises: [CatchableError].} =
 method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
   ## Reports position and write protection. After a backward skip leaves the block number
   ## unknown, reads the length words from the start of the section to recover it.
-  ## Raises `IOError` if it encounters damaged framing.
+  ## A damaged next length word leaves `atEndOfData` false. The next read reports the damage.
   t.requireOpen()
   var offset = t.offset
   var word: uint32
@@ -261,11 +264,14 @@ method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
       t.blocks = blocks
     offset = t.offset
     setFilePos(t.f, offset)
-    let next = readHeader(t.f, offset, word)
+    let atEndOfData = try:
+        readHeader(t.f, offset, word) == rkEndOfData
+      except SegError:
+        false
     result = TapeStatus(fileNumber: t.marks.len, blockNumber: t.blocks,
       atBeginning: t.marks.len == 0 and t.blocks == 0,
       atTapeMark: t.marks.len != 0 and t.blocks == 0,
-      atEndOfData: next == rkEndOfData, writeProtected: true)
+      atEndOfData: atEndOfData, writeProtected: true)
   except SegError as e:
     raise t.imageError(e.offset, e.msg)
   except IOError as e:

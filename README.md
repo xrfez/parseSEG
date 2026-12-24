@@ -17,6 +17,7 @@ needs no parser of its own per format.
   raises on undecodable samples. Pass a log to get zero rows and diagnostics.
 - **Files in memory** can be written and read with no temporary file.
 - **Tape images** can be opened read-only with `openImageTape` to navigate and copy sections.
+  `status()` still reports the tape position when the next length word is damaged.
 
 **Measured:** a fixed-length SEG-Y file of 10 M traces (12.4 GB) opens in about 20 ms when
 it is already in the page cache ([method and machine](docs/benchmarks.md)).

@@ -204,12 +204,15 @@ call, `(-1, -1)`, reports completion and the copy ignores its answer. You own bo
 Use `openImageTape(path)` to open a SIMH `.tap` image as a read-only `TapeDevice`.
 Pass `padOdd = false` for E11 images. The same `copySection` loop works on the image
 and keeps the section numbers of consecutive marks. Close the device when finished.
-Damaged framing raises `IOError` with the image path and byte offset.
+Reads and spacing operations report damaged framing with an `IOError` that gives the image
+path and byte offset.
 
 `TapeDevice` can rewind, skip tape marks and jump to the end of recorded data. A skip that runs
 out of recorded data or reaches the beginning before finding its marks raises `TapeEndError`. On
 Windows the drive reports whether the head is at the beginning, and the file number is tracked
 from rewind. On an image, `status().fileNumber + 1` gives the one-based section number.
+If the next length word is damaged, `status()` reports the position with `atEndOfData` false.
+The next read reports the damage.
 
 Use `sectionContent` to identify a section from its opening blocks and read its label fields and
 first SEG-D shot number when available. `startsSegyFile` recognizes another SEG-Y file at a block
