@@ -23,6 +23,8 @@
 
 - Closing a tape-image sink raises `IOError` if its final flush fails. The
   handle is released even when closing fails.
+- Tape copies propagate sink exceptions. SEG-D copying reports files with no shots and
+  checks progress within a shot, stopping at the shot boundary if cancelled.
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
   its own station: it names both. Runs overlap only when they share a channel

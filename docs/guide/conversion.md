@@ -123,6 +123,12 @@ Streams: `convertSegy(src, sink)`, `convertSegdToSegy(src, sink)` and
 `convertSegdRevision(src, sink)` work on any `RecordSource`/`RecordSink`, tape images and
 tape devices included.
 
+Use `copySegd(path, sink)` or `copySegy(path, sink)` to stream the original file bytes to
+tape. Each trace, including its headers, occupies one block. For blocks over 4 MiB, raise
+`maxBlockSize` when opening the device source for readback. A file cut exactly between
+traces or shots looks complete unless its header declares the count. A stop requested
+during a SEG-D shot lets that shot finish, including its mark in per-shot mode.
+
 ## Survey files: give the traces their geometry
 
 SEG-D 2.x headers usually carry station numbers but no coordinates, and some files not even

@@ -1,10 +1,25 @@
 ## Raw disk blocks copied to tape. Seen failing with the copy API absent,
 ## label and mark choices ignored, block bounds and layout checks bypassed,
 ## incomplete input treated as complete, and cancellation ignored.
+## Also tested with the no-shot check, sink exception propagation, progress
+## within shots, deferred cancellation, source naming and diagnostic order
+## broken, and with the Rev 2 trailer size, extended header check, declared
+## trace count and memory tape capacity check disabled individually.
 
-import std/[assertions, os, sequtils, strutils]
+import std/[assertions, options, os, sequtils, strutils]
 import parseSEG
 import ./utils/testutils
+
+type FailingSink = ref object of RecordSink
+  failure: ref CatchableError
+  failOnMark: bool
+
+method writeRecordImpl(s: FailingSink, data: openArray[byte]) =
+  if not s.failOnMark: raise s.failure
+  s.offset += data.len
+
+method writeTapeMarkImpl(s: FailingSink) =
+  raise s.failure
 
 func codeCount(log: DiagLog, code: DiagCode): int =
   for d in log:
@@ -37,11 +52,24 @@ proc segdBlocks(path: string): seq[int] =
     if trailer > 0: result.add trailer
     result.add 0
 
-proc makeSegdWithTrailer(src, dst: string) =
+proc makeSegdWithTrailer(src, dst: string, longTraces = false) =
   var d = readSegd(src)
-  d.records[0].record.trailerRev3 = newSeq[byte](SegdBlockSize)
-  d.records[0].record.trailerRev3[^1] = BlockTypeTrailerDescription
-  d.records[0].record.computeRev3Sizes(d.records[0].traces)
+  template shot: untyped = d.records[0]
+  if longTraces:
+    let format = shot.record.format.get
+    let n = int(ProgressStep) div dataBytes(format, 1) + 1
+    for scan in shot.record.scanTypes.mitems:
+      for channel in scan.descriptorsRev3.mitems:
+        channel.numSamples = uint32(n)
+    for trace in shot.traces.mitems:
+      var ext = trace.ext1Rev3.get
+      ext.numSamples = uint32(n)
+      trace.ext1Rev3 = some(ext)
+      trace.numSamples = n
+      trace.samples = newSeq[byte](dataBytes(format, n))
+  shot.record.trailerRev3 = newSeq[byte](SegdBlockSize)
+  shot.record.trailerRev3[^1] = BlockTypeTrailerDescription
+  shot.record.computeRev3Sizes(shot.traces)
   let sink = openDiskSink(dst)
   defer: sink.close()
   doAssert not writeSegd(sink, d).isFatal
@@ -101,8 +129,35 @@ proc main*() =
     for bytes in [newSeq[byte](), label]:
       writeBytes(path, bytes)
       let tape = newMemoryTape()
-      discard copySegd(path, newDeviceSink(tape), tapeMarkPerRecord = false)
+      let log = copySegd(path, newDeviceSink(tape), tapeMarkPerRecord = false)
+      doAssert log.has("contains no shots", sevFatal), "input with no shots must be fatal"
       doAssert tape.len == 0, "input with no shots must not put a mark or label on the tape"
+
+    writeBytes(path, recordBytes[0..0])
+    let tape = newMemoryTape()
+    let log = copySegd(path, newDeviceSink(tape))
+    doAssert log.count(sevFatal) == 1 and log.codeCount(dcTruncated) == 1 and
+      not log.has("contains no shots", sevFatal) and tape.len == 0,
+      "a fatal reader diagnostic must explain why the first shot could not be read"
+
+  block segdRev2Trailer:
+    let path = tmp / "trailer21.sgd"
+    let opts = SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1))
+    let converted = convertSegdRevision(record, path, opts)
+    doAssert not converted.isFatal, $converted
+    var bytes = readBytes(path)
+    var gh2 = readSegd(path, headersOnly = true).records[0].record.gh2.get
+    doAssert gh2.revisionMajor == 2 and gh2.revisionMinor == 1
+    gh2.generalTrailerBlocks = 2
+    bytes[SegdBlockSize..<2 * SegdBlockSize] = @(gh2.encoded)
+    bytes.add SegdTrailerBlock(trailerNumber: 1, channelType: 0xC).encoded
+    bytes.add SegdTrailerBlock(trailerNumber: 2, channelType: 0xC).encoded
+    writeBytes(path, bytes)
+    let tape = newMemoryTape()
+    let log = copySegd(path, newDeviceSink(tape))
+    doAssert not log.isFatal and tape.joined == bytes and
+      tape.layout == segdBlocks(path) and tape.layout[^2] == 2 * SegdBlockSize,
+      "the two Rev 2.1 trailer blocks must form one tape block before the mark"
 
   block segdMarkChoices:
     let perShot = newMemoryTape()
@@ -124,6 +179,18 @@ proc main*() =
     doAssert perFile.layout == @[label.len] & shotBlocks[0..^2] & recordBlocks & recordBlocks
     sink.writeTapeMark()
     doAssert perFile.layout[^2..^1] == @[0, 0]
+
+  block fullMemoryTape:
+    let tape = newMemoryTape()
+    tape.capacity = label.len + shotBytes.len + recordBlocks[0]
+    let sink = newDeviceSink(tape)
+    try:
+      discard copySegd(many, sink)
+      doAssert false, "a full tape must raise IOError"
+    except IOError as e:
+      doAssert "end of medium" in e.msg
+    doAssert tape.layout == @[label.len] & shotBlocks & @[recordBlocks[0]] and sink.fileIndex == 1,
+      "the full tape must have marks only for whole shots"
 
   block cutSegd:
     let tape = newMemoryTape()
@@ -181,6 +248,31 @@ proc main*() =
     doAssert log.has("exceeds the reader's size limit", sevFatal) and 0 notin tape.layout,
       "a skipped trailer must prevent a shot mark"
 
+  block oversizedSegdHeader:
+    let path = tmp / "oversized-header.sgd"
+    let rec = readSegd(shot, headersOnly = true).records[0].record
+    doAssert rec.extended.len == 0 and rec.external.len == 0
+    let length = DefaultMaxHeaderBytes + SegdBlockSize
+    var head = shotBytes[0..<shotBlocks[0]]
+    var gh1 = rec.gh1
+    gh1.extendedHeaderBlocks = BcdAllF
+    var gh2 = rec.gh2Rev3
+    gh2.extExtendedHeaderBlocks = uint32(length div SegdBlockSize)
+    head[0..<SegdBlockSize] = @(gh1.encoded)
+    head[SegdBlockSize..<2 * SegdBlockSize] = @(gh2.encoded)
+    writeBytes(path, head)
+    block:
+      let file = open(path, fmReadWriteExisting)
+      defer: file.close()
+      file.setFilePos(int64(head.len) + length)
+      file.write(readFile(shot)[head.len..^1])
+    let tape = newMemoryTape()
+    let log = copySegd(path, newDeviceSink(tape))
+    doAssert log.has("exceeds the reader's size limit", sevFatal) and tape.len == 0,
+      "a skipped extended header must leave the tape empty"
+    doAssert log[0].severity < sevFatal and log[log.len - 1].severity == sevFatal,
+      "SEG-D reader diagnostics must precede the copy fatal"
+
   block cancelSegd:
     let large = tmp / "large.sgd"
     let count = int(ProgressStep) div shotBytes.len + 1
@@ -199,6 +291,30 @@ proc main*() =
       progress = proc(done, total: int64): bool = done != total)
     doAssert log.codeCount(dcCancelled) == 1 and 0 notin tape.layout,
       "end callback must be able to cancel the SEG-D file mark"
+
+  block cancelWithinSegdShot:
+    let path = tmp / "long-shot.sgd"
+    makeSegdWithTrailer(shot, path, longTraces = true)
+    let longBlocks = segdBlocks(path)
+    let longBytes = readBytes(path)
+    let firstTraceEnd = int64(longBlocks[0]) + longBlocks[1]
+    writeBytes(path, longBytes & recordBytes)
+    for perShot in [true, false]:
+      let tape = newMemoryTape()
+      var ticks: seq[int64] = @[]
+      let progress: Progress = proc(done, total: int64): bool =
+        ticks.add done
+        done < ProgressStep
+      let log = copySegd(path, newDeviceSink(tape), tapeMarkPerRecord = perShot,
+          progress = progress)
+      doAssert ticks.len >= 2 and ticks[1] == firstTraceEnd,
+        "progress must reach the callback at a trace boundary inside the first shot"
+      doAssert log.codeCount(dcCancelled) == 1 and log.isFatal and tape.joined == longBytes,
+        "a mid-shot cancellation must stop after the first whole shot"
+      doAssert tape.layout == (if perShot: longBlocks else: longBlocks[0..^2]),
+        "a cancelled shot gets its shot mark in shot mode only"
+      doAssert ticks == @[0'i64, firstTraceEnd], "no progress calls after cancellation is requested"
+      doAssert log[log.len - 1].loc.file == path, "cancellation must name the SEG-D source"
 
   let survey = tmp / "survey.sgy"
   makeSegyWithTrailer(demoDir() / "survey.sgy", survey)
@@ -248,10 +364,39 @@ proc main*() =
     let second = copySegy(cut, newDeviceSink(secondTape))
     doAssert second.isFatal and 0 notin secondTape.layout, "a missing trailer must prevent a mark"
 
+  block missingDeclaredSegyTrace:
+    let cut = tmp / "missing-trace.sgy"
+    var bytes = surveyBytes[0..<int(y.traces[^1].offset)]
+    putNum(bytes, yLabel + 3513 - 1, uint64(y.traces.len), y.file.byteOrder)
+    putNum(bytes, yLabel + 3529 - 1, 0'i32, y.file.byteOrder)
+    writeBytes(cut, bytes)
+    let tape = newMemoryTape()
+    let log = copySegy(cut, newDeviceSink(tape))
+    doAssert log.has("before its declared trace or trailer count", sevFatal) and
+      tape.joined == bytes and 0 notin tape.layout, "a missing declared trace must prevent a mark"
+    doAssert log.has("the binary header declares", sevWarning) and
+      log[log.len - 1].severity == sevFatal, "SEG-Y reader diagnostics must precede the copy fatal"
+
+  block sinkExceptions:
+    let formatFailure = (ref SegFormatError)(msg: "sink block limit", offset: 123)
+    let cancelFailure = newException(SegCancelledError, "sink cancelled its own write")
+    for failure in [(ref CatchableError)(formatFailure), (ref CatchableError)(cancelFailure)]:
+      for onMark in [false, true]:
+        for (path, segd, perShot) in [(record, true, true), (record, true, false),
+            (survey, false, false)]:
+          let sink = FailingSink(failure: failure, failOnMark: onMark)
+          try:
+            if segd: discard copySegd(path, sink, tapeMarkPerRecord = perShot)
+            else: discard copySegy(path, sink)
+            doAssert false, "the sink exception must reach the caller"
+          except CatchableError as e:
+            doAssert e == failure, "the caller must receive the original sink exception"
+
   block cancelSegy:
     let tape = newMemoryTape()
     let log = copySegy(survey, newDeviceSink(tape), progress = cancelAt(ProgressStep))
     doAssert log.codeCount(dcCancelled) == 1 and log.isFatal, "SEG-Y cancellation must be diagnosed"
+    doAssert log[log.len - 1].loc.file == survey, "cancellation must name the SEG-Y source"
     var traces = 0
     while y.traces[traces].offset < ProgressStep: inc traces
     doAssert tape.layout == headerBlocks & repeat(traceBytes, traces),

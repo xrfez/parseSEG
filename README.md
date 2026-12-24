@@ -17,7 +17,8 @@ A skip that runs out of recorded data or reaches the beginning before finding it
 On Windows the drive reports whether the head is at the beginning, and the file number is tracked
 from rewind.
 Use `copySegd` and `copySegy` to stream disk files to a tape drive or image while preserving
-the original header and sample bytes.
+the original header and sample bytes. Each trace occupies one block. For blocks over 4 MiB,
+increase `maxBlockSize` when reading from the device.
 [Tape copy API](docs/api.md#streaming-readers-and-writers-disk-and-tape)
 
 - **Any file size.** One pass over the headers builds an index of about 24 bytes per trace without loading the whole file. By default, parseSEG reads network files unmapped. On Windows it maps only files on disks that cannot be unplugged, so even USB disks reported as fixed are [read unmapped](docs/guide/viewer.md#files-on-a-network-drive). A fixed-length SEG-Y file opens in milliseconds whatever its size: 12 GB and 10 M traces open in about 20 ms.

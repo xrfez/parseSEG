@@ -363,18 +363,23 @@ More SEG-Y records may follow the header in that block.
   unit label, when present and included, is a separate block. The default puts a mark after
   each shot. Set `tapeMarkPerRecord = false` for one mark after the file, preserving its
   boundary when copying multiple files to the same tape. This copy accepts variable-block,
-  demultiplexed SEG-D input.
+  demultiplexed SEG-D input. A file with no shots returns a fatal diagnostic and leaves
+  the sink untouched.
 - `copySegy(srcPath, sink, includeLabel = true, progress = nil): DiagLog` streams the original
   SEG-Y bytes. It writes the optional tape label, textual header, binary header, each
   extended text record, each trace, and each trailer record as separate blocks. It writes
   one file mark after success.
 - Both copies leave the sink open. After the last successful file, write one additional mark
   with `sink.writeTapeMark()` to finish the tape. Set `includeLabel = false` to omit a later
-  file's label. The `Progress` hook reports input bytes about every MiB at shot boundaries for
-  SEG-D and between blocks for SEG-Y, plus a final call on completion. Cancellation returns
-  fatal `dcCancelled` and leaves blocks already written on the sink. A cut input returns a
-  fatal diagnostic and can leave earlier blocks on the sink. Source open errors and sink
-  I/O errors can propagate.
+  file's label. Each trace occupies a single block the size of the entire trace, including its
+  headers. If any block exceeds 4 MiB, pass a larger `maxBlockSize` to `newDeviceSource` to read it.
+  The `Progress` hook reports input bytes about every MiB at trace boundaries within SEG-D shots
+  and between SEG-Y blocks, plus a final call on completion. A stop requested during a SEG-D shot
+  takes effect after the shot and its mark in per-shot mode. A cancelled copy returns fatal
+  `dcCancelled` naming the source. A detectable truncation returns a fatal diagnostic and can
+  leave earlier blocks on the sink. A file cut exactly between traces or shots looks complete
+  unless its header declares the count. Reader diagnostics precede any diagnostics from the
+  copy itself. Source open errors can propagate. The sink's exceptions reach the caller unchanged.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)
