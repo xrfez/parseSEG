@@ -5,6 +5,9 @@
 ## row's storage; no intermediate `seq` is built. This is the only place the
 ## format layers meet Arraymancer. SEG-Y, SEG-D and SEG-2 formats are separate enums,
 ## so `decodeTrace` overloads on the format type.
+##
+## The module re-exports Arraymancer's CPU tensor API (`arraymancer/tensor`
+## without its CUDA and OpenCL backends).
 
 # Arraymancer's CPU tensor modules, one by one: `arraymancer/tensor` also
 # imports its CUDA and OpenCL backends under `nimdoc`, which `nim doc` cannot

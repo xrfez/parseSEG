@@ -17,7 +17,7 @@
 ## Traces keep their raw sample bytes, so a read/write round trip is
 ## byte-identical; decode them into a Tensor with `decodeInto`. `readSegy` is
 ## a convenience that loads a whole (small) file. Large files should be
-## walked trace by trace; the indexed, memory-mapped access comes in task 6.1.
+## walked trace by trace.
 ##
 ## Spec rules applied (notes `segy_rev1.md` §6, `segy_rev2_1.md` §6):
 ## - optional 128-byte tape label before the textual header (a separate tape

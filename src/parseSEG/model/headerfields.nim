@@ -1,4 +1,4 @@
-## Header fields by name (task 8.2): read any header field of a mapped file
+## Header fields by name: read any header field of a mapped file
 ## as `<block>.<field>`, with the field names of the header types. The same
 ## names (and this module's block lookup) serve the in-place editor
 ## (`model/edit`).

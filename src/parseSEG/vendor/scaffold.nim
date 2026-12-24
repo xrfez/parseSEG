@@ -1,4 +1,4 @@
-## Vendor map scaffolding (task 7.1b): finds the vendor areas of a file that
+## Vendor map scaffolding: finds the vendor areas of a file that
 ## no loaded map or decoder handles, and writes a skeleton map for them, the
 ## starting point for describing a new vendor's layout.
 ##

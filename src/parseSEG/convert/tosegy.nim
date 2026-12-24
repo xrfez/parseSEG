@@ -1,4 +1,4 @@
-## Conversion to SEG-Y (task 8.6). `convertFile` (`convert.nim`) dispatches
+## Conversion to SEG-Y. `convertFile` (`convert.nim`) dispatches
 ## here for `target = skSegy`.
 ##
 ## - `convertSegy`: SEG-Y to SEG-Y, with a new revision (0, 1, 2.0 or 2.1),

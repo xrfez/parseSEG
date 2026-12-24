@@ -1,4 +1,4 @@
-## Conversion between revisions and standards (task 8.6), one module per
+## Conversion between revisions and standards, one module per
 ## target standard: `convert/tosegy` (`convertSegy`, `convertSegdToSegy`,
 ## `convertSeg2ToSegy`), `convert/tosegd` (`convertSegdRevision`,
 ## `convertSeg2ToSegd`) and `convert/toseg2` (`convertToSeg2`), each

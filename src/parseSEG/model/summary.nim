@@ -1,4 +1,4 @@
-## Format-independent file summary (task 6.8): the metadata a viewer or a
+## Format-independent file summary: the metadata a viewer or a
 ## processing job needs, with no branch on the standard or the revision.
 ##
 ## ```nim

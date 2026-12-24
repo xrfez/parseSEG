@@ -1,7 +1,7 @@
-## Explicit write-back of joined survey geometry (task 10.5).
+## Explicit write-back of joined survey geometry.
 ##
 ## `applySurvey` changes only the in-memory `TraceKeys`. The calls here
-## persist them, and nothing else does (owner rule: files change only on an
+## persist them, and nothing else does (files change only on an
 ## explicit write):
 ##
 ## - `writeGeometry(editor, ix, fields)` writes them in place through the

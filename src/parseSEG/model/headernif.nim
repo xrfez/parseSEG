@@ -1,4 +1,4 @@
-## Header export and import as NIF (task 7.3).
+## Header export and import as NIF.
 ##
 ## `exportHeaders` streams every named header field of a file to a NIF
 ## document, optionally with each block's raw bytes (hex) for a lossless

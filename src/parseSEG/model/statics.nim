@@ -1,5 +1,5 @@
 ## SEG-Y datum, depth, uphole, statics and weathering fields per trace
-## (Phase 16.8), read on demand: a column set apart from `TraceKeys`, so
+## read on demand: a column set apart from `TraceKeys`, so
 ## the stored keys stay small. Values are scaled as the standard says
 ## (elevations and depths by bytes 69-70, times by the time scalar of bytes
 ## 215-216 from Rev 1 on) and Trace Header Extension 1's copies override the

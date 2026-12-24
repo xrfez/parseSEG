@@ -1,5 +1,5 @@
 ## Zero-copy views of which trace each row of a block of samples is
-## (`TraceRows`, Phase 16.2).
+## (`TraceRows`).
 ##
 ## A tensor or buffer of decoded samples has one row per trace. A
 ## `TraceRows` says which trace each row is and gives that trace's keys,

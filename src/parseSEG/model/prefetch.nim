@@ -1,5 +1,4 @@
-## Read-ahead on worker threads (task 6.3; workers, ring cap and
-## `quickFirst` 15.3-11).
+## Read-ahead on worker threads .
 ##
 ## A `Prefetcher` decodes a trace range of a `SeismicFile` in chunks of
 ## `chunkTraces` traces, ahead of the consumer, into a bounded ring of
@@ -639,7 +638,7 @@ proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTrac
   ## tape file, a non-positive chunk size, depth or worker count, a
   ## negative `firstSample`, or a window or chunk size beyond the `int` range.
   ##
-  ## Each chunk's `rows` says which trace each row is (Phase 16), with the
+  ## Each chunk's `rows` says which trace each row is, with the
   ## trace's keys when `f` has stored keys now: a prefetcher made before
   ## `ensureKeys` never gets them (its chunks' `rows.hasKeys` stays false),
   ## so close it and make a new one after `ensureKeys`. With

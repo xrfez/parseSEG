@@ -1,4 +1,4 @@
-## In-place header edits on disk, with an undo journal (task 6.6).
+## In-place header edits on disk, with an undo journal.
 ##
 ## Updating positions, coordinates or statics in place is far faster than
 ## re-exporting a file. A `HeaderEditor` maps the file read-write, locates a

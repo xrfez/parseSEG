@@ -1,4 +1,4 @@
-## Named trace header values resolved through the file's layout (task 3.4d).
+## Named trace header values resolved through the file's layout.
 ##
 ## `fieldValue(file, trace, "iline")` reads the inline number from wherever
 ## the file keeps it: the standard bytes, a Layout stanza's bytes, or Trace

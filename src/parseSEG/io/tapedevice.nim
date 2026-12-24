@@ -25,7 +25,9 @@ type
     online*: bool = true    ## A medium is loaded and the drive is ready.
 
   TapeDevice* = ref object of RootObj
-    ## Base type of tape drives.
+    ## Base type of tape drives. A custom drive derives from it and overrides
+    ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceFiles`,
+    ## `status` and `close`.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
 
 method readBlock*(d: TapeDevice; buf: var openArray[byte]; n: var int): RecordKind {.

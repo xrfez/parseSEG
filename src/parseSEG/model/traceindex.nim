@@ -826,7 +826,7 @@ proc unsafeMemory*(f: SeismicFile): ptr UncheckedArray[byte] {.inline.} =
   ## **Internal.** The mapped bytes (nil after `close`), for the library's own
   ## zero-copy decoders and the journaled `HeaderEditor`. Not part of the
   ## public API, and not exported by the `parseSEG` module: a write through it
-  ## would bypass the editor's validation and undo journal (owner rule: files
+  ## would bypass the editor's validation and undo journal (files
   ## change only on an explicit write). Callers use `copyBytes`, the readers,
   ## or `traceField`/`fileField` instead.
   if f.mapped: f.map.src.memory else: nil

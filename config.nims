@@ -130,6 +130,9 @@ task fmt, "Format codebase via nimpretty":
   ## Formats source and test files in-place.
   exec "nimpretty --indent:2 src/parseSEG.nim"
 
+task apidoc, "Write docs/api.md from the doc comments":
+  selfExec "r --hints:off --warnings:off tools/apidoc.nim"
+
 task docs, "Generate HTML documentation":
   ## Emits HTML documentation into htmldocs directory. A broken link or an
   ## RST style warning fails the build (CI runs it).

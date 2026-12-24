@@ -1,4 +1,4 @@
-## Header listing for a viewer's headers tab (task 6.10): every header of a
+## Header listing for a viewer's headers tab: every header of a
 ## trace, a SEG-D record or the file as ordered rows of (block, field, value,
 ## byte offset, size).
 ##

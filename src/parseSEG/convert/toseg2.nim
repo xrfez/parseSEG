@@ -1,4 +1,4 @@
-## Conversion to SEG-2 (task 11.2). `convertFile` (`convert.nim`) dispatches
+## Conversion to SEG-2. `convertFile` (`convert.nim`) dispatches
 ## here for `target = skSeg2`.
 ##
 ## **To SEG-2** (`convertToSeg2`, from SEG-Y, SEG-D or SEG-2): one SEG-2

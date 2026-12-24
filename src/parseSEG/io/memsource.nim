@@ -16,7 +16,7 @@
 ## in the file end. Record reads stop there. The file's descriptor stays open
 ## with the map for this. Built with `-d:parseSegNoMapGuard` there is no
 ## `SIGBUS` handler (Windows: no exception handler): such a read ends the
-## program, as in parseSEG 0.11, and `cutShort` still finds a cut. Unmapped,
+## program, and `cutShort` still finds a cut. Unmapped,
 ## nothing is mapped from the file:
 ## its bytes are read with `pread` (Windows: `ReadFile` at an offset) into a
 ## region laid out like the file, in few, large requests, and a read that

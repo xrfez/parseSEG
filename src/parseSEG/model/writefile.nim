@@ -1,4 +1,4 @@
-## Writing a processed result "like" its input (task 14.3d): the same
+## Writing a processed result "like" its input: the same
 ## standard, revision, byte order and headers, with new samples.
 ##
 ## ```nim
@@ -35,7 +35,7 @@
 ## - SEG-D: the sample count of a record, taken from the first trace written
 ##   to it. Every later trace of that record must have the same count, unless
 ##   it is written with its own source count and the traces so far were too
-##   (channel sets may then differ). The record length, the end time of each
+##   (accepted even when channel sets differ). The record length, the end time of each
 ##   channel set that has channels and the sample count in an existing trace
 ##   header extension follow. A count of 0 is refused. A channel set with no
 ##   channels is left unchanged. A trace written with its own count leaves
@@ -62,7 +62,7 @@
 ## traces are grouped into records by `keys.record`, one channel set per
 ## channel type, and `close` writes each record whole. `receiverGather`
 ## makes each record one receiver, with each trace's source in its header
-## extensions; the default is one source per record, as in 0.14.0.
+## extensions; the default is one source per record.
 ##
 ## SEG-D rule: records are written whole, and each record's traces in input
 ## order. A record starts with its first trace and ends when a trace of
@@ -72,8 +72,8 @@
 ## a new sample count: the first trace's count is the record's, and every
 ## later trace must match it (`ValueError`, naming the record and the counts,
 ## otherwise, and nothing of that record is written), unless that trace is
-## written with its own source count and the traces so far were too (channel
-## sets may then differ). The record length (the
+## written with its own source count and the traces so far were too (accepted
+## even when channel sets differ). The record length (the
 ## longest, over channel sets that have channels, of the trace length and the
 ## end time, so a negative start still covers the trace; a negative end time
 ## is written as it is), each unstamped set's end time (start plus count times
@@ -273,7 +273,7 @@ type
     receiverGather*: bool = false
       ## When true, each record is one receiver and each trace carries its own
       ## source (a receiver gather). When false (the default), each record is
-      ## one source, as in 0.14.0. Not inferred from the traces. The file keeps
+      ## one source. Not inferred from the traces. The file keeps
       ## write order; sort by source line then source point before writing.
 
   TraceOrientation* = object

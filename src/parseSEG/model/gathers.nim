@@ -1,4 +1,4 @@
-## Gather detection and multi-component grouping (task 6.2).
+## Gather detection and multi-component grouping.
 ##
 ## The library never assumes shot gathers: node data is often packed as
 ## receiver gathers in standard SEG-D or SEG-Y with minimal header changes.

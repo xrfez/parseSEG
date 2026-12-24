@@ -28,7 +28,7 @@
 ##   follow a source description is the receiver's, even when the only
 ##   source description is in the general header: that shape is a shot
 ##   gather's receiver position (description in the general header, position
-##   after Trace Header Extension #1), and it is how INOVA files are read.
+##   after Trace Header Extension #1).
 ##   The receiver station is THE#1, plus depth and reshoot indices; the
 ##   component is THE#1 byte 9 (group index), else the sensor type.
 ## - SEG-2: the trace strings (see `traceKeys(Seg2File, Seg2Trace)`).
@@ -45,7 +45,7 @@
 ## TRACE_TYPE. `inline` and `crossline` are SEG-Y only (the layout's `iline`
 ## and `xline`).
 ##
-## The trace time (`time`, UTC POSIX seconds, task 6.9):
+## The trace time (`time`, UTC POSIX seconds):
 ## - SEG-Y: trace bytes 157-166 (year, day of year, hour, minute, second;
 ##   Ext1 bytes 141-144 add nanoseconds; elsewhere when a Layout stanza
 ##   moves them) in the time basis of bytes 167-168,
@@ -112,7 +112,7 @@ proc positionsFrom(area: openArray[byte], k: var TraceKeys, generalArea: bool,
   # this area selected no station, a position after a source description is
   # still that source's (coordinates with no station, written as 0/0). In
   # the general headers a position that does not follow a different source
-  # description is the source's: real files (INOVA) put it before the
+  # description is the source's: real files put it before the
   # description. A trace position that does not follow a local source
   # description is the receiver's, even when the only source description is
   # in the general header: that is a shot gather's receiver position.

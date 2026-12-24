@@ -1,4 +1,4 @@
-## Sorting traces by header fields (task 14.3b): `sortTraces` returns a
+## Sorting traces by header fields: `sortTraces` returns a
 ## permutation, a list of trace indices, and never moves data. Decode a sorted
 ## view with the list forms of `readTracesInto` / `newPrefetcher`.
 ##
