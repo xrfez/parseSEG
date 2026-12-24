@@ -290,10 +290,13 @@ Options and rules:
   short-form record length of 000 is indeterminate, not 0), and nothing of that record
   is written. A channel set with no channels is left unchanged. A trace written with its
   own count leaves those headers unchanged.
-- **A subset's time.** A new record time (`SubsetPatch.time`) moves the shots of a stamped
-  SEG-D Rev 3 gather together: each trace with both a Timestamp and an Additional Source
-  Info in its header keeps its delay and its distance in time to the other shots. Any other
-  trace's Timestamp becomes the new time plus its channel set's start.
+- **A subset's time.** `SubsetPatch.time` sets one time in General Header #1 and, in
+  Rev 3, General Header #3. Each kept Timestamp becomes the new time plus its
+  channel set's start. If a kept Rev 3 trace has a Timestamp and states its shot
+  time in its own source info, `writeTrace` raises `ValueError` naming the trace
+  before any of the record is written. Use `abandonRecord` to drop a record with
+  traces already buffered. To move a gather, write it from its keys with the new
+  times.
 - **Which traces.** SEG-Y and SEG-2 traces can be written in any order and any subset (a
   declared Rev 2 trace count becomes the number written). SEG-D records are written
   whole, each record's traces in input order: a record ends when a trace of another record

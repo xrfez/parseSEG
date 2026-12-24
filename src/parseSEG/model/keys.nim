@@ -143,7 +143,7 @@ func isStation(line, point: float64): bool {.inline.} =
   # survey has at 0/0, and refuse to fill the real one.)
   not (line == 0 and point == 0)
 
-proc sourceFrom(area: openArray[byte], k: var TraceKeys): int =
+func sourceFrom(area: openArray[byte], k: var TraceKeys): int =
   # Offset of the first Source Description block of a Rev 3 block area that
   # names a station, or -1. A later description is not selected.
   result = -1
@@ -156,20 +156,27 @@ proc sourceFrom(area: openArray[byte], k: var TraceKeys): int =
         k.srcIndex = int16(s.sourcePointIndex)
         return at
 
-func traceSourceTime(area: openArray[byte], srcAt: int, recordZero: int64): Option[int64] =
-  # A zero Additional Source Info can be padding in a receiver gather. It
-  # states record zero only in the group of the trace's named source.
-  var namedSource = false
-  for at, bt in blocks(area):
-    if isSourceBlock(bt):
-      namedSource = at == srcAt
-    elif bt in {0x20'u8, 0x1A'u8}:
-      let info = decodeBlock[SegdAdditionalSourceInfo](
-        area.toOpenArray(at, at + SegdBlockSize - 1))
-      if info.time != 0:
-        return some(info.time)
-      if namedSource:
-        return some(recordZero)
+const TimestampBlockType = 0x42'u8
+
+func traceShotTime*(area: openArray[byte], recordZero: int64): Option[int64] {.raises: [].} =
+  ## The shot time stated by a Rev 3 trace's own extensions, in microseconds
+  ## in the file's time scale. Requires a Timestamp and usable Additional Source
+  ## Info. Zero source time means record zero only in the trace's named source group.
+  if findBlock(area, TimestampBlockType) >= 0:
+    {.cast(raises: []).}: # `blocks` supplies the complete blocks the decoders require.
+      var k: TraceKeys
+      let srcAt = sourceFrom(area, k)
+      var namedSource = false
+      for at, bt in blocks(area):
+        if isSourceBlock(bt):
+          namedSource = at == srcAt
+        elif bt in {0x20'u8, 0x1A'u8}:
+          let info = decodeBlock[SegdAdditionalSourceInfo](
+            area.toOpenArray(at, at + SegdBlockSize - 1))
+          if info.time != 0:
+            return some(info.time)
+          if namedSource:
+            return some(recordZero)
 
 func sinceUs(stamp, reference: int64, correction: float64): float64 =
   # Subtract in the file's time scale. Splitting at a second avoids both
@@ -177,9 +184,9 @@ func sinceUs(stamp, reference: int64, correction: float64): float64 =
   float64(stamp div 1_000_000 - reference div 1_000_000) * 1e6 +
     float64(stamp mod 1_000_000 - reference mod 1_000_000) + correction
 
-proc noteSegdTime(rec: SegdRecord, t: SegdTrace, srcAt: int, k: var TraceKeys) =
+proc noteSegdTime(rec: SegdRecord, t: SegdTrace, k: var TraceKeys) =
   var at = -1
-  if rec.isRev3: at = findBlock(t.extensions, 0x42'u8)
+  if rec.isRev3: at = findBlock(t.extensions, TimestampBlockType)
   if at >= 0:
     let stamp = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
       at + SegdBlockSize - 1)).timeZeroOfData
@@ -189,7 +196,7 @@ proc noteSegdTime(rec: SegdRecord, t: SegdTrace, srcAt: int, k: var TraceKeys) =
     let intervalUs = if k.intervalUs.isNaN: rec.baseScanIntervalUs else: k.intervalUs
     let correction = wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0
     if k.t0Ms == 0.0:
-      let source = traceSourceTime(t.extensions, srcAt, rec.gh3.timeZero)
+      let source = traceShotTime(t.extensions, rec.gh3.timeZero)
       if source.isSome:
         k.t0Ms = sinceUs(stamp, source.get, correction) / 1000.0
       elif sinceUs(stamp, rec.gh3.timeZero, correction) != 0.0:
@@ -246,7 +253,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
   if t.header.traceNumber != BcdAllF: result.channel = float64(t.header.traceNumber)
   if rec.isRev3:
     let srcInTrace = sourceFrom(t.extensions, result)
-    noteSegdTime(rec, t, srcInTrace, result)
+    noteSegdTime(rec, t, result)
     let srcAt = if srcInTrace >= 0: srcInTrace else: sourceFrom(rec.generalBlocks, result)
     if t.ext1Rev3.isSome:
       let e = t.ext1Rev3.get
@@ -265,7 +272,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
       srcAt = if srcInTrace >= 0: -1 else: srcAt)
     result.deriveGeometry()
   else:
-    noteSegdTime(rec, t, -1, result)
+    noteSegdTime(rec, t, result)
     if rec.sourceHeaders.len > 0:
       let s = rec.sourceHeaders[0]
       if isStation(s.sourceLineNumber, s.sourcePointNumber):

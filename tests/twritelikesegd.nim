@@ -2,6 +2,7 @@
 ## the record). Seen failing before the change: `writeTrace` raised
 ## `ValueError` ("a SEG-D trace keeps its sample count"), with no truncation
 ## and no header rewrite.
+## Seen failing on import: the top-level calls ran the tests, including mainTen.
 
 import std/[assertions, os, strutils]
 
@@ -11,6 +12,7 @@ import parseSEG/io/[diskio, memsink]
 import parseSEG/segd/[reader, writer, headers, samples, rev3]
 
 import ./utils/testutils
+from ./tsegdwriter import subsetTimeGather
 
 proc put(path: string, d: SegdData) =
   let sink = openDiskSink(path)
@@ -181,7 +183,7 @@ proc headerSame(src, dst: string, recSkip, traceSkip: openArray[Slice[int]]) =
     let tbBad = outside(ta, tb, traceSkip)
     doAssert tbBad.len == 0, "trace " & $i & " header " & tbBad
 
-proc main*() =
+proc mainOne() =
   let tmp = scratchDir("parseseg_twritelikesegd")
   let fmt = sd8058
   let ns = 52
@@ -1178,13 +1180,33 @@ proc mainTen*() =
     let got = patchedSum(kind)
     doAssert got == sum, kind & ": " & $got
 
-main()
-mainTwo()
-mainThree()
-mainFour()
-mainFive()
-mainSix()
-mainSeven()
-mainEight()
-mainNine()
-mainTen()
+  block padding:
+    # v0.28.0 wrote a zero source time in the unnamed middle trace.
+    # Treating that padding as a shot moved its Timestamp to T + 60 s.
+    let raw = subsetTimeGather(0, [true, false, true], legacy = true)
+    var f = openSeismicBytes(raw, "legacy gather")
+    defer: f.close()
+    let row = f.readTraces(1..1, float32)
+    let time = 1_709_274_228.25
+    var w = openSeismicWriterBytes(f, "patched padding")
+    w.startSubset(f, [1], SubsetPatch(time: time))
+    w.writeTrace(f, 1, row, 0)
+    let patched = w.finishBytes()
+    var sum = 2_166_136_261'u32
+    for b in patched: sum = (sum xor uint32(b)) * 16_777_619'u32
+    doAssert patched.len == 412 and sum == 1_684_623_628'u32,
+      "padding patch differs from v0.28.0: " & $sum
+
+proc main*() =
+  mainOne()
+  mainTwo()
+  mainThree()
+  mainFour()
+  mainFive()
+  mainSix()
+  mainSeven()
+  mainEight()
+  mainNine()
+  mainTen()
+
+when isMainModule: main()

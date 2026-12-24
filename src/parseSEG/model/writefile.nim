@@ -113,7 +113,7 @@ import ../convert
 import std/strutils
 import ./[traceindex, fieldvalues, keytypes]
 from ./summary import CoordinateUnits
-from ./keys import traceKeys
+from ./keys import traceKeys, traceShotTime
 from ../survey/join import GeometryFields
 from ../survey/writeback import KeysPlan, planKeys, finishKeys
 import ../common/tensors
@@ -146,23 +146,15 @@ type
     time*: float64 = NaN
       ## The record's time, UTC POSIX seconds, 1950 to 2049 (NaN keeps it).
       ## General Header #1 holds whole seconds (the fraction is dropped there).
-      ## Rev 3: General Header #3's time zero is `time` to the microsecond. The
-      ## traces follow it in one of two ways:
+      ## Rev 3 General Header #3 holds the time zero to the microsecond. Each
+      ## kept trace's Timestamp becomes `time` plus its channel set's start.
+      ## If a kept trace has a Timestamp and states its shot time in its own
+      ## source info, `writeTrace` raises `ValueError` naming that trace. No
+      ## bytes of the record are written. To move a gather, write it from
+      ## its keys with the new times.
       ##
-      ## - A trace whose own header has a Timestamp (0x42) and an Additional
-      ##   Source Info (0x20), as in a stamped record written from keys, states
-      ##   its own shot. Both times move by `time` less the source record's time
-      ##   zero, in whole microseconds, so delays and the spacing of the shots
-      ##   stay. A source time of 0 (the record's time zero) stays 0.
-      ##   `writeTrace` raises `ValueError` when a moved time is 0 or does not
-      ##   fit, or when the source record has no time zero (0, not in relative
-      ##   time mode).
-      ## - Any other trace's Timestamp is set to `time` plus the start time of
-      ##   its channel set. A source time without a Timestamp stays. A caller
-      ##   whose source has a non-zero first timing word must override it.
-      ##
-      ## The first timing word and the times of other blocks (a position's, an
-      ## orientation's) stay as the source's.
+      ## The first timing word and other block times stay as stored. Override
+      ## a nonzero first timing word if sample zero should match the Timestamp.
     headers*: seq[HeaderOverride]
       ## Record header fields by name, applied before `fileNumber` and `time`:
       ## `gh1.<field>` (not the file number or the time fields `year`, `julianDay`,
@@ -1667,48 +1659,17 @@ proc applyRecordPatch(rec: var SegdRecord, p: SubsetPatch) =
     rec.gh1.second = civil.second
     if rec.layout == slRev3: rec.gh3.timeZero = unixToTimestamp(p.time)
 
-func isSourceInfo(b: uint8): bool {.inline.} = b in {0x1A'u8, 0x20'u8} # 0x1A: a 3.0 typo.
-
-func statesShot(t: SegdTrace): bool =
-  # The Rev 3 trace's own header has a Timestamp and an Additional Source Info.
-  var stamp, source = false
-  for _, kind in blocks(t.extensions):
-    stamp = stamp or kind == TimestampBlockType
-    source = source or kind.isSourceInfo
-  stamp and source
-
-proc moveShot(t: var SegdTrace, old: SegdGeneralHeader3, newZero: int64) =
-  # Moves the trace's Timestamp and source time with the record's time zero, so the
-  # delay stays. A source time of 0 is the record's time zero, which moves by itself.
-  template channel: string = $traceNumber(t.header, t.ext1Rev3.get(SegdTraceHeaderExt1Rev3()))
-  template noFit: string = "SEG-D shot time does not fit a timestamp for trace channel " & channel
-  if old.timeZero == 0 and old.relativeTimeMode != 1:
-    refuse("SubsetPatch.time: the source record has no time zero to move the shot from, " &
-      "for trace channel " & channel)
-  if newZero < low(int64) + max(old.timeZero, 0) or newZero > high(int64) + min(old.timeZero, 0):
-    refuse(noFit)
-  let byUs = newZero - old.timeZero
-  for at in countup(0, t.extensions.len - SegdBlockSize, SegdBlockSize):
-    let kind = t.extensions[at + SegdBlockSize - 1]
-    if kind == TimestampBlockType or kind.isSourceInfo:
-      let us = beI64(t.extensions, at)
-      if us < low(int64) - min(byUs, 0) or us > high(int64) - max(byUs, 0): refuse(noFit)
-      if kind == TimestampBlockType or us != 0:
-        if us + byUs == 0:
-          refuse("SubsetPatch.time: zero means not set for trace channel " & channel)
-        t.extensions.putBeI64(at, us + byUs)
-
-proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64, src: SegdRecord) =
-  # The trace of record `src` with the patch: its file number, and in Rev 3 its times.
+proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64, trace: int) =
+  # The subset's file number and, in Rev 3, its time plus the channel set's start.
   if p.fileNumber >= 0:
     t.header.fileNumber = if p.fileNumber < 10000: int(p.fileNumber) else: BcdAllF
     t.header.extFileNumber = uint32(p.fileNumber)
   if t.layout == slRev3:
     var gps = low(int64)
     if not p.time.isNaN:
-      let newZero = unixToTimestamp(p.time)
-      if t.statesShot: t.moveShot(src.gh3, newZero)
-      else: gps = newZero + startUs
+      if traceShotTime(t.extensions, 0).isSome:
+        refuse("SubsetPatch.time: trace " & $trace & " states its own shot")
+      gps = unixToTimestamp(p.time) + startUs
     patchBlocks(t.extensions, p.fileNumber, gps)
 
 proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
@@ -1942,7 +1903,7 @@ proc writeSegd[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
       if n != srcN: setTraceCount(t, n)
       let startUs = if s.likeRec.layout == slRev3: int64(s.likeRec.scanTypes[
         sets[at].scan].descriptorsRev3[sets[at].chan].startTime) else: 0'i64
-      t.applyTracePatch(s.subPatch, startUs, src.index.segdRecords[r])
+      t.applyTracePatch(s.subPatch, startUs, trace)
       if overrides.hasVendorOverride: s.ensureVendorContext("subset", s.likeRec)
       t.overrideSegd(overrides, s.vendor, s.vctx)
       if fresh: s.likeSets = sets
@@ -2680,9 +2641,9 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## `writeTrace` hold.
   ##
   ## `patch` gives the record its own identity: file number, time and header
-  ## fields (`SubsetPatch`); the traces carry the file number, and in Rev 3
-  ## their Timestamp follows the new time: the shots of a gather keep their
-  ## delays and spacing (`SubsetPatch.time`). The override
+  ## fields (`SubsetPatch`). In Rev 3 a new time sets each Timestamp to that
+  ## time plus the channel set's start. `writeTrace` refuses a new record
+  ## time when a kept trace states its own shot (`SubsetPatch.time`). The override
   ## `timestamp.timeZeroOfData` (GPS microseconds, as stored) of a `writeTrace`
   ## sets the trace's Timestamp when the trace has one, after the patch, and
   ## leaves its source time. A missing Timestamp or a zero override raises
