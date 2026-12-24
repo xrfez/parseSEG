@@ -20,6 +20,8 @@
 ## Before records moved with room to grow, `records_in_line_order_cost_n_log_n`
 ## counted 26.7 million runs copied for 8 000 added (two records alternating),
 ## 44 million for one record given again after each new one;
+## `one_record_number_bounds_the_overlap_scan` counted 33 earlier runs for
+## a single row with the scan limit removed.
 ## `names_left_out_written_back` found 102.5 written as 102.50 (the names
 ## compared with those of a read with names); `skipped_point_names_its_line`
 ## found "on line  is"; the index and file `applySurvey` of two geometries
@@ -254,6 +256,65 @@ proc main*() =
         for run in g.relationRuns(rec): ra.add run
         for run in h.relationRuns(rec): rb.add run
         doAssert ra.len > 0 and ra == rb, name & ": record " & $rec
+
+  block one_record_number_bounds_the_overlap_scan:
+    privateAccess(SurveyGeometry)
+    privateAccess(joinInternals.RunStore)
+    privateAccess(joinInternals.RecordRuns)
+    const
+      limit = 32
+      rows = 2 * limit + 2
+    let path = getTempDir() / "tsurveyscale_overlap.x"
+    defer: removeFile(path)
+    for (kind, domain) in [('X', rdSource), ('O', rdReceiver)]:
+      var normal, zero = H00 & "\n"
+      for i in 0..<rows:
+        # The middle rows share channels only with rows past the scan limit.
+        # The final row overlaps the first station and other stations.
+        let ch = if i < limit or i == rows - 1: 1 else: 4
+        let point = if i == rows - 1: 100 else: 100 + i
+        var card = xCard(i + 1, ch, ch + 2, "2001", $point, "1001", "101", "103")
+        card[0] = kind
+        card.putCol(2, "    17")
+        normal.add card & "\n"
+        card.putCol(8, "       0")
+        zero.add card & "\n"
+      var cols = specRelationColumns(sps21)
+      let tape = cols[rfTape]
+      cols[rfTape] = cols[rfRecord]
+      cols[rfRecord] = tape
+      let wrongColumn = SpsOptions(relationColumns: some(cols))
+      for (input, text, rec, opts) in [("normal", normal, 1'i64, SpsOptions()),
+          ("zero", zero, 0'i64, SpsOptions()), ("wrong column", normal, 17'i64, wrongColumn)]:
+        writeFile(path, text)
+        for fromPath in [false, true]:
+          var g = initSurveyGeometry()
+          if fromPath: g.addSps(path, opts)
+          else: g.addSps(parseSps(text, path, opts))
+          let context = $kind & " " & input & " (by path: " & $fromPath & ")"
+          doAssert g.relationCount(domain) == rows, context
+          let winner = g.relation(rec, 1, domain).get
+          let fixed = if domain == rdSource: winner.source else: winner.receiver
+          doAssert fixed.point == 100, context
+          if input == "normal":
+            doAssert g.recordCount(domain) == rows and g.log.len == 0, context & ": " & $g.log
+          else:
+            doAssert g.recordCount(domain) == 1, context
+            template store: untyped = g.runs[domain]
+            let rr = store.records[rec]
+            # Count the candidates the diagnostic visits for each loaded prefix.
+            for earlier in 1..<rr.count:
+              var checked = 0
+              template runs: untyped = store.runs.toOpenArray(rr.first, rr.first + earlier - 1)
+              for candidate in joinInternals.overlapCandidates(runs): inc checked
+              doAssert checked == min(earlier, limit),
+                "compared " & $checked & " earlier runs, expected " & $min(earlier, limit)
+            doAssert g.log.len == limit, context & ": " & $g.log
+            doAssert "of the same station and of another one" in g.log[limit - 1].msg,
+              context & ": " & g.log[limit - 1].msg
+            let later = g.relation(rec, 4, domain).get
+            let laterFixed = if domain == rdSource: later.source else: later.receiver
+            doAssert laterFixed.point == float64(100 + limit), context
 
   block runs_take_little_memory:
     # 100 000 X records of 10 000 field records: 56 bytes each and the room

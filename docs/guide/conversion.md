@@ -238,8 +238,10 @@ doAssert go.recordsAt(stationKey(10, 104, 1), rdReceiver) == @[1'i64]
 - A record whose last channel is not the first of a station (channels 1..10 by 4) relates
   its whole stations only (channels 1..12 multi-component, else 1, 5 and 9), in every
   lookup and in `relationRuns`; the file gets a warning.
-- An SPS relation run gets an overlap warning when it shares a whole-station channel with
-  an earlier run of the same field record or gather. The warning names the new run's range.
+- An SPS relation run gets an overlap warning when it shares a whole-station channel
+  (the first channel of a station) with one of the first 32 earlier runs of the same field
+  record or gather. Component channels are not compared. The warning names the new run's
+  range.
 - `g.gridUnit` is the unit of the station coordinates, from the SPS header (H20 and H201;
   `measurementSystem`: 1 metres, 2 feet). Coordinates are never rescaled, but SEG-Y written
   with the geometry (`copyWithGeometry`, `convertWithGeometry`) says feet in its binary

@@ -135,8 +135,8 @@ type
     ## has doubled. The slots it leaves are gaps, and the list is compacted
     ## (each record keeping its slots) once the gaps outnumber the runs.
     ## Its moves and compactions cost amortised O(log n) a run for n runs
-    ## added in any order (a record whose runs do not ascend also checks a
-    ## new run against its earlier ones: `RecordRuns.scattered`):
+    ## added in any order. The overlap diagnostic scans a bounded prefix
+    ## for records whose runs do not ascend (`RecordRuns.scattered`).
     ## - a record moves at counts that at least double (its room never
     ##   shrinks), so its moves copy fewer runs than twice its final count,
     ##   and all moves fewer than 2n;
@@ -529,16 +529,25 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
   ## The runs of record `rr`, in file order.
   s.runs.toOpenArray(rr.first, rr.first + rr.count - 1)
 
+const OverlapScanLimit = 32
+  # A field record usually has far fewer runs. Bound diagnostic work when
+  # a relation file puts an entire survey under one record number.
+
 type Overlap = enum
-  olNone      ## No earlier run of the record shares a whole-station channel.
+  ## Whole-station overlaps found in the earlier runs checked.
+  olNone      ## None of the runs checked share a whole-station channel.
   olSameFixed ## Only runs of this station do (all listings are kept).
   olOther     ## Only runs of other stations do.
   olBoth      ## Runs of this station and of others do.
 
+iterator overlapCandidates(runs: openArray[Run]): Run =
+  for i in 0..<min(runs.len, OverlapScanLimit):
+    yield runs[i]
+
 func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
   var same, other = false
   let runLast = run.lastChannel(multi = false)
-  for o in runs:
+  for o in overlapCandidates(runs):
     let first = max(run.fromChannel, o.fromChannel)
     let last = min(runLast, o.lastChannel(multi = false))
     if first <= last:
@@ -606,7 +615,7 @@ proc compact(s: var RunStore) =
   s.gaps = 0
 
 proc add(s: var RunStore, record: int64, run: sink Run): Overlap =
-  # Appends a run to `record`'s; says whether it overlaps an earlier one.
+  # Appends a run to `record` and reports overlaps found in the earlier runs checked.
   # Whether the runs still ascend without sharing a channel is noted here,
   # once, so that lookups need not find out per channel: a record of
   # thousands of X rows was scanned from its first row for every channel.
@@ -698,8 +707,10 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   ## class gets (`pointCodeWarnings` names the stations where that is not
   ## clear; nothing about point codes goes to `g.log`). `KL` and `PM` still
   ## replace the station. A warning when the later coordinates differ, an
-  ## info when they are the same. An overlap warning requires a channel at
-  ## a whole station of both runs of the same field record or gather.
+  ## info when they are the same. Overlap warnings compare the first channel
+  ## of each station against those in up to 32 earlier runs of the same
+  ## field record or gather, starting with the earliest. Component channels
+  ## are not compared.
   ## `g.log` gets the first few reports of each kind per file, then a count
   ## (the count names how many were not logged).
   var unresolved: HashSet[string]
@@ -787,6 +798,7 @@ proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
   ## Reads the SPS file (Rev 1.0 or 2.1) at `path` and adds it; its
   ## diagnostics go to `g.log`. By default, `relationDomainOf` assigns `X`
   ## records in `.o`, `.o01` and `.ops` files to the receiver domain.
+  ## Uses the same overlap checks as the `SpsFile` overload.
   ## Raises `IOError` if the file cannot be read, and
   ## `ValueError` for column ranges in `opts` that fail `check`
   ## (`SpsOptions.pointColumns`, `relationColumns`: the fields where the
