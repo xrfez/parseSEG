@@ -9,76 +9,13 @@
 ## planted under that name is never opened or followed, and the temporary
 ## file can never be the input (13.3 R4-4).
 
-import std/os
+import std/[os, streams]
 import ./[diagcodes, diagnostics]
 import ../private/sharedfile
 
-when defined(posix):
-  import std/[posix, random, times]
-
-  var nameRand {.threadvar.}: Rand
-  var nameRandReady {.threadvar.}: bool
-else:
-  import std/tempfiles
-
-proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
-proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
-proc c_strerror(code: cint): cstring {.importc: "strerror", header: "<string.h>".}
-var cErrno {.importc: "errno", header: "<errno.h>".}: cint
-
-proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
-  ## Flushes and closes the output file `f` (named `name` in the message),
-  ## which is closed either way; raises `IOError` when its buffered bytes
-  ## did not all reach the file (a full disk shows only here when the last
-  ## writes fit the buffer). Nim's `close` discards that result.
-  let flushed = c_fflush(f) == 0
-  let flushError = cErrno
-  let closed = c_fclose(f) == 0
-  if not (flushed and closed):
-    let code = if flushed: cErrno else: flushError
-    raise newException(IOError, "write failed (close): " & name & ": " & $c_strerror(code))
-
 proc createTempFor*(path: string): string {.raises: [IOError].} =
-  ## Creates a new, empty file next to `path`, named `<path>.<random>.tmp`,
-  ## and returns its name. Never opens an existing file: a name that exists
-  ## (a file, or a symlink, which is not followed) is passed over for
-  ## another. Raises `IOError` if no file can be created there, or if
-  ## `path` is a directory (the output could never be renamed to it).
-  if dirExists(path):
-    raise newException(IOError, "the output path " & path & " is a directory")
-  when defined(posix):
-    const hex = "0123456789abcdef"
-    var why = "no free name"
-    # The names need not be unpredictable: exclusive creation, not the
-    # name, keeps a planted file out (std/sysrand would need macOS's
-    # Security framework).
-    if not nameRandReady:
-      nameRand = initRand(getTime().toUnix * 1_000_000_007 + getTime().nanosecond +
-        int64(getpid()) * 7919 + cast[int64](addr nameRandReady))
-      nameRandReady = true
-    for attempt in 0 ..< 16:
-      var name = path & "."
-      for k in 0 ..< 12: name.add hex[nameRand.rand(15)]
-      name.add ".tmp"
-      # O_EXCL fails on any existing name, a symlink included. The mode is
-      # 0666 less the umask, as for any new output file.
-      let fd = posix.open(cstring(name), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o666)
-      if fd >= 0:
-        discard posix.close(fd)
-        return name
-      let err = errno
-      why = $strerror(err)
-      if err != EEXIST: break
-    raise newException(IOError, "cannot create a temporary file next to " & path & ": " & why)
-  else:
-    try:
-      # Exclusive (CREATE_NEW), with a random part.
-      let (f, name) = createTempFile(extractFilename(path) & ".", ".tmp", parentDir(path))
-      close(f)
-      name
-    except OSError as e:
-      raise newException(IOError, "cannot create a temporary file next to " & path & ": " &
-        e.msg)
+  ## Creates an empty, unique temporary file next to `path`, or raises `IOError`.
+  createTempOutput(path)
 
 proc createTempFor*(path: string, log: var DiagLog): string {.raises: [].} =
   ## `createTempFor`, with a failure logged as fatal (`dcIo`): then "".
@@ -126,3 +63,16 @@ proc finishOutput*(tmp, path: string, keep: bool, log: var DiagLog) {.raises: []
                else: "cannot remove the incomplete output: "
     log.report(sevFatal, dcIo, what & getCurrentExceptionMsg(), loc = Location(file: path))
     if keep: discard tryRemoveFile(tmp) # nobody else knows its random name
+
+proc writeStreamOutput*(path: string, write: proc (s: Stream): DiagLog): DiagLog =
+  ## Writes via a FileStream and installs the output only after validation
+  ## and checked close. An I/O failure is a fatal diagnostic at `path`.
+  let tmp = createTempFor(path, result)
+  if tmp.len > 0:
+    try:
+      let f = openFileShared(tmp, fmWrite)
+      withCheckedClose(f, path):
+        result = write(newFileStream(f))
+    except CatchableError as e:
+      result.report(sevFatal, dcIo, e.msg, loc = Location(file: path))
+    finishOutput(tmp, path, keep = not result.hasErrors, result)

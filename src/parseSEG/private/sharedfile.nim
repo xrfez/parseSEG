@@ -1,4 +1,4 @@
-## Files opened and moved so that other programs may use them meanwhile.
+## Shared file access, checked output and replacement of completed files.
 ##
 ## Not Windows: the plain `std/syncio` and `std/os` calls (POSIX lets other
 ## programs write, rename and delete a file that is open).
@@ -12,8 +12,18 @@
 ## and 33) while another program (a reader of the file, a virus scanner, the
 ## search indexer) has the target open: `moveFileShared` tries again for
 ## about a fifth of a second before it gives up.
+##
+## Temporary outputs are created exclusively next to the destination and
+## installed after their checked close. Concurrent writers use separate paths.
 
 import std/[os, streams, syncio]
+when defined(posix):
+  import std/[posix, random, times]
+
+  var nameRand {.threadvar.}: Rand
+  var nameRandReady {.threadvar.}: bool
+else:
+  import std/tempfiles
 when defined(windows):
   import std/[oserrors, winlean, widestrs]
 
@@ -122,34 +132,107 @@ proc fileSizeShared*(path: string): int64 {.raises: [OSError].} =
   else:
     result = getFileSize(path)
 
-proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
-  ## `os.copyFile`. On Windows `CopyFileW` does not say how it shares the
-  ## source, so the copy is made here, in chunks, from a file opened by
-  ## `openShared` (other programs may write to, rename and delete it
-  ## meanwhile), and the copy gets the source's modification time, as
-  ## `CopyFileW` gives it. A partial copy is removed when the copy fails.
-  when defined(windows):
-    var i, o: File
-    if not openShared(i, source, fmRead):
-      raise newException(IOError, "cannot open for reading: " & source)
-    try:
-      if not open(o, dest, fmWrite):
-        raise newException(IOError, "cannot write " & dest)
-      var done = false
-      try:
-        var buf = newSeq[byte](1 shl 20)
-        while true:
-          let n = readBuffer(i, addr buf[0], buf.len)
-          if n > 0 and writeBuffer(o, addr buf[0], n) != n:
-            raise newException(IOError, "write failed: " & dest)
-          if n < buf.len: break
-        flushFile(o)
-        done = true
-      finally:
-        close(o)
-        if not done: discard tryRemoveFile(dest)
-    finally:
-      close(i)
-    setLastModificationTime(dest, getLastModificationTime(source))
+proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
+proc c_strerror(code: cint): cstring {.importc: "strerror", header: "<string.h>".}
+var cErrno {.importc: "errno", header: "<errno.h>".}: cint
+
+proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
+  ## Flushes and closes the output file `f` (named `name` in the message),
+  ## which is closed either way; raises `IOError` when its buffered bytes
+  ## did not all reach the file (a full disk shows only here when the last
+  ## writes fit the buffer). Nim's `close` discards that result.
+  let flushed = c_fflush(f) == 0
+  let flushError = cErrno
+  let closed = c_fclose(f) == 0
+  if not (flushed and closed):
+    let code = if flushed: cErrno else: flushError
+    raise newException(IOError, "write failed (close): " & name & ": " & $c_strerror(code))
+
+proc createTempOutput*(path: string): string {.raises: [IOError].} =
+  ## Creates a new, empty file next to `path`, named `<path>.<random>.tmp`,
+  ## and returns its name. Never opens an existing file: a name that exists
+  ## (a file, or a symlink, which is not followed) is passed over for
+  ## another. Raises `IOError` if no file can be created there, or if
+  ## `path` is a directory (the output could never be renamed to it).
+  if dirExists(path):
+    raise newException(IOError, "the output path " & path & " is a directory")
+  when defined(posix):
+    const hex = "0123456789abcdef"
+    var why = "no free name"
+    # The names need not be unpredictable: exclusive creation, not the
+    # name, keeps a planted file out (std/sysrand would need macOS's
+    # Security framework).
+    if not nameRandReady:
+      nameRand = initRand(getTime().toUnix * 1_000_000_007 + getTime().nanosecond +
+        int64(getpid()) * 7919 + cast[int64](addr nameRandReady))
+      nameRandReady = true
+    for attempt in 0 ..< 16:
+      var name = path & "."
+      for k in 0 ..< 12: name.add hex[nameRand.rand(15)]
+      name.add ".tmp"
+      # O_EXCL fails on any existing name, a symlink included. The mode is
+      # 0666 less the umask, as for any new output file.
+      let fd = posix.open(cstring(name), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o666)
+      if fd >= 0:
+        discard posix.close(fd)
+        return name
+      let err = errno
+      why = $strerror(err)
+      if err != EEXIST: break
+    raise newException(IOError, "cannot create a temporary file next to " & path & ": " & why)
   else:
-    os.copyFile(source, dest)
+    try:
+      # Exclusive (CREATE_NEW), with a random part.
+      let (f, name) = createTempFile(extractFilename(path) & ".", ".tmp", parentDir(path))
+      close(f)
+      name
+    except OSError as e:
+      raise newException(IOError, "cannot create a temporary file next to " & path & ": " &
+        e.msg)
+
+template withCheckedClose*(f: File, path: string, body: untyped) =
+  ## Runs `body` with the open output file and consumes its handle. On an
+  ## earlier failure preserve that error. Otherwise report a failed close.
+  let output = f
+  var written = false
+  try:
+    body
+    written = true
+  finally:
+    if written:
+      closeChecked(output, path)
+    else:
+      close(output)
+
+template withTempOutput*(path: string, temp, body: untyped) =
+  ## Gives `body` a temporary output path. Publish it only on success.
+  let temp = createTempOutput(path)
+  var published = false
+  try:
+    body
+    try:
+      moveFileShared(temp, path)
+    except OSError as e:
+      raise newException(IOError, "cannot move the output into place: " & path & ": " & e.msg)
+    published = true
+  finally:
+    if not published: discard tryRemoveFile(temp)
+
+proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
+  ## Copies through a temporary file and replaces `dest` on success.
+  ## Opens the source with `openShared`; on Windows also copies its
+  ## modification time, as CopyFileW does.
+  let i = openFileShared(source)
+  defer: close(i)
+  withTempOutput(dest, tmp):
+    let o = openFileShared(tmp, fmWrite)
+    withCheckedClose(o, dest):
+      var buf = newSeq[byte](1 shl 20)
+      while true:
+        let n = i.readBuffer(addr buf[0], buf.len)
+        if n > 0 and o.writeBuffer(addr buf[0], n) != n:
+          raise newException(IOError, "write failed: " & dest)
+        if n < buf.len: break
+    when defined(windows):
+      setLastModificationTime(tmp, getLastModificationTime(source))

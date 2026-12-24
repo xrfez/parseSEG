@@ -1088,7 +1088,7 @@ proc copyReporting(src, dst: string, progress: Progress) =
   if not openShared(i, src, fmRead): raise newException(IOError, "cannot open for reading: " & src)
   try:
     if not open(o, dst, fmWrite): raise newException(IOError, "cannot write " & dst)
-    try:
+    withCheckedClose(o, dst):
       var tk = initProgressTicker(progress, getFileSize(i))
       var buf = newSeq[byte](chunk)
       var done = 0'i64
@@ -1099,8 +1099,6 @@ proc copyReporting(src, dst: string, progress: Progress) =
         if o.writeBuffer(addr buf[0], n) != n: raise newException(IOError, "cannot write " & dst)
         done += n
       if not tk.finish(): raiseCancelled()
-    finally:
-      o.close()
   finally:
     i.close()
 
@@ -1116,8 +1114,8 @@ proc copyWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, fields = Geo
   ## a new temporary file next to `dstPath` and is renamed when complete;
   ## `result.changes`, the "geometry written" summary and the binary
   ## header's measurement system line are given only once it is in place (a
-  ## write that fails or meets a stop, or a failed rename, leaves `dstPath`
-  ## as it was).
+  ## write or final flush failure, a stop, or a failed rename leaves
+  ## `dstPath` as it was).
   ## `progress` spans the passes over the input (index, copy, index of the
   ## copy; see `convertFile`); when it cancels, `result.log` holds a fatal
   ## `dcCancelled` diagnostic and nothing is written.

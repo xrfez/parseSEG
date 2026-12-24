@@ -10,6 +10,8 @@
 
 ### Fixed
 
+- Header exports, SPS and P1 files, geometry copies and SEG-Y User Data
+  extractions report a failed final flush and keep any previous output.
 - Closing a tape-image sink raises `IOError` if its final flush fails. The
   handle is released even when closing fails.
 - The warning about overlapping relation runs of one record no longer says that

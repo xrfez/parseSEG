@@ -1860,18 +1860,8 @@ proc writeSps*(f: SpsFile, path: string, opts = SpsWriteOptions()): DiagLog =
   ## Writes `f` to `path` through a temporary file next to it, renamed on
   ## success. Validation errors leave the destination untouched. This includes
   ## a picked-columns record with no raw text to write.
-  let tmp = createTempFor(path, result)
-  let s = if tmp.len > 0: newFileStream(tmp, fmWrite) else: nil
-  if s == nil:
-    if tmp.len > 0:
-      result.report(sevFatal, dcIo, "cannot create " & tmp, loc = Location(file: path))
-      finishOutput(tmp, path, keep = false, result)
-  else:
-    try:
-      result = writeSps(f, s, opts)
-    finally:
-      s.close()
-    finishOutput(tmp, path, keep = result.count(sevError) == 0, result)
+  ## An I/O failure, including the final flush, logs a fatal `dcIo`.
+  writeStreamOutput(path, proc (s: Stream): DiagLog = writeSps(f, s, opts))
 
 proc spsText*(f: SpsFile, opts = SpsWriteOptions()): SurveyText =
   ## `f` written to a string, with the writer's diagnostics.

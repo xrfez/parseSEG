@@ -242,6 +242,9 @@ changed values, or another revision), `writeSps` reports one sentence naming
 the record and withholds the whole write, including in lenient mode. A kind
 read with the standard columns is written in those columns.
 
+Header exports, SPS and P1 file writes, geometry copies and SEG-Y User Data
+extractions replace existing output only after the final flush succeeds.
+
 ## Command line tool
 
 Build it with `nim cli` (output `bin/parseSEG`, targeting x86-64-v3); `nim nimPortable` builds for any x86-64.

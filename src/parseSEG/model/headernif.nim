@@ -160,9 +160,9 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
   ## through a buffer (memory does not grow with the file). `raw` adds each
   ## block's bytes, and each trace's whole header, as hex. The document is
   ## written to a new temporary file next to `path` and renamed when
-  ## complete. Raises `IOError` if it cannot be written, and `ValueError` if
-  ## `f` is closed or `path` is the seismic file itself. SEG-2 blocks also
-  ## list their keyword strings (see the module doc).
+  ## complete. Raises `IOError` if writing or the final flush fails, and
+  ## `ValueError` if `f` is closed or `path` is the seismic file itself.
+  ## SEG-2 blocks also list their keyword strings (see the module doc).
   ##
   ## `progress` is called about every MiB of the file (the share of traces
   ## written, in bytes) and once at the end; when it returns false the
@@ -175,64 +175,56 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
   f.requireUncut()
   if not f.inMemory and (path == f.path or (fileExists(path) and sameFile(path, f.path))):
     raise newException(ValueError, "the output " & path & " is the seismic file itself")
-  let tmp = createTempFor(path)
   var o = NifOut()
   for k in HeaderBlock: o.names[k] = fieldNames(k)
-  if not open(o.f, tmp, fmWrite):
-    removeFile(tmp)
-    raise newException(IOError, "cannot write " & tmp)
-  try:
-    o.put "(.nif27)\n(.vendor \"parseSEG\")\n(headers\n (standard " &
-      standardName(f.kind) & ")\n (traces " & $f.len & ")\n"
-    let records = if f.kind == skSegd: f.index.segdRecords.len else: 0
-    o.put " (records " & $records & ")"
-    let seg2 = f.kind == skSeg2
-    let bin = f.index.locateBlock(hsFile, 0, if seg2: "file" else: "binary")
-    if bin.error.len == 0:
-      o.put "\n (file\n"
-      if seg2:
-        var held: Hold # unmapped: up to the first trace block, as `fileBlockSize` reads
-        f.holdBytes(held, 0, seg2FileBlockEnd(f))
-        let size = fileBlockSize(f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1),
-          f.index.seg2)
-        o.putBlock(f, bin.blk, raw, "  ", f.index.seg2.strings, size)
-      else:
-        o.putBlock(f, bin.blk, raw, "  ")
-      o.put ")"
-    for r in 0..<records:
-      o.put "\n (record " & $r
-      for blk in f.recordBlocks(r):
-        o.put "\n"
-        o.putBlock(f, blk, raw, "  ")
-      o.put ")"
-    let size = f.mappedSize
-    var tk = initProgressTicker(progress, size)
-    for t in 0..<f.len:
-      if not tk.tick(int64(t) * size div f.len): raiseCancelled()
-      o.put "\n (trace " & $t
-      for name in ["trace", "ext1"]:
-        let b = f.index.locateBlock(hsTrace, t, name)
-        if b.error.len == 0:
+  withTempOutput(path, tmp):
+    o.f = openFileShared(tmp, fmWrite)
+    withCheckedClose(o.f, path):
+      o.put "(.nif27)\n(.vendor \"parseSEG\")\n(headers\n (standard " &
+        standardName(f.kind) & ")\n (traces " & $f.len & ")\n"
+      let records = if f.kind == skSegd: f.index.segdRecords.len else: 0
+      o.put " (records " & $records & ")"
+      let seg2 = f.kind == skSeg2
+      let bin = f.index.locateBlock(hsFile, 0, if seg2: "file" else: "binary")
+      if bin.error.len == 0:
+        o.put "\n (file\n"
+        if seg2:
+          var held: Hold # unmapped: up to the first trace block, as `fileBlockSize` reads
+          f.holdBytes(held, 0, seg2FileBlockEnd(f))
+          let size = fileBlockSize(f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1),
+            f.index.seg2)
+          o.putBlock(f, bin.blk, raw, "  ", f.index.seg2.strings, size)
+        else:
+          o.putBlock(f, bin.blk, raw, "  ")
+        o.put ")"
+      for r in 0..<records:
+        o.put "\n (record " & $r
+        for blk in f.recordBlocks(r):
           o.put "\n"
-          if seg2: o.putBlock(f, b.blk, false, "  ", f.seg2Strings(t))
-          else: o.putBlock(f, b.blk, false, "  ")
-      if raw and f.index.entries[t].headerBytes > 0:
-        template e: untyped = f.index.entries[t]
-        var held: Hold
-        f.holdBytes(held, e.offset, e.offset + int64(e.headerBytes))
-        o.put "\n  (raw \"" & hexOf(f.unsafeMemory.toOpenArray(int(e.offset),
-          int(e.offset) + int(e.headerBytes) - 1)) & "\")"
-      o.put ")"
-    o.put ")\n"
-    if not tk.finish(): raiseCancelled()
-    f.requireUncut() # before a byte reaches the output: what was read past a cut is zeros
-    o.f.write o.buf
-    o.f.close()
-  except CatchableError:
-    o.f.close()
-    removeFile(tmp)
-    raise
-  moveFileShared(tmp, path)
+          o.putBlock(f, blk, raw, "  ")
+        o.put ")"
+      let size = f.mappedSize
+      var tk = initProgressTicker(progress, size)
+      for t in 0..<f.len:
+        if not tk.tick(int64(t) * size div f.len): raiseCancelled()
+        o.put "\n (trace " & $t
+        for name in ["trace", "ext1"]:
+          let b = f.index.locateBlock(hsTrace, t, name)
+          if b.error.len == 0:
+            o.put "\n"
+            if seg2: o.putBlock(f, b.blk, false, "  ", f.seg2Strings(t))
+            else: o.putBlock(f, b.blk, false, "  ")
+        if raw and f.index.entries[t].headerBytes > 0:
+          template e: untyped = f.index.entries[t]
+          var held: Hold
+          f.holdBytes(held, e.offset, e.offset + int64(e.headerBytes))
+          o.put "\n  (raw \"" & hexOf(f.unsafeMemory.toOpenArray(int(e.offset),
+            int(e.offset) + int(e.headerBytes) - 1)) & "\")"
+        o.put ")"
+      o.put ")\n"
+      if not tk.finish(): raiseCancelled()
+      f.requireUncut() # before a byte reaches the output: what was read past a cut is zeros
+      o.f.write o.buf
 
 # --------------------------------------------------------------- document --
 # Read with the strict tokenizer of `common/niftext`, streamed from the file.
@@ -371,6 +363,7 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## differs, through the journaled editor (batched: one journal sync per few
   ## thousand edits). With `opts.outPath`, `path` is copied there first and
   ## the copy is edited (a journal left from an earlier copy is discarded).
+  ## A copy failure leaves any previous output intact.
   ## A document whose `(standard)`, `(traces)` or `(records)` disagree with
   ## the file is refused unless `opts.force`. Entry errors (unknown fields or
   ## traces) are logged, the first 50 one by one; refused edits are errors.

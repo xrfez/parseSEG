@@ -38,7 +38,8 @@
 ## the pointer subblock holds, too few sample bytes) raise `ValueError`.
 
 import std/strutils
-import ../common/[errors, diagnostics, outputfile]
+import ../common/[errors, diagnostics]
+from ../private/sharedfile import closeChecked
 import ./[headers, samples]
 export headers, diagnostics
 export samples except decodeSamplesRaw

@@ -645,21 +645,20 @@ proc readSegyHeaders*(path: string, maxRetained = DefaultMaxRetained): SegyData 
 proc extractUserData*(path: string, b: UserDataBlock, dest: string) =
   ## Copies a User Data attachment from the disk file `path` to the file
   ## `dest`, in 4 MB chunks, without holding it in memory. Raises
-  ## `ValueError` if the attachment's file offset is unknown (it was read
-  ## from tape), `IOError` on I/O failure or a short file.
+  ## `ValueError` if the offset is unknown or the attachment exceeds its
+  ## records, and `IOError` on I/O failure or a short file. The attachment
+  ## replaces `dest` after the final flush succeeds.
   if b.mediumOffset < 0:
     raise newException(ValueError, "User Data block '" & b.dataLabel &
       "' has no file offset (it was not read from a disk file)")
   if b.available < b.blockSize:
     raise newException(ValueError, "User Data block '" & b.dataLabel & "' declares " &
       $b.blockSize & " bytes, but only " & $b.available & " are inside the records")
-  var src, dst: File
-  if not openShared(src, path, fmRead):
-    raise newException(IOError, "cannot open for reading: " & path)
-  try:
-    if not open(dst, dest, fmWrite):
-      raise newException(IOError, "cannot open for writing: " & dest)
-    try:
+  let src = openFileShared(path)
+  defer: src.close()
+  withTempOutput(dest, tmp):
+    let dst = openFileShared(tmp, fmWrite)
+    withCheckedClose(dst, dest):
       src.setFilePos(b.mediumOffset)
       var buf = newSeq[byte](ReadChunk)
       var left = b.blockSize
@@ -671,7 +670,3 @@ proc extractUserData*(path: string, b: UserDataBlock, dest: string) =
         if dst.writeBuffer(addr buf[0], n) != n:
           raise newException(IOError, "write failed: " & dest)
         left -= n
-    finally:
-      dst.close()
-  finally:
-    src.close()

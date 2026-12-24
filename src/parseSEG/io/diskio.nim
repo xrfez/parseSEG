@@ -8,7 +8,6 @@
 when defined(posix):
   import std/posix
 import records
-import ../common/outputfile
 import ../private/sharedfile
 
 type
