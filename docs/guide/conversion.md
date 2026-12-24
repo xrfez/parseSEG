@@ -123,6 +123,9 @@ Streams: `convertSegy(src, sink)`, `convertSegdToSegy(src, sink)` and
 `convertSegdRevision(src, sink)` work on any `RecordSource`/`RecordSink`, tape images and
 tape devices included.
 
+When a SEG-D Rev 3 Timestamp gives the time of the first sample, conversion to SEG-Y and
+SEG-2 writes that time minus the known delay as the clock.
+
 ## Survey files: give the traces their geometry
 
 SEG-D 2.x headers usually carry station numbers but no coordinates, and some files not even

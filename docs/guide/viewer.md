@@ -1161,6 +1161,13 @@ and `fields`. What a viewer should expect from maps that find blocks by content:
   (asked every 4096 traces) so it can be cancelled. An integer beyond 2^53 (a microsecond time)
   loses digits as a float64: use `vendorColumnInt`, whose `present` says which traces have one.
 
+`vendorSearchPath()` gives the places to load maps from: the repository's `vendormaps/`
+folder, found from parseSEG's source checkout at compile time (a program you deploy elsewhere
+should ship its own maps, or compile them in with `staticRead`), and the directories in the
+`PARSESEG_VENDOR_PATH` environment variable, which the command line tool searches too. A map
+that fails to load is skipped with a warning in the log. `parseSEG vendormap scaffold` writes
+a starting map for every area that no map decodes yet.
+
 ## Geometry, time and annotation
 
 With `keys = true`, `traceKeys(i)` gives what an annotation bar or a base map needs.
