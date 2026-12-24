@@ -3,7 +3,8 @@
 ## a complete program, and this test runs each one, so they cannot go stale.
 ##
 ## Each block becomes one module (`doc_<page>_<n>.nim`), imported in page
-## order by one generated main program: one compile for all of them. Their
+## order by one generated main program: one compile for all of them. It builds
+## in a scratch directory of this run's own, removed when all passed. Their
 ## top-level code runs at start-up, in that order. The program runs in a
 ## fresh scratch directory that holds the demo files of `tools/demofiles`
 ## (`survey.sgy`, `shot.sgd`, `record.sgd`, `line.sg2`), written by the
@@ -16,7 +17,7 @@
 ## `traceindex.pinMap` added to the umbrella's allowlist, and with an example of
 ## docs/limits.md asserting the wrong thing.
 
-import std/[algorithm, assertions, os, osproc, sets, strutils, tables]
+import std/[algorithm, assertions, os, osproc, sets, strutils, tables, tempfiles]
 
 import ./utils/srcnames
 
@@ -145,9 +146,7 @@ proc main*() =
         it.module & "." & it.name & " says **Internal.** but parseSEG exports it"
     echo "tdocs: no internal name is public"
 
-  let tmp = getTempDir() / "parseseg_tdocs"
-
-  createDir(tmp)
+  let tmp = createTempDir("parseseg_tdocs_", "")
 
   var all: seq[Snippet]
 
@@ -184,5 +183,7 @@ proc main*() =
       quoteShell(gen / "docs_main.nim"), "compiling the Nim examples")
     mustRun(quoteShell(exe), "running the Nim examples", newRunDir(tmp))
     echo "tdocs: ", n, " Nim examples ok"
+
+  removeDir(tmp)
 
 when isMainModule: main()

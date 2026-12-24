@@ -3,18 +3,10 @@ name: CI
 on:
   push:
     branches: [ main, devel ]
-    paths:
-      - '**'
-      - '!**.md'
-      - 'docs/guide/**'   # the guides' examples are compiled and run by the tests
-      - 'docs/api.md'     # the tests check the exports against it
+    paths: ['**', '!CHANGES']   # the tests check the pages too
   pull_request:
     branches: [ main, devel ]
-    paths:
-      - '**'
-      - '!**.md'
-      - 'docs/guide/**'   # the guides' examples are compiled and run by the tests
-      - 'docs/api.md'     # the tests check the exports against it
+    paths: ['**', '!CHANGES']   # the tests check the pages too
   workflow_dispatch:     # the "Run workflow" button
 
 # One run per branch or pull request at a time: a newer push waits, so every run finishes.
