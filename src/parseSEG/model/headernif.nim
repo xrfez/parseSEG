@@ -51,10 +51,12 @@ from ../private/mapguard import StopCause, scNone, scShrink
 type
   HeaderChange* = object
     ## One field the import changes (or, in a dry run, would change).
-    scope*: HeaderScope
+    scope*: HeaderScope ## The file, a record or a trace.
     index*: int        ## Record or trace index (0 for the file).
     name*: string      ## `<block>.<field>`.
     old*, new*: FieldValue
+      ## The file's value and the one to write; `old` is unset in a change
+      ## from `initHeaderChange`.
 
   ImportOptions* = object
     outPath*: string   ## Edit a copy made here instead of the file itself.
@@ -72,7 +74,7 @@ type
   ImportResult* = object
     applied*: int      ## Fields that reached the file (dry run: would); see `importHeaders`.
     refused*: int      ## Fields refused, dropped or not written, each once (see the log).
-    log*: DiagLog
+    log*: DiagLog      ## The import's problems; `isFatal` when edits were lost or it stopped.
 
 const MaxLoggedErrors = 50 ## Entry errors logged one by one; the rest are counted.
 
@@ -372,7 +374,9 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## thousand edits). With `opts.outPath`, `path` is copied there first and
   ## the copy is edited (a journal left from an earlier copy is discarded).
   ## A document whose `(standard)`, `(traces)` or `(records)` disagree with
-  ## the file is refused unless `opts.force`. Entry errors (unknown fields or
+  ## the file is refused unless `opts.force`. Only the blocks the editor's
+  ## setters name (`trace`, `ext1`, `gh1`, Rev 1/2 `gh3..`, `binary`) can be
+  ## patched, and no SEG-2 block. Entry errors (unknown fields or
   ## traces) are logged, the first 50 one by one; refused edits are errors.
   ## Never raises: I/O and document problems are fatal diagnostics, and an
   ## import stopped by one keeps the edits written before it (journaled);

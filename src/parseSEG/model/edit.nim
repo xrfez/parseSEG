@@ -101,6 +101,13 @@ type
 
   HeaderEditor* = object
     ## An open file with its journal. Call `close` to flush both.
+    ##
+    ## Edits are size-preserving and validated. Each is journaled, and synced
+    ## to disk, before it is written: an edit whose journal entry cannot be
+    ## synced is refused and the entry cut from the journal; when that fails
+    ## too, the editor refuses every further edit. `beginBatch` shares one
+    ## sync among many edits. The stored keys follow the edits, except values
+    ## a survey join wrote, which are kept.
     file: SeismicFile    ## See `file`.
     log: DiagLog         ## See `log`.
     journalPath: string  ## See `journalPath`.
@@ -513,10 +520,10 @@ proc journalEdit(ed: var HeaderEditor, at: int64, old, new: openArray[byte], lab
 
 type JournalEdit* = object
   ## One journaled edit.
-  offset*: int64
-  old*, new*: seq[byte]
-  label*: string
-  line*: int
+  offset*: int64 ## Byte offset in the file.
+  old*, new*: seq[byte] ## The bytes before and after; the same length.
+  label*: string ## What was edited, e.g. `trace 0 trace.sourceX`.
+  line*: int ## Line of the entry in the journal, from 1.
 
 proc parseString(line: string, i: var int, s: var string): bool =
   # A NIF string literal at `i` with `\hh` escapes.
@@ -1063,7 +1070,8 @@ proc setLocated(ed: var HeaderEditor, scope: HeaderScope, index: int, name: stri
 
 proc setTraceField*(ed: var HeaderEditor, trace: int, name: string, value: FieldValue): bool =
   ## Sets field `name` (`trace.<field>` or `ext1.<field>`) of trace `trace`.
-  ## False, with a diagnostic in `log`, if the edit is refused.
+  ## False, with a diagnostic in `log`, if the edit is refused (an unknown
+  ## name or a value the field cannot hold included).
   var loc = Location(file: ed.file.path, trace: trace)
   if trace in 0 ..< ed.file.len: loc.record = int(ed.file.index.entries[trace].record)
   var b: BlockRef
