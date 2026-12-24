@@ -1,0 +1,101 @@
+## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
+## a link leads nowhere, when a page cannot be reached from docs/index.md, when README.md grows past
+## `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md is not what `nim apidoc`
+## writes. The examples of the pages are tests/tdocs.nim's to run.
+##
+## Seen failing with a link to a page that is not there added to docs/index.md, with a new page under
+## docs/ that nothing links to, and with a doc comment changed and docs/api.md not written again.
+
+import std/[os, sets, strutils]
+import ../tools/apidoc
+
+const ReadmeLines = 150
+
+type Place = enum
+  text  ## an ordinary line
+  fence ## the line that opens or closes a code block
+  code  ## a line of a code block
+
+iterator places(page: string): (Place, string) =
+  ## Each line of `page` with where it stands. A block opens with three or more backticks or
+  ## tildes and closes with at least as many of the same; its first word is the language.
+  var open = ""
+  for line in readFile(page).splitLines:
+    let bare = line.strip
+    var mark = ""
+    if bare.startsWith("```") or bare.startsWith("~~~"):
+      mark =
+        bare[0].repeat(bare.len - bare.strip(trailing = false, chars = {bare[0]}).len)
+    let info = bare[mark.len .. ^1].splitWhitespace
+    if open.len == 0 and mark.len > 0:
+      open = mark
+      yield (fence, line)
+    elif open.len > 0 and mark.startsWith(open) and info.len == 0:
+      open = ""
+      yield (fence, line)
+    elif open.len > 0:
+      yield (code, line)
+    else:
+      yield (text, line)
+
+proc links(page: string): seq[string] =
+  ## The files the Markdown links of `page` name, code blocks left out.
+  for place, line in page.places:
+    if place != text:
+      continue
+    var prose = ""
+    var quoted = false # inside a `code span`, where `[x](y)` is Nim, not a link
+    for c in line:
+      if c == '`':
+        quoted = not quoted
+      elif not quoted:
+        prose.add c
+    var at = prose.find("](")
+    while at >= 0:
+      let stop = prose.find(')', at)
+      if stop < 0:
+        break
+      let target = prose[at + 2 ..< stop].split('#')[0]
+      if target.len > 0 and ":" notin target:
+        result.add target
+      at = prose.find("](", stop)
+
+proc main*() =
+  let root = currentSourcePath().parentDir.parentDir
+  let index = root / "docs" / "index.md"
+  var pages = @[root / "README.md"]
+  for page in walkDirRec(root / "docs"):
+    if page.endsWith(".md"):
+      pages.add page
+
+  for page in pages:
+    for link in page.links:
+      let target = page.parentDir / link
+      doAssert fileExists(target) or dirExists(target),
+        page.relativePath(root) & " links to " & link & ", which is not there"
+
+  var reached = [index].toHashSet
+  var next = @[index]
+  while next.len > 0:
+    let page = next.pop
+    for link in page.links:
+      let target = normalizedPath(page.parentDir / link)
+      if target.endsWith(".md") and fileExists(target) and
+          not reached.containsOrIncl(target):
+        next.add target
+  for page in pages[1 .. ^1]:
+    doAssert page in reached,
+      page.relativePath(root) & " cannot be reached from docs/index.md"
+
+  let readme = readFile(root / "README.md")
+  doAssert readme.countLines <= ReadmeLines,
+    "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
+  doAssert "docs/index.md" in readme, "README.md does not lead to docs/index.md"
+
+  # The platform's tape backend is on the page, and the compiler words some effects by platform.
+  when defined(linux):
+    doAssert readFile(root / "docs" / "api.md") == apiText(root),
+      "docs/api.md is out of date: run `nim apidoc`"
+
+when isMainModule:
+  main()

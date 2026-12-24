@@ -1,6 +1,6 @@
-## The usage guides' examples (task 13.1): every fenced code block of
-## `docs/guide/*.md` tagged `nim` is a complete program, and this test runs
-## each one, so the guides cannot go stale.
+## The examples of the pages people read (`docs/guide/*.md`, `README.md`,
+## `docs/index.md`, `docs/limits.md`): every fenced code block tagged `nim` is
+## a complete program, and this test runs each one, so they cannot go stale.
 ##
 ## Each block becomes one module (`doc_<page>_<n>.nim`), imported in page
 ## order by one generated main program: one compile for all of them. Their
@@ -9,15 +9,18 @@
 ## (`survey.sgy`, `shot.sgd`, `record.sgd`, `line.sg2`), written by the
 ## library's writers, so the examples use the plain names a reader would and
 ## write their outputs next to themselves. Blocks tagged otherwise (`sh`,
-## `text`) are not run.
+## `text`, `nims`) are not run.
 ##
-## It also checks the umbrella's allowlists against `docs/api.md`.
+## It also checks the umbrella's allowlists, and that no name whose doc comment
+## says **Internal.** is public, both read from the sources. Seen failing with
+## `traceindex.pinMap` added to the umbrella's allowlist, and with an example of
+## docs/limits.md asserting the wrong thing.
 
-import std/[algorithm, assertions, os, osproc, sets, strutils]
+import std/[algorithm, assertions, os, osproc, sets, strutils, tables]
 
 import ./utils/srcnames
 
-import ../tools/demofiles
+import ../tools/[apidoc, demofiles]
 
 const
   root = currentSourcePath().parentDir.parentDir
@@ -45,6 +48,7 @@ proc snippets(path: string): seq[Snippet] =
   var inBlock = false
   var cur: Snippet
   var keep = false
+  var indent = 0 # of the opening fence: a block inside a list item is indented
   let lines = readFile(path).splitLines
   for i, line in lines:
     let s = line.strip
@@ -52,11 +56,12 @@ proc snippets(path: string): seq[Snippet] =
       inBlock = true
       keep = s[3 .. ^1].strip == "nim"
       cur = Snippet(page: page, line: i + 1)
+      indent = line.len - line.strip(trailing = false).len
     elif inBlock and s == "```":
       inBlock = false
       if keep: result.add cur
     elif inBlock and keep:
-      cur.code.add line & "\n"
+      cur.code.add line.substr(min(indent, line.len - line.strip(trailing = false).len)) & "\n"
   if inBlock: fail path & ": a code block is not closed"
 
 proc ident(s: string): string =
@@ -76,15 +81,24 @@ proc nimPaths(): string =
     if s.startsWith("--path:"):
       result.add " --path:" & quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
 
+proc internalNames(): seq[Name] =
+  ## The declarations under `src/` whose doc comment says **Internal.**.
+  for path in sourceFiles():
+    let module = path.relativePath(srcDir).changeFileExt("").replace(DirSep, '/')
+    let lines = readFile(path).splitLines
+    for i, line in lines:
+      if line.strip.startsWith("## **Internal.**"):
+        for j in countdown(i - 1, 0):
+          let names = exportedNames(lines[j])
+          if names.len > 0:
+            result.add (module, names[0])
+            break
+
 proc main*() =
-  block umbrella_allowlists_match_api_md:
+  block umbrella_allowlists:
     # `src/parseSEG.nim` re-exports these modules by name. Every name a module
-    # exports is either on its allowlist or one of its internals listed here,
-    # every allowlisted name is documented in docs/api.md, and no internal
-    # name is (except where a public overload shares it).
+    # exports is either on its allowlist or one of its internals listed here.
     let umbrella = readFile(srcDir / "parseSEG.nim")
-    let api = toHashSet(words(readFile(root / "docs" / "api.md")))
-    const sharedWithPublic = ["flush"] # memsource and the writers' `flush`
     const allowlisted = [
       ("traceindex", "model/traceindex.nim", @["MapPin", "pinMap", "openSeismicRw",
         "remapWritable", "requireOpen", "requireTrace", "requireKind", "unsafeMemory",
@@ -104,16 +118,32 @@ proc main*() =
       doAssert listed.len > 0, module & ": no allowlist in src/parseSEG.nim"
       for n in listed:
         doAssert n in exported, module & "." & n & " is allowlisted but not exported"
-        doAssert n in api, module & "." & n & " is exported by parseSEG but not in docs/api.md"
         doAssert n notin internal, module & "." & n & " is both allowlisted and internal"
       for n in exported:
         doAssert n in listed or n in internal, module & "." & n &
           " is neither on the umbrella's allowlist nor a listed internal"
       for n in internal:
         doAssert n in exported, module & "." & n & " is listed as internal but not exported"
-        doAssert n notin api or n in sharedWithPublic,
-          module & "." & n & " is internal but docs/api.md lists it"
     echo "tdocs: umbrella allowlists ok"
+
+  block no_internal_name_is_public:
+    var declared: Table[string, seq[string]]
+    for path in sourceFiles():
+      let module = path.relativePath(srcDir).changeFileExt("").replace(DirSep, '/')
+      declared[module] = exportedNames(readFile(path))
+    let public = publicNames(root, declared)
+    # `export ... except`, and what an exported module exports in turn.
+    doAssert ("parseSEG/segy/samples", "decodeSamplesRaw") notin public,
+      "apidoc ignores an `except` list"
+    doAssert ("parseSEG/common/diagcodes", "DiagCode") in public,
+      "apidoc does not follow a module's own exports"
+    let internal = internalNames()
+    doAssert internal.len > 20, "found only " & $internal.len & " **Internal.** names"
+    doAssert ("parseSEG/model/traceindex", "openSeismic") in public
+    for it in internal:
+      doAssert it notin public,
+        it.module & "." & it.name & " says **Internal.** but parseSEG exports it"
+    echo "tdocs: no internal name is public"
 
   let tmp = getTempDir() / "parseseg_tdocs"
 
@@ -125,22 +155,26 @@ proc main*() =
 
   for f in walkFiles(guideDir / "*.md"): pages.add f
 
+  pages.add [root / "README.md", root / "docs" / "index.md", root / "docs" / "limits.md"]
+
   pages.sort()
 
   for f in pages: all.add snippets(f)
 
   doAssert all.len > 0, "no examples found in " & guideDir
 
+  doAssert snippets(root / "README.md").len > 0, "README.md has no example"
+
   block nim_examples:
     let gen = tmp / "nim"
     removeDir(gen)
     createDir(gen)
-    var main = "## Generated by tests/tdocs.nim: runs every Nim example of docs/guide.\n"
+    var main = "## Generated by tests/tdocs.nim: runs every Nim example of the pages.\n"
     var n = 0
     for s in all:
       inc n
       let name = "doc_" & ident(s.page) & "_" & $s.line
-      writeFile(gen / name & ".nim", "# docs/guide/" & s.page & ".md, line " & $s.line & "\n" &
+      writeFile(gen / name & ".nim", "# " & s.page & ".md, line " & $s.line & "\n" &
         s.code)
       main.add "import " & name & "\n"
     writeFile(gen / "docs_main.nim", main)
