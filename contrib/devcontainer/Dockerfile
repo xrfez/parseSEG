@@ -1,6 +1,6 @@
-# A minimal build-and-test environment for parseSEG: what its CI uses, nothing more.
-# Ubuntu 24.04, gcc and clang (`nim asan` uses clang), and Nim with its bundled atlas, nimble and
-# nimpretty. See README.md in this folder.
+# A minimal build-and-test environment for parseSEG: what its test suite needs.
+# Ubuntu 24.04, gcc and clang, and Nim with its bundled atlas, nimble and nimpretty.
+# See README.md in this folder.
 FROM ubuntu:24.04
 
 ARG NIM_VERSION=2.4.0

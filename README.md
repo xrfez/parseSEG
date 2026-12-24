@@ -30,6 +30,12 @@ With Nimble, in your `.nimble` file:
 requires "https://github.com/xrfez/parseSEG >= 0.23.1"
 ```
 
+To build and test a clone of this repository in a container, use [contrib/devcontainer](contrib/devcontainer/README.md) with an editor that reads dev containers, or with Docker alone:
+
+```sh
+docker build -t parseseg-dev contrib/devcontainer && docker run --rm -it -v "$PWD":/src -w /src parseseg-dev bash -c "atlas rep atlas.lock && nim test"
+```
+
 Releases are git tags (`v0.23.1`). Then:
 
 ```nim
