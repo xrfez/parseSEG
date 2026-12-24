@@ -192,7 +192,7 @@ proc writeIndexCache*(path: string, k: CacheKey, ix: TraceIndex, walkLog: int, k
   ## entries of its log (the walk's), through a new temporary file next to
   ## `path`, synced to disk (POSIX) and renamed when complete. Raises
   ## `IOError`/`OSError`, and publishes nothing, when the file cannot be
-  ## written or read back (also a mapped read of it that failed).
+  ## written, flushed or read back (also a mapped read of it that failed).
   var log: DiagLog # the walk's diagnostics, not later ones (a cache miss)
   for i in 0 ..< min(walkLog, ix.log.len): log.add ix.log[i]
   let head = k.cacheHeader(keys)
@@ -232,7 +232,7 @@ proc writeIndexCache*(path: string, k: CacheKey, ix: TraceIndex, walkLog: int, k
     finally:
       m.close()
     if not open(o, tmp, fmAppend): raise newException(IOError, "cannot write " & tmp)
-    try:
+    withCheckedClose(o, path):
       if o.writeBuffer(addr trailer, 16) != 16: raise newException(IOError, "cannot write " & tmp)
       when defined(posix):
         # On disk before the rename: a crash must not leave a cache of the
@@ -240,10 +240,8 @@ proc writeIndexCache*(path: string, k: CacheKey, ix: TraceIndex, walkLog: int, k
         # file, but the walk it saved would be done again). Measured at 10 to
         # 12 ms per save for a 12 MB and a 100 MB cache (500 000 traces
         # without and with keys, on an SSD).
-        o.flushFile()
+        flushOutputChecked(o, path)
         if fsync(getFileHandle(o)) != 0: raise newException(IOError, "cannot sync " & tmp)
-    finally:
-      o.close()
     moveFileShared(tmp, path)
   except CatchableError:
     discard tryRemoveFile(tmp)

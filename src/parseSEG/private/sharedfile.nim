@@ -137,6 +137,13 @@ proc c_fclose(f: File): cint {.importc: "fclose", header: "<stdio.h>".}
 proc c_strerror(code: cint): cstring {.importc: "strerror", header: "<string.h>".}
 var cErrno {.importc: "errno", header: "<errno.h>".}: cint
 
+proc flushOutputChecked*(f: File, name: string) {.raises: [IOError].} =
+  ## Flushes the stdio buffer before a caller syncs the file to disk.
+  ## Raises `IOError` if the buffer could not be written.
+  if c_fflush(f) != 0:
+    let code = cErrno
+    raise newException(IOError, "write failed (flush): " & name & ": " & $c_strerror(code))
+
 proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
   ## Flushes and closes the output file `f` (named `name` in the message),
   ## which is closed either way; raises `IOError` when its buffered bytes
@@ -219,9 +226,17 @@ template withTempOutput*(path: string, temp, body: untyped) =
   finally:
     if not published: discard tryRemoveFile(temp)
 
+proc writeFileChecked*(path, text: string) {.raises: [IOError].} =
+  ## Writes `text` and replaces `path` after the final flush succeeds.
+  ## An `IOError` leaves an existing file in place.
+  withTempOutput(path, tmp):
+    let f = openFileShared(tmp, fmWrite)
+    withCheckedClose(f, path):
+      f.write text
+
 proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
   ## Copies through a temporary file and replaces `dest` on success.
-  ## Opens the source with `openShared`; on Windows also copies its
+  ## Opens the source with `openShared`. On Windows it also copies the
   ## modification time, as CopyFileW does.
   let i = openFileShared(source)
   defer: close(i)

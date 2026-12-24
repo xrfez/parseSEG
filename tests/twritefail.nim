@@ -7,6 +7,8 @@
 ## that the write fails with EFBIG instead of ending the process): POSIX only.
 ## Seen failing with the checked flush after `writeBytes` removed: a 400-byte
 ## `patch` of a read-only descriptor returned, and `close` did too.
+## An unchecked flush before the patch lost pending record data and still
+## let the patch overwrite a byte within the file size limit.
 
 import std/[assertions, os, strutils]
 
@@ -280,6 +282,26 @@ proc main*() =
       # With room again, the missing bytes are still missing.
       doAssertRaises(IOError): sink.writeRecord(rec)
       doAssertRaises(IOError): sink.close()
+      removeFile(path)
+
+    block a_failed_record_flush_before_patching_stays_failed:
+      let path = tmp / "record_before_patch.bin"
+      let sink = openDiskSink(path)
+      let data = newSeq[byte](SinkBufferSize + 19)
+      sink.writeRecord(data)
+      let written = int(getFileSize(path))
+      if written < data.len:
+        limitFileSize(written)
+        try:
+          doAssertRaises(IOError): sink.patch(0, [0xA5'u8])
+        finally:
+          limitFileSize(-1)
+        doAssert readFile(path)[0] == '\0', "the patch ran after the record flush failed"
+        doAssertRaises(IOError): sink.close()
+        sink.close()
+      else:
+        sink.close()
+        echo "  skipped: stdio left no pending record bytes before the patch"
       removeFile(path)
 
     block a_patch_flush_that_fits_the_buffer_raises:

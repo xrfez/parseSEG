@@ -40,7 +40,7 @@
 ## Memory does not grow with the file or the document.
 
 import std/[os, strutils, math, options, importutils]
-import ../common/[errors, diagnostics, niftext, outputfile, progress]
+import ../common/[errors, diagnostics, niftext, progress]
 import ../segd/reader as segdreader
 from ../seg2/reader import Seg2String, fileBlockSize
 import ./[traceindex, headerfields, edit]
@@ -541,7 +541,7 @@ proc writeHeaderPatch*(changes: openArray[HeaderChange], path: string) =
   ## Consecutive changes of one block share a `(block ...)`. Written to
   ## a new temporary file next to `path` and renamed when complete. Raises
   ## `ValueError` for a malformed name or index (nothing is written) and
-  ## `IOError` if `path` cannot be written.
+  ## `IOError` if writing or the final flush fails, leaving `path` as it was.
   for c in changes: checkChange(c.scope, c.index, c.name)
   var s = "(.nif27)\n(.vendor \"parseSEG\")\n(headers"
   var i = 0
@@ -558,10 +558,4 @@ proc writeHeaderPatch*(changes: openArray[HeaderChange], path: string) =
       s.add ")"
     s.add ")"
   s.add ")\n"
-  let tmp = createTempFor(path)
-  try:
-    writeFile(tmp, s)
-  except IOError:
-    if fileExists(tmp): removeFile(tmp)
-    raise
-  moveFileShared(tmp, path)
+  writeFileChecked(path, s)

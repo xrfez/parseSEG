@@ -12,6 +12,10 @@
 
 - Header exports, SPS and P1 files, geometry copies and SEG-Y User Data
   extractions report a failed final flush and keep any previous output.
+- NIF patches, diagnostic logs, vendor-map scaffolds and index caches keep
+  their previous output if the final flush fails.
+- `DiskSink.patch` reports a failed flush of pending records before it
+  patches the file, so a later close still reports the incomplete output.
 - Closing a tape-image sink raises `IOError` if its final flush fails. The
   handle is released even when closing fails.
 - The warning about overlapping relation runs of one record no longer says that

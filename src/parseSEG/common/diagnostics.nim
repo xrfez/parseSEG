@@ -211,8 +211,9 @@ proc toNif*(log: DiagLog): string =
   result.add ')'
 
 proc writeNif*(log: DiagLog; filename: string) =
-  ## Writes `log` as a NIF file. Raises `IOError` if the file cannot be written.
-  writeFile(filename, log.toNif)
+  ## Writes `log` as NIF and replaces `filename` after the final flush succeeds.
+  ## Raises `IOError` on failure, leaving any previous file in place.
+  writeFileChecked(filename, log.toNif)
 
 proc enumIdent[T: enum](n: var NifIn; what: string): T =
   let t = n.next

@@ -244,6 +244,8 @@ read with the standard columns is written in those columns.
 
 Header exports, SPS and P1 file writes, geometry copies and SEG-Y User Data
 extractions replace existing output only after the final flush succeeds.
+The same applies to NIF patches, diagnostic logs, vendor-map scaffolds and index caches.
+A disk sink reports failures that occur while flushing pending records for a header patch.
 
 ## Command line tool
 
