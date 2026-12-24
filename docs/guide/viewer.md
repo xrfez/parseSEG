@@ -833,8 +833,8 @@ with grid coordinates, relation records with channel numbers; P1 records with he
 letters), and a head of header records only, as SPS headers often fill more than 4 KiB,
 is SPS when an `H00` record names SPS. `readSps` and `readP1` then read a file of any size
 in the background: `progress` gets the bytes read and the file's size about every MiB and
-once at the end, and cancels when it returns false (the records read so far stay, and the
-log ends with a fatal `dcCancelled`).
+once at the end, and cancels when it returns false (the log contains a fatal
+`dcCancelled`; what is kept is the [`cancelled` row](diagnostics.md#how-to-act-on-each-code)).
 
 ```nim
 import std/[streams, strutils]

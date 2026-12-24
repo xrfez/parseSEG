@@ -48,7 +48,8 @@ A `Diagnostic` has:
 
 - `severity`: `sevInfo` (noteworthy but valid, e.g. a vendor block kept raw), `sevWarning`
   (spec-invalid or suspicious, but decoded), `sevError` (a part could not be decoded and
-  was kept raw, or a trace was left as zeros), `sevFatal` (the operation stopped early);
+  was kept raw, a trace was left as zeros, or a write or an edit was refused), `sevFatal`
+  (the operation stopped early);
 - `code`: a `DiagCode` (stable names, also in NIF);
 - `offset`: the absolute byte offset in the file (-1 if unknown);
 - `loc`: file, record, channel set, trace, header block index and field name, each -1 or
@@ -111,13 +112,13 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | Code | Typical cause | What to do |
 |---|---|---|
 | `io` | The OS failed a read or write | Check the path, permissions, free space; usually `fatal` |
-| `truncated` | The data ends inside an announced structure (cut copy, interrupted transfer) | Traces before the cut are fine. A SEG-Y or SEG-D trace already cut when the file is opened is left out of the index; a SEG-2 trace, or one cut after opening, reads as a zero row. Re-copy the file if you can |
+| `truncated` | The data ends inside an announced structure (cut copy, interrupted transfer) | Traces before the cut are fine. A SEG-Y or SEG-D trace already cut when the file is opened is left out of the index. A zero row is only a detected cut in `readTraces` with a log or in `readTracesInto`: a SEG-2 trace cut before open, or a trace cut after open once `cutShort` or a read past the new end has found it. A strict `readTraces` raises `SegTruncatedError`. Until the cut is known, a mapped page can still hold the old bytes ([viewer.md](viewer.md#a-file-cut-short-while-it-is-open)). Re-copy the file if you can |
 | `badValue` | A field outside the spec's range (often harmless, e.g. a GH#3 source set number of 0) | `info`/`warning`: the value is kept as read. Decide per field whether your code relies on it |
 | `badBcd` | A BCD field holds a non-decimal nibble | The field reads as -2; fix it with the editor if it matters |
 | `inconsistent` | Two headers disagree (counts vs lengths, ...). Also a trace whose own sample count is 0 where the file gives one: it is sized from the SEG-Y binary header, or from its SEG-D channel set's window, in any revision | The message names the values that disagree; check the trace count against what you expect |
 | `byteOrder` | The byte order was inferred, not declared (common for little-endian Rev 0/1 SEG-Y) | `info`: nothing to do unless the samples look wrong |
 | `unsupportedRevision` | An unknown revision number | Parsed as the nearest known revision; check the summary |
-| `unsupportedFormat` | A sample format the library cannot decode | Those traces read as zero rows (`error`); headers are still indexed |
+| `unsupportedFormat` | A sample format the library cannot decode | A fatal failure is not a zero row: SEG-Y format 99 stops the index with no traces. An indexed trace is a zero row only on a tolerant read (`error`); a strict `readTraces` raises `SegFormatError` |
 | `unknownBlock` | A header block type the standard does not define | Kept raw (listed as `hbRaw`); nothing is lost |
 | `vendorBlock` | A vendor block with no registered decoder | Kept raw; add a vendor map (`docs/design/vendor_maps.md`) to decode it |
 | `vendorMap` | A vendor map is malformed or does not fit | Fix the map; the block stays raw |

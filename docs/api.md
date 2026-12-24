@@ -233,8 +233,8 @@ Kept apart from `diagnostics` so that `errors` can name a `DiagCode` without imp
 Severity = enum
   sevInfo = "info",         ## Noteworthy but valid, e.g. a vendor block kept raw.
   sevWarning = "warning",   ## Spec-invalid or suspicious, but the data was decoded.
-  sevError = "error", ## A part could not be decoded (kept raw, or read as a zero row), or an
-                       ## edit was refused.
+  sevError = "error", ## A part could not be decoded (kept raw, or read as a zero row), an
+                       ## edit was refused, or a write was refused.
   sevFatal = "fatal" ## The operation stopped early (I/O failure, truncation, a refusal, a
                      ## cancel).
 ```
@@ -253,8 +253,10 @@ DiagCode = enum
   dcInconsistent = "inconsistent", ## Two header values disagree, e.g. counts vs lengths.
   dcByteOrder = "byteOrder", ## Byte order was inferred rather than declared.
   dcUnsupportedRevision = "unsupportedRevision", ## Unknown revision; parsed as the nearest one.
-  dcUnsupportedFormat = "unsupportedFormat", ## A standard, a sample format or a conversion pair is not supported; an
-                                              ## undecodable trace reads as a zero row.
+  dcUnsupportedFormat = "unsupportedFormat", ## A standard, a sample format or a conversion pair is not supported.
+                                              ## A fatal one is not a zero row. An indexed trace is a zero row in
+                                              ## `readTraces` with a log and in `readTracesInto`; a strict `readTraces`
+                                              ## raises `SegFormatError`.
   dcUnknownBlock = "unknownBlock", ## Block type not defined by the spec; kept raw.
   dcVendorBlock = "vendorBlock", ## Vendor block without a registered decoder; kept raw.
   dcVendorMap = "vendorMap", ## A vendor map is malformed or does not fit the data.
@@ -929,7 +931,7 @@ The rest of the data cannot be located (e.g. an unknown sample format leaves tra
 SegCancelledError = object of CatchableError
 ```
 
-A `Progress` callback returned false: the caller cancelled the operation (`openSeismic`, `buildIndex`, `ensureKeys`, `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
+A `Progress` callback returned false: the caller cancelled the operation (such as `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
 
 ### `raiseFormat`
 
@@ -1190,7 +1192,7 @@ let bar: Progress = proc (done, total: int64): bool =
 Progress = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
 ```
 
-Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` then raise `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal `dcCancelled`. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
+Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. Calls such as `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` then raise `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal `dcCancelled`. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
 
 ### `ProgressStep`
 
@@ -5403,7 +5405,7 @@ Raises nothing.
 proc cutShort(f: SeismicFile): bool
 ```
 
-The file was cut short by another program since it was opened: an earlier read or size check found it so, through any map of this open (an editor's from `openEditor(f)`, a prefetcher's old one), or this call does (it asks the OS for the file's size, about 0.5 µs). Stays true after that even if the file grows back. From then on, sample reads fail the traces past the cut (zero rows, `dcTruncated`) and calls that read headers, keys or raw bytes from the file raise `SegTruncatedError`: close it and open it again. False for a closed file, on Windows for a cut (a mapped file cannot be cut; a failed read there is `readFailed`), and when a read failed with the size unchanged (`readFailed`): that is an I/O error, not a cut. A read past a cut does not end the program with `SIGBUS`, except in a build with `-d:parseSegNoMapGuard`, where a read past a cut that nothing has found yet does. The editor then refuses edits.
+The file was cut short by another program since it was opened: an earlier read or size check found it so, through any map of this open (an editor's from `openEditor(f)`, a prefetcher's old one), or this call does (it asks the OS for the file's size, about 0.5 µs). Stays true after that even if the file grows back. From then on, the traces past the cut are zero rows with `dcTruncated` in `readTraces` with a log and in `readTracesInto`; a strict `readTraces` and calls that read headers, keys or raw bytes from the file raise `SegTruncatedError`: close it and open it again. False for a closed file, on Windows for a cut (a mapped file cannot be cut; a failed read there is `readFailed`), and when a read failed with the size unchanged (`readFailed`): that is an I/O error, not a cut. A read past a cut does not end the program with `SIGBUS`, except in a build with `-d:parseSegNoMapGuard`, where a read past a cut that nothing has found yet does. The editor then refuses edits.
 
 Raises nothing.
 

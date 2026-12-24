@@ -24,7 +24,7 @@ type
     diagCode*: DiagCode ## The code to report.
   SegCancelledError* = object of CatchableError
     ## A `Progress` callback returned false: the caller cancelled the
-    ## operation (`openSeismic`, `buildIndex`, `ensureKeys`,
+    ## operation (such as `openSeismic`, `buildIndex`, `ensureKeys` and
     ## `exportHeaders`). Not a `SegError`, so the readers' format-error
     ## boundaries never swallow it.
 

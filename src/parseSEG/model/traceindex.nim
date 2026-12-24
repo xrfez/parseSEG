@@ -326,8 +326,8 @@ proc cutShort*(f: SeismicFile): bool =
   ## earlier read or size check found it so, through any map of this open
   ## (an editor's from `openEditor(f)`, a prefetcher's old one), or this call
   ## does (it asks the OS for the file's size, about 0.5 µs). Stays true
-  ## after that even if the file grows back. From then on, sample reads fail the traces past the cut
-  ## (zero rows, `dcTruncated`) and calls that read headers, keys or raw
+  ## after that even if the file grows back. From then on, the traces past the cut are zero rows with
+  ## `dcTruncated` in `readTraces` with a log and in `readTracesInto`; a strict `readTraces` and calls that read headers, keys or raw
   ## bytes from the file raise `SegTruncatedError`: close it and open it
   ## again. False for a closed file, on Windows for a cut (a mapped file cannot
   ## be cut; a failed read there is `readFailed`), and when a read failed
