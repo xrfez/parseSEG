@@ -33,7 +33,9 @@ A field named `sensorSerial` holds the serial number of the unit that recorded t
 node, a field unit or a digitizer module. Keep it in a trace-level block. A controller or
 recorder serial must not use this name. A value that is blank or a declared sentinel is no
 serial. The fields of a map may not overlap, so a unit serial has this one name. The mfr50 maps
-show the serial's high byte apart, as `sensorSerialHighByte`: two units may differ only there.
+show the serial's high byte apart, as `sensorSerialHighByte`, only when it is 16 (0x10) and so
+part of the number: two units may then differ only there. Its other values are the maker's own
+mark and are not shown.
 
 ### The first sample time
 

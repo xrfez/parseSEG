@@ -8,8 +8,8 @@
 ; READS trace header extensions #2 and #3 (big-endian) and three of the eight extensions #4-#11, which together hold
 ; a 240-byte SEG-Y style trace header of the maker's own, little-endian.
 ; SERIAL NUMBER: extension #2 holds the low three bytes (sensorSerial). The high byte comes from the copy in
-; extension #10, sensorSerialHighByte, shown when it is not 0: it is mostly the maker's own mark, but where it is
-; 0x10 it belongs to the number, so two units may share a sensorSerial and differ only there.
+; extension #10, sensorSerialHighByte, shown only when it is 16 (0x10), where it belongs to the number, so two
+; units may share a sensorSerial and differ only there. Any other value is the maker's own mark.
 ; NO VALUE: 0 stands for "none" in every field with a sentinel, so a dead trace (extensions all zero) shows no
 ; field. A tilt, a coordinate or an elevation of exactly 0 is hidden with it.
 ; POSITIONS: Rev 2.1 has no standard place for the receiver position. The three numbers are divided by 100 where
@@ -67,7 +67,8 @@
     ; byte 23 is the kind of gain, 0 on a dead trace: a gain of 0 dB on a live trace is shown
     (field preampGain (at 25) (enc u16) (byteOrder little) (unit "dB") (when (byte 23) (range 1 255))))
   (target (kind traceExt) (extension 10) (name segyHeader10)
-    (field sensorSerialHighByte (at 8) (enc u8) (sentinel 0))
+    ; 0x10 belongs to the serial number; other values are a constant of the maker and are not shown
+    (field sensorSerialHighByte (at 8) (enc u8) (when (byte 8) (range 16 16)))
     (field sensorInterface (at 11) (enc u8) (sentinel 0)
       (enum (0x15 "digital sensor, code 0x15") (0x28 "digital sensor, code 0x28")
             (0x30 "node sensor, code 0x30") (0x31 "analog input, code 0x31")
