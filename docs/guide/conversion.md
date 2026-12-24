@@ -103,6 +103,11 @@ var s2 = openSeismic("shot.sg2")
 doAssert s2.kind == skSeg2 and s2.traceField(0, "trace.SAMPLE_INTERVAL").text == "0.001"
 ```
 
+SEG-D Rev 3 to Rev 2 drops what Rev 2 has no place for and notes it in the log. That
+includes every trace header block after extension #1 (positions, per-trace source, time
+stamp, the maker's own blocks), listed once by type: a Rev 2 extension means something by
+its position, so a kept block would be read as something else.
+
 The field mappings (which SEG-D field lands in which SEG-Y field, what SEG-2 keyword strings
 become) are tabulated in the module docs of `src/parseSEG/convert/`: `tosegy.nim`,
 `tosegd.nim` and `toseg2.nim`, one per target standard. Multiplexed SEG-D is

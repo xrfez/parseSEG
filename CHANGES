@@ -16,6 +16,10 @@
 
 ### Fixed
 
+- Converting SEG-D Rev 3 to Rev 2 no longer keeps the trace header blocks after
+  extension #1 as raw Rev 2 extensions, where their position gave them another meaning
+  (a vendor map showed them as wrong sensor values). They are dropped and listed by type.
+
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
   its own station: it names both. Runs overlap only when they share a channel

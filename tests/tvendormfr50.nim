@@ -8,9 +8,11 @@
 ##
 ## Seen to fail, one change of a map at a time: every place, width, byte order, sign, scale,
 ## unit, label, bit number, block and extension number changed; every `(sentinel 0)`,
-## `(when)` and manufacturer code removed; the revision range widened.
+## `(when)` and manufacturer code removed; the revision range widened. In the converter:
+## the typed blocks kept as extensions, the channel set's count left at theirs, and every
+## trace's blocks listed again.
 
-import std/[assertions, math, os, sets, tables]
+import std/[assertions, math, os, sets, strutils, tables]
 
 import parseSEG
 import parseSEG/io/memsink
@@ -108,7 +110,7 @@ proc decoded(m: Maps, ext: seq[byte]): OrderedTable[string, VendorValue] =
       result[f.name] = f.value
   doAssert log.len == 0, $log[0]
 
-proc openWith(m: Maps, traces: openArray[seq[byte]]): SeismicFile =
+proc fileBytes(m: Maps, traces: openArray[seq[byte]]): seq[byte] =
   ## A file of one record whose traces carry these vendor blocks.
   let exts = uint8(1 + traces[0].len div 32)
   var r = SegdRecord(layout: if m.rev3: slRev3 else: slRev2, format: some(sd8058),
@@ -154,7 +156,10 @@ proc openWith(m: Maps, traces: openArray[seq[byte]]): SeismicFile =
   if m.rev3: computeRev3Sizes(data.record, data.traces)
   let sink = openMemSink("mfr50")
   doAssert writeSegd(sink, SegdData(records: @[data])).count(sevError) == 0
-  result = openSeismicBytes(sink.takeBytes(), "mfr50")
+  result = sink.takeBytes()
+
+proc openWith(m: Maps, traces: openArray[seq[byte]]): SeismicFile =
+  result = openSeismicBytes(m.fileBytes(traces), "mfr50")
   doAssert result.len == traces.len
 
 proc checkFields(m: Maps, ext: seq[byte], expected: openArray[Expected]) =
@@ -207,6 +212,32 @@ proc main*() =
     blocks21 = [(2, 0), (3, 0x20), (7, 0x60), (10, 0xA0)]
     live3 = m3.distinctTrace(blocks3)
     live21 = m21.distinctTrace(blocks21)
+
+  block converted_to_rev21_shows_no_maker_field:
+    # The typed blocks of Rev 3.0 are not Rev 2.1 extensions: a map that reads those by
+    # position must not meet them.
+    let dir = getTempDir() / "tvendormfr50_" & $getCurrentProcessId()
+    createDir(dir)
+    defer: removeDir(dir)
+    writeFile(dir / "r3.sgd", m3.fileBytes([live3, m3.deadTrace]))
+    let log = convertSegdRevision(dir / "r3.sgd", dir / "r21.sgd",
+      SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1)))
+    doAssert log.count(sevWarning) + log.count(sevError) + log.count(sevFatal) == 0, $log
+    for i in 0 ..< TraceHeaderBlocks:
+      let text = "trace header blocks of type 0x" & toHex(0xB0 + i, 2)
+      var listed = 0
+      for d in log:
+        if text in d.msg: inc listed
+      doAssert listed == 1, text & ": " & $listed
+    var f = openSeismic(dir / "r21.sgd")
+    doAssert f.len == 2
+    # The channel set announces what its traces carry: extension #1 alone.
+    doAssert f.index.segdRecords[0].scanTypes[0].descriptors[0].traceHeaderExtensions == 1
+    let names = m21.reg.vendorFieldNames(vendorContext(f.index.segdRecords[0]))
+    doAssert names.len > 0
+    for info in names:
+      doAssert f.vendorColumn(m21.reg, info.name).absent == 2, "column " & info.name
+    f.close()
 
   block loads_without_a_note:
     for file in ["mfr50-rev3.nif", "mfr50-rev21.nif"]:
