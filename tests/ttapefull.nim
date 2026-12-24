@@ -1,13 +1,16 @@
 ## Reverting the typed errors breaks the protection, capacity and adapter cases.
+## Replacing recovery with a refusal leaves the partial third file on the tape.
+## Removing the write history or position checks allows recovery from an unproven head.
 
 import std/[assertions, os, tempfiles]
 import parseSEG
 from ../tools/demofiles import writeRecordSegd, writeSurveySegy
 
 when defined(linux):
-  from ./utils/tapelinuxfake import testLinuxTapeWriteErrors
+  from ./utils/tapelinuxfake import testLinuxTapeWriteErrors, testLinuxTapeRecovery
 when not defined(windows):
-  from ./utils/tapewinfake import testWindowsTapeWriteErrors
+  from ./utils/tapewinfake import testWindowsTapeWriteErrors, testWindowsTapeRecovery,
+    testWindowsBoundaryRecovery
 
 proc main*() =
   let which = getEnv("PARSESEG_TAPE_CASE")
@@ -69,12 +72,143 @@ proc main*() =
     doAssertRaises TapeFullError: discard copySegy(segyPath, sink)
     doAssert tape.len == 0 and sink.offset == 0
 
+  run("twoWholeFiles"):
+    let tape = newMemoryTape(name = "three files")
+    let sink = newDeviceSink(tape)
+    tape.capacity = 5
+    for byteValue in [1'u8, 2]:
+      sink.writeRecord([byteValue, byteValue])
+      sink.writeTapeMark()
+    sink.writeRecord([3'u8])
+    doAssertRaises TapeFullError: sink.writeRecord([3'u8, 3])
+    endAfterLastFile(tape)
+    doAssert tape.position == 5 and tape.len == 5
+    tape.rewind()
+    let source = newDeviceSource(tape)
+    var buf: seq[byte]
+    for byteValue in [1'u8, 2]:
+      doAssert source.readRecord(buf) == rkData and buf == @[byteValue, byteValue]
+      doAssert source.readRecord(buf) == rkTapeMark
+    doAssert source.readRecord(buf) == rkEndOfData
+
+  run("readOnlyRecovery"):
+    let tape = newMemoryTape(@[dataBlock([1'u8]), tapeMark(), dataBlock([2'u8])])
+    var buf: array[1, byte]
+    var n = 0
+    doAssert tape.readBlock(buf, n) == rkData
+    doAssert tape.readBlock(buf, n) == rkTapeMark
+    doAssert tape.readBlock(buf, n) == rkData
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery accepted a tape this handle only read"
+    except IOError as err:
+      doAssert err.msg == "memory: no completed tape file to recover after a full write"
+    doAssert tape.len == 3 and tape.position == 3 and tape[2].data == @[2'u8]
+
+  run("noWholeFile"):
+    let tape = newMemoryTape()
+    tape.capacity = 1
+    tape.writeBlock([1'u8])
+    doAssertRaises TapeFullError: tape.writeBlock([2'u8])
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery accepted a partial first file"
+    except IOError as err:
+      doAssert err.msg == "memory: no completed tape file to recover after a full write"
+    doAssert tape.len == 1 and tape.position == 1
+
+  run("withoutCurrentFull"):
+    let tape = newMemoryTape()
+    tape.capacity = 3
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    tape.writeBlock([2'u8])
+    doAssertRaises IOError: endAfterLastFile(tape)
+    doAssert tape.len == 3 and tape[2].data == @[2'u8]
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8, 4])
+    tape.writeBlock([3'u8])
+    doAssertRaises TapeFullError: tape.writeBlock([4'u8])
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery used a checkpoint from before writing past the warning"
+    except IOError as err:
+      doAssert err.msg == "memory: no completed tape file to recover after a full write"
+    doAssert tape.len == 4 and tape[3].data == @[3'u8]
+
+  run("movedBeforeFull"):
+    let tape = newMemoryTape()
+    tape.capacity = 2
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    tape.pos = 1
+    tape.writeBlock([2'u8])
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery used a mark that was overwritten after a head move"
+    except IOError as err:
+      doAssert err.msg == "memory: no completed tape file to recover after a full write"
+    doAssert tape.len == 2 and tape[1].data == @[2'u8]
+
+  run("movedSinceFull"):
+    for motion in 0..4:
+      let tape = newMemoryTape()
+      tape.capacity = 2
+      tape.writeBlock([1'u8])
+      tape.writeTapeMarks(1)
+      tape.writeBlock([2'u8])
+      doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+      case motion
+      of 0: tape.rewind()
+      of 1: tape.spaceFiles(-1)
+      of 2: tape.spaceToEndOfData()
+      of 3:
+        var buf: array[1, byte]
+        var n = 0
+        discard tape.readBlock(buf, n)
+      else: tape.close()
+      try:
+        endAfterLastFile(tape)
+        doAssert false, "recovery accepted stale write history"
+      except IOError as err:
+        doAssert err.msg == "memory: no completed tape file to recover after a full write"
+      doAssert tape.len == 3 and tape[2].data == @[2'u8]
+    let tape = newMemoryTape()
+    tape.capacity = 2
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    tape.writeBlock([2'u8])
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    tape.pos = 2 # The writable memory-tape head bypasses the motion methods.
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery accepted a changed head"
+    except IOError as err:
+      doAssert err.msg == "memory: tape head moved after the full write"
+    doAssert tape.len == 3 and tape[2].data == @[2'u8]
+
+  run("fullAtMarkBoundary"):
+    let tape = newMemoryTape()
+    tape.capacity = 1
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    doAssertRaises TapeFullError: tape.writeBlock([2'u8])
+    endAfterLastFile(tape)
+    doAssert tape.len == 3 and tape[1].kind == tiMark and tape[2].kind == tiMark
+    when not defined(windows):
+      testWindowsBoundaryRecovery()
+
   when defined(linux):
     for name in ["linuxOpen", "linuxData", "linuxMarks"]:
       run(name): testLinuxTapeWriteErrors(name)
+    for name in ["linuxRecovery", "linuxRecoveryFull"]:
+      run(name): testLinuxTapeRecovery(name)
   when not defined(windows):
     for name in ["windowsOpen", "windowsData", "windowsMarks"]:
       run(name): testWindowsTapeWriteErrors(name)
+    for name in ["windowsRecovery", "windowsBlockRecovery", "windowsRecoveryFailure",
+        "windowsMovedEnd", "windowsStalledBack", "windowsMissedMark", "windowsStalledForward"]:
+      run(name): testWindowsTapeRecovery(name)
 
 when isMainModule:
   main()

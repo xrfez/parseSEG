@@ -9,6 +9,7 @@
 ## record layer.
 
 import records
+import ../private/tapewritestate
 
 const DefaultMaxBlockSize* = 4 shl 20
   ## Default read buffer for drives: above every SEG App. F maximum (DST, 1.2 MB).
@@ -39,6 +40,7 @@ type
     ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`,
     ## `spaceFiles`, `position`, `status` and `close`.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
+    writeRun: TapeWriteRun
 
 method readBlock*(d: TapeDevice; buf: var openArray[byte]; n: var int): RecordKind {.
     base, raises: [CatchableError].} =
@@ -83,7 +85,44 @@ method status*(d: TapeDevice): TapeStatus {.base, raises: [CatchableError].} =
 
 method close*(d: TapeDevice) {.base, raises: [CatchableError].} =
   ## Releases the drive (does not rewind).
-  discard
+  d.writeRun = TapeWriteRun()
+
+proc endAfterLastFile*(dev: TapeDevice) =
+  ## After `TapeFullError`, discard the incomplete file and write the final mark
+  ## after the last mark successfully written in this uninterrupted write run.
+  ## The drive must count blocks and marks in its position. With no such mark,
+  ## or after reading, moving or closing the device, raises `IOError` before writing.
+  ## Keep the same tape loaded and hold exclusive access throughout.
+  ## A positioning or drive failure propagates unchanged. If the final mark
+  ## does not fit, raises `TapeFullError`. On failure during recovery the head
+  ## can have moved and the tape may lack its final mark.
+  let run = dev.writeRun
+  if run.mark <= 0 or run.fullAdvance < 0:
+    raise newException(IOError, dev.name & ": no completed tape file to recover after a full write")
+  dev.writeRun = TapeWriteRun()
+  let at = dev.position()
+  let sinceMark = at - run.mark
+  if sinceMark notin run.blocks..(run.blocks + run.fullAdvance):
+    raise newException(IOError, dev.name & ": tape head moved after the full write")
+  if at != run.mark:
+    # Linux st leaves write mode on MTEOM. Backspacing directly from write
+    # mode can try to write an extra mark at the very place that ran out of room.
+    dev.spaceToEndOfData()
+    if dev.position() != at:
+      raise newException(IOError, dev.name & ": the end of recorded tape moved")
+    var before = at
+    while before >= run.mark:
+      dev.spaceFiles(-1)
+      let pos = dev.position()
+      if pos >= before:
+        raise newException(IOError, dev.name & ": the tape did not move backward")
+      before = pos
+    if before != run.mark - 1:
+      raise newException(IOError, dev.name & ": the head missed the last written tape mark")
+    dev.spaceFiles(1)
+    if dev.position() != run.mark:
+      raise newException(IOError, dev.name & ": the head missed the position after the last mark")
+  dev.writeTapeMarks(1)
 
 # ------------------------------------------------------ record adapters --
 
@@ -202,6 +241,7 @@ func tapeMark*(): TapeItem =
 method readBlock*(t: MemoryTape; buf: var openArray[byte]; n: var int): RecordKind {.
     raises: [CatchableError].} =
   ## As the base method: raises `IOError` for a block larger than `buf`.
+  t.writeRun = TapeWriteRun()
   n = 0
   t.clampHead()
   if t.pos >= t.items.len:
@@ -221,8 +261,11 @@ method readBlock*(t: MemoryTape; buf: var openArray[byte]; n: var int): RecordKi
 
 proc checkWritable(t: MemoryTape) =
   if t.writeProtected:
+    t.writeRun = TapeWriteRun()
     raise newException(TapeProtectedError, t.name & ": tape is write protected")
   t.clampHead()
+  if int64(t.pos) - t.writeRun.mark != t.writeRun.blocks:
+    t.writeRun = TapeWriteRun()
 
 proc bytesBeforeHead(t: MemoryTape): int =
   t.used - blockBytes(t.items.toOpenArray(t.pos, t.items.high))
@@ -234,12 +277,14 @@ method writeBlock*(t: MemoryTape; data: openArray[byte]) {.raises: [CatchableErr
   let kept = t.bytesBeforeHead()
   if t.capacity >= 0 and data.len > t.capacity - kept:
     t.refusedBlock = true
+    t.writeRun.fullAdvance = 0
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
   t.items.setLen t.pos
   t.items.add dataBlock(data)
   t.used = kept + data.len
   t.refusedBlock = false
   inc t.pos
+  t.writeRun.acceptBlock()
 
 method writeTapeMarks*(t: MemoryTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes at the head, dropping what follows. Marks use no data capacity.
@@ -251,15 +296,21 @@ method writeTapeMarks*(t: MemoryTape; count: Positive) {.raises: [CatchableError
     t.items.add tapeMark()
     inc t.pos
   t.refusedBlock = false
+  t.writeRun = TapeWriteRun(mark: t.pos)
 
-method rewind*(t: MemoryTape) {.raises: [CatchableError].} = t.pos = 0 ## Moves to BOT.
+method rewind*(t: MemoryTape) {.raises: [CatchableError].} =
+  ## Moves to BOT.
+  t.writeRun = TapeWriteRun()
+  t.pos = 0
 
 method spaceToEndOfData*(t: MemoryTape) {.raises: [CatchableError].} =
   ## Positions the head after the last block or tape mark.
+  t.writeRun = TapeWriteRun()
   t.pos = t.items.len
 
 method spaceFiles*(t: MemoryTape; count: int) {.raises: [CatchableError].} =
   ## Raises `IOError` when the tape ends first.
+  t.writeRun = TapeWriteRun()
   t.clampHead()
   if count > 0:
     var left = count

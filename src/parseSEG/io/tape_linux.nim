@@ -9,9 +9,12 @@
 when not defined(linux):
   {.error: "tape_linux is only available on Linux".}
 
-import std/os
+import std/[importutils, os]
 import std/posix except ioctl
 import ./[tapedevice, records]
+import ../private/tapewritestate
+
+privateAccess(TapeDevice)
 
 when not declared(tapeRead):
   template tapeRead(fd, buf, len: untyped): untyped = posix.read(fd, buf, len)
@@ -107,6 +110,7 @@ method readBlock*(t: LinuxTape; buf: var openArray[byte]; n: var int): RecordKin
     raises: [CatchableError].} =
   ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
   ## drive failure.
+  t.writeRun = TapeWriteRun()
   n = 0
   let got = tapeRead(t.fd, if buf.len > 0: addr buf[0] else: nil, buf.len)
   if got > 0:
@@ -132,9 +136,11 @@ proc reports(t: LinuxTape; flag: int): bool =
   except OSError:
     result = false
 
-proc failWrite(t: LinuxTape; err: cint; what: string) {.noreturn.} =
+proc failWrite(t: LinuxTape; err: cint; what: string; advance: int) {.noreturn.} =
   if err == ENOSPC:
+    t.writeRun.fullAdvance = advance
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
+  t.writeRun = TapeWriteRun()
   if err == EROFS or (err == EACCES and (t.writable or t.reports(GmtWrProt))):
     raise newException(TapeProtectedError, t.name & ": tape is write protected")
   raiseOSError(OSErrorCode(err), t.name & ": " & what)
@@ -143,11 +149,13 @@ method writeBlock*(t: LinuxTape; data: openArray[byte]) {.raises: [CatchableErro
   ## Reports the early warning on `ENOSPC`. A short write only reports a full tape
   ## when the driver also reports end of medium. Other errors keep their I/O type.
   let n = tapeWrite(t.fd, if data.len > 0: addr data[0] else: nil, data.len)
-  if n < 0: t.failWrite(errno, "write")
+  if n < 0: t.failWrite(errno, "write", 1)
   if n != data.len:
     if t.reports(GmtEot):
-      t.failWrite(ENOSPC, "write")
+      t.failWrite(ENOSPC, "write", 1)
+    t.writeRun = TapeWriteRun()
     raise newException(IOError, t.name & ": short write (" & $n & " of " & $data.len & " bytes)")
+  t.writeRun.acceptBlock()
 
 method writeTapeMarks*(t: LinuxTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` marks. Linux st can report a mark that does not fit as `EIO`
@@ -155,18 +163,23 @@ method writeTapeMarks*(t: LinuxTape; count: Positive) {.raises: [CatchableError]
   var m = MtOp(mt_op: MTWEOF, mt_count: cint(count))
   if ioctl(t.fd, MTIOCTOP, addr m) < 0:
     let err = errno
-    t.failWrite(if err == EIO and t.reports(GmtEot): ENOSPC else: err, "MTWEOF")
+    t.failWrite(if err == EIO and t.reports(GmtEot): ENOSPC else: err, "MTWEOF", count)
+  t.writeRun.acceptMark(TapeDevice(t))
 
-method rewind*(t: LinuxTape) {.raises: [CatchableError].} = t.op(MTREW, 1, "MTREW")
+method rewind*(t: LinuxTape) {.raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.
+  t.writeRun = TapeWriteRun()
+  t.op(MTREW, 1, "MTREW")
 
 method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
   ## Positions at recorded end of data with the Linux `st(4)` `MTEOM` command.
+  t.writeRun = TapeWriteRun()
   t.op(MTEOM, 1, "MTEOM")
 
 method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
   ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
   ## first, and `OSError` on another failure or where the driver does not know its file number.
+  t.writeRun = TapeWriteRun()
   try:
     if count > 0: t.op(MTFSF, count, "MTFSF")
     elif count < 0: t.op(MTBSF, -count, "MTBSF")
@@ -183,6 +196,7 @@ method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
 
 method close*(t: LinuxTape) {.raises: [CatchableError].} =
   ## Closes the device without rewinding.
+  t.writeRun = TapeWriteRun()
   if t.fd >= 0:
     discard posix.close(t.fd)
     t.fd = -1

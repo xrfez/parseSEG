@@ -42,7 +42,7 @@ proc main*() =
     const privateMods = ["bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess",
       "filemap", "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
       "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys", "segyrev", "segywalk",
-      "sharedfile", "tensorrows", "textlabel"]
+      "sharedfile", "tapewritestate", "tensorrows", "textlabel"]
     doAssert sorted(privateModules()) == @privateMods,
       "update privateMods (and the hidden-name check below) for " & $privateModules()
     for path in sourceFiles():
@@ -104,7 +104,7 @@ proc main*() =
       doAssert not compiles(f.memory) and not compiles(f.unsafeMemory)
       var b = f.copyBytes(0, 32)
       doAssert b.len == 32
-      b[0] = not b[0]                                   # the copy, not the file
+      b[0] = not b[0] # the copy, not the file
       doAssert f.copyBytes(0, 1)[0] == not b[0]
       doAssertRaises(ValueError): discard f.copyBytes(getFileSize(sample) - 1, 2)
       f.close()

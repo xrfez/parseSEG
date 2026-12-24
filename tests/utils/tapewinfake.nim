@@ -24,6 +24,8 @@ var openError, lastError: DWORD
 var mediaError, positionQueryError, positionType, blockLow, blockHigh: DWORD
 var medium {.threadvar.}: MemoryTape
 var resetAfterBack: bool
+var recoveryMotion: string
+var partialMarks: int
 var offset: int64
 var readSize: int32
 var writeSize = -1'i32
@@ -56,9 +58,15 @@ proc writeFile(h: Handle; buf: pointer; len: DWORD; written: ptr DWORD;
   written[] = if writeSize == -1: len else: writeSize
   lastError = writeError
   errno = writeError
+  if medium != nil and written[] == len:
+    medium.writeBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1))
   WINBOOL(writeError == 0)
 
-proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD = markError
+proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD =
+  if medium != nil:
+    if markError == 0: medium.writeTapeMarks(count)
+    elif partialMarks > 0: medium.writeTapeMarks(partialMarks)
+  markError
 
 proc getTapeStatus(h: Handle): DWORD = statusError
 
@@ -83,10 +91,21 @@ proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
   offset = (int64(offsetHigh) shl 32) or int64(cast[uint32](offsetLow))
   if medium != nil:
     case mode
-    of 4: medium.spaceToEndOfData()
+    of 4:
+      medium.spaceToEndOfData()
+      if recoveryMotion == "windowsMovedEnd": dec medium.pos
     of 6:
       try:
-        medium.spaceFiles(int(offset))
+        case recoveryMotion
+        of "windowsStalledBack":
+          recoveryMotion = ""
+        of "windowsMissedMark":
+          if offset < 0: medium.rewind()
+          else: medium.spaceFiles(int(offset))
+        of "windowsStalledForward":
+          if offset < 0: medium.spaceFiles(int(offset))
+        else:
+          medium.spaceFiles(int(offset))
         if offset < 0 and resetAfterBack: positionQueryError = 1111
       except TapeEndError:
         return if offset < 0: 1102 else: 1104
@@ -357,3 +376,69 @@ proc testWindowsTapeWriteErrors*(which: string) =
     tape.writeTapeMarks(1)
   else:
     doAssert false, which
+
+proc testWindowsTapeRecovery*(which: string) =
+  ## Runs recovery after a transferred block warning or a partial mark write.
+  medium = newMemoryTape()
+  let tape: TapeDevice = openWindowsTape("Windows recovery", write = true)
+  defer:
+    medium = nil
+    markError = 0
+    partialMarks = 0
+    positionError = 0
+    recoveryMotion = ""
+    writeError = 0
+  tape.writeBlock([1'u8])
+  tape.writeTapeMarks(1)
+  tape.writeBlock([2'u8])
+  if which == "windowsBlockRecovery":
+    writeError = ErrorEndOfMedia
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    writeError = 0
+  else:
+    markError = ErrorEndOfMedia
+    partialMarks = 1
+    doAssertRaises TapeFullError: tape.writeTapeMarks(2)
+  doAssert medium.position == 4 and medium.len == 4
+  markError = 0
+  partialMarks = 0
+
+  if which in ["windowsRecovery", "windowsBlockRecovery"]:
+    endAfterLastFile(tape)
+    doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark
+  elif which == "windowsRecoveryFailure":
+    positionError = 1117
+    doAssertRaises OSError: endAfterLastFile(tape)
+    doAssert medium.len == 4 and medium[2].data == @[2'u8]
+  else:
+    recoveryMotion = which
+    let message = case which
+      of "windowsMovedEnd": "the end of recorded tape moved"
+      of "windowsStalledBack": "the tape did not move backward"
+      of "windowsMissedMark": "the head missed the last written tape mark"
+      of "windowsStalledForward": "the head missed the position after the last mark"
+      else: raiseAssert which
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "an unverified position permitted a closing mark"
+    except IOError as err:
+      doAssert err.msg == "Windows recovery: " & message
+    doAssert medium.len == 4 and medium[2].data == @[2'u8]
+
+proc testWindowsBoundaryRecovery*() =
+  ## Closing at the current mark needs no repositioning.
+  medium = newMemoryTape()
+  defer:
+    medium = nil
+    writeError = 0
+    writeSize = -1
+    positionError = 0
+  let tape: TapeDevice = openWindowsTape("Windows boundary", write = true)
+  tape.writeBlock([1'u8])
+  tape.writeTapeMarks(1)
+  writeError = ErrorEomOverflow
+  writeSize = 0
+  doAssertRaises TapeFullError: tape.writeBlock([2'u8])
+  positionError = 1117
+  endAfterLastFile(tape)
+  doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark

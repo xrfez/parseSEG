@@ -19,17 +19,15 @@ var
   fileNumber, blockNumber: clong
   eomAt = -1
   runToStart, positionFails, fastEom: bool
+  dataPending: bool
+  markFailure: cint
 
 proc tapeOpen(path: cstring; flags: cint): cint =
   openFlags = flags
   errno = openError
   if openError == 0: 7 else: -1
 
-proc tapeWrite(fd: cint; buf: pointer; len: int): int =
-  errno = writeError
-  if writeError != 0: -1
-  elif writeSize >= 0: writeSize
-  else: len
+proc tapeWrite(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
 
 proc motion(op: cshort; count: int): cint {.raises: [CatchableError].}
 proc tapeRead(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
@@ -40,7 +38,7 @@ proc fakeIoctl[T](fd: cint; request: culong; arg: ptr T): cint =
     motionCount = arg.mt_count
     errno = if medium == nil: motionError else: motion(motionOp, motionCount)
   elif not compiles(arg.mt_gstat):
-    arg.mt_blkno = medium.pos
+    arg.mt_blkno = if medium == nil: 0 else: medium.pos
     errno = if positionFails: EIO else: 0
   else:
     arg.mt_gstat = statusBits
@@ -56,10 +54,28 @@ template ioctl(fd, request, arg: untyped): untyped =
 
 include ../../src/parseSEG/io/tape_linux
 
+proc tapeWrite(fd: cint; buf: pointer; len: int): int =
+  errno = writeError
+  if writeError != 0: result = -1
+  elif writeSize >= 0: result = writeSize
+  else:
+    if medium != nil:
+      medium.writeBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1))
+      dataPending = true
+    result = len
+
 proc motion(op: cshort; count: int): cint =
   statusBits = 0
-  if op == MTEOM:
+  if op == MTWEOF:
+    if markFailure != 0:
+      statusBits = GmtEot
+      result = markFailure
+    else:
+      medium.writeTapeMarks(count)
+      dataPending = false
+  elif op == MTEOM:
     medium.spaceToEndOfData()
+    dataPending = false
     # MT_ST_FAST_MTEOM forgets the file number. Otherwise st counts on from a known one.
     if fastEom: fileNumber = -1
     elif fileNumber >= 0: fileNumber = medium.status().fileNumber
@@ -73,6 +89,8 @@ proc motion(op: cshort; count: int): cint =
   else:
     doAssert op == MTBSF or op == MTFSF
     let forward = op == MTFSF
+    # st tries to write an automatic mark before backspacing from write mode.
+    doAssert forward or not dataPending, "Linux recovery must leave write mode before backspacing"
     let delta = if forward: count else: -count
     try:
       if runToStart and not forward:
@@ -325,3 +343,30 @@ proc testLinuxTapeWriteErrors*(which: string) =
     doAssert motionOp == MTWEOF
   else:
     doAssert false, which
+
+proc testLinuxTapeRecovery*(which: string) =
+  ## A warning permits a trailer after backing up. An unwriteable trailer propagates.
+  medium = newMemoryTape()
+  let tape: TapeDevice = openLinuxTape("Linux recovery", write = true)
+  defer:
+    medium = nil
+    dataPending = false
+    markFailure = 0
+    writeError = 0
+    statusBits = 0
+    eomAt = -1
+    fileNumber = 0
+    blockNumber = 0
+  tape.writeBlock([1'u8])
+  tape.writeTapeMarks(1)
+  tape.writeBlock([2'u8])
+  writeError = ENOSPC
+  doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+  writeError = 0
+  if which == "linuxRecoveryFull":
+    markFailure = EIO
+    doAssertRaises TapeFullError: endAfterLastFile(tape)
+    doAssert medium.position == 2 and medium.len == 3 and medium[2].data == @[2'u8]
+  else:
+    endAfterLastFile(tape)
+    doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark

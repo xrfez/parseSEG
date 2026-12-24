@@ -25,6 +25,8 @@
 - **Tape drives** use the Linux or Windows adapter. Both systems can read SIMH tape images.
 - **Tape capacity and protection** are reported as `TapeFullError` and `TapeProtectedError`.
   A full-tape error can occur at the drive's early warning, while there is room for closing marks.
+  `endAfterLastFile` requires a drive that counts blocks and marks in its position and a mark
+  successfully written in the current run. At the physical end, the final mark can still fail.
 - **Appending to a tape** requires a drive that reports its position and counts each
   tape mark as one item. `findAppendPoint` checks the closing marks. `proveAppendPoint`
   checks the recorded end and append positions. A tape image is read-only.

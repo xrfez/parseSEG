@@ -10,8 +10,11 @@ when defined(windows):
 elif not declared(Win32TapeFake):
   {.error: "tape_windows is only available on Windows".}
 
-import std/os
+import std/[importutils, os]
 import ./[tapedevice, records]
+import ../private/tapewritestate
+
+privateAccess(TapeDevice)
 
 const
   ErrorMoreData = 234'i32
@@ -62,6 +65,7 @@ type
 proc check(t: WindowsTape; code: DWORD; what: string) =
   t.positionStatus = code
   if code != 0:
+    t.writeRun = TapeWriteRun()
     t.fileNumber = -1
     raiseOSError(OSErrorCode(code), t.name & ": " & what)
 
@@ -89,6 +93,7 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     raises: [CatchableError].} =
   ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
   ## drive failure.
+  t.writeRun = TapeWriteRun()
   var got = 0'i32
   let ok = readFile(t.h, if buf.len > 0: addr buf[0] else: nil, int32(buf.len), addr got, nil)
   t.positionStatus = if ok != 0: 0'i32 else: getLastError()
@@ -112,13 +117,15 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     t.positionStatus = ErrorFilemarkDetected
     t.moveFileNumber(1)
 
-proc checkWrite(t: WindowsTape; code: DWORD; what: string) =
+proc checkWrite(t: WindowsTape; code: DWORD; what: string; advance: int) =
   case code
   of ErrorEndOfMedia, ErrorEomOverflow:
+    t.writeRun.fullAdvance = advance
     t.fileNumber = -1
     t.positionStatus = code
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
   of ErrorWriteProtect:
+    t.writeRun = TapeWriteRun()
     t.fileNumber = -1
     t.positionStatus = code
     raise newException(TapeProtectedError, t.name & ": tape is write protected")
@@ -131,27 +138,32 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
-    t.checkWrite(getLastError(), "write")
+    t.checkWrite(getLastError(), "write", 1)
   if n != data.len:
+    t.writeRun = TapeWriteRun()
     t.fileNumber = -1
     t.positionStatus = 0
     raise newException(IOError, t.name & ": short write (" & $n & " of " & $data.len &
       " bytes)")
   t.positionStatus = 0
+  t.writeRun.acceptBlock()
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` tape marks and reports the same media errors as `writeBlock`.
-  t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
+  t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark", count)
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected
+  t.writeRun.acceptMark(TapeDevice(t))
 
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.
+  t.writeRun = TapeWriteRun()
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
   t.fileNumber = 0
 
 method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Positions at recorded end of data with `SetTapePosition(TAPE_SPACE_END_OF_DATA)`.
+  t.writeRun = TapeWriteRun()
   t.check(setTapePosition(t.h, TapeSpaceEndOfData, 0, 0, 0, 0), "space to end of data")
   t.fileNumber = -1
   t.positionStatus = ErrorNoDataDetected
@@ -159,6 +171,7 @@ method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
 method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
   ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
   ## first, and `OSError` on another failure.
+  t.writeRun = TapeWriteRun()
   if count != 0:
     # The two halves of the 64-bit count, as bit patterns: `DWORD` is int32
     # here, and a range conversion raised RangeDefect on a backward space
@@ -198,6 +211,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
     addr offsetHigh)
   let online = s == 0 or s == ErrorWriteProtect
   if not online or mediaCode in LostPositionErrors or positionCode in LostPositionErrors:
+    t.writeRun = TapeWriteRun()
     t.fileNumber = -1
     t.positionStatus = 0
   TapeStatus(fileNumber: t.fileNumber, online: online,
@@ -209,6 +223,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
 
 method close*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Closes the drive without rewinding.
+  t.writeRun = TapeWriteRun()
   if t.h != INVALID_HANDLE_VALUE:
     discard closeHandle(t.h)
     t.h = INVALID_HANDLE_VALUE

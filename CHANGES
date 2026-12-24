@@ -6,6 +6,7 @@
 
 - Tape writes report a full or write-protected medium with `TapeFullError` and
   `TapeProtectedError`, both subtypes of `IOError`.
+- `endAfterLastFile` closes a full tape at the last file completed in the current write run.
 - Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
   images through the `TapeDevice` interface.
 - `findAppendPoint` returns the recorded end and append positions, plus the last nonempty

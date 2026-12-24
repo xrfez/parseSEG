@@ -145,6 +145,13 @@ On a tape device, `TapeFullError` reports the drive's early warning or physical 
 Both derive from `IOError` and propagate through the writers and `copySection`.
 A drive may report the warning after transferring the block.
 
+If a write raises `TapeFullError`, call `endAfterLastFile(tape)` before moving or reading
+from the drive. It uses the drive's position to return to the last successfully written
+mark and adds the final mark, discarding the incomplete file after it. The same tape
+must stay mounted with exclusive access. With no mark written in the current run,
+recovery refuses before writing. If the final mark does not fit, the call raises
+`TapeFullError`. Positioning and other drive errors also propagate.
+
 ## Copy a tape section to a file
 
 Pass a `TapeDevice` and a `RecordSink` to `copySection`. It copies blocks from the current

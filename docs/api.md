@@ -2819,6 +2819,16 @@ Releases the drive (does not rewind).
 
 Raises: CatchableError.
 
+### `endAfterLastFile`
+
+```nim fragment
+proc endAfterLastFile(dev: TapeDevice)
+```
+
+After `TapeFullError`, discard the incomplete file and write the final mark after the last mark successfully written in this uninterrupted write run. The drive must count blocks and marks in its position. With no such mark, or after reading, moving or closing the device, raises `IOError` before writing. Keep the same tape loaded and hold exclusive access throughout. A positioning or drive failure propagates unchanged. If the final mark does not fit, raises `TapeFullError`. On failure during recovery the head can have moved and the tape may lack its final mark.
+
+Raises: IOError, CatchableError.
+
 ### `DeviceSource`
 
 ```nim fragment
