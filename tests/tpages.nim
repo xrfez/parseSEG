@@ -6,6 +6,8 @@
 ## Seen failing with a link to a page, or to a heading, that is not there added to docs/index.md,
 ## with a new page under docs/ that nothing links to, and with a doc comment changed and docs/api.md
 ## not written again; with each exception of `firstSentence` taken out in turn.
+## The old host-only API omitted the other system's tape adapter. Without decoding HTML entities
+## in names, the headings for the revision comparison operators were escaped.
 
 import std/[os, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -131,10 +133,25 @@ proc main*() =
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
   doAssert "docs/index.md" in readme, "README.md does not lead to docs/index.md"
 
-  # The platform's tape backend is on the page, and the compiler words some effects by platform.
-  when defined(linux):
-    doAssert readFile(root / "docs" / "api.md") == apiText(root),
-      "docs/api.md is out of date: run `nim apidoc`"
+  let api = apiText(root)
+  for (module, platform, device, opener) in [
+    ("tape_linux", "Linux", "LinuxTape", "openLinuxTape"),
+    ("tape_windows", "Windows", "WindowsTape", "openWindowsTape"),
+  ]:
+    let heading = "\n## parseSEG/io/" & module & "\n"
+    let start = api.find(heading)
+    doAssert start >= 0, "API lacks the " & platform & " tape section"
+    let section = api[start + heading.len .. ^1].split("\n## ", maxsplit = 1)[0]
+    doAssert "\nAvailable on " & platform & ".\n" in section,
+      "API tape section lacks the " & platform & " availability note"
+    for name in [device, opener, "readBlock", "writeBlock", "writeTapeMarks", "rewind",
+        "spaceFiles", "status", "close"]:
+      doAssert "\n### `" & name & "`\n" in section, "API " & module & " lacks " & name
+  for name in ["<", "<="]:
+    doAssert api.count("\n### `" & name & "`\n") == 2,
+      "API lacks plain headings for both revision types' " & name & " operator"
+  doAssert readFile(root / "docs" / "api.md").replace("\r\n", "\n") == api,
+    "docs/api.md is out of date: run `nim apidoc`"
 
 when isMainModule:
   main()

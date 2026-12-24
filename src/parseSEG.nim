@@ -2,11 +2,10 @@
 ## SEG-2 on disk, and the SPS and SEG P1 survey files that give it geometry.
 ##
 ## This umbrella module re-exports the stable public API; `docs/api.md`
-## lists it, written from the doc comments (`nim apidoc`). Modules that also export internals for the library's own use
-## (`traceindex`, `headerfields`, `edit`, `convert`, `convert/tosegy`) are
-## re-exported by name, an allowlist that no later re-export can widen; the
-## rest whole. The
-## library's helpers live in `parseSEG/private/`, which nothing re-exports.
+## lists it, written from the doc comments (`nim apidoc`). The umbrella uses
+## allowlists for `traceindex`, `headerfields`, `edit`, `convert` and
+## `convert/tosegy`, and re-exports the other public modules whole.
+## The library's private helpers live in `parseSEG/private/`.
 ## The low-level byte codecs (BCD, IBM float, EBCDIC, the field
 ## layout pragmas) are in `parseSEG/codecs`.
 

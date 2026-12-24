@@ -59,6 +59,7 @@ type
       ## from `initHeaderChange`.
 
   ImportOptions* = object
+    ## Options for applying or previewing a header patch with `importHeaders`.
     outPath*: string   ## Edit a copy made here instead of the file itself.
     journal*: string   ## Journal path; default `<target>.edits.nif`.
     dryRun*: bool      ## Only list the changes.
@@ -72,6 +73,7 @@ type
       ## `ImportResult.refused`, not `applied`.
 
   ImportResult* = object
+    ## Counts of applied and refused fields, and diagnostics from `importHeaders`.
     applied*: int      ## Fields that reached the file (dry run: would); see `importHeaders`.
     refused*: int      ## Fields refused, dropped or not written, each once (see the log).
     log*: DiagLog      ## The import's problems; `isFatal` when edits were lost or it stopped.

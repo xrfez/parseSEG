@@ -6,7 +6,7 @@
 ## let f = openSeismic("shot.sgd")
 ## for row in f.traceHeaders(0):
 ##   echo row.blockName, ".", row.field, " = ", row.value, " @", row.offset
-## let hex = f.copyBytes(row.blockOffset, row.blockSize) # for a hex pane
+##   let hex = f.copyBytes(row.blockOffset, row.blockSize) # for a hex pane
 ## ```
 ##
 ## The listing is **read-only**: it reads the mapped bytes and never writes.

@@ -12,7 +12,10 @@
 
 import std/[algorithm, json, os, osproc, sequtils, sets, strutils, tables]
 
-const Main = "parseSEG"
+const
+  Main = "parseSEG"
+  LinuxTapeModule = "parseSEG/io/tape_linux"
+  WindowsTapeModule = "parseSEG/io/tape_windows"
 
 type
   Name* = tuple[module, name: string]
@@ -101,6 +104,14 @@ proc publicNames*(root: string, declared: Table[string, seq[string]]): HashSet[N
 
   result = exposed(Main)
 
+proc unescapeHtml(text: string): string =
+  text.multiReplace(
+    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")
+  )
+
+proc symbolName(entry: JsonNode): string =
+  entry["name"].getStr.strip(chars = {'`'}).unescapeHtml
+
 proc plain(html: string): string =
   ## The doc comment of `nim jsondoc`, back from HTML to Markdown.
   var text = html.multiReplace(
@@ -125,9 +136,7 @@ proc plain(html: string): string =
     if first < 0 or last < 0:
       break
     text.delete(first .. last)
-  text = text.multiReplace(
-    ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&")
-  )
+  text = text.unescapeHtml
   while "\n\n\n" in text:
     text = text.replace("\n\n\n", "\n\n")
   text.strip
@@ -228,12 +237,15 @@ proc section(title, about: string, source: seq[string], entries: seq[JsonNode]):
   if entries.len == 0:
     return
   result = "\n## " & title & "\n"
+  case title
+  of LinuxTapeModule: result.add "\nAvailable on Linux.\n"
+  of WindowsTapeModule: result.add "\nAvailable on Windows.\n"
+  else: discard
   if about.len > 0:
     result.add "\n" & about & "\n"
   for entry in entries:
     let (code, raises) = entry.signature
-    result.add "\n### `" & entry["name"].getStr.strip(chars = {'`'}) &
-      "`\n\n```nim fragment\n" & code & "\n```\n"
+    result.add "\n### `" & entry.symbolName & "`\n\n```nim fragment\n" & code & "\n```\n"
     var description = entry{"description"}.getStr.plain.tables
     if description.len == 0 and entry["type"].getStr in ["skProc", "skFunc", "skMethod"]:
       description = source.sourceDoc(entry["line"].getInt)
@@ -242,43 +254,45 @@ proc section(title, about: string, source: seq[string], entries: seq[JsonNode]):
     if raises.len > 0:
       result.add "\n" & raises & "\n"
 
-proc apiText*(root: string): string =
-  ## The text of docs/api.md for the project at `root`.
-  let main = root / "src" / Main.addFileExt("nim")
-  let scratch = getTempDir() / Main & "-apidoc-" & $getCurrentProcessId()
-  defer:
-    removeDir(scratch)
+proc jsonDocs(root, scratch, target: string, args: openArray[string]) =
   let (output, code) = execCmdEx(
-    quoteShellCommand(
-      [
-        getCurrentCompilerExe(),
-        "jsondoc",
-        "--project",
-        "--docCmd:skip",
-        "--hints:off",
-        "--warnings:off",
-        "--nimcache:" & scratch / "cache",
-        "--outdir:" & scratch / "json",
-        main,
-      ]
-    ),
+    quoteShellCommand(@[
+      getCurrentCompilerExe(), "jsondoc", "--os:" & target, "--cpu:amd64",
+      "--docCmd:skip", "--hints:off", "--warnings:off",
+      "--nimcache:" & scratch / "cache", "--outdir:" & scratch / "json",
+    ] & @args),
     workingDir = root,
   )
   doAssert code == 0, "nim jsondoc failed:\n" & output
 
+proc apiText*(root: string): string =
+  ## The text of docs/api.md for the project at `root`.
+  let src = root / "src"
+  let scratch = getTempDir() / Main & "-apidoc-" & $getCurrentProcessId()
+  defer:
+    removeDir(scratch)
+  # Use the same target for shared declarations and their inferred effects on every host.
+  let linux = scratch / "linux"
+  let windows = scratch / "windows"
+  jsonDocs(root, linux, "linux", ["--project", src / Main.addFileExt("nim")])
+  jsonDocs(root, windows, "windows", [src / WindowsTapeModule.addFileExt("nim")])
+
+  let linuxDocs = linux / "json"
+  var documents = @[(WindowsTapeModule, windows / "json" / "tape_windows.json")]
+  for path in walkDirRec(linuxDocs):
+    if path.endsWith(".json") and path.extractFilename != "theindex.json":
+      let module = path.relativePath(linuxDocs).changeFileExt("").replace(DirSep, '/')
+      documents.add (module, path)
+
   var entries: Table[string, seq[JsonNode]]
   var declared: Table[string, seq[string]]
   var about: Table[string, string] # each module's own doc comment
-  for path in walkDirRec(scratch / "json"):
-    if not path.endsWith(".json") or path.extractFilename == "theindex.json":
-      continue
-    let module =
-      path.relativePath(scratch / "json").changeFileExt("").replace(DirSep, '/')
+  for (module, path) in documents:
     let doc = parseFile(path)
     entries[module] = doc{"entries"}.getElems
     about[module] = doc{"moduleDescription"}.getStr.plain.tables
     for entry in entries[module]:
-      declared.mgetOrPut(module, @[]).add entry["name"].getStr.strip(chars = {'`'})
+      declared.mgetOrPut(module, @[]).add entry.symbolName
 
   let public = publicNames(root, declared)
   result =
@@ -286,6 +300,7 @@ proc apiText*(root: string): string =
     "` gives you, by module. It also gives Arraymancer's CPU tensors and\n" &
     "`std/options` where a signature uses them: see their own pages.\n" &
     "Written by `nim apidoc` from the doc comments in `src/`: change those, not this page.\n" &
+    "Inferred exceptions for shared modules are from the Linux target.\n" &
     "For tasks and examples start at [index.md](index.md).\n"
   var modules = toSeq(entries.keys)
   modules.sort
@@ -294,7 +309,7 @@ proc apiText*(root: string): string =
   for module in modules:
     var chosen: seq[JsonNode]
     for entry in entries[module]:
-      if (module, entry["name"].getStr.strip(chars = {'`'})) in public:
+      if (module, entry.symbolName) in public:
         chosen.add entry
     let source = readFile(root / "src" / module & ".nim").splitLines
     let text = section(module, about[module], source, chosen)

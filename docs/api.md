@@ -3,6 +3,7 @@
 Everything of this library that `import parseSEG` gives you, by module. It also gives Arraymancer's CPU tensors and
 `std/options` where a signature uses them: see their own pages.
 Written by `nim apidoc` from the doc comments in `src/`: change those, not this page.
+Inferred exceptions for shared modules are from the Linux target.
 For tasks and examples start at [index.md](index.md).
 
 - [parseSEG/common/coordref](#parsesegcommoncoordref): The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum.
@@ -23,6 +24,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/io/memsource](#parsesegiomemsource): Files whose bytes are reached in memory: a disk file mapped (`private/filemap`), or unmapped, read into parseSEG's own cache (`private/readcache`); or no file at all, bytes the caller handed over (`openMemorySource`).
 - [parseSEG/io/records](#parsesegiorecords): Record I/O: the medium-independent layer between storage and the SEG format codecs.
 - [parseSEG/io/tape_linux](#parsesegiotape_linux): Linux SCSI tape drives through the `st(4)` driver.
+- [parseSEG/io/tape_windows](#parsesegiotape_windows): Windows tape drives through the Win32 tape API (`\\.\TAPE0`).
 - [parseSEG/io/tapedevice](#parsesegiotapedevice): Tape drives as record sources and sinks.
 - [parseSEG/io/tapeimage](#parsesegiotapeimage): Tape-image files in the SIMH `.tap` format, which preserve record lengths and tape marks.
 - [parseSEG/model/edit](#parsesegmodeledit): In-place header edits on disk, with an undo journal.
@@ -2285,6 +2287,8 @@ Raises nothing.
 
 ## parseSEG/io/tape_linux
 
+Available on Linux.
+
 Linux SCSI tape drives through the `st(4)` driver.
 
 Open the non-rewinding device (`/dev/nst0`) so that closing between files does not rewind. The drive must be in variable-block mode (the default for most drives; `mt -f /dev/nst0 setblk 0`), so that each `read()`/`write()` transfers exactly one tape block.
@@ -2374,6 +2378,102 @@ method close(t: LinuxTape)
 ```
 
 Closes the device without rewinding.
+
+Raises: CatchableError.
+
+## parseSEG/io/tape_windows
+
+Available on Windows.
+
+Windows tape drives through the Win32 tape API (`\\.\TAPE0`).
+
+Each `ReadFile`/`WriteFile` transfers one tape block (the drive should be in variable-block mode, block size 0). Tape marks surface as `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`.
+
+### `WindowsTape`
+
+```nim fragment
+WindowsTape = ref object of TapeDevice
+```
+
+A Windows tape drive (`openWindowsTape`).
+
+### `openWindowsTape`
+
+```nim fragment
+proc openWindowsTape(path = r"\\.\TAPE0"; write = false): WindowsTape
+```
+
+Opens a tape drive. Raises `OSError` if the device cannot be opened.
+
+Raises: OSError.
+
+### `readBlock`
+
+```nim fragment
+method readBlock(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordKind
+```
+
+Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a drive failure.
+
+Raises: CatchableError.
+
+### `writeBlock`
+
+```nim fragment
+method writeBlock(t: WindowsTape; data: openArray[byte])
+```
+
+Writes one block. Raises `OSError` or, for a short write, `IOError`.
+
+Raises: CatchableError.
+
+### `writeTapeMarks`
+
+```nim fragment
+method writeTapeMarks(t: WindowsTape; count: Positive)
+```
+
+Writes `count` tape marks. Raises `OSError` on failure.
+
+Raises: CatchableError.
+
+### `rewind`
+
+```nim fragment
+method rewind(t: WindowsTape)
+```
+
+Rewinds to BOT. Raises `OSError` on failure.
+
+Raises: CatchableError.
+
+### `spaceFiles`
+
+```nim fragment
+method spaceFiles(t: WindowsTape; count: int)
+```
+
+Spaces over tape marks. Raises `OSError` on failure.
+
+Raises: CatchableError.
+
+### `status`
+
+```nim fragment
+method status(t: WindowsTape): TapeStatus
+```
+
+The drive's state; position flags come from the last read or rewind.
+
+Raises: CatchableError.
+
+### `close`
+
+```nim fragment
+method close(t: WindowsTape)
+```
+
+Closes the drive without rewinding.
 
 Raises: CatchableError.
 
@@ -3615,7 +3715,7 @@ Header listing for a viewer's headers tab: every header of a trace, a SEG-D reco
 let f = openSeismic("shot.sgd")
 for row in f.traceHeaders(0):
   echo row.blockName, ".", row.field, " = ", row.value, " @", row.offset
-let hex = f.copyBytes(row.blockOffset, row.blockSize) # for a hex pane
+  let hex = f.copyBytes(row.blockOffset, row.blockSize) # for a hex pane
 ```
 
 The listing is **read-only**: it reads the mapped bytes and never writes. A file that another program cut short while it was open raises `SegTruncatedError` here once a read has found the cut (`cutShort`). A viewer collects its edits as `HeaderChange`s (`initHeaderChange`) and saves them with `writeHeaderPatch`; applying one is a separate, explicit `importHeaders` (a `dryRun` first, preferably with `outPath`).
@@ -3737,6 +3837,8 @@ ImportOptions = object
                                                                           ## `ImportResult.refused`, not `applied`.
 ```
 
+Options for applying or previewing a header patch with `importHeaders`.
+
 ### `ImportResult`
 
 ```nim fragment
@@ -3745,6 +3847,8 @@ ImportResult = object
   refused*: int              ## Fields refused, dropped or not written, each once (see the log).
   log*: DiagLog              ## The import's problems; `isFatal` when edits were lost or it stopped.
 ```
+
+Counts of applied and refused fields, and diagnostics from `importHeaders`.
 
 ### `exportHeaders`
 
@@ -4766,7 +4870,7 @@ Sorting traces by header fields: `sortTraces` returns a permutation, a list of t
 
 ```
 var f = openSeismic("line.sgy")
-let order = f.sortTraces(["trace.ensemble", "trace.offset"]) # CMP gathers by offset
+let order = f.sortTraces(["trace.ensembleNumber", "trace.offset"]) # CMP gathers by offset
 let first = f.readTraces(order[0 ..< 100])
 f.close()
 ```
@@ -4790,7 +4894,7 @@ proc sortTraces(f: SeismicFile; by: openArray[string]; traces: openArray[int]): 
     int]
 ```
 
-The traces of `traces` sorted by the numeric header fields `by` (names as in `traceFieldColumn`, e.g. "trace.ensemble", "ext1.receiverLine"), the first key first: ascending, stable (equal keys keep their order in `traces`), NaN (a trace without the field's block, a SEG-2 keyword that is missing or not a number) after every number, and -0 equal to 0. The result is a list of trace indices: a permutation of `traces` that moves no data (decode it with `readTracesInto(f, order, ...)`). No keys give `traces` unchanged. Raises `ValueError` as `traceFieldColumn` does: an unknown, text or raw field, a trace out of range or a closed file.
+The traces of `traces` sorted by the numeric header fields `by` (names as in `traceFieldColumn`, e.g. "trace.ensembleNumber", "ext1.receiverLine"), the first key first: ascending, stable (equal keys keep their order in `traces`), NaN (a trace without the field's block, a SEG-2 keyword that is missing or not a number) after every number, and -0 equal to 0. The result is a list of trace indices: a permutation of `traces` that moves no data (decode it with `readTracesInto(f, order, ...)`). No keys give `traces` unchanged. Raises `ValueError` as `traceFieldColumn` does: an unknown, text or raw field, a trace out of range or a closed file.
 
 Raises: ValueError, IOError, SegTruncatedError.
 
@@ -8200,7 +8304,7 @@ func `$`(r: SegdRevision): string
 
 Raises nothing.
 
-### `&lt;`
+### `<`
 
 ```nim fragment
 func `<`(a, b: SegdRevision): bool
@@ -8210,7 +8314,7 @@ Revision order (major, then minor).
 
 Raises nothing.
 
-### `&lt;=`
+### `<=`
 
 ```nim fragment
 func `<=`(a, b: SegdRevision): bool
@@ -10017,7 +10121,7 @@ Sets bytes 3501-3502.
 
 Raises nothing.
 
-### `&lt;`
+### `<`
 
 ```nim fragment
 func `<`(a, b: SegyRevision): bool
@@ -10027,7 +10131,7 @@ Orders revisions by major, then minor number.
 
 Raises nothing.
 
-### `&lt;=`
+### `<=`
 
 ```nim fragment
 func `<=`(a, b: SegyRevision): bool
