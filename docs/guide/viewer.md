@@ -1243,9 +1243,8 @@ use `gh1.manufacturerSerial` (the recording system's serial) or the storage unit
 
 A Position block in the trace extensions that does not follow a source description is the
 receiver's coordinates, even when the only source description is in the general header.
-That is how a shot gather is written, and how INOVA files are read: do not take that
-position as the source's. A source position attaches only to the source description the
-keys selected, not to a later description on the same trace. Write-back uses that rule.
+That is how a shot gather is written. A source position attaches to the source description
+the keys selected. Write-back uses the same rule.
 
 ```nim
 import std/options

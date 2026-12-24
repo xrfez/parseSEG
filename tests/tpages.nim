@@ -2,14 +2,18 @@
 ## a link leads nowhere (a file or a heading), when a page cannot be reached from docs/index.md,
 ## when README.md grows past `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md
 ## is not what `nim apidoc` writes. The examples of the pages are tests/tdocs.nim's to run.
+## Use inline Markdown links with a destination on the same line. The guard refuses
+## reference-style link definitions and ignores code spans and fenced examples.
 ##
 ## Seen failing with a link to a page, or to a heading, that is not there added to docs/index.md,
 ## with a new page under docs/ that nothing links to, and with a doc comment changed and docs/api.md
 ## not written again; with each exception of `firstSentence` taken out in turn.
 ## The old host-only API omitted the other system's tape adapter. Without decoding HTML entities
 ## in names, the headings for the revision comparison operators were escaped.
+## The old page checks rejected a newline-terminated 150-line README, accepted a path in a code
+## span in place of the index link, and accepted a reference link with a missing destination.
 
-import std/[os, sets, strutils, tables]
+import std/[os, sequtils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
 import ../tools/apidoc
 
@@ -43,10 +47,14 @@ iterator places(page: string): (Place, string) =
       yield (text, line)
 
 proc links(page: string): seq[string] =
-  ## Where the Markdown links of `page` lead, headings included, code blocks left out.
+  ## Local destinations of inline links, including heading fragments.
   for place, line in page.places:
     if place != text:
       continue
+    let bare = line.strip
+    let labelEnd = bare.find(']')
+    doAssert not (bare.startsWith("[") and labelEnd > 0 and bare.continuesWith("]:", labelEnd)),
+      page.extractFilename & " uses a reference-style link definition. Use an inline link"
     var prose = ""
     var quoted = false # inside a `code span`, where `[x](y)` is Nim, not a link
     for c in line:
@@ -54,15 +62,20 @@ proc links(page: string): seq[string] =
         quoted = not quoted
       elif not quoted:
         prose.add c
+    var start = 0
     var at = prose.find("](")
     while at >= 0:
       let stop = prose.find(')', at)
       if stop < 0:
         break
-      let target = prose[at + 2 ..< stop]
-      if target.len > 0 and ":" notin target:
-        result.add target
-      at = prose.find("](", stop)
+      let open = prose.rfind('[', start, at)
+      if open >= start:
+        if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] notin {'!', '\\'}):
+          let target = prose[at + 2 ..< stop]
+          if target.len > 0 and ":" notin target:
+            result.add target
+      start = stop + 1
+      at = prose.find("](", start)
 
 proc headings(page: string): HashSet[string] =
   ## The names a repository page gives the headings of `page`: small letters, "-" for a space,
@@ -128,10 +141,14 @@ proc main*() =
     doAssert page in reached,
       page.relativePath(root) & " cannot be reached from docs/index.md"
 
-  let readme = readFile(root / "README.md")
-  doAssert readme.countLines <= ReadmeLines,
+  let readme = root / "README.md"
+  var lineCount = 0
+  for _ in lines(readme):
+    inc lineCount
+  doAssert lineCount <= ReadmeLines,
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
-  doAssert "docs/index.md" in readme, "README.md does not lead to docs/index.md"
+  doAssert readme.links.anyIt(normalizedPath(root / it.split('#', maxsplit = 1)[0]) == index),
+    "README.md needs an inline link to docs/index.md"
 
   let api = apiText(root)
   for (module, platform, device, opener) in [

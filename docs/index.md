@@ -12,6 +12,7 @@ For people and for coding agents. Start here, and read the one page your task ne
 | navigate gathers and channel sets, read what is on screen, sort, read ahead | [guide/viewer.md](guide/viewer.md#the-navigation-tree) |
 | show headers, the textual header, vendor fields, geometry and time | [guide/viewer.md](guide/viewer.md#the-header-tab-and-the-textual-header) |
 | process whole files: chunks, threads, buffer reuse, writing results | [guide/processing.md](guide/processing.md) |
+| read or write tape | [streaming guide](guide/processing.md#streaming-seg-y-tape-or-without-an-index), [Linux adapter](api.md#parsesegiotape_linux), [Windows adapter](api.md#parsesegiotape_windows) |
 | change headers in place, undo, apply patches | [guide/editing.md](guide/editing.md) |
 | convert SEG-Y, SEG-D and SEG-2, join SPS or P1 geometry | [guide/conversion.md](guide/conversion.md) |
 | understand diagnostics | [guide/diagnostics.md](guide/diagnostics.md) |
