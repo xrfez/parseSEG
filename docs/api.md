@@ -2998,7 +2998,7 @@ Raises: CatchableError.
 
 Tape-image files in the SIMH `.tap` format, which preserve record lengths and tape marks.
 
-Layout: each record is `len (u32 LE) | data | len (u32 LE)`; a tape mark is a single zero length word; `0xFFFFFFFF` marks end of medium and `0xFFFFFFFE` an erase gap (skipped). A gap overwritten off the 4-byte grid leaves half a gap marker, read as `0xFFFEFFFF` with the first half of the next: 2 bytes are passed and the read is aligned again (SIMH's `MTR_GAP` and `MTR_FHGAP`). In the standard SIMH format odd records are padded with one zero byte (not counted in `len`); E11 images are not padded (`padOdd = false`). The top 4 bits of `len` are a record class; class 0 is good data. Any other class, and a trailer word that differs from its header word, raise `SegUnlocatableError` (`dcTapeLayout`): where the next record starts is then unknown, so readers stop there with a fatal entry.
+Layout: each record is `len (u32 LE) | data | len (u32 LE)`; a tape mark is a single zero length word; `0xFFFFFFFF` marks end of medium and `0xFFFFFFFE` an erase gap (skipped). A gap overwritten off the 4-byte grid leaves half a gap marker, read as `0xFFFEFFFF` with the first half of the next: 2 bytes are passed and the read is aligned again (SIMH's `MTR_GAP` and `MTR_FHGAP`). In the standard SIMH format odd records are padded with one zero byte (not counted in `len`); E11 images are not padded (`padOdd = false`). The top 4 bits of `len` are a record class; class 0 is good data. For a `TapeImageSource`, any other class and a trailer word that differs from its header word raise `SegUnlocatableError` (`dcTapeLayout`): where the next record starts is then unknown, so readers stop there with a fatal entry.
 
 ### `TapeImageSource`
 
@@ -3015,6 +3015,14 @@ TapeImageSink {.acyclic.} = ref object of RecordSink
 ```
 
 Acyclic, as `TapeImageSource`.
+
+### `ImageTape`
+
+```nim fragment
+ImageTape {.acyclic.} = ref object of TapeDevice
+```
+
+Read-only tape device backed by a SIMH or E11 image. Reads report every tape mark.
 
 ### `openTapeImageSource`
 
@@ -3043,6 +3051,96 @@ method close(s: TapeImageSource)
 ```
 
 Closes the file; harmless when already closed.
+
+Raises: CatchableError.
+
+### `openImageTape`
+
+```nim fragment
+proc openImageTape(path: string; padOdd = true): ImageTape
+```
+
+Opens an image at the beginning of tape. Use `padOdd = false` for E11 images. Read and spacing operations raise `IOError` with the file and byte on damaged framing. Close the device when done.
+
+Raises: IOError, IOError.
+
+### `readBlock`
+
+```nim fragment
+method readBlock(t: ImageTape; buf: var openArray[byte]; n: var int): RecordKind
+```
+
+Reads a block or mark. A block larger than `buf` raises `IOError` at the same position.
+
+Raises: CatchableError.
+
+### `writeBlock`
+
+```nim fragment
+method writeBlock(t: ImageTape; data: openArray[byte])
+```
+
+Raises `IOError` because the image is write protected.
+
+Raises: CatchableError.
+
+### `writeTapeMarks`
+
+```nim fragment
+method writeTapeMarks(t: ImageTape; count: Positive)
+```
+
+Raises `IOError` because the image is write protected.
+
+Raises: CatchableError.
+
+### `rewind`
+
+```nim fragment
+method rewind(t: ImageTape)
+```
+
+Moves to the beginning of tape.
+
+Raises: CatchableError.
+
+### `spaceFiles`
+
+```nim fragment
+method spaceFiles(t: ImageTape; count: int)
+```
+
+Skips forward past marks or backward to their BOT side. Raises `TapeEndError` if the image ends or begins before all marks are found.
+
+Raises: CatchableError.
+
+### `spaceToEndOfData`
+
+```nim fragment
+method spaceToEndOfData(t: ImageTape)
+```
+
+Positions the head after the last block or tape mark.
+
+Raises: CatchableError.
+
+### `status`
+
+```nim fragment
+method status(t: ImageTape): TapeStatus
+```
+
+Reports position and write protection. After a backward skip leaves the block number unknown, reads the length words from the start of the section to recover it. Raises `IOError` if it encounters damaged framing.
+
+Raises: CatchableError.
+
+### `close`
+
+```nim fragment
+method close(t: ImageTape)
+```
+
+Closes the image. Repeated calls are harmless.
 
 Raises: CatchableError.
 

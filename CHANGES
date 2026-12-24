@@ -1,5 +1,10 @@
 # Changes
 
+## Unreleased
+
+- Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
+  images through the `TapeDevice` interface.
+
 ## 0.30.0
 
 ### Added
