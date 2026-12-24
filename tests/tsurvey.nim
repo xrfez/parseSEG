@@ -537,9 +537,7 @@ proc main*() =
     # second listing on them is dropped; in record 3, 23/201 keeps both its
     # listings around 24/201's. (Failed when `owns` let any earlier run of
     # the record take a channel: the derived O lost line 11. The reshoot of
-    # 23 also meets 24; its warning said "the earlier one wins" when
-    # `overlaps` returned olOther on any different-station range hit, though
-    # 23 is the first run on those channels and both listings are kept.)
+    # 23 also meets 24, so its warning names both.)
     let x = [H00,
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "11.00", "101.00", "103.00", '1'),
@@ -572,11 +570,49 @@ proc main*() =
     doAssert g.log.count(sevWarning) == 4
     doAssert "same station" in g.log[0].msg and "earlier one wins" in g.log[1].msg,
       $g.log
-    # Record 3: 24 meets 23 ("earlier one wins"); the reshoot of 23 meets both,
-    # and 23 already covers those channels, so the warning keeps both.
+    # Record 3: 24 meets 23 ("earlier one wins"); the reshoot of 23 meets both.
     doAssert "earlier one wins" in g.log[2].msg, $g.log
-    doAssert "same station" in g.log[3].msg and "earlier one wins" notin g.log[3].msg,
-      $g.log[3].msg
+    doAssert "of the same station and of another one" in g.log[3].msg, $g.log[3].msg
+
+  block overlap_warning_names_both_the_same_and_another_station:
+    # 23 keeps channels 1..3 of its last listing and 24 has 4..5, so the
+    # warning must not say that the earlier record wins all of 1..5. (Failed
+    # with `olOther` answered in place of `olBoth`: it said the earlier one wins.)
+    let x = [H00,
+      x21("T1", 1, "20.00", "23.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
+      x21("T1", 1, "20.00", "24.00", '1', 2, 5, '1', "11.00", "101.00", "104.00", '1'),
+      x21("T1", 1, "20.00", "23.00", '1', 1, 5, '1', "12.00", "101.00", "105.00", '1')]
+    var g: SurveyGeometry
+    g.addSps(parseSps(x.join("\n")))
+    doAssert g.log.count(sevWarning) == 2, $g.log
+    doAssert g.log[1].msg == "field record 1: channels 1..5 overlap earlier records of " &
+      "the same station and of another one; where another station has the channel, " &
+      "the earlier record wins", g.log[1].msg
+
+  block runs_whose_steps_never_meet_do_not_overlap:
+    # Odd and even channels share a range but no channel, whether the station
+    # is the same or another; so do steps 2 and 4 from 1 and 2. (Failed with
+    # the step test removed from `overlaps`: one warning each.)
+    for point in ["23.00", "24.00"]:
+      for (toCh, inc, rcvTo) in [(6, '2', "103.00"), (6, '4', "102.00")]:
+        let x = [H00,
+          x21("T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'),
+          x21("T1", 1, "20.00", point, '1', 2, toCh, inc, "11.00", "101.00", rcvTo, '1')]
+        var g: SurveyGeometry
+        g.addSps(parseSps(x.join("\n")))
+        doAssert g.log.count(sevWarning) == 0, $g.log
+
+  block runs_whose_steps_meet_overlap:
+    # 1, 3, 5 and 3, 6, 9 share channel 3; 1, 3, 5 and 3, 5, 7 share 3 and 5.
+    # (Failed with the step test asking for equal starts modulo the new
+    # run's step: the first pair gave no warning.)
+    for (toCh, inc, rcvTo) in [(9, '3', "103.00"), (7, '2', "103.00")]:
+      let x = [H00,
+        x21("T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'),
+        x21("T1", 1, "20.00", "24.00", '1', 3, toCh, inc, "11.00", "101.00", rcvTo, '1')]
+      var g: SurveyGeometry
+      g.addSps(parseSps(x.join("\n")))
+      doAssert g.log.count(sevWarning) == 1 and "earlier one wins" in g.log[0].msg, $g.log
 
   # --------------------------------------------------------- review (10.4) ---
 

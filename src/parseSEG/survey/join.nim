@@ -530,31 +530,24 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
   s.runs.toOpenArray(rr.first, rr.first + rr.count - 1)
 
 type Overlap = enum
-  olNone      ## No earlier run of the record shares a channel range.
-  olSameFixed ## Shared channels were first covered by this station (all kept).
-  olOther     ## Another station is the first run covering a channel this run covers.
+  olNone      ## No earlier run of the record shares a channel range and step.
+  olSameFixed ## Only runs of this station do (all listings are kept).
+  olOther     ## Only runs of other stations do.
+  olBoth      ## Runs of this station and of others do.
 
 func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
-  # olOther only when another station is the first run covering a channel this
-  # run covers. A reshoot that also meets another source is olSameFixed: the
-  # same station already covers those channels, so both listings are kept.
-  result = olNone
-  var open = @[(run.fromChannel, run.toChannel)]
+  var same, other = false
   for o in runs:
-    if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel:
-      if s.fixedOf(o) != s.fixedOf(run):
-        for (a, b) in open:
-          if a <= o.toChannel and o.fromChannel <= b: return olOther
-      else:
-        result = olSameFixed
-        var next = newSeqOfCap[(int64, int64)](open.len + 1)
-        for (a, b) in open:
-          if b < o.fromChannel or a > o.toChannel:
-            next.add (a, b)
-          else:
-            if a < o.fromChannel: next.add (a, o.fromChannel - 1)
-            if b > o.toChannel: next.add (o.toChannel + 1, b)
-        open = next
+    # The steps of two runs meet only if their starts differ by a multiple of
+    # the steps' greatest common divisor (odd and even channels never do).
+    if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel and
+        (run.fromChannel - o.fromChannel) mod gcd(run.step, o.step) == 0:
+      if s.fixedOf(o) == s.fixedOf(run): same = true
+      else: other = true
+  result = if same and other: olBoth
+    elif same: olSameFixed
+    elif other: olOther
+    else: olNone
 
 func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
   # The run that has `channel` (its place in the record): the first in file
@@ -653,8 +646,12 @@ proc addRelation(g: var SurveyGeometry, domain: RelationDomain, file: string, i:
     step: r.channelIncrement, fixed: int32(s.fixed.high), line: line, first: r.fromReceiver,
     last: r.toReceiver, index: idx(r.rcvIndex)))
   if overlap != olNone:
-    let outcome = if overlap == olSameFixed:
+    let outcome = case overlap
+      of olSameFixed:
         " overlap an earlier record of the same station (a reshoot?); both are kept"
+      of olBoth:
+        " overlap earlier records of the same station and of another one; " &
+          "where another station has the channel, the earlier record wins"
       else:
         " overlap an earlier record (different tapes or line sequences?); the earlier one wins"
     g.note(sevWarning, file, (if domain == rdSource: "field record " else: "gather ") &
