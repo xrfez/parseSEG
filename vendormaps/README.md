@@ -19,8 +19,9 @@ in the map's `match`), decode a field only under `(when ...)` or in a `(group ..
 | `mfr50-rev21.nif` | Trace header extensions #2, #3, #7, #10 and #11: recording device and its serial number, GPS lock, start time and its origin, receiver position (Rev 2.1 has no standard place for it), channel, tilt, azimuth, gain, noise, sensor interface and serial number, sensor tests, edit and error bits | SEG-D Rev 2.1 | 50 |
 | `segy-x100-stations.nif` | SEG-Y files whose textual header says the source and receiver line and point numbers are times 100 in the trace headers: bytes 181-196 read as `rec_line`, `rec_point`, `sht_line`, `sht_point`, divided by 100, and the offset (bytes 37-40) read through the coordinate scalar (`coor4`), as the coordinates are (a `(layout)`, no target) | SEG-Y Rev 0 | none |
 
-The mfr50 maps were checked on files of device code 0x32 only; for other devices and sensors the
-fields named in each map's header follow the description alone.
+The mfr50 maps were checked only on files of device code 0x32, where noise, sensor tests, edit
+and error bits, azimuth, the sensor's serial and the built-in test were all zero: those, and every
+other device, follow the description alone and were tested on synthetic bytes.
 
 ## Well-known field names
 

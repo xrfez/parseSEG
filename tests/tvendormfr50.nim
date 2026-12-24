@@ -10,8 +10,8 @@
 ## unit, label, bit number, block and extension number changed; every `(sentinel 0)`,
 ## `(when)` and manufacturer code removed; the revision range widened; the high byte of the
 ## serial number shown whenever it is not 0. In the converter:
-## the typed blocks kept as extensions, the channel set's count left at theirs, and every
-## trace's blocks listed again.
+## the typed blocks kept as extensions, the channel set's count left at theirs, every
+## trace's blocks listed again, and extension #1's receiver line not carried over.
 
 import std/[assertions, math, os, sets, strutils, tables]
 
@@ -145,7 +145,8 @@ proc fileBytes(m: Maps, traces: openArray[seq[byte]]): seq[byte] =
   for i, ext in traces:
     var t = SegdTrace(layout: r.layout, index: i, numSamples: 1, extensions: ext)
     if m.rev3:
-      t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(numSamples: 1, sensorType: 1, depthIndex: 1,
+      t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(receiverLineNumber: 1204, receiverPointNumber: 5031,
+        receiverPointIndex: 2, numSamples: 1, sensorType: 3, depthIndex: 1,
         blockType: BlockTypeTraceHeaderExt1))
     else:
       t.ext1 = some(SegdTraceHeaderExt1())
@@ -232,6 +233,10 @@ proc main*() =
       doAssert listed == 1, text & ": " & $listed
     var f = openSeismic(dir / "r21.sgd")
     doAssert f.len == 2
+    # What Rev 2 has a place for in extension #1 is carried over.
+    let e = readSegd(dir / "r21.sgd").records[0].traces[0].ext1.get
+    doAssert e.receiverLineNumber == 1204 and e.receiverPointNumber == 5031, $e
+    doAssert e.receiverPointIndex == 2 and e.sensorType == 3, $e
     # The channel set announces what its traces carry: extension #1 alone.
     doAssert f.index.segdRecords[0].scanTypes[0].descriptors[0].traceHeaderExtensions == 1
     let names = m21.reg.vendorFieldNames(vendorContext(f.index.segdRecords[0]))
