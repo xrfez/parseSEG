@@ -141,7 +141,7 @@ type
     sourceLineNumber* {.fix40(4).}: float64
     sourcePointNumber* {.fix40(9).}: float64
     sourcePointIndex* {.at: 14.}: uint8 ## 0 = not set.
-    typeSpecific15* {.at: 15.}: array[4, byte]
+    typeSpecific15* {.at: 15.}: array[4, byte] ## Bytes 15-18; meaning depends on the source type.
     sourceId* {.at: 19.}: uint8 ## 0 = not set.
     sourceSetNumber* {.at: 20.}: uint8 ## 0 = not set.
     reshootIndex* {.at: 21.}: uint8 ## 0 = first.
@@ -149,7 +149,7 @@ type
     depthIndex* {.at: 23.}: uint8 ## 0 is not allowed.
     offsetCrossline* {.at: 24.}: int16 ## cm; -32768 = unknown.
     offsetInline* {.at: 26.}: int16 ## cm; -32768 = unknown.
-    typeSpecific28* {.at: 28.}: array[2, byte]
+    typeSpecific28* {.at: 28.}: array[2, byte] ## Bytes 28-29: the source size (`size`).
     offsetDepth* {.at: 30.}: int16 ## cm, positive up; -32768 = unknown.
     blockType* {.at: 32.}: uint8
     raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.

@@ -42,7 +42,7 @@ type
   VendorScaffold* = object
     ## Unmapped vendor areas of a file, ready to write as a skeleton map.
     format*: SeismicKind ## `skSegd` or `skSegy`.
-    revision*: VendorRevision
+    revision*: VendorRevision ## The file's revision, for the map's `match`.
     manufacturer*: int  ## SEG-D manufacturer code, -1 for SEG-Y.
     source*: string     ## The file scanned.
     areas: seq[AreaStats]
