@@ -1,6 +1,6 @@
 # Changes
 
-## 0.29.0
+## Unreleased
 
 ### Added
 
@@ -16,6 +16,16 @@
 - `copySegd` and `copySegy` stream disk files to tape sinks in their original bytes.
   The caller can omit an input label and choose shot or file marks for SEG-D.
 - `copySection` copies raw blocks from a `TapeDevice` up to one mark or blank tape.
+
+### Fixed
+
+- Tape copies propagate sink exceptions. SEG-D copying reports files with no shots and
+  checks progress within a shot, stopping at the shot boundary if cancelled.
+
+## 0.29.0
+
+### Added
+
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.
@@ -24,8 +34,6 @@
 
 - Closing a tape-image sink raises `IOError` if its final flush fails. The
   handle is released even when closing fails.
-- Tape copies propagate sink exceptions. SEG-D copying reports files with no shots and
-  checks progress within a shot, stopping at the shot boundary if cancelled.
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
   its own station: it names both. Runs overlap only when they share a channel
