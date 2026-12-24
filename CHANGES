@@ -13,6 +13,8 @@
   end of recorded data before finding its marks.
 - Windows tape status tracks the file number from rewind and queries the drive for
   the beginning-of-tape flag.
+- `copySegd` and `copySegy` stream disk files to tape sinks in their original bytes.
+  The caller can omit an input label and choose shot or file marks for SEG-D.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

@@ -357,6 +357,24 @@ More SEG-Y records may follow the header in that block.
   after a tape-operation error, an end-of-data jump or a detected media change. `atBeginning`
   comes from the drive's absolute position query. Windows position reporting is untried on a
   physical drive.
+- `copySegd(srcPath, sink, tapeMarkPerRecord = true, includeLabel = true, progress = nil): DiagLog`
+  streams a demultiplexed SEG-D disk file to any `RecordSink`. Each shot's headers form a
+  block, each trace forms a block, and a nonempty general trailer forms a block. The storage
+  unit label, when present and included, is a separate block. The default puts a mark after
+  each shot. Set `tapeMarkPerRecord = false` for one mark after the file, preserving its
+  boundary when copying multiple files to the same tape. This copy accepts variable-block,
+  demultiplexed SEG-D input.
+- `copySegy(srcPath, sink, includeLabel = true, progress = nil): DiagLog` streams the original
+  SEG-Y bytes. It writes the optional tape label, textual header, binary header, each
+  extended text record, each trace, and each trailer record as separate blocks. It writes
+  one file mark after success.
+- Both copies leave the sink open. After the last successful file, write one additional mark
+  with `sink.writeTapeMark()` to finish the tape. Set `includeLabel = false` to omit a later
+  file's label. The `Progress` hook reports input bytes about every MiB at shot boundaries for
+  SEG-D and between blocks for SEG-Y, plus a final call on completion. Cancellation returns
+  fatal `dcCancelled` and leaves blocks already written on the sink. A cut input returns a
+  fatal diagnostic and can leave earlier blocks on the sink. Source open errors and sink
+  I/O errors can propagate.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)
