@@ -217,8 +217,18 @@ func sortingCode(s: Option[Seg2TraceSort]): int =
     of tsCommonOffset: 7
 
 proc gathers*(ix: TraceIndex): seq[Gather] =
-  ## Splits the index into gathers and classifies each (see the module doc).
-  ## Needs an index built with `keys = true`.
+  ## Splits the index into gathers and derives each one's kind from its
+  ## geometry, never assumed: at most one known source and several receivers
+  ## is a shot; one receiver and several sources a receiver gather. One
+  ## receiver and at most one source is a shot when it is one trace or one
+  ## trace per component, a receiver gather when the times differ (repeated
+  ## shots at one point, also a continuous record), else `gkUnknown` (equal
+  ## times); time is not part of the source identity. Several of both:
+  ## `gkOther`. A SEG-Y or SEG-2 sorting code of CMP/stack or common offset
+  ## names the gathers outright; common receiver does too unless the geometry
+  ## is plainly a shot. A SEG-D record is one gather; SEG-Y and SEG-2 split on
+  ## the ensemble number, offset or field record as the sorting code says.
+  ## Needs an index built with `keys = true` (`ValueError` otherwise).
   ix.requireKeys()
   if ix.len == 0: return
   if ix.kind == skSegd:

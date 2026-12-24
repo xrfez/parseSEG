@@ -1195,6 +1195,8 @@ proc readSps*(s: Stream, name = "", opts = SpsOptions(), progress: Progress = ni
   ## called about every MiB with the bytes read from `s` (its size is not
   ## known: -1) and once at the end; when it returns false the read stops,
   ## with the records read so far and a fatal `dcCancelled` in the log.
+  ## Blank integers read as `MissingInt`, blank reals as NaN; `inf`, `nan` and
+  ## overflowing exponents are not numbers. A UTF-8 byte order mark is skipped.
   ##
   ## `opts.pointColumns` and `relationColumns` read the fields where the
   ## caller says, `headerLines` and `readAs` say which lines are header

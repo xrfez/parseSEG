@@ -45,7 +45,7 @@ type
     name*: string            ## `World Geodetic System 1984`, `ED50`; "" when not given.
     epsg*: int               ## EPSG datum code; 0 when not given.
     ellipsoid*: string       ## Ellipsoid (SPS: spheroid) name.
-    ellipsoidEpsg*: int
+    ellipsoidEpsg*: int      ## EPSG ellipsoid code; 0 when not given.
     semiMajorAxis*: float64 = NaN ## In `semiMajorAxisUnit` (metres when that is "").
     semiMajorAxisUnit*: string
     inverseFlattening*: float64 = NaN
