@@ -352,6 +352,11 @@ More SEG-Y records may follow the header in that block.
   before finding all requested marks. These moves and boundary errors are untried on physical
   Linux and Windows drives. Sources and sinks count through the read-only `recordIndex` and
   `fileIndex`.
+- `openWindowsTape` returns a `WindowsTape`. Its `TapeStatus.fileNumber` starts at zero
+  after rewind and follows file skips, mark reads and mark writes. It is -1 until a rewind and
+  after a tape-operation error, an end-of-data jump or a detected media change. `atBeginning`
+  comes from the drive's absolute position query. Windows position reporting is untried on a
+  physical drive.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)

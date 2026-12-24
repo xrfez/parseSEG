@@ -3,7 +3,7 @@
 ## Each `ReadFile`/`WriteFile` transfers one tape block (the drive should be
 ## in variable-block mode, block size 0). Tape marks surface as
 ## `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`.
-## End-of-data positioning and spacing errors are untried on a physical drive.
+## Positioning, boundary errors and position reporting are untried on a physical drive.
 
 when defined(windows):
   import std/winlean
@@ -20,10 +20,15 @@ const
   ErrorBeginningOfMedia = 1102'i32
   ErrorSetmarkDetected = 1103'i32
   ErrorNoDataDetected = 1104'i32
+  ErrorMediaChanged = 1110'i32
+  ErrorBusReset = 1111'i32
+  ErrorNoMediaInDrive = 1112'i32
   ErrorWriteProtect = 19'i32
+  LostPositionErrors = [ErrorMediaChanged, ErrorBusReset, ErrorNoMediaInDrive]
   TapeRewind = 0'i32
   TapeSpaceEndOfData = 4'i32
   TapeSpaceFilemarks = 6'i32
+  TapeAbsolutePosition = 0'i32
   TapeFilemarks = 1'i32
   GetTapeMediaInformation = 0'i32
 
@@ -38,18 +43,33 @@ when defined(windows):
     stdcall, dynlib: "kernel32", importc: "WriteTapemark".}
   proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
     immediate: WINBOOL): DWORD {.stdcall, dynlib: "kernel32", importc: "SetTapePosition".}
+  proc getTapePosition(h: Handle; kind: DWORD; partition, offsetLow,
+      offsetHigh: ptr DWORD): DWORD {.
+    stdcall, dynlib: "kernel32", importc: "GetTapePosition".}
   proc getTapeStatus(h: Handle): DWORD {.stdcall, dynlib: "kernel32", importc: "GetTapeStatus".}
   proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DWORD {.
     stdcall, dynlib: "kernel32", importc: "GetTapeParameters".}
 
 type
   WindowsTape* = ref object of TapeDevice
+    ## A Win32 tape handle and the file number tracked since its last successful rewind.
     h: Handle
-    lastError: int32 ## Error code of the last read (0 after a data block).
+    fileNumber: int = -1
+    positionStatus: DWORD ## Win32 status code describing the most recent position.
 
 proc check(t: WindowsTape; code: DWORD; what: string) =
+  t.positionStatus = code
   if code != 0:
+    t.fileNumber = -1
     raiseOSError(OSErrorCode(code), t.name & ": " & what)
+
+proc moveFileNumber(t: WindowsTape; count: int) =
+  if t.fileNumber >= 0:
+    # A drive can move without giving us enough information to verify the count.
+    if count >= -t.fileNumber and count <= high(int) - t.fileNumber:
+      t.fileNumber += count
+    else:
+      t.fileNumber = -1
 
 proc openWindowsTape*(path = r"\\.\TAPE0"; write = false): WindowsTape =
   ## Opens a tape drive. Raises `OSError` if the device cannot be opened.
@@ -63,41 +83,53 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     raises: [CatchableError].} =
   var got = 0'i32
   let ok = readFile(t.h, if buf.len > 0: addr buf[0] else: nil, int32(buf.len), addr got, nil)
-  t.lastError = if ok != 0: 0'i32 else: getLastError()
+  t.positionStatus = if ok != 0: 0'i32 else: getLastError()
   n = 0
-  case t.lastError
+  case t.positionStatus
   of 0:
     # A successful zero-byte read is a tape mark too.
     n = int(max(got, 0))
     result = if n > 0: rkData else: rkTapeMark
   of ErrorFilemarkDetected, ErrorSetmarkDetected: result = rkTapeMark
-  of ErrorNoDataDetected, ErrorEndOfMedia: result = rkEndOfData
+  of ErrorNoDataDetected, ErrorEndOfMedia:
+    t.fileNumber = -1
+    result = rkEndOfData
   of ErrorMoreData:
+    t.fileNumber = -1
     raise newException(IOError, t.name & ": block exceeds the " & $buf.len &
       "-byte read buffer")
   else:
-    raiseOSError(OSErrorCode(t.lastError), t.name & ": read")
+    t.check(t.positionStatus, "read")
+  if result == rkTapeMark:
+    t.positionStatus = ErrorFilemarkDetected
+    t.moveFileNumber(1)
 
 method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableError].} =
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
-    raiseOSError(osLastError(), t.name & ": write")
+    t.check(DWORD(osLastError()), "write")
   if n != data.len:
+    t.fileNumber = -1
+    t.positionStatus = 0
     raise newException(IOError, t.name & ": short write (" & $n & " of " & $data.len &
       " bytes), end of medium?")
+  t.positionStatus = 0
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
   t.check(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
+  t.moveFileNumber(count)
+  t.positionStatus = ErrorFilemarkDetected
 
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
-  t.lastError = ErrorBeginningOfMedia
+  t.fileNumber = 0
 
 method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Positions at recorded end of data with `SetTapePosition(TAPE_SPACE_END_OF_DATA)`.
   t.check(setTapePosition(t.h, TapeSpaceEndOfData, 0, 0, 0, 0), "space to end of data")
-  t.lastError = ErrorNoDataDetected
+  t.fileNumber = -1
+  t.positionStatus = ErrorNoDataDetected
 
 method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
   if count != 0:
@@ -107,24 +139,36 @@ method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
     let c = int64(count)
     let code = setTapePosition(t.h, TapeSpaceFilemarks, 0, cast[DWORD](uint32(c and 0xFFFF_FFFF)),
       cast[DWORD](uint32((c shr 32) and 0xFFFF_FFFF)), 0)
-    t.lastError = code
-    if code == ErrorNoDataDetected:
-      raise newException(TapeEndError, t.name & ": end of data while spacing filemarks")
-    if code == ErrorBeginningOfMedia:
-      raise newException(TapeEndError, t.name & ": beginning of tape while spacing filemarks")
-    t.check(code, "space filemarks")
+    case code
+    of ErrorNoDataDetected, ErrorBeginningOfMedia:
+      t.positionStatus = code
+      t.fileNumber = -1
+      let boundary = if code == ErrorNoDataDetected: "end of data" else: "beginning of tape"
+      raise newException(TapeEndError, t.name & ": " & boundary & " while spacing filemarks")
+    else:
+      t.check(code, "space filemarks")
+      t.moveFileNumber(count)
+      if count > 0: t.positionStatus = ErrorFilemarkDetected
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
+  ## Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown.
   let s = getTapeStatus(t.h)
   var info = TapeGetMediaParameters()
   var size = DWORD(sizeof(info))
-  let haveInfo = getTapeParameters(t.h, GetTapeMediaInformation, addr size, addr info) == 0
-  TapeStatus(online: s == 0 or s == ErrorWriteProtect,
-    writeProtected: s == ErrorWriteProtect or (haveInfo and info.writeProtected != 0),
-    atBeginning: t.lastError == ErrorBeginningOfMedia,
-    atTapeMark: t.lastError in [ErrorFilemarkDetected, ErrorSetmarkDetected],
-    atEndOfData: t.lastError == ErrorNoDataDetected,
-    atEndOfMedium: t.lastError == ErrorEndOfMedia)
+  let mediaCode = getTapeParameters(t.h, GetTapeMediaInformation, addr size, addr info)
+  var partition, offsetLow, offsetHigh: DWORD
+  let positionCode = getTapePosition(t.h, TapeAbsolutePosition, addr partition, addr offsetLow,
+    addr offsetHigh)
+  let online = s == 0 or s == ErrorWriteProtect
+  if not online or mediaCode in LostPositionErrors or positionCode in LostPositionErrors:
+    t.fileNumber = -1
+    t.positionStatus = 0
+  TapeStatus(fileNumber: t.fileNumber, online: online,
+    writeProtected: s == ErrorWriteProtect or (mediaCode == 0 and info.writeProtected != 0),
+    atBeginning: positionCode == 0 and (offsetLow or offsetHigh) == 0,
+    atTapeMark: t.positionStatus == ErrorFilemarkDetected,
+    atEndOfData: t.positionStatus == ErrorNoDataDetected,
+    atEndOfMedium: t.positionStatus == ErrorEndOfMedia)
 
 method close*(t: WindowsTape) {.raises: [CatchableError].} =
   if t.h != INVALID_HANDLE_VALUE:

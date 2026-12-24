@@ -11,6 +11,8 @@
   of its recorded data.
 - `spaceFiles` raises `TapeEndError` when a skip reaches the beginning of tape or the
   end of recorded data before finding its marks.
+- Windows tape status tracks the file number from rewind and queries the drive for
+  the beginning-of-tape flag.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

@@ -23,7 +23,7 @@ when defined(posix):
 when defined(linux):
   from ./utils/tapelinuxfake import testLinuxTapeJump, testLinuxTapeEnds
 when not defined(windows):
-  from ./utils/tapewinfake import testWindowsTapeJump, testWindowsTapeEnds
+  from ./utils/tapewinfake import testWindowsTapeJump, testWindowsTapeEnds, testWindowsTapeCount
 
 proc bytes(n: int; seed = 0): seq[byte] =
   result = newSeq[byte](n)
@@ -124,6 +124,7 @@ proc main*() =
   when not defined(windows):
     testWindowsTapeJump()
     testWindowsTapeEnds()
+    testWindowsTapeCount()
 
   block memory_tape_overwrite_truncates:
     let tape = newMemoryTape()
