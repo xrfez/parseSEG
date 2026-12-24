@@ -1,12 +1,14 @@
 ## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
-## a link leads nowhere, when a page cannot be reached from docs/index.md, when README.md grows past
-## `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md is not what `nim apidoc`
-## writes. The examples of the pages are tests/tdocs.nim's to run.
+## a link leads nowhere (a file or a heading), when a page cannot be reached from docs/index.md,
+## when README.md grows past `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md
+## is not what `nim apidoc` writes. The examples of the pages are tests/tdocs.nim's to run.
 ##
-## Seen failing with a link to a page that is not there added to docs/index.md, with a new page under
-## docs/ that nothing links to, and with a doc comment changed and docs/api.md not written again.
+## Seen failing with a link to a page, or to a heading, that is not there added to docs/index.md,
+## with a new page under docs/ that nothing links to, and with a doc comment changed and docs/api.md
+## not written again.
 
-import std/[os, sets, strutils]
+import std/[os, sets, strutils, tables]
+from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
 import ../tools/apidoc
 
 const ReadmeLines = 150
@@ -39,7 +41,7 @@ iterator places(page: string): (Place, string) =
       yield (text, line)
 
 proc links(page: string): seq[string] =
-  ## The files the Markdown links of `page` name, code blocks left out.
+  ## Where the Markdown links of `page` lead, headings included, code blocks left out.
   for place, line in page.places:
     if place != text:
       continue
@@ -55,10 +57,32 @@ proc links(page: string): seq[string] =
       let stop = prose.find(')', at)
       if stop < 0:
         break
-      let target = prose[at + 2 ..< stop].split('#')[0]
+      let target = prose[at + 2 ..< stop]
       if target.len > 0 and ":" notin target:
         result.add target
       at = prose.find("](", stop)
+
+proc headings(page: string): HashSet[string] =
+  ## The names a repository page gives the headings of `page`: small letters, "-" for a space,
+  ## other marks left out; the second of the same name ends in "-1".
+  var seen: CountTable[string]
+  for place, line in page.places:
+    let title = line.strip(trailing = false, chars = {'#'})
+    if place != text or title.len == line.len or not title.startsWith(" "):
+      continue
+    var name = ""
+    for letter in title.strip.runes:
+      if letter == Rune(' '):
+        name.add '-'
+      elif letter.isAlpha or letter.size > 1 or char(letter) in Digits + {'-', '_'}:
+        name.add $letter.toLower
+    result.incl(
+      if seen[name] == 0:
+        name
+      else:
+        name & "-" & $seen[name]
+    )
+    seen.inc name
 
 proc main*() =
   let root = currentSourcePath().parentDir.parentDir
@@ -70,16 +94,24 @@ proc main*() =
 
   for page in pages:
     for link in page.links:
-      let target = page.parentDir / link
+      let parts = link.split('#')
+      let target =
+        if parts[0].len == 0:
+          page
+        else:
+          page.parentDir / parts[0]
       doAssert fileExists(target) or dirExists(target),
         page.relativePath(root) & " links to " & link & ", which is not there"
+      if parts.len == 2 and target.endsWith(".md"):
+        doAssert parts[1] in target.headings,
+          page.relativePath(root) & " links to " & link & ", a heading that is not there"
 
   var reached = [index].toHashSet
   var next = @[index]
   while next.len > 0:
     let page = next.pop
     for link in page.links:
-      let target = normalizedPath(page.parentDir / link)
+      let target = normalizedPath(page.parentDir / link.split('#')[0])
       if target.endsWith(".md") and fileExists(target) and
           not reached.containsOrIncl(target):
         next.add target
