@@ -283,7 +283,7 @@ parseSEG vendormap scaffold shot.sgd -o vendor.nif        # map vendor header bl
 | [docs/guide/viewer.md](docs/guide/viewer.md) | Interactive use: fast open, progress and cancel, caches, windows, prefetch, header tabs |
 | [docs/guide/processing.md](docs/guide/processing.md) | Batch and HPC work: parallel reads, buffer reuse, writing results |
 | [docs/guide/editing.md](docs/guide/editing.md) | In-place edits, journals, header patches |
-| [docs/guide/conversion.md](docs/guide/conversion.md) | Between standards and revisions, SPS/P1 geometry |
+| [docs/guide/conversion.md](docs/guide/conversion.md) | Between standards and revisions, copying a tape section with `copySection`, SPS/P1 geometry |
 | [docs/guide/diagnostics.md](docs/guide/diagnostics.md) | Severities, codes, NIF logs |
 | [docs/api.md](docs/api.md) | The full API reference: every exported name |
 | [docs/benchmarks.md](docs/benchmarks.md) | Measured speeds and method |

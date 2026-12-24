@@ -15,6 +15,7 @@
   the beginning-of-tape flag.
 - `copySegd` and `copySegy` stream disk files to tape sinks in their original bytes.
   The caller can omit an input label and choose shot or file marks for SEG-D.
+- `copySection` copies raw blocks from a `TapeDevice` up to one mark or blank tape.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

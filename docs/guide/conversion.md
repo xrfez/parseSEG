@@ -128,6 +128,64 @@ tape. Each trace, including its headers, occupies one block. For blocks over 4 M
 `maxBlockSize` when opening the device source for readback. A file cut exactly between
 traces or shots looks complete unless its header declares the count. A stop requested
 during a SEG-D shot lets that shot finish, including its mark in per-shot mode.
+## Copy a tape section to a file
+
+Pass a `TapeDevice` and a `RecordSink` to `copySection`. It copies blocks from the current
+position in order, preserving every payload byte. The result gives the end of the section,
+the payload bytes, the block count and the largest block size in bytes.
+
+On return, the whole section is in the sink. At `rceTapeMark` the head has passed one mark.
+Two consecutive marks give an empty section on the second call. Keep reading until
+`rceBlankTape` to reach data beyond consecutive marks. Even then, check `blocks`. The last
+section may hold data and lack its mark. A file is stored only when `close` returned without
+an error. If `close` fails, only the output is lost. The tape stays where the copy ended.
+
+If `copySection` raises for any reason, including cancellation, the output is incomplete and
+the head is inside the section. Discard the output. To copy section `n` again, counting from
+one, call `tape.rewind()`, then `tape.spaceFiles(n - 1)` and copy into a new file. Use a
+larger `maxBlockSize` if a block exceeded the read buffer.
+
+This loop creates a new folder and opens each file on the first block. Empty sections keep
+their numbers and produce no file. A final section without a mark still gets its file.
+
+```nim
+import std/[os, tempfiles]
+import parseSEG
+
+type SectionSink = ref object of RecordSink
+  disk: DiskSink
+
+method writeRecordImpl(s: SectionSink; data: openArray[byte]) =
+  if s.disk == nil:
+    s.disk = openDiskSink(s.name)
+  s.disk.writeRecord(data)
+
+let tape = newMemoryTape(@[dataBlock([1'u8, 2]), dataBlock([3'u8]), tapeMark(), tapeMark(),
+  dataBlock([4'u8, 5])])
+let folder = createTempDir("sections-", "", getCurrentDir())
+var section = 1
+var copied: RawCopyResult
+while copied.endedBy != rceBlankTape:
+  let path = folder / ("section_" & $section & ".raw")
+  let sink = SectionSink(name: path)
+  try:
+    defer:
+      if sink.disk != nil: sink.disk.close()
+    copySection(tape, sink, copied)
+  except CatchableError:
+    removeFile(path)
+    raise
+  inc section
+
+doAssert readFile(folder / "section_1.raw") == "\1\2\3"
+doAssert not fileExists(folder / "section_2.raw")
+doAssert readFile(folder / "section_3.raw") == "\4\5"
+```
+
+Pass a `var RawCopyResult` as the third argument to keep the counts on failure. The copy
+resets it on entry and counts each successful write. The optional `Progress` callback can
+cancel before the next read by returning false, which raises `SegCancelledError`. Its last
+call, `(-1, -1)`, reports completion and the copy ignores its answer. You own both handles.
 
 ## Survey files: give the traces their geometry
 

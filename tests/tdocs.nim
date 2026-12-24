@@ -12,6 +12,7 @@
 ## `text`) are not run.
 ##
 ## It also checks the umbrella's allowlists against `docs/api.md`.
+## Writing tape sections in the working directory overwrote the older files below.
 
 import std/[algorithm, assertions, os, osproc, sets, strutils]
 
@@ -148,7 +149,14 @@ proc main*() =
     mustRun(getCurrentCompilerExe().quoteShell & " c --hints:off --warnings:off" & nimPaths() &
       " --nimcache:" & quoteShell(tmp / "nimcache") & " -o:" & quoteShell(exe) & " " &
       quoteShell(gen / "docs_main.nim"), "compiling the Nim examples")
-    mustRun(quoteShell(exe), "running the Nim examples", newRunDir(tmp))
+    let dir = newRunDir(tmp)
+    let older = [dir / "section_1.raw", dir / "section_2.raw"]
+    for path in older:
+      writeFile(path, "older section")
+    mustRun(quoteShell(exe), "running the Nim examples", dir)
+    for path in older:
+      doAssert fileExists(path) and readFile(path) == "older section",
+        "the tape example must leave an older " & path.extractFilename & " untouched"
     echo "tdocs: ", n, " Nim examples ok"
 
 when isMainModule: main()

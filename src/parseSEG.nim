@@ -97,9 +97,10 @@ import parseSEG/survey/[textrec, sps, p1, join, writeback]
 export textrec, sps, p1, join
 export writeback except KeysPlan, planKeys, finishKeys # internal: model/writefile
 
-import parseSEG/io/[records, diskio, memsource, tapeimage, tapedevice, filecopy]
+import parseSEG/io/[records, diskio, memsource, tapeimage, tapedevice, filecopy, rawcopy]
 export records, diskio, tapeimage, tapedevice
 export filecopy.copySegd, filecopy.copySegy
+export rawcopy.RawCopyEnd, rawcopy.RawCopyResult, rawcopy.copySection
 export memsource.DefaultMapChunk, memsource.FileAccess, memsource.MemFileSource,
   memsource.DefaultAccess, memsource.openMemFileSource, memsource.access, memsource.size,
   memsource.readable, memsource.cutShort, memsource.readFailed, memsource.memory,

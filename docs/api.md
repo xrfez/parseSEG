@@ -13,7 +13,7 @@ allowlists, which `tests/tdocs.nim` checks against this page. Beyond the umbrell
 - the `parseSEG/<area>/<module>` paths can still be imported one by one.
 
 Conventions that hold throughout:
-- **Reads never raise on file content.** Problems go into a `DiagLog` (`log` /
+- **Format readers log problems with file content.** Problems go into a `DiagLog` (`log` /
   `diagnostics`) with a severity, code, offset and location. A read ends early only on
   truncation or I/O failure, and that is logged as `fatal`.
 - **Bad arguments raise `ValueError`.** An out-of-range trace or range, a closed file, or a
@@ -380,6 +380,26 @@ More SEG-Y records may follow the header in that block.
   leave earlier blocks on the sink. A file cut exactly between traces or shots looks complete
   unless its header declares the count. Reader diagnostics precede any diagnostics from the
   copy itself. Source open errors can propagate. The sink's exceptions reach the caller unchanged.
+
+## Raw tape copies
+
+| Proc or type | What |
+|---|---|
+| `copySection(dev: TapeDevice, sink: RecordSink, maxBlockSize = DefaultMaxBlockSize, progress = nil): RawCopyResult` | Copy blocks from the current head up to the next tape mark or blank tape. A mark is consumed and omitted from the output. A mark at the current head ends an empty section. |
+| `copySection(dev: TapeDevice, sink: RecordSink, copied: var RawCopyResult, maxBlockSize = DefaultMaxBlockSize, progress = nil)` | Reset `copied` on entry and count successful writes, keeping the totals even on failure. |
+| `RawCopyResult` (`endedBy`, `bytes`, `blocks`, `largestBlock`), `RawCopyEnd` (`rceIncomplete`, `rceTapeMark`, `rceBlankTape`) | The stopping reason, total payload bytes, number of data blocks and largest block in bytes. `rceBlankTape` can end a section that holds data and lacks its mark: check `blocks`. |
+
+On return the whole section is in the sink and its mark, if present, is consumed. A file is
+stored only when `close` returned without an error. A failed `close` loses only the output.
+
+If `copySection` raises for any reason, including cancellation, the output is incomplete and
+the head is inside the section. Discard the output. To retry section `n` (counting from one),
+call `dev.rewind()`, then `dev.spaceFiles(n - 1)` and copy into a new file.
+
+Both forms leave the handles open. Read and write errors propagate unchanged, including the
+device's `IOError` for a block larger than `maxBlockSize` bytes. `Progress` reports bytes
+with an unknown total before the first read and about every MiB. Returning false there raises
+`SegCancelledError`. The final call with `(-1, -1)` reports completion and its answer is ignored.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)
