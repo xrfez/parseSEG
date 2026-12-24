@@ -63,23 +63,23 @@ type
   Seg2FileFixed* = object
     ## The fixed part of the File Descriptor Block as a layout (0-based
     ## bytes): the named fields `file.<field>`.
-    blockId* {.at: 0.}: uint16
-    revision* {.at: 2.}: uint16
-    pointerBytes* {.at: 4.}: uint16
-    traceCount* {.at: 6.}: uint16
-    stringTermLength* {.at: 8.}: uint8
-    stringTerm* {.at: 9.}: array[2, char]
-    lineTermLength* {.at: 11.}: uint8
-    lineTerm* {.at: 12.}: array[2, char]
+    blockId* {.at: 0.}: uint16 ## `Seg2FileBlockId`.
+    revision* {.at: 2.}: uint16 ## 1 for the 1990 standard.
+    pointerBytes* {.at: 4.}: uint16 ## Size of the Trace Pointer Subblock (M).
+    traceCount* {.at: 6.}: uint16 ## Number of traces (N).
+    stringTermLength* {.at: 8.}: uint8 ## 1 or 2.
+    stringTerm* {.at: 9.}: array[2, char] ## The String Terminator.
+    lineTermLength* {.at: 11.}: uint8 ## 1 or 2.
+    lineTerm* {.at: 12.}: array[2, char] ## The Line Terminator inside NOTE.
 
   Seg2TraceFixed* = object
     ## The fixed part of a Trace Descriptor Block as a layout (0-based
     ## bytes): the named fields `trace.<field>`.
-    blockId* {.at: 0.}: uint16
-    blockSize* {.at: 2.}: uint16
-    dataSize* {.at: 4.}: uint32
-    numSamples* {.at: 8.}: uint32
-    formatCode* {.at: 12.}: uint8
+    blockId* {.at: 0.}: uint16 ## `Seg2TraceBlockId`.
+    blockSize* {.at: 2.}: uint16 ## Bytes of the whole descriptor block.
+    dataSize* {.at: 4.}: uint32 ## Bytes of the Data Block.
+    numSamples* {.at: 8.}: uint32 ## Samples in the Data Block.
+    formatCode* {.at: 12.}: uint8 ## Sample format code (1-5).
 
   Seg2Location* = object
     ## A `SOURCE_LOCATION` / `RECEIVER_LOCATION` value, in the file's `UNITS`.
