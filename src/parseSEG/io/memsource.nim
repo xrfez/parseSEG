@@ -279,6 +279,8 @@ proc walkError*(s: MemFileSource): lent string {.inline.} =
 
 method readRecordImpl*(s: MemFileSource; buf: var seq[byte]; maxLen: int): RecordKind {.
     raises: [CatchableError].} =
+  ## Returns at most `chunk` (and `maxLen`) bytes, stopping at `readable`. Unmapped,
+  ## raises `IOError` when the read fails.
   var n = int(max(0'i64, min(int64(min(maxLen, s.chunk)), s.readable - s.offset)))
   buf.setLenUninit n # overwritten by the copy
   if n > 0:
@@ -295,9 +297,10 @@ method readRecordImpl*(s: MemFileSource; buf: var seq[byte]; maxLen: int): Recor
   s.offset += n
   if n > 0: rkData else: rkEndOfData
 
-method hasRecordBoundaries*(s: MemFileSource): bool {.raises: [].} = false
+method hasRecordBoundaries*(s: MemFileSource): bool {.raises: [].} = false ## A byte stream.
 
 method seekForward*(s: MemFileSource; n: int64): int64 {.raises: [CatchableError].} =
+  ## Advances without reading, up to `readable`.
   result = max(0'i64, min(n, s.readable - s.offset))
   s.offset += result
 
@@ -306,6 +309,7 @@ proc endWalk*(s: MemFileSource) {.raises: [].} =
   s.walk.drop()
 
 method close*(s: MemFileSource) {.raises: [CatchableError].} =
+  ## Unmaps or frees the bytes; harmless when already closed.
   if s.cache != nil:
     s.walk.drop()
     closeCache(s.cache)

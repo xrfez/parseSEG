@@ -39,6 +39,7 @@ proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DW
 
 type
   WindowsTape* = ref object of TapeDevice
+    ## A Windows tape drive (`openWindowsTape`).
     h: Handle
     lastError: int32  ## Error code of the last read (0 after a data block).
 
@@ -56,6 +57,8 @@ proc openWindowsTape*(path = r"\\.\TAPE0"; write = false): WindowsTape =
 
 method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordKind {.
     raises: [CatchableError].} =
+  ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
+  ## drive failure.
   var got = 0'i32
   let ok = readFile(t.h, if buf.len > 0: addr buf[0] else: nil, int32(buf.len), addr got, nil)
   t.lastError = if ok != 0: 0'i32 else: getLastError()
@@ -74,6 +77,7 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     raiseOSError(OSErrorCode(t.lastError), t.name & ": read")
 
 method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableError].} =
+  ## Writes one block. Raises `OSError` or, for a short write, `IOError`.
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
@@ -83,13 +87,16 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
       " bytes), end of medium?")
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
+  ## Writes `count` tape marks. Raises `OSError` on failure.
   t.check(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
 
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
+  ## Rewinds to BOT. Raises `OSError` on failure.
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
   t.lastError = ErrorBeginningOfMedia
 
 method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
+  ## Spaces over tape marks. Raises `OSError` on failure.
   if count != 0:
     # The two halves of the 64-bit count, as bit patterns: `DWORD` is int32
     # here, and a range conversion raised RangeDefect on a backward space
@@ -99,6 +106,7 @@ method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
       cast[DWORD](uint32((c shr 32) and 0xFFFF_FFFF)), 0), "space filemarks")
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
+  ## The drive's state; position flags come from the last read or rewind.
   let s = getTapeStatus(t.h)
   var info = TapeGetMediaParameters()
   var size = DWORD(sizeof(info))
@@ -111,6 +119,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
     atEndOfMedium: t.lastError == ErrorEndOfMedia)
 
 method close*(t: WindowsTape) {.raises: [CatchableError].} =
+  ## Closes the drive without rewinding.
   if t.h != INVALID_HANDLE_VALUE:
     discard closeHandle(t.h)
     t.h = INVALID_HANDLE_VALUE
