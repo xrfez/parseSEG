@@ -5,18 +5,31 @@
 
 import std/[assertions, strutils]
 import parseSEG/io/[tapedevice, tapeappend, records]
-from std/posix import errno, EIO, ENOSPC, ENOTTY, EACCES, EINVAL
+from std/posix import errno, EIO, ENOSPC, ENOTTY, EACCES, EINVAL, EROFS, O_RDWR, O_RDONLY
 
 var motionOp: cshort
 var motionCount: cint
 var motionError, statusError: cint
 var statusBits: clong
+var openError, openFlags, writeError: cint
+var writeSize = -1
 
 var
   medium {.threadvar.}: MemoryTape
   fileNumber, blockNumber: clong
   eomAt = -1
   runToStart, positionFails, fastEom: bool
+
+proc tapeOpen(path: cstring; flags: cint): cint =
+  openFlags = flags
+  errno = openError
+  if openError == 0: 7 else: -1
+
+proc tapeWrite(fd: cint; buf: pointer; len: int): int =
+  errno = writeError
+  if writeError != 0: -1
+  elif writeSize >= 0: writeSize
+  else: len
 
 proc motion(op: cshort; count: int): cint {.raises: [CatchableError].}
 proc tapeRead(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
@@ -242,3 +255,73 @@ proc testLinuxAppend*() =
     doAssert tape.findAppendPoint().sectionNumber == -1
     tape.rewind()
     doAssert tape.findAppendPoint().sectionNumber == (if fast: -1 else: 2)
+
+proc testLinuxTapeWriteErrors*(which: string) =
+  ## Drives the adapter through open, write and tape-mark errno paths.
+  let path = "linux test drive"
+  let tape: TapeDevice = openLinuxTape(path, write = true)
+  doAssert openFlags == O_RDWR
+  defer:
+    openError = 0
+    writeError = 0
+    writeSize = -1
+    motionError = 0
+    statusBits = 0
+    statusError = 0
+
+  case which
+  of "linuxOpen":
+    openError = EROFS
+    doAssertRaises TapeProtectedError:
+      discard openLinuxTape(path, write = true)
+    doAssertRaises OSError:
+      discard openLinuxTape(path)
+    doAssert openFlags == O_RDONLY
+    openError = EACCES
+    doAssertRaises OSError:
+      discard openLinuxTape(path, write = true)
+  of "linuxData":
+    writeError = ENOSPC
+    doAssertRaises TapeFullError: tape.writeBlock([1'u8])
+    writeError = 0
+    tape.writeBlock([2'u8]) # st permits a write following the warning.
+    writeError = ENOSPC
+    statusBits = GmtEot
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    writeError = EACCES
+    doAssertRaises TapeProtectedError: tape.writeBlock([4'u8])
+    writeError = EROFS
+    doAssertRaises TapeProtectedError: tape.writeBlock([4'u8])
+    writeError = EIO
+    doAssertRaises OSError: tape.writeBlock([5'u8]) # st can report lost buffered data.
+    writeError = 0
+    writeSize = 1
+    doAssertRaises TapeFullError: tape.writeBlock([6'u8, 7])
+    statusBits = 0
+    doAssertRaises IOError: tape.writeBlock([6'u8, 7])
+    statusError = ENOTTY
+    doAssertRaises IOError: tape.writeBlock([6'u8, 7])
+  of "linuxMarks":
+    motionError = ENOSPC
+    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    motionError = EIO
+    statusBits = GmtEot
+    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    statusBits = 0
+    doAssertRaises OSError: tape.writeTapeMarks(1)
+    statusError = ENOTTY
+    doAssertRaises OSError: tape.writeTapeMarks(1)
+    statusError = 0
+    motionError = EACCES
+    doAssertRaises TapeProtectedError: tape.writeTapeMarks(1)
+    let readOnly: TapeDevice = openLinuxTape(path)
+    doAssertRaises OSError: readOnly.writeTapeMarks(1)
+    statusBits = GmtWrProt
+    doAssertRaises TapeProtectedError: readOnly.writeTapeMarks(1)
+    motionError = EROFS
+    doAssertRaises TapeProtectedError: tape.writeTapeMarks(1)
+    motionError = 0
+    tape.writeTapeMarks(1)
+    doAssert motionOp == MTWEOF
+  else:
+    doAssert false, which

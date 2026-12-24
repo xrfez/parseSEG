@@ -20,6 +20,7 @@ type
   WINBOOL = int32
 
 var positionMethod, positionError, statusError, readError, writeError, markError: DWORD
+var openError, lastError: DWORD
 var mediaError, positionQueryError, positionType, blockLow, blockHigh: DWORD
 var medium {.threadvar.}: MemoryTape
 var resetAfterBack: bool
@@ -28,10 +29,13 @@ var readSize: int32
 var writeSize = -1'i32
 
 proc createFileW(path: WideCString; access, share: DWORD; security: pointer;
-    disposition, flags: DWORD; templateFile: Handle): Handle = 1
+    disposition, flags: DWORD; templateFile: Handle): Handle =
+  lastError = openError
+  errno = openError
+  if openError == 0: 1 else: INVALID_HANDLE_VALUE
 
 proc closeHandle(h: Handle): WINBOOL = 1
-proc getLastError(): DWORD = readError
+proc getLastError(): DWORD = lastError
 
 proc readFile(h: Handle; buf: pointer; len: DWORD; got: ptr DWORD;
     overlapped: pointer): WINBOOL =
@@ -43,12 +47,14 @@ proc readFile(h: Handle; buf: pointer; len: DWORD; got: ptr DWORD;
       of rkData: 0
       of rkTapeMark: 1101
       of rkEndOfData: 1104
+  lastError = readError
   got[] = readSize
   WINBOOL(readError == 0)
 
 proc writeFile(h: Handle; buf: pointer; len: DWORD; written: ptr DWORD;
     overlapped: pointer): WINBOOL =
   written[] = if writeSize == -1: len else: writeSize
+  lastError = writeError
   errno = writeError
   WINBOOL(writeError == 0)
 
@@ -300,3 +306,54 @@ proc testWindowsAppend*() =
     doAssertRaises OSError: discard tape.position()
     positionQueryError = 0
     doAssert tape.status().fileNumber == -1, "logical position error kept the file number"
+
+proc testWindowsTapeWriteErrors*(which: string) =
+  ## Exercises the Win32 errors and a write that succeeds despite the warning.
+  let path = "Windows test drive"
+  let tape: TapeDevice = openWindowsTape(path, write = true)
+  defer:
+    openError = 0
+    writeError = 0
+    writeSize = -1
+    markError = 0
+
+  case which
+  of "windowsOpen":
+    openError = 19 # ERROR_WRITE_PROTECT
+    doAssertRaises TapeProtectedError:
+      discard openWindowsTape(path, write = true)
+    doAssertRaises OSError:
+      discard openWindowsTape(path)
+    openError = 5 # ERROR_ACCESS_DENIED
+    doAssertRaises OSError:
+      discard openWindowsTape(path, write = true)
+  of "windowsData":
+    # The early warning can accompany all bytes transferred. Overflow leaves bytes unwritten.
+    writeError = 1100
+    doAssertRaises TapeFullError: tape.writeBlock([1'u8])
+    doAssert tape.status.atEndOfMedium
+    writeError = 1129
+    writeSize = 0
+    doAssertRaises TapeFullError: tape.writeBlock([2'u8])
+    doAssert tape.status.atEndOfMedium
+    writeError = 19
+    doAssertRaises TapeProtectedError: tape.writeBlock([3'u8])
+    writeError = 1117
+    doAssertRaises OSError: tape.writeBlock([4'u8])
+    writeError = 0
+    doAssertRaises IOError: tape.writeBlock([4'u8])
+    writeSize = -1
+    tape.writeBlock([4'u8])
+    doAssert not tape.status.atEndOfMedium
+  of "windowsMarks":
+    for code in [1100'i32, 1129'i32]:
+      markError = code
+      doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    markError = 19
+    doAssertRaises TapeProtectedError: tape.writeTapeMarks(1)
+    markError = 1117
+    doAssertRaises OSError: tape.writeTapeMarks(1)
+    markError = 0
+    tape.writeTapeMarks(1)
+  else:
+    doAssert false, which

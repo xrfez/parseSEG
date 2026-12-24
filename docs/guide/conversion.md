@@ -140,6 +140,11 @@ tape. Each trace, including its headers, occupies one block. For blocks over 4 M
 traces or shots looks complete unless its header declares the count. A stop requested
 during a SEG-D shot lets that shot finish, including its mark in per-shot mode.
 
+On a tape device, `TapeFullError` reports the drive's early warning or physical capacity.
+`TapeProtectedError` reports write protection on a write open or during a write.
+Both derive from `IOError` and propagate through the writers and `copySection`.
+A drive may report the warning after transferring the block.
+
 ## Copy a tape section to a file
 
 Pass a `TapeDevice` and a `RecordSink` to `copySection`. It copies blocks from the current

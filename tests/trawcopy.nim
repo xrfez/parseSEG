@@ -89,7 +89,7 @@ proc main*() =
       for i, prefix in [0, 2, 5]:
         let readError = "source: block of " & $(i + 2) & " bytes exceeds the " & $(i + 1) &
           "-byte read buffer"
-        let failures = [(i + 1, -1, readError), (4, prefix, "sink: end of medium")]
+        let failures = [(i + 1, -1, readError), (4, prefix, "sink: tape is full (end of medium)")]
         for (size, capacity, message) in failures:
           let tape = newMemoryTape(items, "source")
           tape.spaceFiles(n - 1)

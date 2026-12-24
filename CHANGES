@@ -4,6 +4,8 @@
 
 ### Added
 
+- Tape writes report a full or write-protected medium with `TapeFullError` and
+  `TapeProtectedError`, both subtypes of `IOError`.
 - Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
   images through the `TapeDevice` interface.
 - `findAppendPoint` returns the recorded end and append positions, plus the last nonempty

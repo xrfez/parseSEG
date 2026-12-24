@@ -23,6 +23,7 @@ const
   ErrorMediaChanged = 1110'i32
   ErrorBusReset = 1111'i32
   ErrorNoMediaInDrive = 1112'i32
+  ErrorEomOverflow = 1129'i32
   ErrorWriteProtect = 19'i32
   LostPositionErrors = [ErrorMediaChanged, ErrorBusReset, ErrorNoMediaInDrive]
   TapeRewind = 0'i32
@@ -73,11 +74,15 @@ proc moveFileNumber(t: WindowsTape; count: int) =
       t.fileNumber = -1
 
 proc openWindowsTape*(path = r"\\.\TAPE0"; write = false): WindowsTape =
-  ## Opens a tape drive. Raises `OSError` if the device cannot be opened.
+  ## Opens a tape drive. A write open on protected media raises `TapeProtectedError`.
+  ## Other open failures raise `OSError`.
   let access = if write: GENERIC_READ or GENERIC_WRITE else: GENERIC_READ
   let h = createFileW(newWideCString(path), access, 0, nil, OPEN_EXISTING, 0, 0)
   if h == INVALID_HANDLE_VALUE:
-    raiseOSError(osLastError(), "cannot open tape device " & path)
+    let code = getLastError()
+    if write and code == ErrorWriteProtect:
+      raise newException(TapeProtectedError, path & ": tape is write protected")
+    raiseOSError(OSErrorCode(code), "cannot open tape device " & path)
   WindowsTape(h: h, name: path)
 
 method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordKind {.
@@ -107,22 +112,36 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     t.positionStatus = ErrorFilemarkDetected
     t.moveFileNumber(1)
 
+proc checkWrite(t: WindowsTape; code: DWORD; what: string) =
+  case code
+  of ErrorEndOfMedia, ErrorEomOverflow:
+    t.fileNumber = -1
+    t.positionStatus = code
+    raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
+  of ErrorWriteProtect:
+    t.fileNumber = -1
+    t.positionStatus = code
+    raise newException(TapeProtectedError, t.name & ": tape is write protected")
+  else:
+    t.check(code, what)
+
 method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableError].} =
-  ## Writes one block. Raises `OSError` or, for a short write, `IOError`.
+  ## Writes one block. Raises `TapeFullError` on the early warning or physical overflow.
+  ## The warning can accompany a block the drive has already written.
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
-    t.check(DWORD(osLastError()), "write")
+    t.checkWrite(getLastError(), "write")
   if n != data.len:
     t.fileNumber = -1
     t.positionStatus = 0
     raise newException(IOError, t.name & ": short write (" & $n & " of " & $data.len &
-      " bytes), end of medium?")
+      " bytes)")
   t.positionStatus = 0
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
-  ## Writes `count` tape marks. Raises `OSError` on failure.
-  t.check(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
+  ## Writes `count` tape marks and reports the same media errors as `writeBlock`.
+  t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected
 
@@ -186,7 +205,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
     atBeginning: positionCode == 0 and (offsetLow or offsetHigh) == 0,
     atTapeMark: t.positionStatus == ErrorFilemarkDetected,
     atEndOfData: t.positionStatus == ErrorNoDataDetected,
-    atEndOfMedium: t.positionStatus == ErrorEndOfMedia)
+    atEndOfMedium: t.positionStatus in [ErrorEndOfMedia, ErrorEomOverflow])
 
 method close*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Closes the drive without rewinding.

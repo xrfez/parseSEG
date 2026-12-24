@@ -17,16 +17,22 @@ type
   TapeEndError* = object of IOError
     ## A file skip reached the beginning or end of recorded data before finding all its marks.
 
+  TapeFullError* = object of IOError
+    ## A write reached the drive's early warning or physical end of medium.
+
+  TapeProtectedError* = object of IOError
+    ## The medium is write protected.
+
   TapeStatus* = object
     ## Drive state. Fields a drive cannot report stay at their defaults.
-    fileNumber*: int = -1   ## Tape marks between BOT and the head; -1 if unknown.
-    blockNumber*: int = -1  ## Block within the current file; -1 if unknown.
-    atBeginning*: bool      ## At beginning of tape (BOT).
-    atTapeMark*: bool       ## Just after a tape mark.
-    atEndOfData*: bool      ## At end of recorded data.
-    atEndOfMedium*: bool    ## Early-warning or physical end of medium reached.
-    writeProtected*: bool   ## The medium cannot be written.
-    online*: bool = true    ## A medium is loaded and the drive is ready.
+    fileNumber*: int = -1  ## Tape marks between BOT and the head; -1 if unknown.
+    blockNumber*: int = -1 ## Block within the current file; -1 if unknown.
+    atBeginning*: bool     ## At beginning of tape (BOT).
+    atTapeMark*: bool      ## Just after a tape mark.
+    atEndOfData*: bool     ## At end of recorded data.
+    atEndOfMedium*: bool   ## Early-warning or physical end of medium reached.
+    writeProtected*: bool  ## The medium cannot be written.
+    online*: bool = true   ## A medium is loaded and the drive is ready.
 
   TapeDevice* = ref object of RootObj
     ## Base type of tape drives. A custom drive derives from it and overrides
@@ -43,11 +49,12 @@ method readBlock*(d: TapeDevice; buf: var openArray[byte]; n: var int): RecordKi
   raiseAssert "readBlock not implemented for this device"
 
 method writeBlock*(d: TapeDevice; data: openArray[byte]) {.base, raises: [CatchableError].} =
-  ## Writes one block. Raises `IOError` on failure (e.g. end of medium).
+  ## Writes one block. Raises `TapeFullError` at the drive's end-of-medium warning
+  ## or limit, and `TapeProtectedError` on write-protected media.
   raiseAssert "writeBlock not implemented for this device"
 
 method writeTapeMarks*(d: TapeDevice; count: Positive) {.base, raises: [CatchableError].} =
-  ## Writes `count` tape marks.
+  ## Writes `count` tape marks. Raises the same media errors as `writeBlock`.
   raiseAssert "writeTapeMarks not implemented for this device"
 
 method rewind*(d: TapeDevice) {.base, raises: [CatchableError].} =
@@ -141,7 +148,7 @@ type
 
   TapeItem* = object
     ## One item on a `MemoryTape`.
-    case kind*: TapeItemKind ## A block or a tape mark.
+    case kind*: TapeItemKind     ## A block or a tape mark.
     of tiBlock: data*: seq[byte] ## The block's bytes.
     of tiMark: discard
 
@@ -150,12 +157,13 @@ type
     ## everything after the head, reading past the last item reports end of
     ## data, and `writeProtected`/`capacity` simulate media limits.
     items: seq[TapeItem]
-    used: int              ## Data bytes in `items`, kept current by every change.
+    used: int ## Data bytes in `items`, kept current by every change.
+    refusedBlock: bool ## The last write was too large for the remaining capacity.
     pos*: int
       ## Index of the next item under the head; a value outside `0 .. items.len`
       ## is clamped into it (past the end: at end of data).
-    writeProtected*: bool  ## Writes raise `IOError`.
-    capacity*: int = -1    ## Maximum stored data bytes; -1 for unlimited.
+    writeProtected*: bool ## Writes raise `TapeProtectedError`.
+    capacity*: int = -1 ## Maximum stored data bytes, excluding marks. -1 for unlimited.
 
 func blockBytes(items: openArray[TapeItem]): int =
   result = 0
@@ -171,7 +179,7 @@ func len*(t: MemoryTape): int {.inline.} =
   ## The number of blocks and tape marks on the tape.
   t.items.len
 
-func `[]`*(t: MemoryTape, i: Natural): lent TapeItem {.inline.} =
+func `[]`*(t: MemoryTape; i: Natural): lent TapeItem {.inline.} =
   ## Item `i` from BOT. Change items only through the device methods.
   t.items[i]
 
@@ -211,29 +219,38 @@ method readBlock*(t: MemoryTape; buf: var openArray[byte]; n: var int): RecordKi
     inc t.pos
     result = rkData
 
-proc truncateAtHead(t: MemoryTape) =
+proc checkWritable(t: MemoryTape) =
   if t.writeProtected:
-    raise newException(IOError, t.name & ": tape is write protected")
+    raise newException(TapeProtectedError, t.name & ": tape is write protected")
   t.clampHead()
-  t.used -= blockBytes(t.items.toOpenArray(t.pos, t.items.high))
-  t.items.setLen t.pos
+
+proc bytesBeforeHead(t: MemoryTape): int =
+  t.used - blockBytes(t.items.toOpenArray(t.pos, t.items.high))
 
 method writeBlock*(t: MemoryTape; data: openArray[byte]) {.raises: [CatchableError].} =
-  ## Writes at the head, dropping what follows. Raises `IOError` when write protected or
-  ## past `capacity`.
-  t.truncateAtHead()
-  if t.capacity >= 0 and t.used + data.len > t.capacity:
-    raise newException(IOError, t.name & ": end of medium")
+  ## Writes at the head, dropping what follows. Raises `TapeFullError` if the
+  ## block does not fit and `TapeProtectedError` when the tape is write protected.
+  t.checkWritable()
+  let kept = t.bytesBeforeHead()
+  if t.capacity >= 0 and data.len > t.capacity - kept:
+    t.refusedBlock = true
+    raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
+  t.items.setLen t.pos
   t.items.add dataBlock(data)
-  t.used += data.len
+  t.used = kept + data.len
+  t.refusedBlock = false
   inc t.pos
 
 method writeTapeMarks*(t: MemoryTape; count: Positive) {.raises: [CatchableError].} =
-  ## Writes at the head, dropping what follows. Raises `IOError` when write protected.
-  t.truncateAtHead()
+  ## Writes at the head, dropping what follows. Marks use no data capacity.
+  ## Raises `TapeProtectedError` when the tape is write protected.
+  t.checkWritable()
+  t.used = t.bytesBeforeHead()
+  t.items.setLen t.pos
   for _ in 1..count:
     t.items.add tapeMark()
     inc t.pos
+  t.refusedBlock = false
 
 method rewind*(t: MemoryTape) {.raises: [CatchableError].} = t.pos = 0 ## Moves to BOT.
 
@@ -265,7 +282,7 @@ method position*(t: MemoryTape): int64 {.raises: [CatchableError].} =
   result = t.pos
 
 method status*(t: MemoryTape): TapeStatus {.raises: [CatchableError].} =
-  ## The head's position; `atEndOfMedium` once `capacity` is reached.
+  ## The head's position. `atEndOfMedium` marks exhausted capacity or a refused block.
   t.clampHead()
   result = TapeStatus(atBeginning: t.pos == 0, atEndOfData: t.pos >= t.items.len,
     writeProtected: t.writeProtected, fileNumber: 0, blockNumber: 0)
@@ -276,4 +293,4 @@ method status*(t: MemoryTape): TapeStatus {.raises: [CatchableError].} =
     else:
       inc result.blockNumber
   result.atTapeMark = t.pos > 0 and t.items[t.pos - 1].kind == tiMark
-  result.atEndOfMedium = t.capacity >= 0 and t.used >= t.capacity
+  result.atEndOfMedium = t.refusedBlock or (t.capacity >= 0 and t.used >= t.capacity)

@@ -2407,9 +2407,9 @@ A tape drive of the Linux `st` driver (`openLinuxTape`).
 proc openLinuxTape(path = "/dev/nst0"; write = false): LinuxTape
 ```
 
-Opens a tape drive. Raises `OSError` if the device cannot be opened.
+Opens a tape drive. A write open on protected media raises `TapeProtectedError`. Other open failures raise `OSError`.
 
-Raises: OSError.
+Raises: TapeProtectedError, OSError.
 
 ### `position`
 
@@ -2447,7 +2447,7 @@ Raises: CatchableError.
 method writeBlock(t: LinuxTape; data: openArray[byte])
 ```
 
-Writes one block. Raises `OSError` or, for a short write, `IOError`.
+Reports the early warning on `ENOSPC`. A short write only reports a full tape when the driver also reports end of medium. Other errors keep their I/O type.
 
 Raises: CatchableError.
 
@@ -2457,7 +2457,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: LinuxTape; count: Positive)
 ```
 
-Writes `count` tape marks. Raises `OSError` on failure.
+Writes `count` marks. Linux st can report a mark that does not fit as `EIO` with its end-of-medium flag set.
 
 Raises: CatchableError.
 
@@ -2523,9 +2523,9 @@ A Win32 tape handle and the file number tracked since its last successful rewind
 proc openWindowsTape(path = r"\\.\TAPE0"; write = false): WindowsTape
 ```
 
-Opens a tape drive. Raises `OSError` if the device cannot be opened.
+Opens a tape drive. A write open on protected media raises `TapeProtectedError`. Other open failures raise `OSError`.
 
-Raises: OSError.
+Raises: TapeProtectedError, OSError.
 
 ### `readBlock`
 
@@ -2543,7 +2543,7 @@ Raises: CatchableError.
 method writeBlock(t: WindowsTape; data: openArray[byte])
 ```
 
-Writes one block. Raises `OSError` or, for a short write, `IOError`.
+Writes one block. Raises `TapeFullError` on the early warning or physical overflow. The warning can accompany a block the drive has already written.
 
 Raises: CatchableError.
 
@@ -2553,7 +2553,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: WindowsTape; count: Positive)
 ```
 
-Writes `count` tape marks. Raises `OSError` on failure.
+Writes `count` tape marks and reports the same media errors as `writeBlock`.
 
 Raises: CatchableError.
 
@@ -2688,6 +2688,22 @@ TapeEndError = object of IOError
 
 A file skip reached the beginning or end of recorded data before finding all its marks.
 
+### `TapeFullError`
+
+```nim fragment
+TapeFullError = object of IOError
+```
+
+A write reached the drive's early warning or physical end of medium.
+
+### `TapeProtectedError`
+
+```nim fragment
+TapeProtectedError = object of IOError
+```
+
+The medium is write protected.
+
 ### `TapeStatus`
 
 ```nim fragment
@@ -2729,7 +2745,7 @@ Raises: CatchableError.
 method writeBlock(d: TapeDevice; data: openArray[byte])
 ```
 
-Writes one block. Raises `IOError` on failure (e.g. end of medium).
+Writes one block. Raises `TapeFullError` at the drive's end-of-medium warning or limit, and `TapeProtectedError` on write-protected media.
 
 Raises: CatchableError.
 
@@ -2739,7 +2755,7 @@ Raises: CatchableError.
 method writeTapeMarks(d: TapeDevice; count: Positive)
 ```
 
-Writes `count` tape marks.
+Writes `count` tape marks. Raises the same media errors as `writeBlock`.
 
 Raises: CatchableError.
 
@@ -2938,8 +2954,8 @@ One item on a `MemoryTape`.
 MemoryTape = ref object of TapeDevice
   pos*: int ## Index of the next item under the head; a value outside `0 .. items.len`
             ## is clamped into it (past the end: at end of data).
-  writeProtected*: bool      ## Writes raise `IOError`.
-  capacity*: int = -1        ## Maximum stored data bytes; -1 for unlimited.
+  writeProtected*: bool      ## Writes raise `TapeProtectedError`.
+  capacity*: int = -1        ## Maximum stored data bytes, excluding marks. -1 for unlimited.
 ```
 
 In-memory tape drive. Behaves like a real drive: writing truncates everything after the head, reading past the last item reports end of data, and `writeProtected`/`capacity` simulate media limits.
@@ -3020,7 +3036,7 @@ Raises: CatchableError.
 method writeBlock(t: MemoryTape; data: openArray[byte])
 ```
 
-Writes at the head, dropping what follows. Raises `IOError` when write protected or past `capacity`.
+Writes at the head, dropping what follows. Raises `TapeFullError` if the block does not fit and `TapeProtectedError` when the tape is write protected.
 
 Raises: CatchableError.
 
@@ -3030,7 +3046,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: MemoryTape; count: Positive)
 ```
 
-Writes at the head, dropping what follows. Raises `IOError` when write protected.
+Writes at the head, dropping what follows. Marks use no data capacity. Raises `TapeProtectedError` when the tape is write protected.
 
 Raises: CatchableError.
 
@@ -3080,7 +3096,7 @@ Raises: CatchableError.
 method status(t: MemoryTape): TapeStatus
 ```
 
-The head's position; `atEndOfMedium` once `capacity` is reached.
+The head's position. `atEndOfMedium` marks exhausted capacity or a refused block.
 
 Raises: CatchableError.
 
