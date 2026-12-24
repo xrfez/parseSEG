@@ -846,7 +846,8 @@ proc convertSegdRevision*(src: RecordSource, sink: RecordSink,
     opts = SegdConvertOptions(), scan: seq[SegdRecordScan] = @[],
     progress: Progress = nil): DiagLog =
   ## Converts the SEG-D stream at `src` to revision `opts.revision` on
-  ## `sink` (see the module doc). `scan`, from `scanSegdRecords` over the
+  ## `sink` (see the module doc). Sample bytes are copied unchanged unless
+  ## the record's format changes. `scan`, from `scanSegdRecords` over the
   ## same data (`convertSegdRevision(path, ...)` makes one), gives Rev 1/2 to
   ## Rev 3 each channel set's exact sample count and Rev 3 to Rev 2 the
   ## unwrapped trailer size. Without it the descriptors' times decide, traces
@@ -1236,7 +1237,8 @@ proc writeSeg2AsSegd(c: var Seg2Conv, f: SeismicFile, sink: RecordSink, opts: Se
 proc convertSeg2ToSegd*(srcPath, dstPath: string, opts = SegdConvertOptions(),
     progress: Progress = nil): DiagLog {.raises: [].} =
   ## Converts the SEG-2 file `srcPath` to the SEG-D file `dstPath`, Rev 2.0,
-  ## 2.1, 3.0 or 3.1 (`opts.revision`; see the module doc). Never raises:
+  ## 2.1, 3.0 or 3.1 (`opts.revision`; see the module doc), as one record
+  ## (Rev 2: converted from a temporary Rev 3 file). Never raises:
   ## problems, including I/O failures, are in the result. The output is
   ## written to a new temporary file next to `dstPath` and renamed when
   ## complete. `progress` spans every pass (see `convertFile`); when it

@@ -45,6 +45,7 @@ const # mt_gstat bits (GMT_* macros in <sys/mtio.h>)
 
 type
   LinuxTape* = ref object of TapeDevice
+    ## A tape drive of the Linux `st` driver (`openLinuxTape`).
     fd: cint
 
 proc fail(t: LinuxTape; what: string) {.noinline, noreturn.} =
@@ -76,9 +77,12 @@ proc linuxStatus(t: LinuxTape): TapeStatus =
     writeProtected: (s and GmtWrProt) != 0, online: (s and GmtOnline) != 0)
 
 method status*(t: LinuxTape): TapeStatus {.raises: [CatchableError].} = t.linuxStatus()
+  ## The drive's state from the `st` driver.
 
 method readBlock*(t: LinuxTape; buf: var openArray[byte]; n: var int): RecordKind {.
     raises: [CatchableError].} =
+  ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
+  ## drive failure.
   n = 0
   let got = posix.read(t.fd, if buf.len > 0: addr buf[0] else: nil, buf.len)
   if got > 0:
@@ -99,6 +103,7 @@ method readBlock*(t: LinuxTape; buf: var openArray[byte]; n: var int): RecordKin
       t.fail("read")
 
 method writeBlock*(t: LinuxTape; data: openArray[byte]) {.raises: [CatchableError].} =
+  ## Writes one block. Raises `OSError` or, for a short write, `IOError`.
   let n = posix.write(t.fd, if data.len > 0: addr data[0] else: nil, data.len)
   if n < 0: t.fail("write")
   if n != data.len:
@@ -107,14 +112,18 @@ method writeBlock*(t: LinuxTape; data: openArray[byte]) {.raises: [CatchableErro
 
 method writeTapeMarks*(t: LinuxTape; count: Positive) {.
     raises: [CatchableError].} = t.op(MTWEOF, count, "MTWEOF")
+  ## Writes `count` tape marks. Raises `OSError` on failure.
 
 method rewind*(t: LinuxTape) {.raises: [CatchableError].} = t.op(MTREW, 1, "MTREW")
+  ## Rewinds to BOT. Raises `OSError` on failure.
 
 method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
   ## Positions at recorded end of data with the Linux `st(4)` `MTEOM` command.
   t.op(MTEOM, 1, "MTEOM")
 
 method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
+  ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
+  ## first, and `OSError` on another failure.
   try:
     if count > 0: t.op(MTFSF, count, "MTFSF")
     elif count < 0: t.op(MTBSF, -count, "MTBSF")
@@ -130,6 +139,7 @@ method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
     raise
 
 method close*(t: LinuxTape) {.raises: [CatchableError].} =
+  ## Closes the device without rewinding.
   if t.fd >= 0:
     discard posix.close(t.fd)
     t.fd = -1

@@ -17,7 +17,7 @@
 ## Traces keep their raw sample bytes, so a read/write round trip is
 ## byte-identical; decode them into a Tensor with `decodeInto`. `readSegy` is
 ## a convenience that loads a whole (small) file. Large files should be
-## walked trace by trace; the indexed, memory-mapped access comes in task 6.1.
+## walked trace by trace.
 ##
 ## Spec rules applied (notes `segy_rev1.md` §6, `segy_rev2_1.md` §6):
 ## - optional 128-byte tape label before the textual header (a separate tape
@@ -58,8 +58,8 @@ type
   SegyFile* = object
     ## The file-level part of a SEG-Y file.
     tapeLabel*: seq[byte]           ## Raw 128-byte label, or empty.
-    text*: SegyTextHeader
-    binary*: SegyBinaryHeader
+    text*: SegyTextHeader           ## The 3200-byte textual header.
+    binary*: SegyBinaryHeader       ## The binary file header, decoded.
     revision*: SegyRevision
       ## The revision whose rules were applied (`rulesRevision`); the raw
       ## bytes are `binary.revision`.
@@ -85,7 +85,7 @@ type
   SegyTrace* = object
     ## One trace record. `readTrace` reuses the buffers of the `SegyTrace` it
     ## is given, so a loop over one variable allocates once.
-    header*: SegyTraceHeader
+    header*: SegyTraceHeader        ## The standard 240-byte trace header, decoded.
     hasExt1*: bool                  ## The trace has Rev 2 additional headers.
     ext1*: SegyTraceHeaderExt1      ## Trace Header Extension 1, valid when `hasExt1`.
     proprietary*: seq[byte]
@@ -598,8 +598,8 @@ proc decodeInto*[T: SampleType](file: SegyFile, trace: SegyTrace, t: var Tensor[
 type
   SegyData* = object
     ## A whole SEG-Y file in memory: headers, raw traces and decoded samples.
-    file*: SegyFile
-    traces*: seq[SegyTrace]
+    file*: SegyFile ## The file-level headers.
+    traces*: seq[SegyTrace] ## Every trace read, in file order.
     samples*: Tensor[float32]
       ## `[traces, maxSamples]`; shorter traces are zero-padded and
       ## undecodable ones stay zero (each has a diagnostic).

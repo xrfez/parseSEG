@@ -1,4 +1,4 @@
-## Writing a processed result "like" its input (task 14.3d): the same
+## Writing a processed result "like" its input: the same
 ## standard, revision, byte order and headers, with new samples.
 ##
 ## ```nim
@@ -35,7 +35,7 @@
 ## - SEG-D: the sample count of a record, taken from the first trace written
 ##   to it. Every later trace of that record must have the same count, unless
 ##   it is written with its own source count and the traces so far were too
-##   (channel sets may then differ). The record length, the end time of each
+##   (accepted even when channel sets differ). The record length, the end time of each
 ##   channel set that has channels and the sample count in an existing trace
 ##   header extension follow. A count of 0 is refused. A channel set with no
 ##   channels is left unchanged. A trace written with its own count leaves
@@ -62,7 +62,7 @@
 ## traces are grouped into records by `keys.record`, one channel set per
 ## channel type, and `close` writes each record whole. `receiverGather`
 ## makes each record one receiver, with each trace's source in its header
-## extensions; the default is one source per record, as in 0.14.0.
+## extensions; the default is one source per record.
 ##
 ## SEG-D rule: records are written whole, and each record's traces in input
 ## order. A record starts with its first trace and ends when a trace of
@@ -72,8 +72,8 @@
 ## a new sample count: the first trace's count is the record's, and every
 ## later trace must match it (`ValueError`, naming the record and the counts,
 ## otherwise, and nothing of that record is written), unless that trace is
-## written with its own source count and the traces so far were too (channel
-## sets may then differ). The record length (the
+## written with its own source count and the traces so far were too (accepted
+## even when channel sets differ). The record length (the
 ## longest, over channel sets that have channels, of the trace length and the
 ## end time, so a negative start still covers the trace; a negative end time
 ## is written as it is), each unstamped set's end time (start plus count times
@@ -273,7 +273,7 @@ type
     receiverGather*: bool = false
       ## When true, each record is one receiver and each trace carries its own
       ## source (a receiver gather). When false (the default), each record is
-      ## one source, as in 0.14.0. Not inferred from the traces. The file keeps
+      ## one source. Not inferred from the traces. The file keeps
       ## write order; sort by source line then source point before writing.
 
   TraceOrientation* = object
@@ -426,7 +426,9 @@ type
 
   SeismicWriter* = object
     ## Writes traces "like" an input file; create with `openSeismicWriter`,
-    ## finish with `close`. Not copyable.
+    ## finish with `close`. Not copyable. The output is a temporary file that
+    ## `close` renames into place: a writer dropped without `close`, or whose
+    ## `writeTrace` raised `IOError`, leaves no output file.
     s: WriterState
 
 proc refuse(msg: string) {.noinline, noreturn.} =
@@ -749,7 +751,9 @@ proc openSeismicWriter*(path: string, like: SeismicFile, segyFormat = stKeep,
     fixCards = true, segyRevision: Option[SegyRevision] = none(SegyRevision),
     binaryOverrides: openArray[HeaderOverride] = []): SeismicWriter =
   ## A writer of a file at `path` in `like`'s standard, revision and byte
-  ## order, with `like`'s file-level headers (see the module doc). The
+  ## order, with `like`'s file-level headers: the SEG-Y tape label, textual,
+  ## binary and extended textual headers and trailer; the SEG-D storage unit
+  ## label; the SEG-2 File Descriptor Block. The
   ## sample format is the input's unless `segyFormat`, `segdFormat` or
   ## `seg2Format` (for `like`'s standard only) names one. A non-empty
   ## `fullText` replaces the SEG-Y textual header: up to 40 lines of up to
@@ -2699,6 +2703,8 @@ proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
   ## tried in a later block. A map set after the writer opened serves every
   ## later trace; the registry is copied. Raises `ValueError` for a closed
   ## writer, a SEG-Y or SEG-2 one, or one opened from `SegdOutputOptions`.
+  ## With no maps set, or for a field that is unknown or does not apply to the
+  ## trace, `writeTrace` raises `ValueError` and writes nothing of it.
   if not w.s.open: refuse("the writer is closed")
   if w.s.kind != skSegd or w.s.segdFresh:
     refuse("vendor maps serve a SEG-D writer opened like a SEG-D file " &
@@ -2718,15 +2724,23 @@ proc abandonRecord*(w: var SeismicWriter) =
 proc writeTrace*[T: SampleType](w: var SeismicWriter, src: SeismicFile, trace: int,
     samples: openArray[T], overrides: openArray[HeaderOverride] = []) =
   ## Writes trace `trace` of `src` with its headers and `samples`, encoded
-  ## in the output's format (see the module doc for what changes and the
-  ## SEG-D rule). `src` is a file of the output's standard, normally
+  ## in the output's format. Headers are unchanged except what the new
+  ## samples change. SEG-Y and SEG-2 traces may change sample count (a
+  ## fixed-length SEG-Y file needs one count) and come in any order. SEG-D
+  ## records are written whole, each one's traces in input order: a record
+  ## ends when a trace of another record arrives, or on `close` (`ValueError`
+  ## when incomplete), and its traces share the first trace's sample count,
+  ## unless written with their own source counts; the record length, channel
+  ## set end times and trace header extension counts follow. A count of 0,
+  ## or a SEG-D 8015 count that is not a multiple of 4, is refused. `src`
+  ## is a file of the output's standard, normally
   ## `like`, and must be open. Raises `ValueError` for a closed writer or
   ## file, another standard, a trace out of range, a sample count the
   ## output cannot take, a broken SEG-D rule, or a SEG-Y writer opened from
   ## `SegyOutputOptions` (it takes traces from keys) (nothing is written then);
   ## `SegFormatError` for a value the format cannot hold or output the
   ## writer refuses; `IOError` on a write failure, which discards the
-  ## output and closes the writer (the file may hold part of the trace).
+  ## output and closes the writer.
   ##
   ## `overrides` change header fields of the written trace (trace `trace`
   ## is then a template): e.g. a stacked trace written with a source trace's
@@ -2937,6 +2951,13 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## SEG-D Rev 3 (nothing of that trace is written then); `SegFormatError` for a value
   ## the format cannot hold; `IOError` on a write failure, which discards
   ## the output and closes the writer.
+  ##
+  ## `externalHeader` (SEG-D Rev 3 from `SegdOutputOptions` only;
+  ## `ValueError` for another writer): the record's external header, set by
+  ## the record's first trace (whole 32-byte blocks, at most 0xFFFFFF of
+  ## them; the reader holds 256 MiB of header areas by default). A later
+  ## trace of the record passes nothing or the same bytes, else
+  ## `ValueError`. Empty (the default) adds none.
   if not w.s.open: refuse("the writer is closed")
   if externalHeader.len > 0 and not w.s.segdFresh:
     refuse("an external header is written only to SEG-D Rev 3 (openSeismicWriter with " &

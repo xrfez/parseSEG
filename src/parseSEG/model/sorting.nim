@@ -1,10 +1,10 @@
-## Sorting traces by header fields (task 14.3b): `sortTraces` returns a
+## Sorting traces by header fields: `sortTraces` returns a
 ## permutation, a list of trace indices, and never moves data. Decode a sorted
 ## view with the list forms of `readTracesInto` / `newPrefetcher`.
 ##
 ## ```nim
 ## var f = openSeismic("line.sgy")
-## let order = f.sortTraces(["trace.ensemble", "trace.offset"]) # CMP gathers by offset
+## let order = f.sortTraces(["trace.ensembleNumber", "trace.offset"]) # CMP gathers by offset
 ## let first = f.readTraces(order[0 ..< 100])
 ## f.close()
 ## ```
@@ -93,7 +93,7 @@ proc sortOrder*(columns: openArray[seq[float64]]): seq[int] =
 
 proc sortTraces*(f: SeismicFile, by: openArray[string], traces: openArray[int]): seq[int] =
   ## The traces of `traces` sorted by the numeric header fields `by` (names
-  ## as in `traceFieldColumn`, e.g. "trace.ensemble", "ext1.receiverLine"),
+  ## as in `traceFieldColumn`, e.g. "trace.ensembleNumber", "ext1.receiverLine"),
   ## the first key first: ascending, stable (equal keys keep their order in
   ## `traces`), NaN (a trace without the field's block, a SEG-2 keyword that
   ## is missing or not a number) after every number, and -0 equal to 0. The

@@ -1,7 +1,7 @@
-## Explicit write-back of joined survey geometry (task 10.5).
+## Explicit write-back of joined survey geometry.
 ##
 ## `applySurvey` changes only the in-memory `TraceKeys`. The calls here
-## persist them, and nothing else does (owner rule: files change only on an
+## persist them, and nothing else does (files change only on an
 ## explicit write):
 ##
 ## - `writeGeometry(editor, ix, fields)` writes them in place through the
@@ -959,8 +959,17 @@ proc writeGeometry*(ed: var HeaderEditor, ix: TraceIndex,
   ## Writes the joined geometry of `ix` (the index of the same file, opened
   ## with `keys = true` and joined by `applySurvey`) into the editor's file,
   ## in place: only the header bytes that change, each span journaled first,
-  ## so `rollbackJournal` undoes it. Values without a slot and values that
-  ## do not fit are reported in `ed.log` (see the module doc); refused
+  ## so `rollbackJournal` undoes it. A value is written when it differs from
+  ## what the headers hold; NaN never. Slots: SEG-Y through the file's layout
+  ## (`sht_x`, `rec_x`, `cdp_x` with a coordinate scalar that keeps the
+  ## precision in 4 bytes; `selev`/`relev`; `offset`; `espnum`/`sp`; Trace
+  ## Header Extension 1 copies in use; `sht_line`, `rec_point`, ... where a
+  ## Layout stanza defines them). SEG-D Rev 1/2: the THE#1 receiver line,
+  ## point and index only. Rev 3: THE#1 and the Position and Source
+  ## Description blocks already in the trace header extensions; a source
+  ## position is written only when it follows the description that
+  ## `traceKeys` reads the source from. Values without a slot and values that
+  ## do not fit are reported in `ed.log`; refused
   ## writes (a journal problem) too. Batched: one journal sync per few
   ## thousand traces; inside the caller's batch its pending edits are written
   ## first, and the batch goes on. The counts are of the traces whose span
@@ -1112,7 +1121,10 @@ proc copyWithGeometry*(srcPath, dstPath: string, g: SurveyGeometry, fields = Geo
   ## Multiplexed SEG-D is written demultiplexed. `srcPath` is never changed.
   ## SEG-2 is not supported yet (a fatal diagnostic). Never raises: problems
   ## are in `result.log`, with an info summary; the join adds the survey's
-  ## `pointCodeWarnings` there once. The output goes through
+  ## `pointCodeWarnings` there once. SEG-Y output gets the survey's grid unit
+  ## (when known) in the binary header's measurement system (bytes
+  ## 3255-3256), with an info entry when that changes it; in-place
+  ## `writeGeometry` leaves the binary header alone. The output goes through
   ## a new temporary file next to `dstPath` and is renamed when complete;
   ## `result.changes`, the "geometry written" summary and the binary
   ## header's measurement system line are given only once it is in place (a

@@ -175,8 +175,9 @@ type
     ambiguous: bool ## A letter repeats, or an identified class has no row of its rule.
 
   SurveyGeometry* = object
-    ## Station coordinates and channel relations from survey files.
-    ## A value: a copy does not share stations, coded rows or the log.
+    ## Station coordinates and channel relations from survey files. Relations
+    ## are kept per domain (X, O) at 56 bytes a run, and may be added in any
+    ## order. A value: a copy does not share stations, coded rows or the log.
     table*: GeometryTable
     runs: array[RelationDomain, RunStore]
     multiComponent*: bool

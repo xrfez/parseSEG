@@ -27,6 +27,7 @@ const
 
 type
   RecordKind* = enum
+    ## What a read of one item gave (`readRecord`, `readBlock`).
     rkData       ## A data record (or, for byte streams, a chunk of bytes).
     rkTapeMark   ## A tape mark (file mark).
     rkEndOfData  ## End of recorded data: a double tape mark, end of file or blank tape.

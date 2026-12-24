@@ -131,11 +131,15 @@ Streams: `convertSegy(src, sink)`, `convertSegdToSegy(src, sink)` and
 `convertSegdRevision(src, sink)` work on any `RecordSource`/`RecordSink`, tape images and
 tape devices included.
 
+When a SEG-D Rev 3 Timestamp gives the time of the first sample, conversion to SEG-Y and
+SEG-2 writes that time minus the known delay as the clock.
+
 Use `copySegd(path, sink)` or `copySegy(path, sink)` to stream the original file bytes to
 tape. Each trace, including its headers, occupies one block. For blocks over 4 MiB, raise
 `maxBlockSize` when opening the device source for readback. A file cut exactly between
 traces or shots looks complete unless its header declares the count. A stop requested
 during a SEG-D shot lets that shot finish, including its mark in per-shot mode.
+
 ## Copy a tape section to a file
 
 Pass a `TapeDevice` and a `RecordSink` to `copySection`. It copies blocks from the current
@@ -194,6 +198,17 @@ Pass a `var RawCopyResult` as the third argument to keep the counts on failure. 
 resets it on entry and counts each successful write. The optional `Progress` callback can
 cancel before the next read by returning false, which raises `SegCancelledError`. Its last
 call, `(-1, -1)`, reports completion and the copy ignores its answer. You own both handles.
+
+### Find and identify a section
+
+`TapeDevice` can rewind, skip tape marks and jump to the end of recorded data. A skip that runs
+out of recorded data or reaches the beginning before finding its marks raises `TapeEndError`. On
+Windows the drive reports whether the head is at the beginning, and the file number is tracked
+from rewind.
+
+Use `sectionContent` to identify a section from its opening blocks and read its label fields and
+first SEG-D shot number when available. `startsSegyFile` recognizes another SEG-Y file at a block
+boundary within a section.
 
 ## Survey files: give the traces their geometry
 

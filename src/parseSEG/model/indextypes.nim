@@ -53,7 +53,7 @@ type
     ## Where one trace lives (24 bytes).
     offset*: int64       ## Medium offset of the trace header.
     headerBytes*: uint32 ## Header bytes before the samples (incl. extensions).
-    numSamples*: uint32
+    numSamples*: uint32  ## Samples in the trace.
     record*: uint32
       ## Indexes `codecs`: the SEG-D record index, 0 for SEG-Y, the codec of
       ## the trace's sample format for SEG-2 (a SEG-2 file is one record).
@@ -69,7 +69,7 @@ type
   TraceCodec* = object
     ## How the samples of one SEG-Y file, SEG-D record or SEG-2 sample
     ## format are encoded.
-    kind*: SeismicKind
+    kind*: SeismicKind ## The standard, which says which format field applies.
     segyFormat*: Option[SampleFormat]
       ## SEG-Y format, when `kind == skSegy`; none if not decodable.
     order*: ByteOrder             ## SEG-Y and SEG-2 byte order.
@@ -94,11 +94,11 @@ type
 
   TraceIndex* = object
     ## Every trace's location plus the file-level headers.
-    kind*: SeismicKind
+    kind*: SeismicKind        ## The standard the file was read as.
     vendorLayout*: bool
       ## A vendor map's layout went over the file's (`OpenOptions.vendors`): its keys
       ## were read through it, so `saveIndex` refuses it.
-    entries*: seq[TraceEntry]
+    entries*: seq[TraceEntry] ## One per trace, in file order.
     codecs*: seq[TraceCodec]
       ## One per SEG-D record; one for SEG-Y; one per sample format for SEG-2.
     contiguous*: bool

@@ -64,6 +64,7 @@ proc refreshSize(s: DiskSource) =
 
 method readRecordImpl*(s: DiskSource; buf: var seq[byte]; maxLen: int): RecordKind {.
     raises: [CatchableError].} =
+  ## Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file.
   # Never size the buffer beyond the bytes left: a 4 KB file must not cost a
   # zeroed 1 MB buffer per open.
   if s.size >= 0 and s.offset >= s.size: s.refreshSize()
@@ -77,9 +78,10 @@ method readRecordImpl*(s: DiskSource; buf: var seq[byte]; maxLen: int): RecordKi
   s.offset += n
   if n > 0: rkData else: rkEndOfData
 
-method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = false
+method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = false ## A byte stream.
 
 method seekForward*(s: DiskSource; n: int64): int64 {.raises: [CatchableError].} =
+  ## Seeks ahead; -1 for a pipe or device.
   if s.size < 0: return -1
   if n > s.size - s.offset: s.refreshSize()
   result = max(0'i64, min(n, s.size - s.offset))
@@ -87,6 +89,7 @@ method seekForward*(s: DiskSource; n: int64): int64 {.raises: [CatchableError].}
   s.offset += result
 
 method close*(s: DiskSource) {.raises: [CatchableError].} =
+  ## Closes the file; harmless when already closed.
   if s.f != nil:
     close(s.f)
     s.f = nil
@@ -117,6 +120,7 @@ proc flushBuffer(s: DiskSink) {.raises: [IOError].} =
     s.put(addr s.buf[0], n)
 
 method writeRecordImpl*(s: DiskSink; data: openArray[byte]) {.raises: [CatchableError].} =
+  ## Appends the bytes. Raises `IOError` when a write fails, and on every call after that.
   if s.failed:
     raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
   if data.len > 0:
@@ -130,6 +134,7 @@ method writeRecordImpl*(s: DiskSink; data: openArray[byte]) {.raises: [Catchable
   s.offset += data.len
 
 method writeTapeMarkImpl*(s: DiskSink) {.raises: [CatchableError].} =
+  ## Does nothing: disk files store no tape marks.
   discard "disk files store no tape marks"
 
 proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}

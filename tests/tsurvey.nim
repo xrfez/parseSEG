@@ -733,7 +733,9 @@ proc main*() =
     doAssert writeSps(f, newStringStream()).count(sevError) == 1
     var p = parseP1(["H X", p1a].join("\n"))
     p.files[0].records[0].northing = 1e300
-    doAssert writeP1(p, newStringStream()).count(sevError) == 1
+    let sink = newStringStream()
+    doAssert writeP1(p, sink).count(sevError) == 1 and sink.data.len == 0,
+      "nothing is written"
 
   block review_stale_order_and_wide_index:
     var f = parseSps([H00, rcv1, rcv2].join("\n") & "\n")

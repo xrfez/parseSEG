@@ -39,6 +39,8 @@ type
     divisor*: int      ## The stored number is this many times the value (0 and 1: it is the
                        ## value): `divisor="100"` for a point number stored as 100.5 x 100 =
                        ## 10050. The readers divide the stored number, so a whole result is exact.
+                       ## Read only: `writeGeometry` gives such a value no slot. Auxiliary traces
+                       ## get no receiver station from entries with a divisor.
 
   TraceLayout* = object
     ## An ordered set of entries; for a repeated name the last applicable one wins.

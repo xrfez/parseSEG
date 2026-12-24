@@ -219,7 +219,9 @@ proc checkRecord(w: var SegdWriter, rec: SegdRecord) =
 proc writeRecordHeaders*(w: var SegdWriter, rec: SegdRecord) =
   ## Validates `rec` and writes its general headers, scan type headers,
   ## extended and external headers. Then write its traces and call
-  ## `endRecord`. Raises `ValueError` while a record is in progress.
+  ## `endRecord`. Raises `ValueError` while a record is in progress, and
+  ## `SegFormatError` for a validation failure unless `lenient` (also for a
+  ## record read with parts too large to hold, always).
   if w.inRecord: misuse("call endRecord before starting another record")
   w.checkRecord(rec)
   var hdr: seq[byte]
@@ -308,7 +310,8 @@ proc checkTrace(w: var SegdWriter, t: SegdTrace) =
 
 proc writeTrace*(w: var SegdWriter, t: SegdTrace) =
   ## Validates and writes one trace of the current record. Raises
-  ## `ValueError` without a record in progress.
+  ## `ValueError` without a record in progress, and `SegFormatError` for a
+  ## validation failure unless `lenient`.
   if not w.inRecord: misuse("call writeRecordHeaders first")
   w.checkTrace(t)
   # FIXREC (owner decision): a trace does not cross a block boundary when it
@@ -383,7 +386,8 @@ proc endRecord*(w: var SegdWriter, trailer: openArray[SegdTrailerBlock] = []) =
   ## sizes), writes the general trailer (Rev 0-2: `trailer`, or the record's
   ## own when empty; Rev 3: `trailerRev3`, set with `setRev3Trailer`;
   ## `trailer` is ignored), pads a FIXREC block and writes a tape mark if
-  ## `tapeMarkPerRecord`. Raises `ValueError` without a record in progress.
+  ## `tapeMarkPerRecord`. Raises `ValueError` without a record in progress,
+  ## and `SegFormatError` for a validation failure unless `lenient`.
   if not w.inRecord: misuse("no record in progress")
   if w.tracesWritten != w.record.traceCount:
     w.problem("the channel set descriptors announce " & $w.record.traceCount & " traces, " &
@@ -424,6 +428,7 @@ proc close*(w: var SegdWriter) =
 
 proc writeSegd*(sink: RecordSink, d: SegdData, opts = SegdWriteOptions()): DiagLog =
   ## Writes a whole in-memory stream (see `readSegd`); returns the writer log.
+  ## Raises as the `SegdWriter` calls do; I/O errors propagate.
   var w = openSegdWriter(sink, opts, d.label)
   for r in d.records:
     w.writeRecordHeaders(r.record)

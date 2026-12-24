@@ -109,17 +109,16 @@ lifecycle, or reuse boundary"; not by size alone):
 
 ## B. Error handling
 
-### B1. "Never raises" procs without `{.raises: [].}`  [do] S, low
-- **Where:** documented "Never raises" but unannotated: `model/headernif.nim:460`
-  (`importHeaders`), `survey/writeback.nim:819` (`copyWithGeometry`), `:861`
-  (`convertWithGeometry`), `segd/revconvert.nim:819` (`convertSegdRevision`). Their siblings
-  are annotated: `convert.nim:1194` (`convertFile`), `seg2convert.nim:432,758`.
+### B1. "Never raises" batch procs now have `{.raises: [].}`  [done]
+- **Where:** `importHeaders` (`model/headernif.nim:372`), `copyWithGeometry`
+  (`survey/writeback.nim:1117`), `convertWithGeometry` (`survey/writeback.nim:1173`)
+  and path `convertSegdRevision` (`convert/tosegd.nim:910`). Siblings too:
+  `convertFile` (`convert.nim:117`), `convertToSeg2` (`convert/toseg2.nim:353`).
 - **Why:** nim-error-handling / nim-api-design: "Use `{.raises: [].}` when a proc must not
-  raise." The doc promise is then checked; today a later edit can add a raising call
-  silently. These are the batch boundaries the CLI and a viewer call.
-- **Change:** add the pragma; where it fails to compile, the compiler names the leak (likely a
-  `KeyError` from a `Table[]` or a `ValueError` from `parseInt`), which is a real bug against
-  the doc. Do not annotate procs that raise by contract (`openSeismic`, `readTraces`).
+  raise." The doc promise is then checked. These are the batch boundaries the CLI and a
+  viewer call.
+- **Change:** done. The pragma is on each of those procs. Do not annotate procs that
+  raise by contract (`openSeismic`, `readTraces`).
 
 ### B2. One raise helper per repeated failure  [do] S, none
 - **Where:** `raise newException(ValueError, "the file is closed")` appears 18 times

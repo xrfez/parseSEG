@@ -29,6 +29,7 @@
 
 ### Fixed
 
+- A cancelled conversion reports "cancelled by the progress callback".
 - Converting SEG-D Rev 3 to Rev 2 no longer keeps the trace header blocks after
   extension #1 as raw Rev 2 extensions, where their position gave them another meaning
   (a vendor map showed them as wrong sensor values). They are dropped and listed by type.

@@ -1,4 +1,4 @@
-## Conversion to SEG-Y (task 8.6). `convertFile` (`convert.nim`) dispatches
+## Conversion to SEG-Y. `convertFile` (`convert.nim`) dispatches
 ## here for `target = skSegy`.
 ##
 ## - `convertSegy`: SEG-Y to SEG-Y, with a new revision (0, 1, 2.0 or 2.1),
@@ -146,8 +146,8 @@ type
   ConvertOptions* = object
     ## Target settings. The defaults give SEG-Y Rev 2.1, big-endian, EBCDIC
     ## text, a lossless sample format and recorded (not descaled) values.
-    revision*: SegyRevision = SegyRevision(major: 2, minor: 1)
-    byteOrder*: ByteOrder = boBig
+    revision*: SegyRevision = SegyRevision(major: 2, minor: 1) ## Target SEG-Y revision.
+    byteOrder*: ByteOrder = boBig ## Target byte order.
     format*: SegyTargetFormat = stKeep ## Target sample format ("keep": keep or choose).
     textEncoding*: TextEncoding = teEbcdic ## SEG-D → SEG-Y: the textual header's encoding.
     applyDescale*: bool = false ## SEG-D: write millivolts (MP factor / descale multiplier).
@@ -282,7 +282,8 @@ proc convertSegy*(src: RecordSource, sink: RecordSink, opts = ConvertOptions(),
   ##
   ## A new revision changes what some header bytes mean, so those are
   ## rewritten (see the module doc); what the target cannot hold is
-  ## reported, never dropped silently.
+  ## reported, never dropped silently. A trace count the input's binary
+  ## header declared becomes the number of traces written.
   var err: string
   if not checkTarget(opts, err):
     result.report(sevFatal, dcValidation, err, loc = Location(file: sink.name))
@@ -772,15 +773,17 @@ func seg2TraceId(t: Seg2Trace, k: TraceKeys): int16 =
 proc convertSegdToSegy*(src: RecordSource, sink: RecordSink, opts = ConvertOptions(),
     recordFormats: set[SegdSampleFormat] = {}, progress: Progress = nil): DiagLog =
   ## Converts the SEG-D stream at `src` to one SEG-Y file (see the module
-  ## doc for the mapping). A first-sample Timestamp gives the clock after
-  ## subtracting its known delay. An unknown delay is written as zero and
-  ## noted once per file. `recordFormats`, the formats of all records (from
-  ## a header scan; `convertFile` does one), lets the default format choice
-  ## hold every record exactly; without it the first record decides. Either
-  ## way every trace is checked after encoding, and traces not written
-  ## exactly are counted in a warning. The reader's, the writer's and the
-  ## conversion's diagnostics are all in the result; a fatal one means the
-  ## output is incomplete. `progress` as for `convertSegy`.
+  ## doc for the mapping). Rev 2 targets also carry float64 coordinates,
+  ## offsets and midpoints in Trace Header Extension 1, and line and point in
+  ## a `PSEGD001` header (`stationHeader`). A first-sample Timestamp gives
+  ## the clock after subtracting its known delay. An unknown delay is written
+  ## as zero and noted once per file. `recordFormats`, the formats of all
+  ## records (from a header scan; `convertFile` does one), lets the default
+  ## format choice hold every record exactly; without it the first record
+  ## decides. Either way every trace is checked after encoding, and traces
+  ## not written exactly are counted in a warning. The reader's, the writer's
+  ## and the conversion's diagnostics are all in the result; a fatal one
+  ## means the output is incomplete. `progress` as for `convertSegy`.
   convertSegdToSegyJoined(src, sink, opts, recordFormats, GeometryJoin(), progress)
 
 proc timeField(c: var SegdToSegy, ms: float64, scalar: int16): int16 =

@@ -81,6 +81,8 @@ proc openWindowsTape*(path = r"\\.\TAPE0"; write = false): WindowsTape =
 
 method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordKind {.
     raises: [CatchableError].} =
+  ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
+  ## drive failure.
   var got = 0'i32
   let ok = readFile(t.h, if buf.len > 0: addr buf[0] else: nil, int32(buf.len), addr got, nil)
   t.positionStatus = if ok != 0: 0'i32 else: getLastError()
@@ -105,6 +107,7 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     t.moveFileNumber(1)
 
 method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableError].} =
+  ## Writes one block. Raises `OSError` or, for a short write, `IOError`.
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
@@ -117,11 +120,13 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
   t.positionStatus = 0
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
+  ## Writes `count` tape marks. Raises `OSError` on failure.
   t.check(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark")
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected
 
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
+  ## Rewinds to BOT. Raises `OSError` on failure.
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
   t.fileNumber = 0
 
@@ -132,6 +137,8 @@ method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
   t.positionStatus = ErrorNoDataDetected
 
 method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
+  ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
+  ## first, and `OSError` on another failure.
   if count != 0:
     # The two halves of the 64-bit count, as bit patterns: `DWORD` is int32
     # here, and a range conversion raised RangeDefect on a backward space
@@ -171,6 +178,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
     atEndOfMedium: t.positionStatus == ErrorEndOfMedia)
 
 method close*(t: WindowsTape) {.raises: [CatchableError].} =
+  ## Closes the drive without rewinding.
   if t.h != INVALID_HANDLE_VALUE:
     discard closeHandle(t.h)
     t.h = INVALID_HANDLE_VALUE

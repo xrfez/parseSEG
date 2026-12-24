@@ -92,19 +92,19 @@ type
 
   VendorEnumLabel* = object
     ## One `(enum ...)` entry: the label of a raw value.
-    value*: int64
-    label*: string
+    value*: int64 ## The raw value.
+    label*: string ## Its label.
 
   VendorBitFlag* = object
     ## One `(bits ...)` entry: the name of a bit (0 = least significant).
-    bit*: int
-    name*: string
+    bit*: int ## Bit number.
+    name*: string ## Its name.
 
   VendorBytesMatch* = object
     ## A compiled `(match (at N) (bytes b...))`: the block must hold `bytes` from
     ## `byteOff`. A block too short for it does not match.
     byteOff*: int ## 0-based offset within the block.
-    bytes*: seq[byte]
+    bytes*: seq[byte] ## The bytes the block must hold there.
 
   VendorCondSource* = enum
     ## What a `(when ...)` condition reads.
@@ -116,32 +116,32 @@ type
   VendorCondition* = object
     ## A compiled `(when <source> <test>)`. Several conditions on a field all
     ## have to hold; a field whose condition fails is absent, without a diagnostic.
-    source*: VendorCondSource
+    source*: VendorCondSource ## What is read.
     fieldName*: string ## `csField`: the field read.
     fieldIndex*: int ## `csField`: its index in the target's `fields`.
     byteOff*: int ## Other sources: 0-based byte offset.
     recordArea*: Option[VendorTargetKind] ## Some: read the byte in the first block of
                              ## this record-level area (see `VendorContext`) holding `recordMatch`.
-    recordMatch*: seq[VendorBytesMatch]
+    recordMatch*: seq[VendorBytesMatch] ## Byte runs the `recordArea` block must hold.
     isRange*: bool ## `(range lo hi)`; otherwise `(is v)` or `(in v...)` in `values`.
-    values*: seq[int64]
-    lo*, hi*: int64
+    values*: seq[int64] ## The values of `(is v)` or `(in v...)`.
+    lo*, hi*: int64 ## The bounds of `(range lo hi)`, both included.
     line*: int ## Line in the map, for messages.
 
   VendorFieldPlan* = object
     ## A compiled field.
-    name*: string
+    name*: string ## The field's name.
     byteOff*: int       ## 0-based byte offset within the target (or repeat element).
     lowNibble*: bool    ## Starts at the low nibble of `byteOff`.
     len*: int           ## Bytes (nibbles for `bcd` given in nibbles; see `nibbles`).
     nibbles*: int       ## Length in nibbles (2 per byte for byte-sized fields).
-    enc*: VendorEncoding
+    enc*: VendorEncoding ## How the bytes are encoded.
     order*: Option[ByteOrder] ## The field's own byte order; none: the file's.
     scale*, offset*: float64 ## Value = raw × scale + offset, when `scaled`.
-    scaled*: bool
-    unit*: string
-    enums*: seq[VendorEnumLabel]
-    bits*: seq[VendorBitFlag]
+    scaled*: bool ## `scale` or `offset` was given.
+    unit*: string ## The unit text, "" for none.
+    enums*: seq[VendorEnumLabel] ## Labels of raw values.
+    bits*: seq[VendorBitFlag] ## Names of bits.
     sentinel*: Option[int64] ## A raw value meaning "absent".
     trim*: VendorTrim   ## Text fields only.
     conds*: seq[VendorCondition] ## `(when ...)` (own and of enclosing `(group)`s); all must hold.
@@ -156,7 +156,7 @@ type
 
   VendorTarget* = object
     ## A compiled `(target ...)`: where the data is and its fields.
-    kind*: VendorTargetKind
+    kind*: VendorTargetKind ## Which vendor area the data is in.
     name*: string        ## Name of the decoded block.
     blockIndex*: int     ## 1-based block within the area; -1 (omitted) = the whole area.
     blockType*: int      ## SEG-D 3.x block type byte; -1 = any.
@@ -164,24 +164,24 @@ type
     headerName*: string  ## SEG-Y proprietary trace header name; "" = any.
     stanza*: string      ## SEG-Y stanza `COMPANY:NAME`; "" = any.
     extIndex*: int       ## SEG-D trace header extension number k; -1 = any.
-    fields*: seq[VendorFieldPlan]
-    repeats*: seq[VendorRepeatPlan]
+    fields*: seq[VendorFieldPlan] ## Fields at fixed offsets.
+    repeats*: seq[VendorRepeatPlan] ## Repeated groups of fields.
     matches*: seq[VendorBytesMatch] ## `(match ...)`: with no `blockIndex`, every block of the
                          ## area whose bytes hold all of these; with one, that block if it does.
 
   VendorRevision* = object
     ## A revision as major.minor (minor 10 is not 1.0 more than 9).
-    major*, minor*: int
+    major*, minor*: int ## E.g. 2.1 is major 2, minor 1.
 
   VendorRevisionRange* = object
     ## Revisions `first .. last`, both included.
-    first*, last*: VendorRevision
+    first*, last*: VendorRevision ## Both included.
 
   VendorBlockMatch* = object
     ## A map-level `(hasBlock <area> (match ...)...)`: some block of a record-level
     ## area holds all the byte runs.
     area*: VendorTargetKind ## `vtExtendedHeader`, `vtExternalHeader` or `vtGeneralHeader`.
-    matches*: seq[VendorBytesMatch]
+    matches*: seq[VendorBytesMatch] ## Byte runs one block must all hold.
 
   VendorMatch* = object
     ## A map's `(match ...)`: the files it applies to.
@@ -194,12 +194,12 @@ type
 
   VendorMap* = object
     ## A loaded vendor map.
-    name*: string
-    version*: int
-    doc*: string
+    name*: string ## The map's name.
+    version*: int ## The map's own version number.
+    doc*: string ## The map's description.
     source*: string      ## File the map was loaded from.
-    match*: VendorMatch
-    targets*: seq[VendorTarget]
+    match*: VendorMatch ## Which files the map applies to.
+    targets*: seq[VendorTarget] ## Where the data is and how to decode it.
     layout*: seq[LayoutEntry]
       ## The map's `(layout ...)`: SEG-Y trace header entries that go over the file's own
       ## layout (`vendorLayout`), so the keys and `fieldValue` read them.
@@ -218,7 +218,7 @@ type
 
   VendorArea* = object
     ## A vendor area handed to `decode`.
-    kind*: VendorTargetKind
+    kind*: VendorTargetKind ## Which vendor area the bytes are.
     blockIndex*: int     ## 1-based block within the area, -1 for the whole area.
     blockType*: int      ## SEG-D 3.x block type byte, -1 if none.
     where*: string       ## SEG-D 3.x: `generalHeader` or `traceHeader`.
@@ -232,19 +232,19 @@ type
 
   VendorValue* = object
     ## A decoded field value.
-    case kind*: VendorValueKind
-    of vvInt: intVal*: int64
-    of vvFloat: floatVal*: float64
-    of vvText: text*: string
-    of vvBytes: bytes*: seq[byte]
-    unit*: string
+    case kind*: VendorValueKind ## Picks the value field below.
+    of vvInt: intVal*: int64 ## An integer value.
+    of vvFloat: floatVal*: float64 ## A float value (also a scaled integer).
+    of vvText: text*: string ## A text value.
+    of vvBytes: bytes*: seq[byte] ## The raw bytes.
+    unit*: string ## The field's unit text, "" for none.
     label*: string        ## Enum label, if the value has one.
     flags*: seq[string]   ## Names of set bits, for `bits` fields.
 
   VendorField* = object
     ## One decoded field of a `VendorBlock`.
     name*: string        ## The field's name (`name[i]` inside a repeat).
-    value*: VendorValue
+    value*: VendorValue ## Its decoded value.
 
   VendorBlock* = object
     ## Decoded vendor data, beside the raw bytes the readers keep.
@@ -253,7 +253,7 @@ type
     blockNumber*: int = -1 ## The block it was decoded from: its 1-based number in the area
                          ## (general header: GH#N), or the trace header extension number;
                          ## -1 for a whole area or a block with no number.
-    fields*: seq[VendorField]
+    fields*: seq[VendorField] ## The decoded fields, in target order.
 
   VendorDecoder* = proc (bytes: openArray[byte], area: VendorArea,
     ctx: VendorContext): Option[VendorBlock] {.nimcall, raises: [CatchableError].}
@@ -274,7 +274,7 @@ type
 
   VendorRegistry* = object
     ## Loaded maps and registered code decoders.
-    maps*: seq[VendorMap]
+    maps*: seq[VendorMap] ## Loaded maps, in load order.
     decoders: seq[CodeDecoder]
 
 # ------------------------------------------------------------- NIF trees --

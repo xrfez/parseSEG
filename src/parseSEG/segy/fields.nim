@@ -1,4 +1,4 @@
-## Named trace header values resolved through the file's layout (task 3.4d).
+## Named trace header values resolved through the file's layout.
 ##
 ## `fieldValue(file, trace, "iline")` reads the inline number from wherever
 ## the file keeps it: the standard bytes, a Layout stanza's bytes, or Trace
@@ -14,14 +14,20 @@ type
   TraceGeometry* = object
     ## Common per-trace values, NaN where the layout has no entry (or the
     ## entry's header is absent). Coordinates and elevations are scaled.
+    ## With the standard Rev 0 layout the inline, crossline, CDP X/Y and
+    ## shotpoint values are NaN.
     fieldRecord*, channel*, energySourcePoint*: float64
-    ensemble*, traceInEnsemble*: float64
-    inline*, crossline*: float64
-    offset*: float64
+      ## Field record number, trace number in it, energy source point number.
+    ensemble*, traceInEnsemble*: float64 ## CDP number and trace number within it.
+    inline*, crossline*: float64 ## 3-D line numbers.
+    offset*: float64 ## Source to receiver group distance, as stored (no scalar).
     sourceX*, sourceY*, groupX*, groupY*, cdpX*, cdpY*: float64
+      ## In the units `coordinateUnits` names.
     receiverElevation*, sourceSurfaceElevation*, sourceDepth*: float64
+      ## Receiver group elevation, surface elevation at the source, source depth.
     coordinateUnits*: float64
-    shotpoint*: float64
+      ## The header's code: 1 length, 2 arc seconds, 3 degrees, 4 DMS.
+    shotpoint*: float64 ## Shotpoint number.
 
   GeometryReader* = GeometryPlan
     ## The layout lookups of `geometry`, resolved once per file: reading a

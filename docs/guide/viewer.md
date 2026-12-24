@@ -732,7 +732,7 @@ Some data never was a file: a vibrator controller's signature files, say, which 
 decoder turns into trace headers and samples. Write such a shot as SEG-Y or SEG-D into
 memory and open it from memory, and the viewer needs no temporary file, no cache folder
 and no clean-up. Everything after the open works as on a disk file: the index, headers,
-keys, sample reads, gathers, summaries, prefetchers, and reads from several threads.
+keys, sample reads, gathers, summaries and prefetchers.
 
 ```nim
 import parseSEG
@@ -757,10 +757,9 @@ f.close() # frees the bytes (a running prefetcher keeps them until it closes)
 
 What to know:
 
-- The file is as read-only as a mapped one, and reading it from many threads is as safe.
-  The bytes are never copied by the open, and no file system call is made for the name,
-  which can be anything (the same name for two files is allowed; give them different ones
-  so that messages tell them apart).
+- The same [thread rules](getting-started.md#thread-rules) apply to in-memory files.
+  The name is for diagnostics and does not have to exist on disk. Use distinct names
+  to tell their diagnostics apart.
 - The open takes `bytes` over. It is moved in, with no copy, when the call is the last use
   of the `seq` or it is passed with `move` (the `seq` is then empty); a `seq` that is used
   again afterwards is copied, as Nim does for any `sink` parameter. A view of memory the
@@ -1170,6 +1169,13 @@ and `fields`. What a viewer should expect from maps that find blocks by content:
   (asked every 4096 traces) so it can be cancelled. An integer beyond 2^53 (a microsecond time)
   loses digits as a float64: use `vendorColumnInt`, whose `present` says which traces have one.
 
+`vendorSearchPath()` gives the places to load maps from: the repository's `vendormaps/`
+folder, found from parseSEG's source checkout at compile time (a program you deploy elsewhere
+should ship its own maps, or compile them in with `staticRead`), and the directories in the
+`PARSESEG_VENDOR_PATH` environment variable, which the command line tool searches too. A map
+that fails to load is skipped with a warning in the log. `parseSEG vendormap scaffold` writes
+a starting map for every area that no map decodes yet.
+
 ## Geometry, time and annotation
 
 With `keys = true`, `traceKeys(i)` gives what an annotation bar or a base map needs.
@@ -1246,9 +1252,8 @@ use `gh1.manufacturerSerial` (the recording system's serial) or the storage unit
 
 A Position block in the trace extensions that does not follow a source description is the
 receiver's coordinates, even when the only source description is in the general header.
-That is how a shot gather is written, and how INOVA files are read: do not take that
-position as the source's. A source position attaches only to the source description the
-keys selected, not to a later description on the same trace. Write-back uses that rule.
+That is how a shot gather is written. A source position attaches to the source description
+the keys selected. Write-back uses the same rule.
 
 ```nim
 import std/options

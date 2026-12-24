@@ -6,15 +6,20 @@
 ## sizes before decoding a block.
 
 func beU8*(b: openArray[byte], pos: int): uint8 {.inline.} = b[pos]
+  ## The big-endian unsigned 8-bit number at byte `pos` of `b`.
 
 func beI8*(b: openArray[byte], pos: int): int8 {.inline.} = cast[int8](b[pos])
+  ## The big-endian signed 8-bit number at byte `pos` of `b`.
 
 func beU16*(b: openArray[byte], pos: int): uint16 {.inline.} =
+  ## The big-endian unsigned 16-bit number at byte `pos` of `b`.
   (uint16(b[pos]) shl 8) or uint16(b[pos+1])
 
 func beI16*(b: openArray[byte], pos: int): int16 {.inline.} = cast[int16](beU16(b, pos))
+  ## The big-endian signed 16-bit number at byte `pos` of `b`.
 
 func beU24*(b: openArray[byte], pos: int): uint32 {.inline.} =
+  ## The big-endian unsigned 24-bit number at byte `pos` of `b`.
   (uint32(b[pos]) shl 16) or (uint32(b[pos+1]) shl 8) or uint32(b[pos+2])
 
 func beI24*(b: openArray[byte], pos: int): int32 {.inline.} =
@@ -22,28 +27,38 @@ func beI24*(b: openArray[byte], pos: int): int32 {.inline.} =
   cast[int32](beU24(b, pos) shl 8) shr 8
 
 func beU32*(b: openArray[byte], pos: int): uint32 {.inline.} =
+  ## The big-endian unsigned 32-bit number at byte `pos` of `b`.
   (uint32(beU16(b, pos)) shl 16) or uint32(beU16(b, pos+2))
 
 func beI32*(b: openArray[byte], pos: int): int32 {.inline.} = cast[int32](beU32(b, pos))
+  ## The big-endian signed 32-bit number at byte `pos` of `b`.
 
 func beU64*(b: openArray[byte], pos: int): uint64 {.inline.} =
+  ## The big-endian unsigned 64-bit number at byte `pos` of `b`.
   (uint64(beU32(b, pos)) shl 32) or uint64(beU32(b, pos+4))
 
 func beI64*(b: openArray[byte], pos: int): int64 {.inline.} = cast[int64](beU64(b, pos))
+  ## The big-endian signed 64-bit number at byte `pos` of `b`.
 
 func beF32*(b: openArray[byte], pos: int): float32 {.inline.} = cast[float32](beU32(b, pos))
+  ## The big-endian IEEE float32 number at byte `pos` of `b`.
 
 func beF64*(b: openArray[byte], pos: int): float64 {.inline.} = cast[float64](beU64(b, pos))
+  ## The big-endian IEEE float64 number at byte `pos` of `b`.
 
 func putBeU8*(b: var openArray[byte], pos: int, v: uint8) {.inline.} = b[pos] = v
+  ## Writes `v` at byte `pos` of `b`, big-endian.
 
 func putBeI8*(b: var openArray[byte], pos: int, v: int8) {.inline.} = b[pos] = cast[uint8](v)
+  ## Writes `v` at byte `pos` of `b`, big-endian.
 
 func putBeU16*(b: var openArray[byte], pos: int, v: uint16) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   b[pos] = uint8(v shr 8)
   b[pos+1] = uint8(v and 0xFF)
 
 func putBeI16*(b: var openArray[byte], pos: int, v: int16) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU16(b, pos, cast[uint16](v))
 
 func putBeU24*(b: var openArray[byte], pos: int, v: uint32) {.inline.} =
@@ -57,23 +72,29 @@ func putBeI24*(b: var openArray[byte], pos: int, v: int32) {.inline.} =
   putBeU24(b, pos, cast[uint32](v))
 
 func putBeU32*(b: var openArray[byte], pos: int, v: uint32) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU16(b, pos, uint16(v shr 16))
   putBeU16(b, pos+2, uint16(v and 0xFFFF))
 
 func putBeI32*(b: var openArray[byte], pos: int, v: int32) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU32(b, pos, cast[uint32](v))
 
 func putBeU64*(b: var openArray[byte], pos: int, v: uint64) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU32(b, pos, uint32(v shr 32))
   putBeU32(b, pos+4, uint32(v and 0xFFFF_FFFF'u64))
 
 func putBeI64*(b: var openArray[byte], pos: int, v: int64) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU64(b, pos, cast[uint64](v))
 
 func putBeF32*(b: var openArray[byte], pos: int, v: float32) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU32(b, pos, cast[uint32](v))
 
 func putBeF64*(b: var openArray[byte], pos: int, v: float64) {.inline.} =
+  ## Writes `v` at byte `pos` of `b`, big-endian.
   putBeU64(b, pos, cast[uint64](v))
 
 # ---------------------------------------------------------------------------
@@ -88,11 +109,14 @@ type
     boPairSwapped = "pairSwapped" ## Bytes swapped within each 16-bit pair.
 
 func swapBytes*(x: uint16): uint16 {.inline.} = (x shl 8) or (x shr 8)
+  ## `x` with its bytes in reverse order.
 
 func swapBytes*(x: uint32): uint32 {.inline.} =
+  ## `x` with its bytes in reverse order.
   (x shl 24) or ((x and 0xFF00'u32) shl 8) or ((x shr 8) and 0xFF00'u32) or (x shr 24)
 
 func swapBytes*(x: uint64): uint64 {.inline.} =
+  ## `x` with its bytes in reverse order.
   (uint64(swapBytes(uint32(x and 0xFFFF_FFFF'u64))) shl 32) or uint64(swapBytes(uint32(x shr 32)))
 
 func swapPairs[T: uint32 | uint64](x: T): T {.inline.} =

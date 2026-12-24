@@ -82,7 +82,7 @@ type
     name*: string   ## Nim field name.
     specByte*: int  ## 1-based spec byte number of the first byte.
     size*: int      ## Width in bytes (0 for nibble-sized fields; see `nibbles`).
-    kind*: FieldKind
+    kind*: FieldKind  ## How the bytes are interpreted.
     firstNibble*: int ## 0-based nibble index of the first nibble within the block.
     nibbles*: int     ## Width in nibbles.
 

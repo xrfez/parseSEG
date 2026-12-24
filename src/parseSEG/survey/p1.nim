@@ -32,6 +32,7 @@ export textrec, diagnostics
 
 type
   PFormat* = enum
+    ## Which of the P1-P4 formats a logical file is.
     pfUnknown = "unknown"
     pfP1 = "P1"  ## Postplot location data.
     pfP2 = "P2"  ## Marine positioning field data.
@@ -39,6 +40,7 @@ type
     pfP4 = "P4"  ## Transit Doppler satellite field data.
 
   AngleUnit* = enum
+    ## How P1 latitude and longitude are written.
     auAuto = "auto"
       ## `readP1`: decided once per file from its first records (grads when
       ## many of their angles are not valid DMS, else DMS). For one record
@@ -57,7 +59,7 @@ type
     reshoot*: char      ## Col 26: ' ' original, 'A' first reshoot, ...
     latitude*, longitude*: float64 ## Degrees, negative south / west.
     angleUnit*: AngleUnit ## How the latitude/longitude were (or will be) written.
-    easting*, northing*: float64
+    easting*, northing*: float64 ## Grid coordinates, in the header's units.
     depthOrElevation*: float64
     year*, dayOfYear*, hour*, minute*, second*: int
 
@@ -459,6 +461,7 @@ proc encodeP1*(r: P1Record, opts = P1Options()): string =
 
 type
   P1WriteOptions* = object
+    ## How `writeP1` and `p1Text` write.
     lineEnding*: string ## "" keeps the file's (CR LF if it had them, else LF).
     lenient*: bool      ## Write records that fail to encode as read.
     padHeaders*: bool ## Pad header blocks to 20 records (the spec's tape blocking).

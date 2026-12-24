@@ -1,5 +1,5 @@
 ## SEG-Y datum, depth, uphole, statics and weathering fields per trace
-## (Phase 16.8), read on demand: a column set apart from `TraceKeys`, so
+## read on demand: a column set apart from `TraceKeys`, so
 ## the stored keys stay small. Values are scaled as the standard says
 ## (elevations and depths by bytes 69-70, times by the time scalar of bytes
 ## 215-216 from Rev 1 on) and Trace Header Extension 1's copies override the
@@ -25,7 +25,9 @@ import ../private/[checks, readcache]
 
 type
   TraceStatics* = object
-    ## The elevation and statics fields of one SEG-Y trace, scaled.
+    ## The elevation and statics fields of one SEG-Y trace, scaled; depths and
+    ## elevations in the file's length unit. NaN where unknown, and every
+    ## value for SEG-D, SEG-2 and headers that lie outside the file.
     srcDepth*: float64   ## Source depth below the surface (bytes 49-52; Ext1 57-64).
     rcvDepth*: float64   ## Receiver depth below its surface (Ext1 41-48 only).
     rcvDatum*: float64

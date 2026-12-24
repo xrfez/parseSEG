@@ -1,9 +1,7 @@
-## Diagnostics: the never-silent, never-interrupting error log.
+## Diagnostics: the log that problems in file content are reported in.
 ##
-## Readers run to completion whenever that is physically possible. Every
-## problem becomes a `Diagnostic` in a `DiagLog` instead of an exception that
-## aborts the read. Internal code raises `SegError` subtypes (see `errors`),
-## and `tryRecord` converts them into entries at the record/trace boundary.
+## The index walk and the streaming readers record a problem as a
+## `Diagnostic` in a `DiagLog` and go on wherever the rest can be located.
 ##
 ## A log serializes to NIF:
 ##
@@ -32,23 +30,23 @@ type
   Location* = object
     ## Where a problem sits: which file, and where in its logical structure.
     ## -1 / "" mean "not applicable" or "unknown".
-    file*: string          ## Path or name of the file, tape device or stream being read/written.
-    record*: int = -1      ## Record (SEG-D shot record, or SEG-Y file) index.
-    channelSet*: int = -1  ## SEG-D channel set index within the scan type.
-    trace*: int = -1       ## Trace index within the record.
-    blockIndex*: int = -1  ## Header block index (e.g. general header N, trace header extension N).
-    field*: string         ## Header field name, e.g. "GH1.formatCode".
+    file*: string ## Path or name of the file, tape device or stream being read/written.
+    record*: int = -1 ## Record (SEG-D shot record, or SEG-Y file) index.
+    channelSet*: int = -1 ## SEG-D channel set index within the scan type.
+    trace*: int = -1 ## Trace index within the record.
+    blockIndex*: int = -1 ## Header block index (e.g. general header N, trace header extension N).
+    field*: string ## Header field name, e.g. "GH1.formatCode".
     column*, lastColumn*: int
       ## The columns of a text record the problem is in, 1-based and
       ## inclusive (an SPS field); 0 when not known.
 
   Diagnostic* = object
     ## One problem found while reading or writing.
-    severity*: Severity
-    code*: DiagCode
+    severity*: Severity ## How bad it is.
+    code*: DiagCode     ## The kind of problem.
     offset*: int64 = -1 ## Absolute byte offset in the file or stream; -1 if unknown.
-    loc*: Location
-    msg*: string
+    loc*: Location      ## Where it is.
+    msg*: string        ## What is wrong, in words.
 
   DiagLog* = object
     ## Ordered list of diagnostics with per-severity counts.
@@ -144,7 +142,7 @@ proc recordException*(log: var DiagLog; loc: Location; e: ref CatchableError;
     else: (sevError, dcInternal)
   log.report(if fatal: sevFatal else: severity, code, e.msg, offset, loc)
 
-proc raiseUnlocatable*(code: DiagCode, msg: string, offset: int64 = -1) {.noinline, noreturn.} =
+proc raiseUnlocatable*(code: DiagCode; msg: string; offset: int64 = -1) {.noinline, noreturn.} =
   ## Raises `SegUnlocatableError`: the reader cannot locate the rest of the
   ## data and stops; `tryRecord` logs it as `fatal` with `code`.
   raise (ref SegUnlocatableError)(msg: msg, offset: offset, diagCode: code)
@@ -191,9 +189,9 @@ proc toNif*(log: DiagLog): string =
   ## Serializes `log` as a NIF document.
   result = newStringOfCap(64 + 96 * log.len)
   result.add "(.nif27)\n(.vendor " & nifString(NifVendor) & ")\n(diagnostics"
-  template child(tag: string, value: int64) =
+  template child(tag: string; value: int64) =
     if value >= 0: result.add "\n  (" & tag & " " & $value & ")"
-  template child(tag: string, value: string) =
+  template child(tag: string; value: string) =
     if value.len > 0: result.add "\n  (" & tag & " " & nifString(value) & ")"
   for d in log.entries:
     result.add "\n (diag " & $d.severity & " " & $d.code & " " & nifString(d.msg)

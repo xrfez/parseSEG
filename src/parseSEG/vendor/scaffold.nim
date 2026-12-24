@@ -1,4 +1,4 @@
-## Vendor map scaffolding (task 7.1b): finds the vendor areas of a file that
+## Vendor map scaffolding: finds the vendor areas of a file that
 ## no loaded map or decoder handles, and writes a skeleton map for them, the
 ## starting point for describing a new vendor's layout.
 ##
@@ -42,7 +42,7 @@ type
   VendorScaffold* = object
     ## Unmapped vendor areas of a file, ready to write as a skeleton map.
     format*: SeismicKind ## `skSegd` or `skSegy`.
-    revision*: VendorRevision
+    revision*: VendorRevision ## The file's revision, for the map's `match`.
     manufacturer*: int  ## SEG-D manufacturer code, -1 for SEG-Y.
     source*: string     ## The file scanned.
     areas: seq[AreaStats]

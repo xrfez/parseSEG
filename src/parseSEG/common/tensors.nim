@@ -5,6 +5,9 @@
 ## row's storage; no intermediate `seq` is built. This is the only place the
 ## format layers meet Arraymancer. SEG-Y, SEG-D and SEG-2 formats are separate enums,
 ## so `decodeTrace` overloads on the format type.
+##
+## The module re-exports Arraymancer's CPU tensor API (`arraymancer/tensor`
+## without its CUDA and OpenCL backends).
 
 # Arraymancer's CPU tensor modules, one by one: `arraymancer/tensor` also
 # imports its CUDA and OpenCL backends under `nimdoc`, which `nim doc` cannot
@@ -47,6 +50,8 @@ proc decodeTrace*[T: SampleType](t: var Tensor[T], row: int, f: SampleFormat,
     src: openArray[byte], samples: int, order = boBig) =
   ## Decodes `samples` samples of format `f` from `src` into the start of row
   ## `row`. Raises like `decodeSamples`.
+  ## A tensor of another shape, a row outside it or more samples than its width
+  ## is an `AssertionDefect`.
   let p = checkedRow(t, row, samples)
   decodeSamples(f, src, p.toOpenArray(0, samples - 1), order)
 
@@ -54,6 +59,8 @@ proc encodeTrace*[T: SampleType](t: Tensor[T], row: int, f: SampleFormat,
     dst: var openArray[byte], samples: int, order = boBig) =
   ## Encodes the first `samples` samples of row `row` as format `f` into `dst`.
   ## Raises like `encodeSamples`.
+  ## A tensor of another shape, a row outside it or more samples than its width
+  ## is an `AssertionDefect`.
   let p = checkedRow(t, row, samples)
   encodeSamples(f, p.toOpenArray(0, samples - 1), dst, order)
 
@@ -61,6 +68,8 @@ proc decodeTrace*[T: SampleType](t: var Tensor[T], row: int, f: SegdSampleFormat
     src: openArray[byte], samples: int, twosComplement8015 = false) =
   ## Decodes `samples` SEG-D samples of format `f` from `src` into the start
   ## of row `row`. Raises like `decodeSamples`.
+  ## A tensor of another shape, a row outside it or more samples than its width
+  ## is an `AssertionDefect`.
   let p = checkedRow(t, row, samples)
   decodeSamples(f, src, p.toOpenArray(0, samples - 1), twosComplement8015)
 
@@ -68,11 +77,15 @@ proc decodeTrace*[T: SampleType](t: var Tensor[T], row: int, f: Seg2SampleFormat
     src: openArray[byte], samples: int, order: ByteOrder, twosComplement = false) =
   ## Decodes `samples` SEG-2 samples of format `f`, stored in `order`, from
   ## `src` into the start of row `row`. Raises like `decodeSamples`.
+  ## A tensor of another shape, a row outside it or more samples than its width
+  ## is an `AssertionDefect`.
   let p = checkedRow(t, row, samples)
   decodeSamples(f, src, p.toOpenArray(0, samples - 1), order, twosComplement)
 
 proc encodeTrace*[T: SampleType](t: Tensor[T], row: int, f: SegdSampleFormat,
     dst: var openArray[byte], samples: int) =
   ## Encodes the first `samples` samples of row `row` as SEG-D format `f`.
+  ## A tensor of another shape, a row outside it or more samples than its width
+  ## is an `AssertionDefect`.
   let p = checkedRow(t, row, samples)
   encodeSamples(f, p.toOpenArray(0, samples - 1), dst)

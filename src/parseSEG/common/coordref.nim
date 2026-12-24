@@ -34,7 +34,7 @@ type
   CrsParameter* = object
     ## One parameter of a map projection, as the file gives it.
     name*: string            ## As written (`False easting`, `scale factor`).
-    value*: float64 = NaN
+    value*: float64 = NaN    ## In `unit`; NaN when it does not read.
     unit*: string            ## As written (`metre`, `degree`); "" when not given.
     epsg*: int
       ## EPSG parameter code (8806 false easting, ...); 0 when not given (P1/11
@@ -45,7 +45,7 @@ type
     name*: string            ## `World Geodetic System 1984`, `ED50`; "" when not given.
     epsg*: int               ## EPSG datum code; 0 when not given.
     ellipsoid*: string       ## Ellipsoid (SPS: spheroid) name.
-    ellipsoidEpsg*: int
+    ellipsoidEpsg*: int      ## EPSG ellipsoid code; 0 when not given.
     semiMajorAxis*: float64 = NaN ## In `semiMajorAxisUnit` (metres when that is "").
     semiMajorAxisUnit*: string
     inverseFlattening*: float64 = NaN

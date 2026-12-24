@@ -1,5 +1,5 @@
 ## Zero-copy views of which trace each row of a block of samples is
-## (`TraceRows`, Phase 16.2).
+## (`TraceRows`).
 ##
 ## A tensor or buffer of decoded samples has one row per trace. A
 ## `TraceRows` says which trace each row is and gives that trace's keys,
@@ -42,8 +42,12 @@ import ../private/checks
 
 type
   TraceRows* = object
-    ## A view of `len` rows: row `i` is trace `traceOf(i)`. See the module
-    ## documentation for its lifetime and threading contract.
+    ## A view of `len` rows: row `i` is trace `traceOf(i)`. It holds raw
+    ## pointers into the index (or the caller's arrays) and no reference
+    ## counts, so it can be copied into worker threads, which may read through
+    ## it at once. Valid while the file stays open (and a selection's list
+    ## lives). Stop the readers before anything changes keys (`applySurvey`,
+    ## `applyGeometry`, a `HeaderEditor`).
     count: int
     first: int ## Range mode: row i is trace first + i (also after `sub`).
     sel: ptr UncheckedArray[int] ## Selection mode, when not nil: row i is trace sel[i].

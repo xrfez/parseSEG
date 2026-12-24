@@ -1,5 +1,4 @@
-## Read-ahead on worker threads (task 6.3; workers, ring cap and
-## `quickFirst` 15.3-11).
+## Read-ahead on worker threads.
 ##
 ## A `Prefetcher` decodes a trace range of a `SeismicFile` in chunks of
 ## `chunkTraces` traces, ahead of the consumer, into a bounded ring of
@@ -186,7 +185,10 @@ type
     user: pointer
 
   Prefetcher*[T: SampleType] = object
-    ## Read-ahead state; not copyable. Call `close` when done.
+    ## Read-ahead state; not copyable, and it belongs to the thread that made
+    ## it. Call `close` when done. Several threads may each make and close
+    ## prefetchers on one open file, but its index must not change, nor the
+    ## file be closed, while another thread uses it.
     sh: ptr Shared[T]
     pin: MapPin             # keeps the map (and a destroyed file's index) alive for the workers
     tensors: seq[Tensor[T]] # slot storage, consumer side
@@ -202,6 +204,8 @@ type
     closeTimeout: Duration  # how long `close` and the destructor wait for a worker in a read
 
   PrefetchChunk*[T: SampleType] = object
+    ## One decoded run of consecutive positions, as `next` and `tryNext`
+    ## give it.
     first*: int
       ## Position of the chunk's first row: its trace index, or in selection
       ## mode its position in the selection (`traceAt` maps it).
@@ -619,7 +623,8 @@ proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTrac
     maxRingBytes = DefaultRingBytes, uniform = false, transform: ChunkTransform[T] = nil,
     user: pointer = nil, closeTimeout = DefaultCloseTimeout): Prefetcher[T] {.gcsafe.} =
   ## Starts decoding `traces` on `workers` threads, `chunkTraces` at a time,
-  ## at most `depth` chunks ahead. The ring holds at most `maxRingBytes` of
+  ## at most `depth` chunks ahead; chunks are delivered in order whatever
+  ## the number of workers. The ring holds at most `maxRingBytes` of
   ## chunks (`chunkTraces * cols * sizeof(T)` each), but at least `workers +
   ## 1` and at most `depth`: `p.depth` is the depth used. With `quickFirst`,
   ## the first chunk of the range and after each `seek` has `chunkTraces div
@@ -633,7 +638,7 @@ proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTrac
   ## tape file, a non-positive chunk size, depth or worker count, a
   ## negative `firstSample`, or a window or chunk size beyond the `int` range.
   ##
-  ## Each chunk's `rows` says which trace each row is (Phase 16), with the
+  ## Each chunk's `rows` says which trace each row is, with the
   ## trace's keys when `f` has stored keys now: a prefetcher made before
   ## `ensureKeys` never gets them (its chunks' `rows.hasKeys` stays false),
   ## so close it and make a new one after `ensureKeys`. With
@@ -946,6 +951,7 @@ proc close*[T](p: var Prefetcher[T], timeout: Duration): bool {.discardable, gcs
   ## frees them. The prefetcher is closed either way, and the caller may
   ## close the file and open it again. A worker inside the `transform` is
   ## waited for, however long: it is the caller's code, and may use `user`.
+  ## A worker given up on never runs the `transform` again.
   ## The chunks taken stay valid. Idempotent (true after the first).
   ##
   ## The result is `discardable`: `p.close()` is a statement. The compiler

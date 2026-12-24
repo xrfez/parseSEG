@@ -2,11 +2,10 @@
 ## SEG-2 on disk, and the SPS and SEG P1 survey files that give it geometry.
 ##
 ## This umbrella module re-exports the stable public API; `docs/api.md`
-## lists it. Modules that also export internals for the library's own use
-## (`traceindex`, `headerfields`, `edit`, `convert`, `convert/tosegy`) are
-## re-exported by name, an allowlist that no later re-export can widen; the
-## rest whole. The
-## library's helpers live in `parseSEG/private/`, which nothing re-exports.
+## lists it, written from the doc comments (`nim apidoc`). The umbrella uses
+## allowlists for `traceindex`, `headerfields`, `edit`, `convert` and
+## `convert/tosegy`, and re-exports the other public modules whole.
+## The library's private helpers live in `parseSEG/private/`.
 ## The low-level byte codecs (BCD, IBM float, EBCDIC, the field
 ## layout pragmas) are in `parseSEG/codecs`.
 
@@ -59,7 +58,7 @@ export sections.SectionKind, sections.SectionContent, sections.sectionContent,
 # Allowlists: traceindex, edit, convert and tosegy also export helpers that need
 # their private fields (for the library's own modules), so their public
 # names are listed one by one, as are headerfields'. A new public name goes
-# here and in docs/api.md (tdocs checks both).
+# here (tdocs checks it); docs/api.md follows from it (`nim apidoc`).
 # Re-exporting the deprecated accessors must not warn; their callers get the warning.
 {.push warning[Deprecated]: off.}
 export traceindex.SeismicFile, traceindex.openSeismic, traceindex.close, traceindex.isOpen,

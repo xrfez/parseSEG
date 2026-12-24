@@ -25,62 +25,64 @@ type
     generalConstants* {.at: 5.}: array[6, byte] ## K1-K12 (BCD, raw).
     year* {.bcdAt(11, 2).}: int             ## Last two digits.
     additionalGhBlocks* {.nibAt(12).}: uint8 ## General header blocks after #1 (binary).
-    julianDay* {.bcdAtL(12, 3).}: int
+    julianDay* {.bcdAtL(12, 3).}: int ## Day of the year, 1-366.
     hour* {.bcdAt(14, 2).}: int             ## UTC (GMT in Rev 0).
     minute* {.bcdAt(15, 2).}: int
     second* {.bcdAt(16, 2).}: int
-    manufacturerCode* {.bcdAt(17, 2).}: int
-    manufacturerSerial* {.bcdAt(18, 4).}: int
+    manufacturerCode* {.bcdAt(17, 2).}: int ## Manufacturer code (spec list).
+    manufacturerSerial* {.bcdAt(18, 4).}: int ## Manufacturer's serial number.
     unused20* {.at: 20.}: array[3, byte]
       ## "Record as zero" (Rev 2); Rev 0 multiplexed: bytes per scan, see `bytesPerScan`.
     baseScanInterval16* {.at: 23.}: uint8   ## Base scan interval in 1/16 ms.
-    polarity* {.nibAt(24).}: uint8
+    polarity* {.nibAt(24).}: uint8 ## 0 untested, 1 zero, 2-8 45° to 315° in 45° steps.
     unused24L* {.nibAtL(24).}: uint8        ## Rev 0: S/BX, see `scansPerBlock`.
     unused25* {.at: 25.}: uint8             ## Rev 0: S/B, see `scansPerBlock`.
     recordType* {.nibAt(26).}: uint8        ## 8 = normal record.
     recordLength* {.bcdAtL(26, 3).}: int    ## RR.R × 1.024 s, as tenths; `BcdAllF`: see GH#2.
-    scanTypesPerRecord* {.bcdAt(28, 2).}: int
+    scanTypesPerRecord* {.bcdAt(28, 2).}: int ## Scan types in the record.
     channelSetsPerScanType* {.bcdAt(29, 2).}: int ## `BcdAllF`: see GH#2.
-    skewBlocks* {.bcdAt(30, 2).}: int
+    skewBlocks* {.bcdAt(30, 2).}: int ## 32-byte skew blocks after each scan type's descriptors.
     extendedHeaderBlocks* {.bcdAt(31, 2).}: int   ## `BcdAllF`: see GH#2.
     externalHeaderBlocks* {.bcdAt(32, 2).}: int   ## `BcdAllF`: see GH#2.
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdGeneralHeader2* = object
     ## General Header Block #2 (Rev 1 and later).
-    extFileNumber* {.at24(1).}: uint32
-    extChannelSetsPerScanType* {.at: 4.}: uint16
-    extExtendedHeaderBlocks* {.at: 6.}: uint16
-    extExternalHeaderBlocks* {.at: 8.}: uint16
-    undef10* {.at: 10.}: uint8
-    revisionMajor* {.at: 11.}: uint8
+    extFileNumber* {.at24(1).}: uint32 ## File number, used when GH#1's is `FFFF`.
+    extChannelSetsPerScanType* {.at: 4.}: uint16 ## Used when GH#1's count is `FF`.
+    extExtendedHeaderBlocks* {.at: 6.}: uint16 ## Used when GH#1's count is `FF`.
+    extExternalHeaderBlocks* {.at: 8.}: uint16 ## Used when GH#1's count is `FF`.
+    undef10* {.at: 10.}: uint8 ## Undefined; kept as read.
+    revisionMajor* {.at: 11.}: uint8 ## SEG-D major revision.
     revisionMinor* {.at: 12.}: uint8          ## Rev 2.0: binary fraction; 2.1: minor number.
-    generalTrailerBlocks* {.at: 13.}: uint16
+    generalTrailerBlocks* {.at: 13.}: uint16 ## General trailer blocks after the last trace.
     extRecordLength* {.at24(15).}: uint32     ## ms; used when GH#1 recordLength is `FFF`.
     undef18* {.at: 18.}: uint8
     blockNumber* {.at: 19.}: uint8            ## 2.
     undef20* {.at: 20.}: uint8
     lineSequenceNumber* {.at: 21.}: uint16    ## Rev 2.1; undefined (kept raw) in 2.0.
     undef23* {.at: 23.}: array[10, byte]
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdGeneralHeaderN* = object
     ## General Header Block #N, N ≥ 3: a source position.
-    extFileNumber* {.at24(1).}: uint32
+    extFileNumber* {.at24(1).}: uint32 ## File number of the source event.
     sourceLineNumber* {.fix40(4).}: float64
     sourcePointNumber* {.fix40(9).}: float64
     sourcePointIndex* {.at: 14.}: uint8
+      ## From 1, one more at each move of the source; 0 = not recorded.
     phaseControl* {.at: 15.}: uint8
-    vibratorType* {.at: 16.}: uint8
+      ## 0 none, 1 baseplate accel., 2 reaction mass, 3 weighted sum, 4 direct force.
+    vibratorType* {.at: 16.}: uint8 ## 0 not recorded, 1 P wave, 2 shear wave, 3 marine.
     phaseAngle* {.at: 17.}: int16             ## Degrees.
     blockNumber* {.at: 19.}: uint8            ## N.
-    sourceSetNumber* {.at: 20.}: uint8
+    sourceSetNumber* {.at: 20.}: uint8 ## Source set of the event.
     undef21* {.at: 21.}: array[12, byte]
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdChannelSetDescriptor* = object
     ## Channel Set Descriptor (one per channel set and scan type).
-    scanTypeNumber* {.bcdAt(1, 2).}: int
+    scanTypeNumber* {.bcdAt(1, 2).}: int ## 1-99.
     channelSetNumber* {.bcdAt(2, 2).}: int    ## `BcdAllF`: see extChannelSetNumber.
     startTime* {.at: 3.}: uint16              ## × 2 ms.
     endTime* {.at: 5.}: uint16                ## × 2 ms.
@@ -100,12 +102,14 @@ type
     notch2Freq* {.bcdAt(23, 4).}: int
     notch3Freq* {.bcdAt(25, 4).}: int
     extChannelSetNumber* {.at: 27.}: uint16
-    extendedHeaderFlag* {.nibAt(29).}: uint8
+      ## The full channel set number; used when byte 2 is `FF`.
+    extendedHeaderFlag* {.nibAt(29).}: uint8 ## 1 = the extended header says more about this set.
     traceHeaderExtensions* {.nibAtL(29).}: uint8 ## 0-15 per trace of this set.
     verticalStack* {.at: 30.}: uint8
-    streamerNumber* {.at: 31.}: uint8
-    arrayForming* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+      ## 0 = data intentionally zeroed, 1 = no stack, n = stack order.
+    streamerNumber* {.at: 31.}: uint8 ## Starboard-most = 1; 0 = not recorded.
+    arrayForming* {.at: 32.}: uint8 ## 0x01 none, 0x0N = N groups summed, 0x1N = N groups weighted.
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdTraceHeader* = object
     ## Demux Trace Header (20 bytes).
@@ -114,25 +118,28 @@ type
     channelSetNumber* {.bcdAt(4, 2).}: int    ## `BcdAllF`: see extChannelSetNumber.
     traceNumber* {.bcdAt(5, 4).}: int
     firstTimingWord* {.fix24(7).}: float64    ## ms.
-    traceHeaderExtensions* {.at: 10.}: uint8
+    traceHeaderExtensions* {.at: 10.}: uint8 ## Trace header extension blocks that follow.
     sampleSkew* {.at: 11.}: uint8             ## /256 of the base scan interval.
     traceEdit* {.at: 12.}: uint8
+      ## 0 none, 1 roll-on/off zeroed, 2 zeroed, 3 edited by the recording system.
     timeBreakWindow* {.fix24(13).}: float64   ## ms.
     extChannelSetNumber* {.at: 16.}: uint16
-    extFileNumber* {.at24(18).}: uint32
+      ## The full channel set number; used when byte 4 is `FF`.
+    extFileNumber* {.at24(18).}: uint32 ## File number, used when bytes 1-2 are `FFFF`.
     raw*: array[SegdTraceHeaderSize, byte]
+      ## The header as read; `encode` rewrites only changed fields.
 
   SegdTraceHeaderExt1* = object
     ## Trace Header Extension #1 (Rev 1 / 2.x layout).
     receiverLineNumber* {.at24(1).}: int32    ## -1 (`FFFFFF`): see extReceiverLineNumber.
     receiverPointNumber* {.at24(4).}: int32   ## -1 (`FFFFFF`): see extReceiverPointNumber.
-    receiverPointIndex* {.at: 7.}: int8
-    samplesPerTrace* {.at24(8).}: uint32
-    extReceiverLineNumber* {.fix40(11).}: float64
-    extReceiverPointNumber* {.fix40(16).}: float64
+    receiverPointIndex* {.at: 7.}: int8 ## From 1, one more at each move of the receiver.
+    samplesPerTrace* {.at24(8).}: uint32 ## Samples in the trace.
+    extReceiverLineNumber* {.fix40(11).}: float64 ## Used when the short line number is -1.
+    extReceiverPointNumber* {.fix40(16).}: float64 ## Used when the short point number is -1.
     sensorType* {.at: 21.}: uint8             ## 1 hydrophone, 2-5 geophone, 6-9 accelerometer.
     undef22* {.at: 22.}: array[11, byte]
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
 
 func bytesPerScan*(g: SegdGeneralHeader1): int =
@@ -250,12 +257,12 @@ type
   SegdTrailerBlock* = object
     ## General Trailer block (32 bytes); bytes other than 1-2 and 11H are
     ## manufacturer or user defined.
-    trailerNumber* {.at: 1.}: uint16
+    trailerNumber* {.at: 1.}: uint16 ## Number of this block in the general trailer.
     undef3* {.at: 3.}: array[8, byte]
     channelType* {.nibAt(11).}: uint8      ## 0xC for a general trailer.
     undef11L* {.nibAtL(11).}: uint8
     undef12* {.at: 12.}: array[21, byte]
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdStorageUnitLabel* = object
     ## Storage Unit Label (128 ASCII bytes), the first record of a SEG-D tape
@@ -272,7 +279,7 @@ type
     recordingEntityName*: string ## Field 10b, bytes 81-104.
     userDefined*: string         ## Field 10c, bytes 105-118.
     maxShotsPerFieldRecord*: string ## Field 10d, bytes 119-128.
-    raw*: array[128, byte]
+    raw*: array[128, byte] ## The label's 128 bytes as read.
 
   SegdHeaderBlock* = SegdGeneralHeader1 | SegdGeneralHeader2 | SegdGeneralHeaderN |
     SegdChannelSetDescriptor | SegdTraceHeader | SegdTraceHeaderExt1 | SegdTrailerBlock

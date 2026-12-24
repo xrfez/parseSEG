@@ -43,6 +43,7 @@ func le32(b: openArray[byte]): uint32 =
 
 proc openTapeImageSource*(path: string; padOdd = true): TapeImageSource =
   ## Opens a tape image for reading. Raises `IOError` if it cannot be opened.
+  ## `padOdd` false reads E11 images, whose odd records have no pad byte.
   var f: File
   if not openShared(f, path, fmRead):
     raise newException(IOError, "cannot open for reading: " & path)
@@ -64,6 +65,9 @@ proc readWord(s: TapeImageSource; what: string; atEofOk: bool; word: var uint32)
 
 method readRecordImpl*(s: TapeImageSource; buf: var seq[byte]; maxLen: int): RecordKind {.
     raises: [CatchableError].} =
+  ## Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image
+  ## that ends inside a record and `SegUnlocatableError` for a bad record class or trailer
+  ## word.
   result = rkEndOfData
   var done = false
   while not done:
@@ -107,12 +111,14 @@ method readRecordImpl*(s: TapeImageSource; buf: var seq[byte]; maxLen: int): Rec
       result = rkData
 
 method close*(s: TapeImageSource) {.raises: [CatchableError].} =
+  ## Closes the file; harmless when already closed.
   if s.f != nil:
     close(s.f)
     s.f = nil
 
 proc openTapeImageSink*(path: string; padOdd = true): TapeImageSink =
   ## Creates (or truncates) a tape image for writing. Raises `IOError` on failure.
+  ## `padOdd` false writes E11 images, without a pad byte after odd records.
   var f: File
   if not open(f, path, fmWrite):
     raise newException(IOError, "cannot open for writing: " & path)
@@ -133,6 +139,8 @@ proc writeWord(s: TapeImageSink; w: uint32) =
   s.writeBytes(addr b[0], 4)
 
 method writeRecordImpl*(s: TapeImageSink; data: openArray[byte]) {.raises: [CatchableError].} =
+  ## Writes one record. Raises `SegFormatError` for an empty one or one over 268435455
+  ## bytes, `IOError` on a write failure.
   if data.len == 0 or uint64(data.len) >= uint64(TapClassMask):
     raiseFormat("tape image records must hold 1..268435455 bytes, got " & $data.len, s.offset)
   s.writeWord uint32(data.len)
@@ -143,6 +151,7 @@ method writeRecordImpl*(s: TapeImageSink; data: openArray[byte]) {.raises: [Catc
   s.writeWord uint32(data.len)
 
 method writeTapeMarkImpl*(s: TapeImageSink) {.raises: [CatchableError].} =
+  ## Writes a zero length word.
   s.writeWord TapMark
 
 method close*(s: TapeImageSink) {.raises: [CatchableError].} =

@@ -144,10 +144,8 @@ SEG-Y datum and statics fields come per trace from `traceStatics(f, traces)`.
 
 ## Read in parallel
 
-`readTraces` and `readTracesInto` on one open `SeismicFile` may run on many threads at once:
-they only read the map and the index. Share the file by pointer, give each thread its own
-tensor and log, and do not close the file or change its index (`applySurvey`) until every
-thread has finished. Compile with `--threads:on` (Nim 2's default).
+Share the file by pointer, with a tensor and log per thread as in the
+[thread rules](getting-started.md#thread-rules). Compile with `--threads:on` (Nim 2's default).
 
 ```nim
 import std/typedthreads
@@ -644,13 +642,15 @@ place, journaled and undoable, without rewriting the file: see [editing.md](edit
 
 ## Batch conversions with progress and cancel
 
-`convertFile`, `convertSegdRevision`, `convertWithGeometry` and `copyWithGeometry` take a
-`Progress` hook as their last parameter (`progress`). It is called with the input bytes
-done and the input's size, about every MiB and once at the end; a conversion that reads its
-input twice (a header scan first, SEG-2 input) spreads both passes over one `0 .. total`
-run. Returning false cancels: the conversion stops, the returned log holds a fatal
-`dcCancelled` diagnostic, and no output is left (an existing `dst` stays as it was). These
-procs never raise, so a batch job checks the log, not an exception.
+`convertFile`, `convertWithGeometry`, `copyWithGeometry` and the path form of
+`convertSegdRevision` take a `Progress` hook as their last parameter
+(`progress`). It is called with the input bytes done and the input's size,
+about every MiB and once at the end; a conversion that reads its input twice
+(a header scan first, SEG-2 input) spreads both passes over one `0 .. total`
+run. Returning false cancels: the conversion stops, the returned log holds a
+fatal `dcCancelled` diagnostic, and no output is left (an existing `dst` stays
+as it was). These path forms never raise, so a batch job checks the log, not
+an exception. A conversion into a sink can leave partial output.
 
 ```nim
 import std/os
