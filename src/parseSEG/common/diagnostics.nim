@@ -44,11 +44,11 @@ type
 
   Diagnostic* = object
     ## One problem found while reading or writing.
-    severity*: Severity
-    code*: DiagCode
+    severity*: Severity ## How bad it is.
+    code*: DiagCode     ## The kind of problem.
     offset*: int64 = -1 ## Absolute byte offset in the file or stream; -1 if unknown.
-    loc*: Location
-    msg*: string
+    loc*: Location      ## Where it is.
+    msg*: string        ## What is wrong, in words.
 
   DiagLog* = object
     ## Ordered list of diagnostics with per-severity counts.
