@@ -6,6 +6,12 @@
 
 - A SEG-D `like:` copy now raises `ValueError` for a zero `timestamp.timeZeroOfData`
   override in both whole records and subsets. This matches writing from keys.
+- A new record time for a SEG-D Rev 3 subset (`SubsetPatch.time`) moves each trace's
+  Timestamp and Additional Source Info by the same whole microseconds when the trace has
+  both. The delays and the spacing of a gather's shots stay. Before, every Timestamp
+  became the new time and the source times stayed behind. `writeTrace` raises `ValueError`
+  when a moved time is zero or does not fit, or when the source record has no time zero.
+  Traces without both blocks are written as before.
 - SEG-D Rev 3 Orientation headers written from keys default to the shot time.
   Explicit orientation times round to whole UTC microseconds before conversion to GPS.
 - SEG-D Rev 3 records written from keys with Timestamps now have zero channel set start

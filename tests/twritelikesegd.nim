@@ -7,7 +7,7 @@ import std/[assertions, os, strutils]
 
 import parseSEG
 import parseSEG/common/diagnostics
-import parseSEG/io/diskio
+import parseSEG/io/[diskio, memsink]
 import parseSEG/segd/[reader, writer, headers, samples, rev3]
 
 import ./utils/testutils
@@ -1134,6 +1134,50 @@ proc mainNine*() =
         q.copyBytes(kk1.offset, kk1.headerBytes).toOpenArray(52, 83))
       doAssert abs(timestampToUnix(ts1.timeZeroOfData) - 1_700_000_000.0) < 1e-5
 
+proc patchedSum(kind: string): uint32 =
+  ## A hash of a subset of two output records with new times: a source record whose
+  ## traces do not state their own shot, set 1 starting at 0 and set 2 at 2.5 ms.
+  ## Rev 2: extension bytes that only look like the two blocks.
+  let rev3 = kind != "rev2"
+  var d = makeSubsetRec(rev3, 8, stamp = kind != "plain")
+  if rev3:
+    let late = addr d.record.scanTypes[0].descriptorsRev3[1]
+    late.startTime = 2500
+    late.endTime = 10500
+  else:
+    for c in d.record.scanTypes[0].descriptors.mitems: c.traceHeaderExtensions = 3
+    for t in d.traces.mitems:
+      t.header.traceHeaderExtensions = 3
+      t.extensions = newSeq[byte](64)
+      t.extensions[31] = 0x42
+      t.extensions[63] = 0x20
+  if kind == "source":
+    for t in d.traces.mitems:
+      t.extensions = @(SegdAdditionalSourceInfo(time: 1_474_994_825_504_000 + t.index,
+        blockType: 0x20).encoded)
+  let mem = openMemSink("unstated")
+  discard writeSegd(mem, SegdData(records: @[d]))
+  var f = openSeismicBytes(mem.takeBytes(), "unstated " & kind)
+  let x = f.readTraces(0 ..< f.len, float32)
+  var w = openSeismicWriterBytes(f, "patched")
+  for (kept, patch) in [(@[1, 3], SubsetPatch(time: 1_700_000_123.5)),
+      (@[4], SubsetPatch(fileNumber: 20000, time: 1_433_116_799.25))]:
+    w.startSubset(f, kept, patch)
+    for k in kept: w.writeTrace(f, k, x, k)
+  result = 2_166_136_261'u32
+  for b in w.finishBytes(): result = (result xor uint32(b)) * 16_777_619'u32
+  f.close()
+
+proc mainTen*() =
+  ## A new record time writes the bytes 0.28.0 wrote when the source's traces have a
+  ## Timestamp without a source time, a source time without a Timestamp, or neither.
+  ## Seen failing: with either block alone taken as a stated shot, "stamp" or "source";
+  ## with Rev 2 extension bytes read as Rev 3 blocks, "rev2".
+  for (kind, sum) in [("stamp", 2_080_393_609'u32), ("source", 1_435_643_562'u32),
+      ("plain", 2_494_292_328'u32), ("rev2", 1_290_929_116'u32)]:
+    let got = patchedSum(kind)
+    doAssert got == sum, kind & ": " & $got
+
 main()
 mainTwo()
 mainThree()
@@ -1143,3 +1187,4 @@ mainSix()
 mainSeven()
 mainEight()
 mainNine()
+mainTen()

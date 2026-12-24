@@ -22,6 +22,11 @@
 ##   put the orientation one second early at the 2017 leap boundary.
 ## - shot_out_of_range: an extreme override accepted an unrepresentable shot.
 ## - stamped_resize: recomputing the stamped end changed 0/0 to 0/3000.
+## - subset_time: setting each Timestamp to the new time, as 0.28.0 did, left the source
+##   times behind (delays of 1000000 and 940000 ms instead of 2.5). Reading 0x20 only
+##   gave the same for 0x1A; moving a source time of 0 gave it a value. Refusing a
+##   time zero of 0 in relative mode too refused relative_times. Without each range check
+##   the sum overflowed; without the zero checks refused_moves was accepted.
 ## - record_timestamps: keeping the delay in stamped descriptors gave 2500/4500.
 ##   Omitting the trace's description or source info broke the raw block walk.
 ## - record_timestamps: always writing 0x42 gave two extensions at both
@@ -262,6 +267,147 @@ proc main*() =
         doAssert g.maxSamples == 3 and g.traceKeys(g.len - 1).t0Ms == (if stamped: 2.5 else: 0.0)
         g.close()
       f.close()
+
+  block subset_time:
+    # A new record time moves the shots of a stamped record together.
+    const Row = [1'f32, 2]
+
+    proc gather(minor: uint8, delayUs, shots: int): seq[byte] =
+      # Shots a minute apart. One shot has a Timestamp only by its override.
+      var o = opts(2, units = cuUnknown)
+      o.revision = SegdRevision(major: 3, minor: minor)
+      o.receiverGather = true
+      var w = openSeismicWriterBytes(o)
+      for i in 0 ..< shots:
+        var k = initTraceKeys()
+        k.record = 1
+        k.time = ShotTime + 60 * float64(i)
+        k.t0Ms = float64(delayUs) / 1000
+        k.srcLine = 7
+        k.srcPoint = float64(i + 1)
+        if shots == 1:
+          let stamp = utcUsToGpsUs(int64(ShotTime) * 1_000_000 + delayUs)
+          w.writeTrace(k, Row, [headerOverride("timestamp.timeZeroOfData", stamp)])
+        else: w.writeTrace(k, Row)
+      w.finishBytes()
+
+    proc blockAt(f: SeismicFile, raw: openArray[byte], trace: int, kind: uint8): int =
+      let e = f.traceEntry(trace)
+      let first = int(e.offset) + SegdTraceHeaderSize
+      let at = findBlock(raw.toOpenArray(first, int(e.offset) + int(e.headerBytes) - 1), kind)
+      doAssert at >= 0, "no block " & $kind
+      first + at
+
+    proc subset(f: SeismicFile, kept: openArray[int], patch: SubsetPatch): seq[byte] =
+      var w = openSeismicWriterBytes(f, "patched")
+      w.startSubset(f, kept, patch)
+      for i in kept: w.writeTrace(f, i, Row)
+      w.finishBytes()
+
+    const Zero = 2 * SegdBlockSize # General Header #3 begins with the record's time zero.
+
+    block shots_move_together:
+      for minor in [0'u8, 1]:
+        for delayUs in [0, 2500]:
+          let whole = gather(minor, delayUs, 3)
+          let one = gather(minor, delayUs, 1)
+          # Earlier, across the leap second of 2016, and later with a fraction.
+          for time in [1_483_228_770.0, ShotTime + 1000.25]:
+            for (raw, kept) in [(whole, @[0, 1, 2]), (whole, @[1, 2]), (whole, @[2]), (one, @[0])]:
+              var f = openSeismicBytes(raw, "gather", keys = true)
+              let same = f.subset(kept, SubsetPatch(fileNumber: 20000))
+              let moved = f.subset(kept, SubsetPatch(fileNumber: 20000, time: time))
+              let by = utcUsToGpsUs(int64(time * 1e6)) - beI64(raw, Zero)
+              var g = openSeismicBytes(moved, "moved", keys = true)
+              doAssert g.len == kept.len and g.log.count(sevWarning) == 0, $g.log
+              var want = same
+              want.putBeI64(Zero, beI64(raw, Zero) + by)
+              for i in 10 .. 15: want[i] = moved[i] # the date of General Header #1
+              doAssert generalHeaderUtc(g.index.segdRecords[0].gh1) == floor(time)
+              for i, src in kept:
+                let what = "trace " & $src & " of " & $kept & ", delay " & $delayUs
+                for kind in [0x42'u8, 0x20]:
+                  let at = g.blockAt(moved, i, kind)
+                  let old = beI64(raw, f.blockAt(raw, src, kind))
+                  doAssert beI64(moved, at) - old == by, what & ": block " & $kind & " moved by " &
+                    $(beI64(moved, at) - old) & ", not " & $by
+                  want.putBeI64(at, old + by)
+                doAssert g.traceKeys(i).t0Ms == float64(delayUs) / 1000, what
+              doAssert moved == want, "other bytes changed"
+              g.close()
+              f.close()
+
+    block source_time_forms:
+      # Type 0x1A is the same block; its zero is the record's time zero and stays.
+      for zero in [false, true]:
+        var raw = gather(0, 2500, 2)
+        var f = openSeismicBytes(raw, "gather")
+        for i in 0..1:
+          let at = f.blockAt(raw, i, 0x20)
+          raw[at + SegdBlockSize - 1] = 0x1A
+          if zero: raw.putBeI64(at, 0)
+        f.close()
+        f = openSeismicBytes(raw, "forms", keys = true)
+        let moved = f.subset([0, 1], SubsetPatch(time: ShotTime + 1000))
+        var g = openSeismicBytes(moved, "moved", keys = true)
+        for i in 0..1:
+          doAssert (beI64(moved, g.blockAt(moved, i, 0x1A)) == 0) == zero, "source time"
+          doAssert g.traceKeys(i).t0Ms == f.traceKeys(i).t0Ms, "delay " & $g.traceKeys(i).t0Ms
+          let us = g.traceKeys(i).firstSampleUs.get - f.traceKeys(i).firstSampleUs.get
+          doAssert us == 1_000_000_000, "trace " & $i & " moved by " & $us
+        g.close()
+        f.close()
+
+    block relative_times:
+      # Relative mode counts from the record's start, so its old time zero is 0.
+      var raw = gather(0, 2500, 2)
+      let start = beI64(raw, Zero)
+      var f = openSeismicBytes(raw, "gather")
+      for i in 0..1:
+        for kind in [0x42'u8, 0x20]:
+          let at = f.blockAt(raw, i, kind)
+          raw.putBeI64(at, beI64(raw, at) - start)
+      f.close()
+      raw.putBeI64(Zero, 0)
+      raw[Zero + 29] = 1
+      f = openSeismicBytes(raw, "relative")
+      let moved = f.subset([0, 1], SubsetPatch(time: ShotTime + 1000))
+      f.close()
+      f = openSeismicBytes(moved, "moved")
+      for i in 0..1:
+        doAssert beI64(moved, f.blockAt(moved, i, 0x42)) == start + 1_000_002_500 + i * 60_000_000
+      f.close()
+
+    block refused_moves:
+      # A refused trace leaves the record as it was, to be given up.
+      const Later = ShotTime + 1000
+      proc refusedMove(at, value: int64, trace: int, time: float64, part: string) =
+        # `at`: a block type of `trace`, or 0 for the record's time zero.
+        var raw = gather(1, 2500, 2)
+        var f = openSeismicBytes(raw, "gather")
+        let pos = if at == 0: Zero else: f.blockAt(raw, trace, uint8(at))
+        f.close()
+        raw.putBeI64(pos, value)
+        f = openSeismicBytes(raw, "extreme")
+        var w = openSeismicWriterBytes(f, "patched")
+        w.startSubset(f, [0, 1], SubsetPatch(time: time))
+        if trace == 1: w.writeTrace(f, 0, Row)
+        expect(part): w.writeTrace(f, trace, Row)
+        w.abandonRecord()
+        w.startSubset(f, [0, 1])
+        for i in 0..1: w.writeTrace(f, i, Row)
+        doAssert w.finishBytes() == raw
+        f.close()
+      const NoFit = "SEG-D shot time does not fit a timestamp for trace channel "
+      const NotSet = "zero means not set for trace channel "
+      let by = 1_000_000_000'i64
+      for at in [0x42'i64, 0x20]:
+        refusedMove(at, high(int64) - by + 1, 1, Later, NoFit & "2")
+        refusedMove(at, low(int64) + by - 1, 1, ShotTime - 1000, NoFit & "2")
+        refusedMove(at, -by, 1, Later, NotSet & "2")
+      refusedMove(0, low(int64), 0, Later, NoFit & "1")
+      refusedMove(0, high(int64), 0, 0.0, NoFit & "1")
+      refusedMove(0, 0, 0, Later, "no time zero")
 
   block nanosecond_clocks:
     # Shots on a clock finer than a microsecond, one trace each, 2.5 ms delay.
