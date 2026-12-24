@@ -20,9 +20,7 @@ type
     sckToc     ## The first record is a SEG-D Table of Contents.
 
   SectionContent* = object
-    ## What the opening blocks state about a tape section: its storage unit
-    ## label (`labelKind` and the text fields) and its first record (`kind`
-    ## and `firstShot`), each when found.
+    ## The label and the first record that a tape section's opening blocks state.
     kind*: SectionKind              ## The first record, also behind a label.
     labelKind*: SeismicKind         ## The label's format, or skUnknown without a label.
     serialNumber*: string           ## The label's serial number.
