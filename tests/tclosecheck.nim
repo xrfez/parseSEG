@@ -213,7 +213,8 @@ proc main*() =
   checkOutput(dir, "progress.sgy", proc (dest: string): string =
     copyWithGeometry(src, dest, geometry, progress = progress).log.ioMessage, failures)
   checkOutput(dir, "geometry-cli.sgy", proc (dest: string): string =
-    cliMessage("survey-apply", src, "--sps=" & (dir / "survey.sps"), "-o", dest), failures, "failed")
+    cliMessage("survey-apply", src, "--sps=" & (dir / "survey.sps"), "-o", dest), failures,
+    "failed")
 
   let attachment = UserDataBlock(dataLabel: "blob", blockSize: 13_000, available: 13_000,
     mediumOffset: 0)

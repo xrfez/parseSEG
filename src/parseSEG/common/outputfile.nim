@@ -12,6 +12,7 @@
 import std/[os, streams]
 import ./[diagcodes, diagnostics]
 import ../private/sharedfile
+export closeChecked
 
 proc createTempFor*(path: string): string {.raises: [IOError].} =
   ## Creates an empty, unique temporary file next to `path`, or raises `IOError`.

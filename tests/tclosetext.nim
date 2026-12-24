@@ -3,12 +3,15 @@
 ## short file and replaced the old output when the last byte did not fit.
 ## Ignoring the trailer flush before fsync reproduces the index-cache failure.
 ## The log and the vendor map go into the existing file: installed by rename,
-## they replaced a symlink and changed a 0640 file to 0644.
+## they replaced a symlink and changed a 0640 file to 0644. `closeChecked` is
+## imported from the public module, which did not compile while only the
+## private one had it.
 
 import std/[assertions, os, strutils]
 
 import parseSEG
 import parseSEG/cli as cli
+from parseSEG/common/outputfile import closeChecked
 
 import ./utils/[inplacefile, testutils]
 
@@ -68,6 +71,14 @@ proc main*() =
   defer: f.close()
   testOutput(tmp / "index.pidx", proc (path: string): bool =
     writeOk(proc () = f.saveIndex(path)), failures)
+
+  block public_close_checked:
+    let close: proc (f: File, name: string) {.nimcall, raises: [IOError].} = closeChecked
+    testOutput(tmp / "closed.txt", proc (path: string): bool =
+      writeOk(proc () =
+        let f = open(path, fmWrite)
+        f.write "text"
+        close(f, path)), failures, writtenInto = true)
 
   doAssert failures.len == 0, failures.join("\n")
 
