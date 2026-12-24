@@ -255,6 +255,11 @@ label or the next block describe the first record. Pass an empty array for an em
   `revision` and `structure` are the label's trimmed text. `maxShotsPerFieldRecord` holds the
   SEG-D label's maximum between tape marks as text. A blank field or zero leaves it unspecified.
 - `firstShot` is an `Option[int64]` with the first SEG-D record's file number when available.
+
+`startsSegyFile(data: openArray[byte]): bool` checks whether a tape block begins with a SEG-Y
+textual file header whose 40 cards all start with `C` in the same ASCII or EBCDIC encoding.
+More SEG-Y records may follow the header in that block.
+
 - SEG-Y: `openSegy(src)` / `readTrace`, `readSegy(path)`, `openSegyWriter(sink, file, opts)` /
   `writeTrace` / `close`, `initSegyWriteOptions(file, lenient)`. `file.format` is an
   `Option[SampleFormat]` (none for an undefined format code). Named trace values go through

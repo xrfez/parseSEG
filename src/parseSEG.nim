@@ -54,7 +54,8 @@ import parseSEG/model/[keys, keytypes, indextypes, indexwalk, traceindex, gather
 import parseSEG/common/[seismickind, progress, tensors]
 export seismickind, progress, keys, keytypes, indextypes, tensors, fieldvalues
 export indexwalk.detectKind, indexwalk.buildIndex
-export sections.SectionKind, sections.SectionContent, sections.sectionContent
+export sections.SectionKind, sections.SectionContent, sections.sectionContent,
+    sections.startsSegyFile
 # Allowlists: traceindex, edit, convert and tosegy also export helpers that need
 # their private fields (for the library's own modules), so their public
 # names are listed one by one, as are headerfields'. A new public name goes

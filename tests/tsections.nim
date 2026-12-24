@@ -1,8 +1,10 @@
 ## Section classification. Seen failing with the classification, label, first-shot and
-## textual-header checks removed individually.
+## textual-header checks removed individually. File-start tests also fail with the
+## text check or the check for C at every card start removed.
 
-import std/[assertions, options]
+import std/[assertions, options, random]
 import parseSEG
+import parseSEG/segy/textheader as segytext
 
 proc labelBytes(revision, structure, shots: string): seq[byte] =
   result = newSeq[byte](128)
@@ -91,5 +93,35 @@ proc main*() =
       record.setLen(2 * SegdBlockSize)
       record[11] = 0
       doAssert sectionContent([record]).firstShot.isNone, "undeclared GH2"
+
+  block segy_file_boundary:
+    for encoding in [teAscii, teEbcdic]:
+      let text = textHeader(encoding)
+      doAssert startsSegyFile(text), "SEG-Y file start in " & $encoding
+      doAssert startsSegyFile(text & newSeq[byte](BinaryHeaderSize)), "text with binary header"
+      let otherC = if encoding == teAscii: 0xC3'u8 else: byte('C')
+      for card in 0..<segytext.CardCount:
+        var mixed = text
+        mixed[card * segytext.CardWidth] = otherC
+        doAssert not startsSegyFile(mixed), "mixed encoding on card " & $(card + 1)
+    var trace = newSeq[byte](TextHeaderSize)
+    # Sample count in the trace header for the trailing four-byte samples.
+    const traceSamples = (TextHeaderSize - TraceHeaderSize) div 4
+    trace[114] = byte(traceSamples shr 8)
+    trace[115] = byte(traceSamples and 0xFF)
+    for card in 0..<segytext.CardCount:
+      trace[card * segytext.CardWidth] = byte('C')
+    doAssert not startsSegyFile(trace), "binary trace with C at every card start"
+    doAssert not startsSegyFile(textHeader(teAscii)[0..^2]), "incomplete textual header"
+    doAssert not startsSegyFile([]), "empty block"
+
+  block random_blocks:
+    var rng = initRand(0x7132026)
+    var blocks = [newSeqOfCap[byte](TextHeaderSize + BinaryHeaderSize)]
+    for i in 0..<100_000:
+      blocks[0].setLen rng.rand(TextHeaderSize + BinaryHeaderSize)
+      for b in blocks[0].mitems: b = byte(rng.rand(255))
+      discard sectionContent(blocks)
+      doAssert not startsSegyFile(blocks[0]), "random block " & $i
 
 when isMainModule: main()
