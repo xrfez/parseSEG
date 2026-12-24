@@ -13,6 +13,9 @@ const DefaultMaxBlockSize* = 4 shl 20
   ## Default read buffer for drives: above every SEG App. F maximum (DST, 1.2 MB).
 
 type
+  TapeEndError* = object of IOError
+    ## A file skip reached the beginning or end of recorded data before finding all its marks.
+
   TapeStatus* = object
     ## Drive state. Fields a drive cannot report stay at their defaults.
     fileNumber*: int = -1   ## Tape marks between BOT and the head; -1 if unknown.
@@ -55,6 +58,7 @@ method spaceToEndOfData*(d: TapeDevice) {.base, raises: [CatchableError].} =
 method spaceFiles*(d: TapeDevice; count: int) {.base, raises: [CatchableError].} =
   ## Positive `count`: skips forward past `count` tape marks. Negative: moves
   ## backward over `-count` tape marks and stops on their BOT side.
+  ## Raises `TapeEndError` if a boundary is reached before all marks are found.
   raiseAssert "spaceFiles not implemented for this device"
 
 method status*(d: TapeDevice): TapeStatus {.base, raises: [CatchableError].} =
@@ -227,16 +231,16 @@ method spaceFiles*(t: MemoryTape; count: int) {.raises: [CatchableError].} =
     var left = count
     while left > 0:
       if t.pos >= t.items.len:
-        raise newException(IOError, t.name & ": end of data while spacing forward")
+        raise newException(TapeEndError, t.name & ": end of data while spacing forward")
       if t.items[t.pos].kind == tiMark: dec left
       inc t.pos
   elif count < 0:
-    var left = -count
-    while left > 0:
+    var left = count
+    while left < 0:
       if t.pos == 0:
-        raise newException(IOError, t.name & ": beginning of tape while spacing backward")
+        raise newException(TapeEndError, t.name & ": beginning of tape while spacing backward")
       dec t.pos
-      if t.items[t.pos].kind == tiMark: dec left
+      if t.items[t.pos].kind == tiMark: inc left
 
 method status*(t: MemoryTape): TapeStatus {.raises: [CatchableError].} =
   t.clampHead()

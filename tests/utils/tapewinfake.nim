@@ -1,4 +1,5 @@
 ## Exercises the Windows tape methods with scripted Win32 results on a POSIX host.
+## Removing the two named boundary statuses fails the typed-error assertions.
 
 import std/[assertions, widestrs]
 
@@ -55,4 +56,32 @@ proc testWindowsTapeJump*() =
   tape.spaceToEndOfData()
   doAssert positionMethod == 4 and offset == 0, "Windows EOD must use TAPE_SPACE_END_OF_DATA"
   doAssert tape.status.atEndOfData, "Windows status must report EOD after the jump"
+  tape.close()
+
+proc testWindowsTapeEnds*() =
+  ## Checks Win32 spacing errors through TapeDevice dispatch.
+  let tape: TapeDevice = openWindowsTape()
+  positionError = 1104 # ERROR_NO_DATA_DETECTED
+  doAssertRaises TapeEndError:
+    tape.spaceFiles 1
+  doAssert tape.status.atEndOfData, "Windows status must report EOD after the failed skip"
+  positionError = 1102 # ERROR_BEGINNING_OF_MEDIA
+  doAssertRaises TapeEndError:
+    tape.spaceFiles -1
+  positionError = 1104 # A blank tape can report no data in either direction.
+  doAssertRaises TapeEndError:
+    tape.spaceFiles -1
+  for code in [1100'i32, 1117'i32]: # ERROR_END_OF_MEDIA and ERROR_IO_DEVICE
+    positionError = code
+    try:
+      tape.spaceFiles 1
+      doAssert false, "Windows skip must propagate unrelated Win32 errors"
+    except OSError as err:
+      doAssert err.errorCode == code, "Windows skip must preserve the Win32 error code"
+    except TapeEndError:
+      doAssert false, "Windows skip misclassified an unrelated Win32 error"
+  positionError = 0
+  tape.spaceFiles -2
+  doAssert positionMethod == 6 and offset == -2, "Windows must space again after an error"
+  doAssert not tape.status.atEndOfData, "Windows spacing must clear the previous EOD status"
   tape.close()

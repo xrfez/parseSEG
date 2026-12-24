@@ -4,7 +4,7 @@
 ## does not rewind. The drive must be in variable-block mode (the default for
 ## most drives; `mt -f /dev/nst0 setblk 0`), so that each `read()`/`write()`
 ## transfers exactly one tape block.
-## End-of-data positioning through `MTEOM` is untried on a physical drive.
+## End-of-data positioning and spacing errors are untried on a physical drive.
 
 when not defined(linux):
   {.error: "tape_linux is only available on Linux".}
@@ -115,8 +115,19 @@ method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
   t.op(MTEOM, 1, "MTEOM")
 
 method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
-  if count > 0: t.op(MTFSF, count, "MTFSF")
-  elif count < 0: t.op(MTBSF, -count, "MTBSF")
+  try:
+    if count > 0: t.op(MTFSF, count, "MTFSF")
+    elif count < 0: t.op(MTBSF, -count, "MTBSF")
+  except OSError as err:
+    if err.errorCode == EIO or err.errorCode == ENOSPC:
+      let s =
+        try: t.linuxStatus()
+        except OSError: raise err
+      if count > 0 and s.atEndOfData:
+        raise newException(TapeEndError, t.name & ": end of data while spacing forward")
+      if count < 0 and s.atBeginning:
+        raise newException(TapeEndError, t.name & ": beginning of tape while spacing backward")
+    raise
 
 method close*(t: LinuxTape) {.raises: [CatchableError].} =
   if t.fd >= 0:

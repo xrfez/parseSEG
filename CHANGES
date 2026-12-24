@@ -9,6 +9,8 @@
 - `startsSegyFile` identifies a SEG-Y textual header at a tape block boundary.
 - `TapeDevice.spaceToEndOfData` positions a memory, Linux or Windows tape at the end
   of its recorded data.
+- `spaceFiles` raises `TapeEndError` when a skip reaches the beginning of tape or the
+  end of recorded data before finding its marks.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

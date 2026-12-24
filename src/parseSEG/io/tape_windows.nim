@@ -3,7 +3,7 @@
 ## Each `ReadFile`/`WriteFile` transfers one tape block (the drive should be
 ## in variable-block mode, block size 0). Tape marks surface as
 ## `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`.
-## End-of-data positioning is untried on a physical drive.
+## End-of-data positioning and spacing errors are untried on a physical drive.
 
 when defined(windows):
   import std/winlean
@@ -105,8 +105,14 @@ method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
     # here, and a range conversion raised RangeDefect on a backward space
     # (the low half of a small negative count is 0x8000_0000 or more).
     let c = int64(count)
-    t.check(setTapePosition(t.h, TapeSpaceFilemarks, 0, cast[DWORD](uint32(c and 0xFFFF_FFFF)),
-      cast[DWORD](uint32((c shr 32) and 0xFFFF_FFFF)), 0), "space filemarks")
+    let code = setTapePosition(t.h, TapeSpaceFilemarks, 0, cast[DWORD](uint32(c and 0xFFFF_FFFF)),
+      cast[DWORD](uint32((c shr 32) and 0xFFFF_FFFF)), 0)
+    t.lastError = code
+    if code == ErrorNoDataDetected:
+      raise newException(TapeEndError, t.name & ": end of data while spacing filemarks")
+    if code == ErrorBeginningOfMedia:
+      raise newException(TapeEndError, t.name & ": beginning of tape while spacing filemarks")
+    t.check(code, "space filemarks")
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
   let s = getTapeStatus(t.h)

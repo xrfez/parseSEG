@@ -5,6 +5,7 @@
 ## reported write failure raises again. Leaving the handle set after close
 ## makes a second close access the released file.
 ## Leaving the head in place on an EOD jump fails the position assertion.
+## Removing either MemoryTape spacing boundary check fails the typed-error assertions.
 
 import std/[assertions, os]
 
@@ -20,9 +21,9 @@ when defined(posix):
   proc c_sigaction(sig: cint; act, old: ptr Sigaction): cint {.
       cdecl, importc: "sigaction", header: "<signal.h>".}
 when defined(linux):
-  from ./utils/tapelinuxfake import testLinuxTapeJump
+  from ./utils/tapelinuxfake import testLinuxTapeJump, testLinuxTapeEnds
 when not defined(windows):
-  from ./utils/tapewinfake import testWindowsTapeJump
+  from ./utils/tapewinfake import testWindowsTapeJump, testWindowsTapeEnds
 
 proc bytes(n: int; seed = 0): seq[byte] =
   result = newSeq[byte](n)
@@ -87,11 +88,15 @@ proc main*() =
     doAssert tape[tape.pos].kind == tiMark, "BSF stops on the BOT side of the mark"
     doAssert tape.readBlock(buf, n) == rkTapeMark and n == 0
     doAssert tape.status.atTapeMark
-    doAssertRaises IOError:
+    doAssertRaises TapeEndError:
       tape.spaceFiles 5
+    doAssert tape.status.atEndOfData
     tape.rewind
-    doAssertRaises IOError:
+    doAssertRaises TapeEndError:
       tape.spaceFiles -1
+    doAssert tape.status.atBeginning
+    tape.spaceFiles 1
+    doAssert tape.status.fileNumber == 1, "spacing must recover after the BOT error"
 
   block memory_tape_jump_to_end:
     let tape: TapeDevice = newMemoryTape(@[dataBlock(bytes(128)), tapeMark(),
@@ -99,14 +104,26 @@ proc main*() =
     tape.spaceToEndOfData()
     doAssert tape.status.atEndOfData and tape.status.fileNumber == 4,
       "EOD jump must pass all four tape marks"
+    doAssertRaises TapeEndError:
+      tape.spaceFiles 1
+    tape.spaceFiles -1
+    doAssert tape.status.fileNumber == 3, "backward spacing must recover after the EOD error"
 
     let blank: TapeDevice = newMemoryTape()
     blank.spaceToEndOfData()
     doAssert blank.status.atBeginning and blank.status.atEndOfData
     doAssert blank.status.fileNumber == 0
+    doAssertRaises TapeEndError:
+      blank.spaceFiles 1
+    doAssertRaises TapeEndError:
+      blank.spaceFiles low(int)
 
-  when defined(linux): testLinuxTapeJump()
-  when not defined(windows): testWindowsTapeJump()
+  when defined(linux):
+    testLinuxTapeJump()
+    testLinuxTapeEnds()
+  when not defined(windows):
+    testWindowsTapeJump()
+    testWindowsTapeEnds()
 
   block memory_tape_overwrite_truncates:
     let tape = newMemoryTape()
