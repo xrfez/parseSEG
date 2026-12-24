@@ -104,13 +104,16 @@ echo f.fileField("binary.sampleInterval")         # SEG-D: recordField(f, r, "gh
 let offsets = f.traceFieldColumn("trace.offset", 0 ..< f.len)   # seq[float64]
 let k = f.traceKeys(3)                            # TraceKeys: geometry, t0, dt, status, inline
 let rows = f.rowsOf(0 ..< 48)                     # TraceRows: rows -> traces and keys, no copy
-for g in f.gathers: echo g.kind, " ", g.traces    # shot / receiver / CMP / ...: derived, not assumed
+for g in f.gathers: echo g.kind, " ", g.traces    # stack 0 .. 199
 let order = f.sortTraces(["trace.ensembleNumber", "trace.offset"])  # a permutation
 let gather = f.readTraces(order[0 ..< 48])
 for row in f.traceHeaders(3): echo row.field, " = ", row.value, " @", row.offset
 ```
 
 `fieldNames(hbSegyTrace)` lists the field names of a header block. The `parseSEG dump` command below shows them for a real file.
+
+A stacked SEG-Y line is one `stack` gather. A stacked volume splits into inline or crossline
+sections when its trace headers identify those runs.
 
 Use `f.headerKeysInto(traces, dst)` to read the file's own keys into a buffer after
 applying survey geometry. It reads the headers from the open file without reopening its path.

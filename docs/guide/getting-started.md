@@ -107,9 +107,9 @@ are NaN (numbers) or 0 (codes). Keys cost 184 bytes per trace and are needed by 
 all later. The stored keys are the one copy of per-trace metadata: a `TraceRows` view
 (`rowsOf`) reads them in place for the rows of a sample block.
 
-**Gathers.** `f.gathers` splits the file into runs of traces and *derives* each run's kind
-(shot, receiver, CMP, offset, other, unknown) from the keys. Nothing assumes shot gathers:
-node data packed as receiver gathers is recognized as such.
+**Gathers.** `f.gathers` splits the file into runs of traces using the keys and declared sorting.
+It recognizes node data packed as receiver gathers. A stacked SEG-Y line such as `survey.sgy`
+is one `gkStack` section. A stacked volume can have one section per inline or crossline run.
 
 **Samples.** Samples come out as Arraymancer tensors shaped `[traces, samples]`, `float32` by
 default or `float64` (`readTraces(f, r, float64)`; `f.index.prefersFloat64` says whether
@@ -176,7 +176,9 @@ block:
   var f = openSeismic("survey.sgy", keys = true)
   kept = f.readTraces(0..9)
   f.close()
-  doAssert f.len == 200 and f.gathers.len == 200  # the index outlives the map
+  let sections = f.gathers  # the index outlives the map
+  doAssert f.len == 200 and sections.len == 1
+  doAssert sections[0].kind == gkStack and sections[0].traces == 0..199
   try:
     discard f.readTraces(0..0)
     doAssert false

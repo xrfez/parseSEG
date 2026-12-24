@@ -2,16 +2,20 @@
 ##
 ## Seen to fail first: the times-differ branch of `classify` removed
 ## (six pilots at one point 30 s apart were `gkUnknown`, not `gkReceiver`).
+## Stack cases failed with sorting code 4 split by ensemble. Mutations remove
+## the sort, format and ensemble checks, the zero, missing and repeated line
+## checks, and the stack's line-change and end checks individually.
 
-import std/[assertions, os, math, sets, random, sequtils]
+import std/[assertions, os, math, sets, random]
 
 import parseSEG/io/diskio
 
 import parseSEG/segy/[reader as segyreader, writer as segywriter, fields]
+from parseSEG/seg2/headers import `[]=`
 
 import parseSEG/segd/[reader as segdreader, writer as segdwriter]
 
-import parseSEG/model/[traceindex, gathers, writefile]
+import parseSEG/model/[traceindex, gathers, summary, writefile]
 
 import ./utils/testutils
 
@@ -32,6 +36,24 @@ proc segyIndex(sorting: int16, ks: openArray[TraceKeys]): TraceIndex =
 
 proc kinds(gs: seq[Gather]): seq[GatherKind] =
   for g in gs: result.add g.kind
+
+proc writeStack(path: string, inlines, crosslines, ensembles: openArray[int], dead = -1) =
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 4))
+  for i, ensemble in ensembles:
+    var k = key(ensemble = float64(ensemble))
+    k.record = float64(i + 1)
+    k.intervalUs = 2000
+    k.inline = float64(inlines[i])
+    k.crossline = float64(crosslines[i])
+    k.status = if i == dead: tsDead else: tsLive
+    w.writeTrace(k, [0'f32, 1])
+  discard w.close()
+
+proc checkSections(gs: seq[Gather], ranges: openArray[Slice[int]], what: string,
+    kind = gkStack) =
+  doAssert gs.len == ranges.len, what & ": expected " & $ranges.len & " gathers, got " & $gs.len
+  for i, s in ranges:
+    doAssert gs[i].traces == s and gs[i].kind == kind, what & ": unexpected gather " & $gs[i]
 
 proc writeSegdFile(d: SegdData, path: string) =
   let sink = openDiskSink(path)
@@ -167,13 +189,79 @@ proc main*() =
         if g.traces.len == 1: inc single
         if g.receivers > 8 or g.sources > 8: inc large
     doAssert kinds == {gkUnknown, gkShot, gkReceiver, gkOther} and single > 3000 and large > 100
-    # A post-stack volume: one trace per ensemble, declared CMP.
-    var stack: seq[TraceKeys]
-    for i in 0 ..< 50: stack.add key(ensemble = float64(i + 1), sx = float64(i), rx = float64(i))
-    stack[7].rcvX = NaN # no receiver known
-    let gs = segyIndex(4, stack).gathers
-    doAssert gs.len == 50 and gs.kinds == newSeq[GatherKind](50).mapIt(gkCmp)
-    doAssert gs[3].sources == 1 and gs[3].receivers == 1 and gs[7].receivers == 0
+
+  block stacked_demo_line:
+    let path = demoDir() / "survey.sgy"
+    var f = openSeismic(path, keys = true)
+    let cache = tmp / "stack.pidx"
+    f.saveIndex(cache)
+    doAssert f.summary.traceCount == 200 and f.summary.recordCount == 1
+    checkSections(f.gathers, [0..199], "demo line")
+    f.close()
+    f = openSeismic(path, keys = true, opts = OpenOptions(cache: cache))
+    doAssert f.fromCache
+    checkSections(f.index.gathers, [0..199], "cached demo line")
+    f.close()
+
+  block stack_volume_sections:
+    let path = tmp / "volume.sgy"
+    const ensembles = [1, 2, 3, 4, 5, 6, 7, 8]
+    const inlines = [10, 10, 11, 11, 12, 12, 13, 13]
+    const crosslines = [20, 21, 20, 21, 20, 21, 20, 21]
+    writeStack(path, inlines, crosslines, ensembles, dead = 3)
+    var f = openSeismic(path, keys = true)
+    doAssert f.summary.traceCount == 8 and f.summary.recordCount == 1
+    doAssert f.traceKeys(3).status == tsDead
+    checkSections(f.gathers, [0..1, 2..3, 4..5, 6..7], "inline volume with a dead trace")
+    f.close()
+    writeStack(path, [10, 11, 12, 13, 10, 11, 12, 13], [20, 20, 20, 20, 21, 21, 21, 21],
+      [1, 3, 5, 7, 2, 4, 6, 8])
+    f = openSeismic(path, keys = true)
+    checkSections(f.gathers, [0..3, 4..7], "crossline volume")
+    f.close()
+    writeStack(path, [10, 10, 11, 10], [20, 20, 20, 21], [1, 2, 3, 4])
+    f = openSeismic(path, keys = true)
+    checkSections(f.gathers, [0..1, 2..2, 3..3], "inline takes precedence and splits by run")
+    f.close()
+
+  block stack_without_line_runs:
+    let path = tmp / "no_runs.sgy"
+    const ensembles = [1, 2, 3, 4]
+    for (inlines, crosslines, what) in [([0, 0, 0, 0], [20, 20, 21, 21], "no inlines"),
+        ([10, 11, 12, 13], [20, 21, 22, 23], "singleton runs"),
+        ([10, 11, 12, 13], [20, 20, 21, 0], "unset crossline"),
+        ([10, 10, 0, 11], [20, 21, 22, 23], "unset inline")]:
+      writeStack(path, inlines, crosslines, ensembles)
+      var f = openSeismic(path, keys = true)
+      checkSections(f.gathers, [0..3], what)
+      f.close()
+    var ix = segyIndex(4, [key(ensemble = 1), key(ensemble = 2), key(ensemble = 3)])
+    ix.keys[0].inline = 10
+    ix.keys[1].inline = 10
+    ix.keys[2].inline = 0
+    checkSections(ix.gathers, [0..2], "zero inline in a supplied index")
+
+  block repeated_ensembles_with_stack_sort:
+    let path = tmp / "multi_trace_ensembles.sgy"
+    writeStack(path, [10, 10, 10, 11, 11, 11], [20, 20, 20, 21, 21, 21], [1, 1, 1, 2, 2, 2])
+    var f = openSeismic(path, keys = true)
+    checkSections(f.gathers, [0..2, 3..5], "three traces per ensemble", gkCmp)
+    f.close()
+    writeStack(path, [10, 10, 10, 10, 10, 10], [20, 21, 22, 20, 21, 22], [1, 2, 3, 1, 2, 3])
+    f = openSeismic(path, keys = true)
+    checkSections(f.gathers, [0..0, 1..1, 2..2, 3..3, 4..4, 5..5], "nonconsecutive repeats",
+      gkCmp)
+    f.close()
+
+  block seg2_keeps_its_cdp_stack_split:
+    var ix = TraceIndex(kind: skSeg2, keys: @[key(ensemble = 1), key(ensemble = 2)],
+      entries: newSeq[TraceEntry](2))
+    ix.seg2["TRACE_SORT"] = "CDP_STACK"
+    checkSections(ix.gathers, [0..0, 1..1], "SEG-2 CDP_STACK", gkCmp)
+
+  block segy_cdp_gathers_remain_cmp:
+    let ix = segyIndex(2, [key(ensemble = 1), key(ensemble = 2)])
+    checkSections(ix.gathers, [0..0, 1..1], "SEG-Y CDP ensembles", gkCmp)
 
   block repeated_shots_one_point:
     # Six pilot traces, one receiver, one source point, times 30 s apart.

@@ -134,15 +134,21 @@ doAssert f.gathers.len == 1 and f.channelSets.len == 4 and s.crsFormat == ctStan
 
 Things worth knowing for the overview:
 
+- `summary.recordCount` reports physical records. It is 1 for SEG-Y. Use `f.gathers`
+  for the display sections.
 - `summary` fields that differ between traces are NaN or -1 (`sampleIntervalUs`,
   `samplesPerTrace`). For SEG-D, take intervals and windows per channel set
   (`channelSets`) or per trace (`f.sampleIntervalUs(i)`).
 - SEG-D traces are in file order, which is not necessarily channel set order: in the example
   above, trace 1 is in channel set index 2 and trace 2 in index 1. Use
   `traceEntry(i).channelSetIndex` instead of assuming.
-- Gather kinds are derived from the keys. A post-stack SEG-Y volume has no source or
-  receiver to group by: in `survey.sgy`, whose traces carry CDP numbers, each trace is a
-  one-trace `gkCmp` gather; a volume without them is one gather of kind `gkUnknown`.
+- In a stacked SEG-Y file (sorting code 4, one trace per ensemble), each `gkStack` gather
+  is a section the viewer can display together. `survey.sgy` is one 200-trace section.
+  A volume with inline numbers on every trace splits at inline changes when at least one
+  inline run has multiple traces. If every inline run has one trace, the volume splits
+  at crossline changes when every crossline is present and at least one crossline run has
+  multiple traces. Without a usable line grouping, the file is one section. Files with
+  repeated ensemble numbers and code 4 use the CMP splitting rules.
 - A receiver-gather SEG-D file is one record per receiver. The traces are the shots that
   receiver recorded, in file order, so display them side by side in that order. Callers
   usually sort by source line then source point before writing; one system sorts by shot

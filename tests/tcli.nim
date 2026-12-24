@@ -3,6 +3,7 @@
 ## (`tools/demofiles`) and on the sample files (skipped when they are not
 ## present), checking the output, the files written and the exit status (0
 ## ok, 1 errors, 2 usage).
+## The stack count failed when sorting code 4 split the demo line by ensemble.
 
 import std/[assertions, os, osproc, strutils]
 
@@ -79,6 +80,7 @@ proc main*() =
     let line = demo / "line.sg2"
     let a = ok("info", survey, "--keys")
     doAssert "SEG-Y rev 2.1" in a and "1 (IBM float)" in a and "200 (up to 2001 samples" in a
+    doAssert "gathers:     1 stack" in a, a
     let b = ok("info", shot, "--keys")
     doAssert "SEG-D rev 3.0" in b and "5 (up to 4001 samples" in b and "1 shot" in b and
       "CRS stanza" in b and "field rec:   12 .. 12" in b

@@ -1,4 +1,4 @@
-## Gather detection and multi-component grouping (task 6.2).
+## Splits traces into gathers and groups multi-component traces.
 ##
 ## The library never assumes shot gathers: node data is often packed as
 ## receiver gathers in standard SEG-D or SEG-Y with minimal header changes.
@@ -17,15 +17,21 @@
 ##   still one source;
 ## - several of both: `gkOther`.
 ##
-## A SEG-Y sorting code of CMP/stack (2-4, 8, 9) or common offset (7) names
-## the gathers outright; common receiver (6) does unless the geometry is
-## plainly a shot (one source, several receivers).
+## A SEG-Y sorting code of CMP (2, 3, 8, 9) or common offset (7) names the
+## gathers outright. Common receiver (6) does unless the geometry is plainly
+## a shot (one source, several receivers).
+##
+## SEG-Y sorting code 4 with one trace per ensemble gives `gkStack` sections
+## for display or processing. When every inline is stated and any inline run
+## has multiple traces, each run is a section. If all inline runs contain one
+## trace, the same rule applies to crossline runs. Without a usable line split,
+## the whole file is one section. Code 4 with repeated ensembles uses CMP grouping.
 ##
 ## Nothing is assumed: a gather whose keys cannot tell (e.g. a SEG-D 2.x
 ## receiver gather whose sources live only in vendor blocks) is `gkUnknown`.
 ##
-## Splitting: a SEG-D record is one gather. SEG-Y has no record structure, so
-## the trace sorting code (binary 3229-3230) picks the key whose changes
+## A SEG-D record is one gather. Outside stacked sections, the SEG-Y trace
+## sorting code (binary 3229-3230) picks the key whose changes
 ## separate gathers: the ensemble number for sorted data (2-4, 6, 8, 9), the
 ## offset for common-offset data (7), else the field record number. A key
 ## that never changes falls back to the receiver station (sort 6) or the
@@ -51,20 +57,21 @@ from ../segd/reader import isRev3
 
 type
   GatherKind* = enum
-    ## What a gather holds, derived from its geometry (see the module doc).
+    ## What a gather holds, from its geometry and declared sorting.
     gkUnknown = "unknown"   ## The keys cannot tell.
     gkShot = "shot"         ## Common source.
     gkReceiver = "receiver" ## Common receiver.
-    gkCmp = "cmp"           ## Common midpoint / CDP / stack (declared by SEG-Y).
+    gkCmp = "cmp"           ## Common midpoint (CDP) grouping.
     gkOffset = "offset"     ## Common offset (declared by SEG-Y).
     gkOther = "other"       ## Several sources and several receivers.
+    gkStack = "stack"       ## A stacked SEG-Y line run or whole-file section.
 
   Gather* = object
     ## A run of consecutive traces that form one gather.
     kind*: GatherKind
-    traces*: Slice[int]     ## Trace indices into the index.
-    sources*: int           ## Distinct known sources among its seismic traces.
-    receivers*: int         ## Distinct known receiver stations among its seismic traces.
+    traces*: Slice[int] ## Trace indices into the index.
+    sources*: int       ## Distinct known sources among its seismic traces.
+    receivers*: int     ## Distinct known receiver stations among its seismic traces.
 
   ComponentGroup* = object
     ## The traces of one receiver station from one source.
@@ -115,10 +122,8 @@ const SmallCount = 8
   ## set is made.
 
 type StationCount = object
-  # The distinct stations seen. A post-stack volume has one trace per
-  # gather and a shot gather one source: the first few stations are kept in
-  # an array and compared one by one, and only a ninth makes the hash set
-  # (two sets per gather cost 492 ns per trace of a post-stack volume).
+  # The first few distinct stations are kept in an array and compared one
+  # by one. The ninth makes the hash set.
   n: int ## Stations in `first`; `SmallCount + 1` once `more` holds them all.
   first: array[SmallCount, StationId]
   more: HashSet[StationId]
@@ -146,8 +151,7 @@ proc classify*(ix: TraceIndex, s: Slice[int]): Gather =
   ix.requireKeys()
   result = Gather(traces: s)
   if s.a == s.b:
-    # One trace (every gather of a post-stack volume): nothing to count. It
-    # is a shot when its receiver is known, whether it is seismic or not.
+    # One trace is a shot when its receiver is known, whether seismic or not.
     template k: untyped = ix.keys[s.a]
     result.sources = ord(knownSource(k))
     result.receivers = ord(knownReceiver(k))
@@ -216,9 +220,58 @@ func sortingCode(s: Option[Seg2TraceSort]): int =
     of tsCommonReceiver: 6
     of tsCommonOffset: 7
 
+proc oneTracePerEnsemble(ix: TraceIndex): bool =
+  # Strictly ordered ensembles need no set. On other orders, look for repeats
+  # anywhere in the file, including nonconsecutive ones.
+  var previous = ix.keys[0].ensemble
+  var increasing = true
+  var decreasing = true
+  for i in 1..<ix.len:
+    let ensemble = ix.keys[i].ensemble
+    increasing = increasing and ensemble > previous
+    decreasing = decreasing and ensemble < previous
+    if not (increasing or decreasing):
+      var seen: HashSet[uint64]
+      for k in ix.keys:
+        if seen.containsOrIncl(bitsOf(k.ensemble)): return false
+      return true
+    previous = ensemble
+  result = true
+
+type StackAxis = enum
+  wholeStack, stackInline, stackCrossline
+
+func lineNumber(k: TraceKeys, axis: StackAxis): float64 {.inline.} =
+  case axis
+  of wholeStack: 0.0
+  of stackInline: k.inline
+  of stackCrossline: k.crossline
+
+func stackAxis(ix: TraceIndex): StackAxis =
+  result = wholeStack
+  for axis in [stackInline, stackCrossline]:
+    var previous = NaN
+    var repeated = false
+    for k in ix.keys:
+      let line = k.lineNumber(axis)
+      if line == 0 or line.isNaN: return
+      repeated = repeated or line == previous
+      previous = line
+    if repeated: return axis
+
+proc stackGathers(ix: TraceIndex): seq[Gather] =
+  let axis = ix.stackAxis
+  var first = 0
+  for i in 1..ix.len:
+    if i == ix.len or ix.keys[i].lineNumber(axis) != ix.keys[first].lineNumber(axis):
+      var g = ix.classify(first..i - 1)
+      g.kind = gkStack
+      result.add g
+      first = i
+
 proc gathers*(ix: TraceIndex): seq[Gather] =
-  ## Splits the index into gathers and classifies each (see the module doc).
-  ## Needs an index built with `keys = true`.
+  ## Splits the index into gathers and classifies each. Stacked SEG-Y gives
+  ## line sections (see the module doc). Needs an index built with `keys = true`.
   ix.requireKeys()
   if ix.len == 0: return
   if ix.kind == skSegd:
@@ -230,25 +283,28 @@ proc gathers*(ix: TraceIndex): seq[Gather] =
   else:
     let sorting = if ix.kind == skSeg2: sortingCode(ix.seg2.traceSort)
                   else: int(ix.segy.binary.traceSorting)
-    var declared = gkUnknown
-    var by = byRecord
-    case sorting
-    of 2, 3, 4, 8, 9: (declared, by) = (gkCmp, byEnsemble)
-    of 6: (declared, by) = (gkReceiver, byEnsemble)
-    of 7: (declared, by) = (gkOffset, byOffset)
-    else: discard
-    if by != byRecord and ix.len > 1 and ix.constantKey(by):
-      by = if sorting == 6: byReceiver else: byRecord
-    var first = 0
-    for i in 1..ix.len:
-      if i == ix.len or not sameKey(ix.keys[i], ix.keys[first], by):
-        var g = ix.classify(first..i - 1)
-        if declared in {gkCmp, gkOffset}:
-          g.kind = declared
-        elif declared == gkReceiver and not (g.kind == gkShot and g.receivers > 1):
-          g.kind = declared # unless the geometry is plainly a shot
-        result.add g
-        first = i
+    if sorting == 4 and ix.kind == skSegy and ix.oneTracePerEnsemble:
+      result = ix.stackGathers()
+    else:
+      var declared = gkUnknown
+      var by = byRecord
+      case sorting
+      of 2, 3, 4, 8, 9: (declared, by) = (gkCmp, byEnsemble)
+      of 6: (declared, by) = (gkReceiver, byEnsemble)
+      of 7: (declared, by) = (gkOffset, byOffset)
+      else: discard
+      if by != byRecord and ix.len > 1 and ix.constantKey(by):
+        by = if sorting == 6: byReceiver else: byRecord
+      var first = 0
+      for i in 1..ix.len:
+        if i == ix.len or not sameKey(ix.keys[i], ix.keys[first], by):
+          var g = ix.classify(first..i - 1)
+          if declared in {gkCmp, gkOffset}:
+            g.kind = declared
+          elif declared == gkReceiver and not (g.kind == gkShot and g.receivers > 1):
+            g.kind = declared # unless the geometry is plainly a shot
+          result.add g
+          first = i
 
 type GroupKey = (StationId, StationId, uint8, uint8)
 
@@ -281,7 +337,7 @@ func isMultiComponent*(g: ComponentGroup): bool =
     if c != g.components[0]: return true
 
 proc gathers*(f: SeismicFile): seq[Gather] =
-  ## The file's gathers: `f.index.gathers`.
+  ## The file's gathers, including sections of stacked SEG-Y files (`f.index.gathers`).
   f.index.gathers
 
 proc componentGroups*(f: SeismicFile, traces: Slice[int]): seq[ComponentGroup] {.inline.} =
