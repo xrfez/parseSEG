@@ -1,5 +1,5 @@
-## The shipped vendor map `mfr50-rev21.nif` of manufacturer code 50 on synthetic trace
-## headers. In the mapped blocks every byte has a value of its own, so a
+## The two shipped vendor maps of manufacturer code 50 (`mfr50-rev3.nif`, `mfr50-rev21.nif`)
+## on synthetic trace headers. In the mapped blocks every byte has a value of its own, so a
 ## wrong place, width or byte order gives another number; the expected numbers are written
 ## out as the bytes they consist of.
 ##
@@ -201,14 +201,78 @@ proc checkFlags(m: Maps, base: seq[byte], name: string, blk, lowByte, highByte: 
 
 proc main*() =
   let
+    m3 = maps(3, 0)
     m21 = maps(2, 1)
+    blocks3 = [(0xB0, 0), (0xB4, 0x80), (0xB7, 0x60), (0xB8, 0x20)]
     blocks21 = [(2, 0), (3, 0x20), (7, 0x60), (10, 0xA0)]
+    live3 = m3.distinctTrace(blocks3)
     live21 = m21.distinctTrace(blocks21)
 
   block loads_without_a_note:
-    for file in ["mfr50-rev21.nif"]:
+    for file in ["mfr50-rev3.nif", "mfr50-rev21.nif"]:
       let m = loadVendorMap(readFile(MapDir / file), file)
       doAssert checkVendorMap(m).len == 0, file & ": " & $checkVendorMap(m)
+    doAssert loadVendorMap(readFile(MapDir / "mfr50-rev3.nif")).version == 2
+
+  block rev3_every_field:
+    m3.checkFields(live3, [
+      want("deviceCode", 0x01), want("sensorSerial", 0x030405), want("gpsTimeLock", 0x18),
+      want("sensorTilt", 0x191A / 1000 * Deg, "deg"), want("channelOnPort", 0x1B),
+      want("rmsNoise", cast[float32](0x0A0B0C0D'u32)), want("sensorTestFlags", 0x14),
+      want("traceEditBits", 0x15), want("sensorStatus", 0x1617), want("sensorTest1", 0x0E0F),
+      want("sensorTest2", 0x1011), want("sensorTest3", 0x1213),
+      want("preampGain", 0x9D9C, "dB"), want("sensorInterface", 0x71),
+      want("digitalSensorSerial", 0x78777675),
+      want("sensorAzimuth", 0x7A79 / 10_000 * Deg, "deg"), want("sensorTypeStatus", 0x7F7E),
+      want("builtInTest", 0x21),
+      want("firstSampleTime", float64(0x3534333231302F2E'i64), "us GPS"),
+      want("gpsTimeOrigin", 0x36)])
+
+  block rev3_high_bits_are_not_a_sign:
+    # The same bytes with the top bit turned over: only the 64-bit time is signed.
+    m3.checkFields(m3.distinctTrace(blocks3, flip = 0x80), [
+      want("deviceCode", 0x81), want("sensorSerial", 0x838485), want("gpsTimeLock", 0x98),
+      want("sensorTilt", 0x999A / 1000 * Deg, "deg"), want("channelOnPort", 0x9B),
+      want("rmsNoise", cast[float32](0x8A8B8C8D'u32)), want("sensorTestFlags", 0x94),
+      want("traceEditBits", 0x95), want("sensorStatus", 0x9697), want("sensorTest1", 0x8E8F),
+      want("sensorTest2", 0x9091), want("sensorTest3", 0x9293),
+      want("preampGain", 0x1D1C, "dB"), want("sensorInterface", 0xF1),
+      want("digitalSensorSerial", float64(0xF8F7F6F5'i64)),
+      want("sensorAzimuth", 0xFAF9 / 10_000 * Deg, "deg"), want("sensorTypeStatus", 0xFFFE),
+      want("builtInTest", 0xA1),
+      want("firstSampleTime", float64(cast[int64](0xB5B4B3B2B1B0AFAE'u64)), "us GPS")])
+
+  block rev3_labels:
+    m3.checkLabels(live3, "deviceCode", 0xB0, 1, DeviceLabels)
+    m3.checkLabels(live3, "gpsTimeLock", 0xB0, 24, LockLabels)
+    m3.checkLabels(live3, "sensorInterface", 0xB7, 17, InterfaceLabels)
+    m3.checkLabels(live3, "gpsTimeOrigin", 0xB8, 22, @[(0, "GPS"), (1, "system clock"), (0x82, "")])
+    m3.checkFlags(live3, "sensorTestFlags", 0xB0, 20, 0, TestFlags)
+    m3.checkFlags(live3, "traceEditBits", 0xB0, 21, 0, EditFlags)
+    m3.checkFlags(live3, "sensorStatus", 0xB0, 23, 22, StatusFlags)
+    m3.checkFlags(live3, "sensorTypeStatus", 0xB7, 30, 31, TypeStatusFlags)
+
+  block rev3_gain_of_zero:
+    # 0 dB is a gain; a trace without a kind of gain has none.
+    var ext = live3
+    ext[m3.at(0xB4, 28)] = 0
+    ext[m3.at(0xB4, 29)] = 0
+    doAssert m3.decoded(ext)["preampGain"].intVal == 0
+    ext[m3.at(0xB4, 26)] = 0
+    doAssert "preampGain" notin m3.decoded(ext)
+
+  block rev3_dead_trace:
+    m3.checkFields(m3.deadTrace, [])
+    # Without a device code nothing else of 0xB0 is shown.
+    var ext = m3.deadTrace
+    for n in 2 .. 31: ext[m3.at(0xB0, n)] = byte(n)
+    m3.checkFields(ext, [])
+    # A device that states nothing else: 0 is no serial, no tilt, no noise, no test result.
+    ext = m3.deadTrace
+    ext[m3.at(0xB0, 1)] = 0x32
+    m3.checkFields(ext, [want("deviceCode", 0x32)])
+    ext[m3.at(0xB0, 10)] = 0x3F # a noise of 0.5: only its first byte is not 0
+    m3.checkFields(ext, [want("deviceCode", 0x32), want("rmsNoise", 0.5)])
 
   block rev21_every_field:
     # The coordinate scalar is not -100: it is shown, the position is not.

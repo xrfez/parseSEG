@@ -8,6 +8,9 @@
 - The vendor map `mfr50-rev21.nif` reads the maker's own trace header extensions in SEG-D
   Rev 2.1 files of manufacturer code 50: device, serial number, GPS lock, start time,
   receiver position, tilt, gain, noise, sensor tests and error bits.
+- `mfr50-rev3.nif` (version 2) reads GPS lock, start time, tilt, gain, noise, sensor tests
+  and error bits of Rev 3.0 files too, where it read only the device code and serial
+  number. The labels of the device codes change.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.
 

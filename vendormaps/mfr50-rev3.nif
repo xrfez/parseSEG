@@ -1,23 +1,77 @@
 (.nif27)
-; Vendor map for INOVA SEG-D Rev 3.0 files (manufacturer code 50), trace header extension block 0xB0.
-; SOURCE: a third-party compliance report (2016, covering recording software 6.003), NOT the vendor's own
-; format document. The two fields below are inferred from ONE hex dump in that report plus its decoder
-; output, and from agreement with sample files written by software 9.005 (the version gap is untested
-; beyond those samples). The samples held no auxiliary traces.
-; RECOGNITION: the match is manufacturer code 50 and revision 3.0 only. It cannot tell one product of that
-; manufacturer from another, so any such Rev 3.0 file with a type-0xB0 trace block is decoded with these
-; names. Rev 3.1 files are not decoded (skipped). Blocks 0xB1-0xB8 and the external header are undocumented
-; and not mapped. "Distance from SP to receiver" in B0 is left out (position unknown).
-; A raw value 0 means "no value": an all-zero B0 (seen on traces without data) shows no fields.
-(vendormap "mfr50-rev3" (version 1)
+; Vendor map for the trace headers of SEG-D Rev 3.0 files of manufacturer code 50.
+; SOURCE: a private description of the format, put in our own words. CHECKED on the trace headers of files whose
+; recording device is code 0x32 with analog sensors, and on no other device. Those headers hold only zeros in the
+; noise, the test results, the test flags, the edit and status bits, the azimuth, the digital sensor serial and
+; the built-in test: these fields follow the description alone.
+; APPLIES TO every Rev 3.0 file of this manufacturer code. Rev 2.1 files have a map of their own (mfr50-rev21.nif);
+; Rev 3.1 files are not decoded.
+; READS four of the maker's own trace header blocks, by their type byte: 0xB0 (big-endian) and three of the eight
+; blocks 0xB1-0xB8, which together hold a 240-byte SEG-Y style trace header of the maker's own, little-endian.
+; NO VALUE: 0 stands for "none" in every field with a sentinel, so a dead trace (0xB0 all zero) shows no field. A
+; tilt of exactly 0 is hidden with it: older files leave these bytes at 0.
+; DEPENDS ON THE SENSOR: sensorTest1, sensorTest2 and sensorTest3 are different measurements, in different units,
+; on an analog and on a digital sensor, and block 0xB0 does not say which sensor it is (sensorInterface, in block
+; 0xB7, does). They have neutral names and no unit; the names of sensorTestFlags give both meanings. rmsNoise has no
+; unit for the same reason. preampGain is 0 on a digital sensor.
+; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); 0xB0 byte 2, the
+; high byte of the serial number, which is the maker's own mark (where it is 0x10 it belongs to the number, and
+; sensorSerial then lacks it); what the standard's own headers already give (lines, points, coordinates, times);
+; filters, sweep, shot number and versions; the external header.
+(vendormap "mfr50-rev3" (version 2)
   (match (format segd) (rev 3.0 3.0) (manufacturer 50))
-  (doc "INOVA (manufacturer code 50) SEG-D Rev 3.0 trace header block 0xB0: device code and device serial number, inferred from one hex dump in a third-party compliance report")
+  (doc "Manufacturer code 50, SEG-D Rev 3.0: recording device and serial number, GPS lock and start time, tilt, gain, noise, sensor tests and error bits from the trace header blocks 0xB0, 0xB4, 0xB7 and 0xB8")
   (target (kind block) (type 0xB0) (where traceHeader) (name deviceHeaderB0)
-    ; inferred from one hex dump in a compliance report: device code = byte 1 (u8). 0x31 is that report's
-    ; decoder label; 0x32 is what the samples hold and has no documented meaning.
     (field deviceCode (at 1) (enc u8) (sentinel 0)
-      (enum (0x31 "G3i FTU (per third-party compliance report)")
-            (0x32 "type 0x32 (not in the source document)")))
-    ; inferred from the same dump: device serial number = bytes 3-5, unsigned 24-bit big-endian.
-    ; device serial number of the field unit, named sensorSerial (see README "The sensor serial")
-    (field sensorSerial (at 3) (enc u24) (byteOrder big) (sentinel 0))))
+      (enum (0x10 "G3i RAM") (0x17 "Hawk Aux Unit") (0x20 "G3i PSU") (0x30 "Hawk FSU")
+            (0x31 "G3i FTU") (0x32 "Quantum")))
+    (group (when (field deviceCode) (range 1 255))
+      ; the serial number of the unit that recorded the trace (README, "The sensor serial")
+      (field sensorSerial (at 3) (enc u24) (byteOrder big) (sentinel 0))
+      (field gpsTimeLock (at 24) (enc u8) (sentinel 0)
+        (enum (1 "not locked to GPS") (2 "locked to GPS")))
+      ; stored in 0.001 radian
+      (field sensorTilt (at 25) (enc u16) (byteOrder big) (sentinel 0) (scale 0.0572957795130823) (unit "deg"))
+      (field channelOnPort (at 27) (enc u8) (sentinel 0))
+      ; the condition is "not 0.0": the first byte of any real noise value is not 0
+      (field rmsNoise (at 10) (enc f32) (byteOrder big) (when (byte 10) (range 1 255)))
+      (field sensorTestFlags (at 20) (enc u8) (sentinel 0)
+        (bits (0 "resistance or telemetry test failed") (1 "pulse, tilt or distortion test failed")
+              (2 "leakage or response test failed") (3 "digital sensor tilt test failed")
+              (4 "resistance or telemetry test valid") (5 "pulse, tilt or distortion test valid")
+              (6 "leakage or response test valid") (7 "digital sensor tilt test valid")))
+      (field traceEditBits (at 21) (enc u8) (sentinel 0)
+        (bits (0 "some samples set to zero") (1 "whole trace set to zero")))
+      (field sensorStatus (at 22) (enc u16) (byteOrder big) (sentinel 0)
+        (bits (0 "checksum error") (1 "no answer in time") (2 "sensor missing") (3 "DAC updated")
+              (4 "clipped") (5 "sensor restarted") (6 "tilt out of range") (7 "DAC update failed")
+              (8 "sensor string changed") (9 "offset out of range")))
+      (field sensorTest1 (at 14) (enc u16) (byteOrder big) (sentinel 0))
+      (field sensorTest2 (at 16) (enc u16) (byteOrder big) (sentinel 0))
+      (field sensorTest3 (at 18) (enc u16) (byteOrder big) (sentinel 0))))
+  (target (kind block) (type 0xB4) (where traceHeader) (name segyHeaderB4)
+    ; byte 26 is the kind of gain, 0 on a dead trace: a gain of 0 dB on a live trace is shown
+    (field preampGain (at 28) (enc u16) (byteOrder little) (unit "dB") (when (byte 26) (range 1 255))))
+  (target (kind block) (type 0xB7) (where traceHeader) (name segyHeaderB7)
+    (field sensorInterface (at 17) (enc u8) (sentinel 0)
+      (enum (0x15 "digital sensor, code 0x15") (0x28 "digital sensor, code 0x28")
+            (0x30 "node sensor, code 0x30") (0x31 "analog input, code 0x31")
+            (0x32 "digital sensor, code 0x32") (0x33 "digital sensor, code 0x33")
+            (0x34 "analog input of a node, code 0x34")))
+    ; the sensor's own serial number; the recording unit's is sensorSerial
+    (field digitalSensorSerial (at 21) (enc u32) (byteOrder little) (sentinel 0))
+    ; from north; stored in 0.0001 radian
+    (field sensorAzimuth (at 25) (enc u16) (byteOrder little) (sentinel 0) (scale 0.00572957795130823) (unit "deg"))
+    (field sensorTypeStatus (at 30) (enc u16) (byteOrder little) (sentinel 0)
+      (bits (0 "matching filter on") (1 "orientation correction on") (2 "input over range")
+            (3 "sensor restarted") (4 "whole trace set to zero") (5 "checksum error")
+            (6 "no answer in time") (7 "offset filter is dynamic") (8 "serious sensor fault")
+            (9 "arithmetic corrected") (10 "orientation correction not valid") (11 "DAC updated")
+            (12 "sensor tilted") (13 "some samples set to zero"))))
+  (target (kind block) (type 0xB8) (where traceHeader) (name segyHeaderB8)
+    ; the number of the built-in test; each device has a list of its own, so it has no labels
+    (field builtInTest (at 1) (enc u8) (sentinel 0))
+    ; microseconds since 1980-01-06, without leap seconds (README, "The first sample time")
+    (field firstSampleTime (at 14) (enc i64) (byteOrder little) (sentinel 0) (unit "us GPS"))
+    (field gpsTimeOrigin (at 22) (enc u8) (when (field firstSampleTime) (range 1 9223372036854775807))
+      (enum (0 "GPS") (1 "system clock")))))
