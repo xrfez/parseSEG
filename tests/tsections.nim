@@ -4,7 +4,8 @@
 ## a FIXREC label's padding, or NULs and blanks behind a label, are taken for the record,
 ## and when an unrecognized record replaces the label's kind. The text without cards
 ## fails without the binary header test in the same block, in the next one, or the
-## SEG-2 check before it.
+## SEG-2 check before it. The free text that is no label fails when any of the three
+## revision characters of a SEG-Y label is not checked.
 
 import std/[assertions, options, os, random, sequtils]
 import parseSEG
@@ -109,6 +110,16 @@ proc main*() =
     # FIXREC padding need not be zeros: here it would read as a record.
     let fixrec = labelBytes("SD3.1", "FIXREC", "") & gh1Shot()
     doAssert sectionContent([fixrec]).kind == sckLabel, "FIXREC padding is never the record"
+
+  block free_text_that_reads_like_a_label:
+    # "SY" in bytes 5-6 is a label's only with a revision such as 2.1 behind it.
+    let binary = toBytes(readFile(demoDir() / "survey.sgy"))[
+      TextHeaderSize ..< TextHeaderSize + BinaryHeaderSize]
+    for start in ["    SYNTHETIC SHOT", "1   SYSTEM: SERCEL", "   1SYx.1", "   1SY2 1", "   1SY2.x"]:
+      var text = newSeqWith(TextHeaderSize, byte(' '))
+      for i, c in start: text[i] = byte(c)
+      doAssert sectionContent([text]) == SectionContent(), "no label: " & start
+      doAssert sectionContent([text, binary]) == SectionContent(kind: sckSegy), "SEG-Y: " & start
 
   block written_labels:
     # Labels, padding and records as the library's own writer lays them out.

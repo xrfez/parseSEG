@@ -64,6 +64,12 @@ func firstRecord(blocks: openArray[seq[byte]], at, skip: int): SectionContent {.
         found = looksLikeBinaryHeader(blocks[at + 1])
       if found: result.kind = sckSegy
 
+func isSegyLabel(b: openArray[byte]): bool =
+  # `b` holds a whole label. Asks for the revision's `<digit>.<digit>` too, as
+  # `isStorageUnitLabel` does: free text can hold "SY" in bytes 5-6.
+  hasSegyTapeLabel(b) and b[6] in {0x30'u8..0x39'u8} and b[7] == byte('.') and
+    b[8] in {0x30'u8..0x39'u8}
+
 func isPadding(b: openArray[byte]): bool =
   # NULs and blanks (ASCII or EBCDIC) only; also true of no bytes at all.
   result = true
@@ -88,7 +94,7 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
     var labelKind = skUnknown
     if head.len >= TapeLabelSize:
       if isStorageUnitLabel(head): labelKind = skSegd
-      elif hasSegyTapeLabel(head): labelKind = skSegy
+      elif isSegyLabel(head): labelKind = skSegy
     if labelKind == skUnknown:
       result = firstRecord(blocks, 0, 0)
     else:
