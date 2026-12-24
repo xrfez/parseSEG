@@ -88,15 +88,19 @@ type
     ## + count]`, in `room` slots from `first` (the rest free for its next
     ## runs).
     first, count, room: int
-    scattered: bool
+    case scattered: bool
       ## A run does not start after the channels of the one before it (its
       ## multi-component extent, the wider one). Lookups then scan in file
       ## order and give a channel to the first run covering it. Otherwise the
       ## runs ascend and share no channel, with or without `multiComponent`:
       ## a lookup is a binary search and nothing needs an earlier-run scan.
-    channels: array[bool, int64]
-      ## Channels the runs cover, without and with `multiComponent`; the
-      ## record's channel count unless `scattered`.
+    of false:
+      channels: array[bool, int64]
+        ## The record's channel count, without and with `multiComponent`.
+    of true:
+      lowest, highest: int64
+        ## The lowest and highest whole-station channel of the runs: a new run
+        ## wholly above or below them overlaps none.
 
   RelationRun* = object
     ## One run of a record's relations (an X or O record of the survey
@@ -135,8 +139,9 @@ type
     ## has doubled. The slots it leaves are gaps, and the list is compacted
     ## (each record keeping its slots) once the gaps outnumber the runs.
     ## Its moves and compactions cost amortised O(log n) a run for n runs
-    ## added in any order. The overlap diagnostic scans a bounded prefix
-    ## for records whose runs do not ascend (`RecordRuns.scattered`).
+    ## added in any order (a run between the lowest and the highest channel
+    ## of its record is also compared with at most `OverlapScanLimit` of the
+    ## runs before it, for the overlap warnings):
     ## - a record moves at counts that at least double (its room never
     ##   shrinks), so its moves copy fewer runs than twice its final count,
     ##   and all moves fewer than 2n;
@@ -529,25 +534,35 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
   ## The runs of record `rr`, in file order.
   s.runs.toOpenArray(rr.first, rr.first + rr.count - 1)
 
-const OverlapScanLimit = 32
-  # A field record usually has far fewer runs. Bound diagnostic work when
-  # a relation file puts an entire survey under one record number.
+const OverlapScanLimit = 1024
+  # The most earlier runs a new run is compared with. A real record has
+  # about 60 runs, or one per channel in channel order (which compares none).
+  # A wrong record column can put a whole survey under one record: without a
+  # limit, the time to load it grows with the square of its rows.
 
-type Overlap = enum
-  ## Whole-station overlaps found in the earlier runs checked.
-  olNone      ## None of the runs checked share a whole-station channel.
-  olSameFixed ## Only runs of this station do (all listings are kept).
-  olOther     ## Only runs of other stations do.
-  olBoth      ## Runs of this station and of others do.
+type
+  Overlap = enum
+    ## The earlier runs sharing a whole-station channel with a new one, of
+    ## those compared. The text names the kind where further warnings are counted.
+    olNone = "no overlap"
+    olSameFixed = "overlap with the same station" ## (All listings are kept.)
+    olOther = "overlap with another station"
+    olBoth = "overlap with the same station and another one"
 
-iterator overlapCandidates(runs: openArray[Run]): Run =
-  for i in 0..<min(runs.len, OverlapScanLimit):
-    yield runs[i]
+  OverlapCheck = object
+    found: Overlap
+    compared: int ## Earlier runs compared with the new one.
+    skipped: int  ## Earlier runs past `OverlapScanLimit`: not compared.
 
-func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
+func overlaps(s: RunStore, runs: openArray[Run], run: Run): OverlapCheck =
+  # Compares `run` with the first `OverlapScanLimit` of `runs`: the earliest,
+  # as a channel goes to the first run that has it.
+  result = OverlapCheck(skipped: max(runs.len - OverlapScanLimit, 0))
   var same, other = false
   let runLast = run.lastChannel(multi = false)
-  for o in overlapCandidates(runs):
+  for j in 0 ..< runs.len - result.skipped:
+    template o: untyped = runs[j]
+    inc result.compared
     let first = max(run.fromChannel, o.fromChannel)
     let last = min(runLast, o.lastChannel(multi = false))
     if first <= last:
@@ -563,7 +578,7 @@ func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
           if s.fixedOf(o) == s.fixedOf(run): same = true
           else: other = true
           break
-  result = if same and other: olBoth
+  result.found = if same and other: olBoth
     elif same: olSameFixed
     elif other: olOther
     else: olNone
@@ -614,13 +629,13 @@ proc compact(s: var RunStore) =
   s.runs = move runs
   s.gaps = 0
 
-proc add(s: var RunStore, record: int64, run: sink Run): Overlap =
-  # Appends a run to `record` and reports overlaps found in the earlier runs checked.
+proc add(s: var RunStore, record: int64, run: sink Run): OverlapCheck =
+  # Appends a run to `record`'s; says whether it overlaps an earlier one.
   # Whether the runs still ascend without sharing a channel is noted here,
   # once, so that lookups need not find out per channel: a record of
   # thousands of X rows was scanned from its first row for every channel.
   # (See `RunStore` for the moves and why they cost O(log n) a run.)
-  result = olNone
+  result = OverlapCheck()
   var moved = false
   s.records.withValue(record, rr):
     if rr.count == rr.room and rr.first + rr.room != s.runs.len:
@@ -633,13 +648,20 @@ proc add(s: var RunStore, record: int64, run: sink Run): Overlap =
       s.gaps += rr.room
       rr.room = 2 * rr.count
       moved = true
-    if rr.count > 0 and (rr.scattered or
-        run.fromChannel <= s.runs[rr.first + rr.count - 1].lastChannel(multi = true)):
-      rr.scattered = true
-      result = s.overlaps(s.runsOf(rr[]), run)
-    let stations = (run.toChannel - run.fromChannel) div run.step + 1
-    rr.channels[false] += stations
-    rr.channels[true] += stations * run.step
+    let before = s.runs[rr.first + rr.count - 1]
+    if not rr.scattered and run.fromChannel <= before.lastChannel(multi = true):
+      rr[] = RecordRuns(first: rr.first, count: rr.count, room: rr.room, scattered: true,
+        lowest: s.runs[rr.first].fromChannel, highest: before.lastChannel(multi = false))
+    if rr.scattered:
+      let last = run.lastChannel(multi = false)
+      if run.fromChannel <= rr.highest and last >= rr.lowest:
+        result = s.overlaps(s.runsOf(rr[]), run)
+      rr.lowest = min(rr.lowest, run.fromChannel)
+      rr.highest = max(rr.highest, last)
+    else:
+      let stations = (run.toChannel - run.fromChannel) div run.step + 1
+      rr.channels[false] += stations
+      rr.channels[true] += stations * run.step
     if rr.count == rr.room: # the last record: the list grows
       s.runs.add run
       inc rr.room
@@ -649,32 +671,43 @@ proc add(s: var RunStore, record: int64, run: sink Run): Overlap =
   do:
     let stations = (run.toChannel - run.fromChannel) div run.step + 1
     s.records[record] = RecordRuns(first: s.runs.len, count: 1, room: 1,
-      channels: [stations, stations * run.step])
+      scattered: false, channels: [stations, stations * run.step])
     s.runs.add run
   inc s.held
   if moved and s.gaps > s.held: s.compact()
 
-proc addRelation(g: var SurveyGeometry, domain: RelationDomain, file: string, i: int,
-    r: SpsRelation, fixedLine, line: float64) =
+proc addRelation(g: var SurveyGeometry, cap: var RepeatCap,
+    unchecked: var HashSet[(RelationDomain, int64)], domain: RelationDomain, file: string,
+    i: int, r: SpsRelation, fixedLine, line: float64) =
   # In both domains the record's source columns hold the fixed station and
-  # its receiver columns the run of moving stations.
+  # its receiver columns the run of moving stations. `unchecked`: the records
+  # whose overlap check this file was told is not complete.
   template s: untyped = g.runs[domain]
   let fixed = stationKey(fixedLine, r.srcPoint, idx(r.srcIndex))
   if s.fixed.len == 0 or s.fixed[^1] != fixed: s.fixed.add fixed
-  let overlap = s.add(r.fieldRecord, Run(fromChannel: r.fromChannel, toChannel: r.toChannel,
+  let check = s.add(r.fieldRecord, Run(fromChannel: r.fromChannel, toChannel: r.toChannel,
     step: r.channelIncrement, fixed: int32(s.fixed.high), line: line, first: r.fromReceiver,
     last: r.toReceiver, index: idx(r.rcvIndex)))
-  if overlap != olNone:
-    let outcome = case overlap
+  template recordName: string =
+    (if domain == rdSource: "field record " else: "gather ") & $r.fieldRecord
+  if check.skipped > 0 and not unchecked.containsOrIncl((domain, r.fieldRecord)):
+    g.note(sevWarning, file, recordName & " has more than " &
+      insertSep($OverlapScanLimit, ',') & " rows, and their channels overlap or interleave: " &
+      "the check for overlaps is not complete there (a wrong record column is the usual cause)", i)
+  if check.found != olNone:
+    template outcome: string =
+      case check.found
       of olSameFixed:
-        " overlap an earlier record of the same station (a reshoot?); both are kept"
+        # (a run not compared may be another station's)
+        " overlap an earlier record of the same station (a reshoot?)" &
+          (if check.skipped == 0: "; both are kept" else: "")
       of olBoth:
         " overlap earlier records of the same station and of another one; " &
           "where another station has the channel, the earlier record wins"
       else:
         " overlap an earlier record (different tapes or line sequences?); the earlier one wins"
-    g.note(sevWarning, file, (if domain == rdSource: "field record " else: "gather ") &
-      $r.fieldRecord & ": channels " & $r.fromChannel & ".." & $r.toChannel & outcome, i)
+    g.noteCapped(cap, $check.found, sevWarning, file, recordName & ": channels " &
+      $r.fromChannel & ".." & $r.toChannel & outcome, i)
   let entry = StationRecord(index: fixed.index, record: r.fieldRecord)
   let key = fixed.anyIndex
   if not s.hasLastStation or (key, entry) != s.lastStation:
@@ -707,13 +740,17 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   ## class gets (`pointCodeWarnings` names the stations where that is not
   ## clear; nothing about point codes goes to `g.log`). `KL` and `PM` still
   ## replace the station. A warning when the later coordinates differ, an
-  ## info when they are the same. Overlap warnings compare the first channel
-  ## of each station against those in up to 32 earlier runs of the same
-  ## field record or gather, starting with the earliest. Component channels
-  ## are not compared.
+  ## info when they are the same. A relation that shares the first channel of
+  ## a station with an earlier one of its field record or gather gets a
+  ## warning (component channels are not compared). It is compared with the
+  ## first 1,024 of them; where a record has more and their channels overlap
+  ## or interleave, one warning per file and record says that the check is
+  ## not complete there.
   ## `g.log` gets the first few reports of each kind per file, then a count
-  ## (the count names how many were not logged).
+  ## (the count names how many were not logged); line names and incomplete
+  ## overlap checks are reported once each, however many there are.
   var unresolved: HashSet[string]
+  var unchecked: HashSet[(RelationDomain, int64)]
   var cap: RepeatCap
   # (by index: `pairs` of a seq gives each record as a copy, its strings too)
   for i in 0 ..< f.points.len:
@@ -751,7 +788,7 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
             $r.fieldRecord & ": channel " & $r.toChannel & " is not the first of a " &
             "station (channels from " & $r.fromChannel & " by " & $r.channelIncrement &
             "); the run's last station starts at channel " & $(r.toChannel - partial), i)
-        g.addRelation(domain, f.name, i, r, sl.get, rl.get)
+        g.addRelation(cap, unchecked, domain, f.name, i, r, sl.get, rl.get)
   let u = f.gridUnit
   if u.known:
     if not g.gridUnit.known:

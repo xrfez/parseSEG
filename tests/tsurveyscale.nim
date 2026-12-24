@@ -19,16 +19,22 @@
 ## per run) took 154 bytes a run of records like those of `runs_take_little_memory`.
 ## Before records moved with room to grow, `records_in_line_order_cost_n_log_n`
 ## counted 26.7 million runs copied for 8 000 added (two records alternating),
-## 44 million for one record given again after each new one;
-## `one_record_number_bounds_the_overlap_scan` counted 33 earlier runs for
-## a single row with the scan limit removed.
+## 44 million for one record given again after each new one.
+## With at most 32 earlier runs compared, `late_overlaps_of_a_long_record_are_reported`
+## found no overlap. Without the test of the lowest or the highest channel,
+## `runs_in_channel_order_compare_nothing` counted 4.6 million earlier runs
+## compared for 5 000 rows, and without the scan limit 5 000 for the row after
+## them; the first test logged all 8 warnings when they were not capped.
+## `one_record_number_on_every_row_is_said_once` found the sentence never
+## said, or said for every row.
+## `an_incomplete_check_promises_no_channel` read "both are kept".
 ## `names_left_out_written_back` found 102.5 written as 102.50 (the names
 ## compared with those of a read with names); `skipped_point_names_its_line`
 ## found "on line  is"; the index and file `applySurvey` of two geometries
 ## without `stats` did not compile.
 
-import std/[algorithm, assertions, importutils, math, options, os, parseutils, random, strutils,
-  tables]
+import std/[algorithm, assertions, importutils, math, options, os, parseutils, random, sequtils,
+  strutils, tables]
 
 import parseSEG
 
@@ -37,6 +43,10 @@ import ../tools/demofiles
 import parseSEG/survey/cards # column helpers (internal)
 
 from parseSEG/survey/join {.all.} as joinInternals import nil # the run store, to count its work
+
+privateAccess(joinInternals.Run)
+privateAccess(joinInternals.RunStore)
+privateAccess(joinInternals.OverlapCheck)
 
 proc xCard(rec, fromCh, toCh: int; srcLine, srcPoint, rcvLine, first, last: string): string =
   ## An SPS 2.1 X record.
@@ -57,13 +67,35 @@ proc xCard(rec, fromCh, toCh: int; srcLine, srcPoint, rcvLine, first, last: stri
 
 const H00 = "H00 SPS format version number   SPS 2.1;"
 
-proc spsWork(order: openArray[int64]): tuple[work: int, g: SurveyGeometry] =
+proc addRow(text: var string; kind: char; rec, fromCh, toCh, point: int; tape = 11) =
+  ## A card line of `kind` (X or O) for the station `point` of line 2001.
+  var card = xCard(rec, fromCh, toCh, "2001", $point, "1001", "101", $(101 + toCh - fromCh))
+  card[0] = kind
+  card.putCol(2, align($tape, 6))
+  text.add card & "\n"
+
+proc addText(g: var SurveyGeometry; text: string; fromPath: bool; opts = SpsOptions()) =
+  ## Adds the relation file `text`, read from a file or parsed in memory.
+  if fromPath:
+    let path = getTempDir() / "tsurveyscale_overlap.x"
+    writeFile(path, text)
+    defer: removeFile(path)
+    g.addSps(path, opts)
+  else:
+    g.addSps(parseSps(text, "overlap.x", opts))
+
+proc addRun(s: var joinInternals.RunStore; fromCh, toCh, step: int64;
+    station = 0): joinInternals.OverlapCheck =
+  ## Adds a run to record 1 of a run store, whose `fixed` holds the stations.
+  joinInternals.add(s, 1, joinInternals.Run(fromChannel: fromCh, toChannel: toCh, step: step,
+    fixed: int32(station), line: 1, first: 1, last: 1))
+
+proc spsWork(order: openArray[int64]): tuple[work: int; g: SurveyGeometry] =
   ## Adds one X record of each field record in `order` (the j-th of a record
   ## on channels 10 j + 1 .. 10 j + 10), one at a time, and counts the run
   ## store's work: the runs a record's move copies, and for a compaction the
   ## runs held plus r log2 r for sorting its r records.
   privateAccess(SurveyGeometry)
-  privateAccess(joinInternals.RunStore)
   privateAccess(joinInternals.RecordRuns)
   var g = initSurveyGeometry()
   var given: Table[int64, int]
@@ -257,64 +289,141 @@ proc main*() =
         for run in h.relationRuns(rec): rb.add run
         doAssert ra.len > 0 and ra == rb, name & ": record " & $rec
 
-  block one_record_number_bounds_the_overlap_scan:
-    privateAccess(SurveyGeometry)
-    privateAccess(joinInternals.RunStore)
-    privateAccess(joinInternals.RecordRuns)
-    const
-      limit = 32
-      rows = 2 * limit + 2
-    let path = getTempDir() / "tsurveyscale_overlap.x"
-    defer: removeFile(path)
-    for (kind, domain) in [('X', rdSource), ('O', rdReceiver)]:
-      var normal, zero = H00 & "\n"
-      for i in 0..<rows:
-        # The middle rows share channels only with rows past the scan limit.
-        # The final row overlaps the first station and other stations.
-        let ch = if i < limit or i == rows - 1: 1 else: 4
-        let point = if i == rows - 1: 100 else: 100 + i
-        var card = xCard(i + 1, ch, ch + 2, "2001", $point, "1001", "101", "103")
-        card[0] = kind
-        card.putCol(2, "    17")
-        normal.add card & "\n"
-        card.putCol(8, "       0")
-        zero.add card & "\n"
-      var cols = specRelationColumns(sps21)
-      let tape = cols[rfTape]
-      cols[rfTape] = cols[rfRecord]
-      cols[rfRecord] = tape
-      let wrongColumn = SpsOptions(relationColumns: some(cols))
-      for (input, text, rec, opts) in [("normal", normal, 1'i64, SpsOptions()),
-          ("zero", zero, 0'i64, SpsOptions()), ("wrong column", normal, 17'i64, wrongColumn)]:
-        writeFile(path, text)
+  block late_overlaps_of_a_long_record_are_reported:
+    # 40 rows of one shot, then another shot under the same number on the
+    # channels of rows 33..40: 8 overlaps, the first few logged, the rest counted.
+    for (kind, domain, name) in [('X', rdSource, "field record"), ('O', rdReceiver, "gather")]:
+      var first, second = H00 & "\n"
+      for i in 0 ..< 40:
+        first.addRow kind, 1, 10 * i + 1, 10 * i + 10, 100
+        if i >= 32: second.addRow kind, 1, 10 * i + 1, 10 * i + 10, 200
+      for fromPath in [false, true]:
+        var g = initSurveyGeometry()
+        g.addText(first, fromPath)
+        doAssert g.log.len == 0, $g.log
+        g.addText(second, fromPath)
+        doAssert g.log.len == 6, $g.log
+        for i in 0 ..< 5:
+          doAssert g.log[i].msg == name & " 1: channels " & $(10 * i + 321) & ".." &
+            $(10 * i + 330) & " overlap an earlier record (different tapes or line " &
+            "sequences?); the earlier one wins", g.log[i].msg
+        doAssert g.log[5].msg.startsWith("3 more diagnostics of this kind"), g.log[5].msg
+
+  block one_record_number_on_every_row_is_said_once:
+    # A record column of zeros (written before recording), or one read from
+    # the wrong columns: each file and each record is told once that not every
+    # overlap was looked for, and the overlap warnings are capped.
+    var wrong = specRelationColumns(sps21)
+    swap(wrong[rfTape], wrong[rfRecord])
+    for (kind, domain, name) in [('X', rdSource, "field record"), ('O', rdReceiver, "gather")]:
+      for (record, opts) in [(0, SpsOptions()), (17, SpsOptions(relationColumns: some(wrong)))]:
+        let limit = name & " " & $record & " has more than 1,024 rows, and their channels " &
+          "overlap or interleave: the check for overlaps is not complete there (a wrong " &
+          "record column is the usual cause)"
+        var text = H00 & "\n"
+        for i in 0 ..< 3000:
+          text.addRow kind, (if record == 0: 0 else: i + 1), 1 + 10 * (i mod 10),
+            10 + 10 * (i mod 10), 100 + i div 10, tape = record
         for fromPath in [false, true]:
           var g = initSurveyGeometry()
-          if fromPath: g.addSps(path, opts)
-          else: g.addSps(parseSps(text, path, opts))
-          let context = $kind & " " & input & " (by path: " & $fromPath & ")"
-          doAssert g.relationCount(domain) == rows, context
-          let winner = g.relation(rec, 1, domain).get
-          let fixed = if domain == rdSource: winner.source else: winner.receiver
-          doAssert fixed.point == 100, context
-          if input == "normal":
-            doAssert g.recordCount(domain) == rows and g.log.len == 0, context & ": " & $g.log
-          else:
-            doAssert g.recordCount(domain) == 1, context
-            template store: untyped = g.runs[domain]
-            let rr = store.records[rec]
-            # Count the candidates the diagnostic visits for each loaded prefix.
-            for earlier in 1..<rr.count:
-              var checked = 0
-              template runs: untyped = store.runs.toOpenArray(rr.first, rr.first + earlier - 1)
-              for candidate in joinInternals.overlapCandidates(runs): inc checked
-              doAssert checked == min(earlier, limit),
-                "compared " & $checked & " earlier runs, expected " & $min(earlier, limit)
-            doAssert g.log.len == limit, context & ": " & $g.log
-            doAssert "of the same station and of another one" in g.log[limit - 1].msg,
-              context & ": " & g.log[limit - 1].msg
-            let later = g.relation(rec, 4, domain).get
-            let laterFixed = if domain == rdSource: later.source else: later.receiver
-            doAssert laterFixed.point == float64(100 + limit), context
+          for file in 1 .. 2:
+            g.addText(text, fromPath, opts)
+            doAssert g.recordCount(domain) == 1 and g.relationCount(domain) == 3000 * file
+            var said = 0
+            for entry in g.log:
+              if entry.msg == limit: inc said
+            doAssert said == file, "said " & $said & " times after " & $file & " files: " & $g.log
+          doAssert g.log.len <= 20, $g.log.len & " log entries"
+        if record == 0:
+          # Another record of the same file is told too.
+          var two = text
+          for i in 0 ..< 1100: two.addRow kind, 5, 1, 10, 100
+          var g = initSurveyGeometry()
+          g.addText(two, false)
+          var said: seq[string]
+          for entry in g.log:
+            if "not complete" in entry.msg: said.add entry.msg
+          doAssert said == @[limit, limit.replace(name & " 0", name & " 5")], $said
+
+  block a_record_of_1025_rows_is_checked_completely:
+    # The last row has exactly 1 024 before it; one more, and the check says so.
+    var text = H00 & "\n"
+    for i in 0 ..< 1025: text.addRow 'X', 0, 1, 10, 100
+    var g = initSurveyGeometry()
+    g.addText(text, false)
+    doAssert "not complete" notin $g.log, $g.log
+    text.addRow 'X', 0, 1, 10, 100
+    g = initSurveyGeometry()
+    g.addText(text, false)
+    doAssert "not complete" in $g.log, $g.log
+
+  block an_incomplete_check_promises_no_channel:
+    # Station 100 lists channels 1, 3, 5, ... on 1 100 rows and station 200 has
+    # channel 5001 after them, past the runs compared. A row of station 100 on
+    # both meets only its own station's: it must not say that both are kept,
+    # as channel 5001 stays station 200's.
+    var text = H00 & "\n"
+    for i in 0 ..< 1100: text.addRow 'X', 0, 2 * i + 1, 2 * i + 1, 100
+    text.addRow 'X', 0, 5001, 5001, 200
+    text.addRow 'X', 0, 1, 5001, 100
+    var g = initSurveyGeometry()
+    g.addText(text, false)
+    doAssert g.relation(0, 5001).get.source.point == 200
+    doAssert g.log.len == 2 and "not complete" in g.log[0].msg, $g.log
+    doAssert g.log[1].msg == "field record 0: channels 1..5001 overlap an earlier record of " &
+      "the same station (a reshoot?)", g.log[1].msg
+
+  block runs_in_channel_order_compare_nothing:
+    # A recorder that writes one row per channel: 5 000 rows of one record,
+    # up or down the channels, compare no earlier run; also up from a row out
+    # of order. A row among them compares the first 1 024, and says how many
+    # it did not.
+    let up = toSeq(1'i64 .. 5000'i64)
+    var swapped = up
+    swap(swapped[0], swapped[1])
+    for (name, channels) in [("up", up), ("down", up.reversed), ("swapped", swapped)]:
+      var s = joinInternals.RunStore(fixed: @[stationKey(20, 1, 1)])
+      var compared = 0
+      for channel in channels:
+        let check = s.addRun(channel, channel, 1)
+        compared += check.compared
+        doAssert check.found == joinInternals.olNone, name
+      doAssert compared == 0, name & ": compared " & $compared & " earlier runs"
+      let check = s.addRun(2500, 2500, 1)
+      doAssert check.compared == 1024 and check.skipped == 5000 - 1024, name & ": " & $check
+
+  block one_channel_on_every_row_compares_a_bounded_number:
+    var s = joinInternals.RunStore(fixed: @[stationKey(20, 1, 1)])
+    for earlier in 0 ..< 3000:
+      let check = s.addRun(1, 10, 1)
+      doAssert check.compared == min(earlier, 1024), "compared " & $check.compared & " of " &
+        $earlier & " earlier runs"
+      doAssert check.skipped == max(earlier - 1024, 0), $check
+
+  block overlaps_are_those_of_every_channel:
+    # Random records of up to 40 runs of two stations: each run is said to
+    # overlap exactly the stations that a set of the channels given says.
+    var r = initRand(1024)
+    for trial in 0 ..< 3000:
+      var s = joinInternals.RunStore(fixed: @[stationKey(20, 1, 1), stationKey(20, 2, 1)])
+      var given: array[2, seq[int64]]
+      let width = r.rand(20 .. 400)
+      for _ in 0 ..< r.rand(2 .. 40):
+        let (first, step, station) = (int64(r.rand(1 .. width)), int64(r.rand(1 .. 4)), r.rand(1))
+        # (a last channel that is not a station's first adds none)
+        let last = first + int64(r.rand(0 .. 12))
+        var channels: seq[int64]
+        for ch in countup(first, last, step): channels.add ch
+        let (same, other) = (channels.anyIt(it in given[station]),
+          channels.anyIt(it in given[1 - station]))
+        let want = if same and other: joinInternals.olBoth
+          elif same: joinInternals.olSameFixed
+          elif other: joinInternals.olOther
+          else: joinInternals.olNone
+        let check = s.addRun(first, last, step, station)
+        doAssert check.found == want and check.skipped == 0,
+          $first & ".." & $last & " by " & $step & ": " & $check & ", not " & $want
+        given[station].add channels
 
   block runs_take_little_memory:
     # 100 000 X records of 10 000 field records: 56 bytes each and the room

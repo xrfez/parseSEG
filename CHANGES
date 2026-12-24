@@ -17,6 +17,11 @@
 - SEG-D FIXREC files copied from tape can have data blocks directly after the
   128-byte storage unit label. Readers and indexes recognize both label layouts.
   Opening with an older index cache rebuilds the index.
+- A relation file with one record number on every row no longer takes time that grows
+  with the square of its rows: a run is compared with at most 1,024 earlier runs of its
+  record, and a warning names each record whose overlap check is not complete for that.
+  Overlap warnings are capped per file like the others: the first few of each kind, then
+  a count.
 - A SEG-D `like:` copy now raises `ValueError` for a zero `timestamp.timeZeroOfData`
   override in both whole records and subsets. This matches writing from keys.
 - A new SEG-D subset time (`SubsetPatch.time`) sets one record time in General

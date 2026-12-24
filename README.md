@@ -226,8 +226,9 @@ A map that fails to load is skipped with a warning in `log`. `parseSEG vendormap
 To join survey geometry, see `readSps`, `SurveyGeometry` (with its grid unit from the SPS header), `applySurvey` and `writeGeometry` in the [conversion guide](docs/guide/conversion.md).
 When loading SPS geometry by path, `addSps` and the CLI's `--sps` option treat X records
 in `.o`, `.o01` and `.ops` files as receiver-domain relations, regardless of suffix case.
-Overlap warnings compare the first channel of each station with those in the first
-32 earlier runs of the same field record or gather.
+A relation whose stations share a channel with an earlier one of the same field record or
+gather gets a warning. In a record of more than 1,024 rows that overlap or interleave, not
+every overlap is looked for, and a warning says so.
 For [custom SPS columns](docs/guide/viewer.md#survey-files-in-the-background), start with
 `specPointColumns` for R/S or `specRelationColumns` for X/O. The two maps have separate
 types, so the compiler catches a mix-up. `previewSps` gives the first lines of a file as the
