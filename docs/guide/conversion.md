@@ -108,6 +108,9 @@ includes every trace header block after extension #1 (positions, per-trace sourc
 stamp, the maker's own blocks), listed once by type: a Rev 2 extension means something by
 its position, so a kept block would be read as something else.
 
+SEG-2 to SEG-D Rev 2.0 or 2.1 goes through Rev 3, so SEG-2's source and receiver
+coordinates have no place in the output: they are dropped, and the log says so.
+
 The field mappings (which SEG-D field lands in which SEG-Y field, what SEG-2 keyword strings
 become) are tabulated in the module docs of `src/parseSEG/convert/`: `tosegy.nim`,
 `tosegd.nim` and `toseg2.nim`, one per target standard. Multiplexed SEG-D is

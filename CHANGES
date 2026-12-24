@@ -32,6 +32,8 @@
 - Converting SEG-D Rev 3 to Rev 2 no longer keeps the trace header blocks after
   extension #1 as raw Rev 2 extensions, where their position gave them another meaning
   (a vendor map showed them as wrong sensor values). They are dropped and listed by type.
+- Converting SEG-2 to SEG-D Rev 2.0 or 2.1 no longer logs that Position blocks carry the
+  coordinates. The log says they have no place in Rev 2 and are dropped.
 - `gathers` splits a SEG-Y file with sorting code 4 (stacked) into sections, not into
   one-trace `gkCmp` gathers. A section is a run of the same inline or the same crossline
   number, whichever gives fewer runs. A trace without a line number, or with line number 0,
