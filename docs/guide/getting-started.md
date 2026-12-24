@@ -109,7 +109,9 @@ all later. The stored keys are the one copy of per-trace metadata: a `TraceRows`
 
 **Gathers.** `f.gathers` splits the file into runs of traces using the keys and declared sorting.
 It recognizes node data packed as receiver gathers. A stacked SEG-Y line such as `survey.sgy`
-is one `gkStack` section. A stacked volume can have one section per inline or crossline run.
+is one `gkStack` section. A stacked volume has one section per inline, or per crossline when it
+is sorted that way. A line numbered 0 counts as unnumbered and joins the line before it (at the
+start of the file, the line after it). A section's `sources` and `receivers` are 0: not counted.
 
 **Samples.** Samples come out as Arraymancer tensors shaped `[traces, samples]`, `float32` by
 default or `float64` (`readTraces(f, r, float64)`; `f.index.prefersFloat64` says whether

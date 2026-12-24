@@ -110,11 +110,12 @@ apply to relative Timestamp values.
 ## Gathers and components
 `gathers(f or index)` splits an index with keys into `Gather` values (`kind`, `traces`, `sources`,
 `receivers`). `GatherKind` is `shot`, `receiver`, `cmp`, `offset`, `other`, `stack` or `unknown`.
-SEG-Y sorting code 4 with one trace per ensemble gives `gkStack` gathers. With inline numbers
-on every trace, each contiguous inline run is a gather if any run has multiple traces. If all
-inline runs are singletons and the crossline numbers are present and repeat in a run, the split
-uses crossline runs. Otherwise the entire file is one section. Repeated ensemble numbers keep
-the CMP splitting rules. Other kinds come from the keys and the declared sort. One receiver
+SEG-Y sorting code 4 (stacked) gives `gkStack` sections, whatever the ensemble numbers are: one
+for each run of the same inline or the same crossline number, whichever gives fewer runs (inline
+if equal). A trace without a line number (0 or NaN) belongs to the run before it, or to the first
+run at the start of the file, and so do the traces of a line numbered 0. Without line numbers,
+or when no run has two traces that state one, the file is one section. `sources` and `receivers`
+are not counted for `gkStack` (0). Other kinds come from the keys and the declared sort. One receiver
 and at most one source is a shot when it is one trace or one trace per component; repeated shots
 at that one point (times differ, components do not account for the traces) are a receiver gather,
 also a continuous record of one receiver. The same shape in SEG-Y (sorting 0) is a receiver

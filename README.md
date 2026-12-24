@@ -112,8 +112,8 @@ for row in f.traceHeaders(3): echo row.field, " = ", row.value, " @", row.offset
 
 `fieldNames(hbSegyTrace)` lists the field names of a header block. The `parseSEG dump` command below shows them for a real file.
 
-A stacked SEG-Y line is one `stack` gather. A stacked volume splits into inline or crossline
-sections when its trace headers identify those runs.
+A stacked SEG-Y line is one `stack` gather. A stacked volume gives one for each inline, or for
+each crossline when it is sorted that way, if its trace headers number the lines.
 
 Use `f.headerKeysInto(traces, dst)` to read the file's own keys into a buffer after
 applying survey geometry. It reads the headers from the open file without reopening its path.

@@ -7,11 +7,17 @@
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.
+- `GatherKind` has a new value, `gkStack` ("stack"): a section of a stacked SEG-Y file.
+  A `case` over `GatherKind` without an `else` needs a branch for it. `sources` and
+  `receivers` of such a gather are 0: they are not counted.
 
 ### Fixed
 
-- SEG-Y sorting code 4 with one trace per ensemble gives `gkStack` sections by inline
-  or crossline run, or one section for the file. Repeated ensembles still use CMP splitting.
+- `gathers` splits a SEG-Y file with sorting code 4 (stacked) into sections, not into
+  one-trace `gkCmp` gathers. A section is a run of the same inline or the same crossline
+  number, whichever gives fewer runs. A trace without a line number, or with line number 0,
+  belongs to the run before it, or to the first run at the start of the file. Without
+  line numbers, or when no run has two traces that state one, the file is one section.
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
   its own station: it names both. Runs overlap only when they share a channel

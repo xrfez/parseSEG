@@ -21,11 +21,15 @@
 ## gathers outright. Common receiver (6) does unless the geometry is plainly
 ## a shot (one source, several receivers).
 ##
-## SEG-Y sorting code 4 with one trace per ensemble gives `gkStack` sections
-## for display or processing. When every inline is stated and any inline run
-## has multiple traces, each run is a section. If all inline runs contain one
-## trace, the same rule applies to crossline runs. Without a usable line split,
-## the whole file is one section. Code 4 with repeated ensembles uses CMP grouping.
+## A SEG-Y file with sorting code 4 (stacked) is split into sections of kind
+## `gkStack`, whatever its ensemble numbers are. A section is a run of traces
+## with the same inline number or the same crossline number, whichever gives
+## fewer runs (inline if equal). A trace without a line number (0 or NaN)
+## belongs to the run before it, or to the first run at the start of the file.
+## So a line numbered 0 is not told apart: its traces join the line before it,
+## or the first line with another number. When no trace states a line number,
+## or no run has two traces that do, the whole file is one section. Sources
+## and receivers are not counted.
 ##
 ## Nothing is assumed: a gather whose keys cannot tell (e.g. a SEG-D 2.x
 ## receiver gather whose sources live only in vendor blocks) is `gkUnknown`.
@@ -64,14 +68,18 @@ type
     gkCmp = "cmp"           ## Common midpoint (CDP) grouping.
     gkOffset = "offset"     ## Common offset (declared by SEG-Y).
     gkOther = "other"       ## Several sources and several receivers.
-    gkStack = "stack"       ## A stacked SEG-Y line run or whole-file section.
+    gkStack = "stack"       ## A section of a stacked SEG-Y file: one line, or the whole file.
 
   Gather* = object
     ## A run of consecutive traces that form one gather.
     kind*: GatherKind
     traces*: Slice[int] ## Trace indices into the index.
-    sources*: int       ## Distinct known sources among its seismic traces.
-    receivers*: int     ## Distinct known receiver stations among its seismic traces.
+    sources*: int
+      ## Distinct known sources among its seismic traces. 0 for `gkStack`,
+      ## where they are not counted.
+    receivers*: int
+      ## Distinct known receiver stations among its seismic traces. 0 for
+      ## `gkStack`, where they are not counted.
 
   ComponentGroup* = object
     ## The traces of one receiver station from one source.
@@ -220,58 +228,44 @@ func sortingCode(s: Option[Seg2TraceSort]): int =
     of tsCommonReceiver: 6
     of tsCommonOffset: 7
 
-proc oneTracePerEnsemble(ix: TraceIndex): bool =
-  # Strictly ordered ensembles need no set. On other orders, look for repeats
-  # anywhere in the file, including nonconsecutive ones.
-  var previous = ix.keys[0].ensemble
-  var increasing = true
-  var decreasing = true
-  for i in 1..<ix.len:
-    let ensemble = ix.keys[i].ensemble
-    increasing = increasing and ensemble > previous
-    decreasing = decreasing and ensemble < previous
-    if not (increasing or decreasing):
-      var seen: HashSet[uint64]
-      for k in ix.keys:
-        if seen.containsOrIncl(bitsOf(k.ensemble)): return false
-      return true
-    previous = ensemble
-  result = true
+type LineRuns = object
+  # The runs of traces with one line number (inline or crossline).
+  stated: int   ## Traces that state a number.
+  runs: int
+  line: float64 ## The number of the current run; 0 before the first.
 
-type StackAxis = enum
-  wholeStack, stackInline, stackCrossline
-
-func lineNumber(k: TraceKeys, axis: StackAxis): float64 {.inline.} =
-  case axis
-  of wholeStack: 0.0
-  of stackInline: k.inline
-  of stackCrossline: k.crossline
-
-func stackAxis(ix: TraceIndex): StackAxis =
-  result = wholeStack
-  for axis in [stackInline, stackCrossline]:
-    var previous = NaN
-    var repeated = false
-    for k in ix.keys:
-      let line = k.lineNumber(axis)
-      if line == 0 or line.isNaN: return
-      repeated = repeated or line == previous
-      previous = line
-    if repeated: return axis
+func startsRun(r: var LineRuns, line: float64): bool {.inline.} =
+  # Counts the next trace. An unset number (0 or NaN) continues the current run.
+  result = false
+  if line != 0 and not line.isNaN:
+    inc r.stated
+    if line != r.line:
+      inc r.runs
+      r.line = line
+      result = true
 
 proc stackGathers(ix: TraceIndex): seq[Gather] =
-  let axis = ix.stackAxis
+  var inlines, crosslines: LineRuns
+  for k in ix.keys:
+    discard inlines.startsRun(k.inline)
+    discard crosslines.startsRun(k.crossline)
+  let byCrossline = inlines.runs == 0 or
+    (crosslines.runs > 0 and crosslines.runs < inlines.runs)
+  let best = if byCrossline: crosslines else: inlines
   var first = 0
-  for i in 1..ix.len:
-    if i == ix.len or ix.keys[i].lineNumber(axis) != ix.keys[first].lineNumber(axis):
-      var g = ix.classify(first..i - 1)
-      g.kind = gkStack
-      result.add g
-      first = i
+  if best.runs < best.stated: # else no run has two traces that state a number
+    result = newSeqOfCap[Gather](best.runs)
+    var current: LineRuns
+    for i in 0..<ix.len:
+      let line = if byCrossline: ix.keys[i].crossline else: ix.keys[i].inline
+      if current.startsRun(line) and current.runs > 1:
+        result.add Gather(kind: gkStack, traces: first..i - 1)
+        first = i
+  result.add Gather(kind: gkStack, traces: first..ix.len - 1)
 
 proc gathers*(ix: TraceIndex): seq[Gather] =
-  ## Splits the index into gathers and classifies each. Stacked SEG-Y gives
-  ## line sections (see the module doc). Needs an index built with `keys = true`.
+  ## Splits the index into gathers and classifies each; a stacked SEG-Y file
+  ## gives sections (see the module doc). Needs an index built with `keys = true`.
   ix.requireKeys()
   if ix.len == 0: return
   if ix.kind == skSegd:
@@ -283,7 +277,7 @@ proc gathers*(ix: TraceIndex): seq[Gather] =
   else:
     let sorting = if ix.kind == skSeg2: sortingCode(ix.seg2.traceSort)
                   else: int(ix.segy.binary.traceSorting)
-    if sorting == 4 and ix.kind == skSegy and ix.oneTracePerEnsemble:
+    if sorting == 4 and ix.kind == skSegy:
       result = ix.stackGathers()
     else:
       var declared = gkUnknown

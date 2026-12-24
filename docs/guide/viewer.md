@@ -142,13 +142,16 @@ Things worth knowing for the overview:
 - SEG-D traces are in file order, which is not necessarily channel set order: in the example
   above, trace 1 is in channel set index 2 and trace 2 in index 1. Use
   `traceEntry(i).channelSetIndex` instead of assuming.
-- In a stacked SEG-Y file (sorting code 4, one trace per ensemble), each `gkStack` gather
-  is a section the viewer can display together. `survey.sgy` is one 200-trace section.
-  A volume with inline numbers on every trace splits at inline changes when at least one
-  inline run has multiple traces. If every inline run has one trace, the volume splits
-  at crossline changes when every crossline is present and at least one crossline run has
-  multiple traces. Without a usable line grouping, the file is one section. Files with
-  repeated ensemble numbers and code 4 use the CMP splitting rules.
+- In a SEG-Y file that says it is stacked (sorting code 4), each `gkStack` gather is a
+  section to display together. `survey.sgy` is one 200-trace section. A volume gives one
+  section for each run of the same inline or the same crossline number, whichever gives
+  fewer runs (inline if equal). Ensemble numbers play no part.
+- A stacked trace without a line number (0 in the file, as in a dead trace with an empty
+  header) belongs to the section before it, or to the first one at the start of the file.
+  A line that is really numbered 0 looks the same: in a volume with inlines 0 to 3, the
+  first section holds inlines 0 and 1. When no trace has a line number, or no run has two
+  traces that do, the file is one section.
+- `sources` and `receivers` of a `gkStack` gather are 0: they are not counted.
 - A receiver-gather SEG-D file is one record per receiver. The traces are the shots that
   receiver recorded, in file order, so display them side by side in that order. Callers
   usually sort by source line then source point before writing; one system sorts by shot
