@@ -118,7 +118,7 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | `inconsistent` | Two headers disagree (counts vs lengths, ...). Also a trace whose own sample count is 0 where the file gives one: it is sized from the SEG-Y binary header, or from its SEG-D channel set's window, in any revision | The message names the values that disagree; check the trace count against what you expect |
 | `byteOrder` | The byte order was inferred, not declared (common for little-endian Rev 0/1 SEG-Y) | `info`: nothing to do unless the samples look wrong |
 | `unsupportedRevision` | An unknown revision number | Parsed as the nearest known revision; check the summary |
-| `unsupportedFormat` | A sample format the library cannot decode | A fatal failure is not a zero row: SEG-Y format 99 stops the index with no traces. An indexed trace is a zero row only on a tolerant read (`error`); a strict `readTraces` raises `SegFormatError` |
+| `unsupportedFormat` | A sample format the library cannot decode | A fatal failure is not a zero row: SEG-Y format 99 stops the index with no traces. An indexed trace is a zero row (`error`) in `readTraces` with a log and in `readTracesInto`; a strict `readTraces` raises `SegFormatError` |
 | `unknownBlock` | A header block type the standard does not define | Kept raw (listed as `hbRaw`); nothing is lost |
 | `vendorBlock` | A vendor block with no registered decoder | Kept raw; add a vendor map (`docs/design/vendor_maps.md`) to decode it |
 | `vendorMap` | A vendor map is malformed or does not fit | Fix the map; the block stays raw |
