@@ -22,13 +22,11 @@ type
   Progress* = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
     ## Called with the input bytes done and the input's size (-1 if
     ## unknown); returns false to cancel the operation. `openSeismic`,
-    ## `buildIndex` and `exportHeaders` then raise `SegCancelledError`.
-    ## Converters report a fatal `dcCancelled`. Transactional path conversions
-    ## such as `convertFile` leave the destination untouched. Conversions into
-    ## a caller-supplied sink can leave partial output.
-    ## Called about every `ProgressStep` bytes and once at the end
-    ## (`done == total`). It must be gcsafe: capture a parameter or a local
-    ## `ref`, not a global.
+    ## `buildIndex`, `ensureKeys` and `exportHeaders` then raise
+    ## `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal
+    ## `dcCancelled`. Called about every `ProgressStep` bytes and once at the
+    ## end (`done == total`). It must be gcsafe: capture a parameter or a
+    ## local `ref`, not a global.
 
 const ProgressStep* = 1'i64 shl 20
   ## Input bytes between two calls of a `Progress` callback (1 MiB).

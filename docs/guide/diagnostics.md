@@ -11,7 +11,7 @@ call you used.
 | The file breaks a rule (bad value, unknown block, truncated data) | A `Diagnostic` in a `DiagLog` | `f.log`, a read's `log`, a result's `log` |
 | You passed a bad argument (trace out of range, closed file, unknown field name, missing keys) | An exception | `ValueError` |
 | The OS refused (missing file, permissions, disk full) | An exception or diagnostic | `IOError` / `OSError`, or `dcIo` in the log |
-| Your `Progress` hook returned false | A fatal `dcCancelled` diagnostic from a conversion, or `SegCancelledError` from calls such as `openSeismic`, `buildIndex` and `exportHeaders` | The returned log or the exception |
+| Your `Progress` hook returned false | A fatal `dcCancelled` diagnostic from a conversion, `readSps` or `readP1`, or `SegCancelledError` from calls such as `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` | The returned log or the exception |
 
 `openSeismic` can return an index with fatal diagnostics for damaged or unrecognized
 content. It can also raise if the source cannot be opened or fails during the open.
@@ -110,7 +110,7 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | Code | Typical cause | What to do |
 |---|---|---|
 | `io` | The OS failed a read or write | Check the path, permissions, free space; usually `fatal` |
-| `truncated` | The data ends inside an announced structure (cut copy, interrupted transfer) | Traces before the cut are fine; the affected trace reads as zeros. Re-copy the file if you can |
+| `truncated` | The data ends inside an announced structure (cut copy, interrupted transfer) | Traces before the cut are fine. A SEG-Y or SEG-D trace already cut when the file is opened is left out of the index; a SEG-2 trace, or one cut after opening, reads as a zero row. Re-copy the file if you can |
 | `badValue` | A field outside the spec's range (often harmless, e.g. a GH#3 source set number of 0) | `info`/`warning`: the value is kept as read. Decide per field whether your code relies on it |
 | `badBcd` | A BCD field holds a non-decimal nibble | The field reads as -2; fix it with the editor if it matters |
 | `inconsistent` | Two headers disagree (counts vs lengths, ...). Also a trace whose own sample count is 0 where the file gives one: it is sized from the SEG-Y binary header, or from its SEG-D channel set's window, in any revision | The message names the values that disagree; check the trace count against what you expect |
@@ -123,7 +123,7 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | `tapeLayout` | Tape marks, labels or block sizes off the spec; a tape image (`.tap`) with a record it cannot frame (a bad record class, a trailer word that differs from its header) | `warning`: usually harmless on disk copies of tapes. `fatal`: the image is damaged there, and the read has what came before |
 | `validation` | An operation refused data or options, an import stopped, or a conversion reported loss (`info`) | Read the message. For an import, check `applied`, `refused` and the journal before retrying |
 | `multiplexed` | The file holds multiplexed SEG-D, demultiplexed into a temporary copy | `warning`: reads and keys use the copy (`f.demuxPath`); edits need a demultiplexed file |
-| `cancelled` | A `Progress` hook returned false during a conversion | Transactional path conversions such as `convertFile` leave the destination untouched. A conversion into a caller-supplied sink can leave partial output |
+| `cancelled` | A `Progress` hook returned false during a conversion, or during `readSps` or `readP1`, which keep the records read so far | Transactional path conversions such as `convertFile` leave the destination untouched. A conversion into a caller-supplied sink can leave partial output |
 | `indexCache` | `openSeismic(opts = OpenOptions(cache: ...))` did not use the index cache (none, stale, damaged, or a failed read; the message says which) | `info`: the file was indexed; `saveIndex` writes a fresh cache |
 | `indexSampled` | `openSeismic` indexed a fixed-length SEG-Y file from its size and checked a sample of its trace headers (the default `verify = vfSampled`; the message says how many) | `info`: nothing to do. Open with `verify = vfFull` to check every header |
 | `internal` | A library bug | Please report it with the message |

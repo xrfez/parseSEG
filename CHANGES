@@ -10,6 +10,7 @@
 
 ### Fixed
 
+- A cancelled conversion reports "cancelled by the progress callback".
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
   its own station: it names both. Runs overlap only when they share a channel

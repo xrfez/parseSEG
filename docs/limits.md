@@ -47,7 +47,7 @@ Use `log.isFatal` to check for a fatal diagnostic and read its message before us
 | `dcIo` | The operating system failed a read or write | Check the path, permissions and space |
 | `dcValidation` | The operation refused data or options, or an import stopped | Check the message. Edits from `importHeaders` may already have reached the file. Inspect `applied`, `refused` and the journal before retrying |
 | `dcTapeLayout` | A tape image record could not be framed | Check the reported offset and get a fresh copy |
-| `dcCancelled` | A `Progress` hook stopped a conversion | `convertFile` leaves its destination untouched. A conversion into a caller-supplied sink can leave partial output |
+| `dcCancelled` | A `Progress` hook stopped the call | See the `cancelled` row of [guide/diagnostics.md](guide/diagnostics.md#how-to-act-on-each-code) |
 
 `convertFile` accepts SEG-Y, SEG-D and SEG-2 inputs for SEG-Y or SEG-2 output.
 For SEG-D output it accepts SEG-D and SEG-2. See the full code table in

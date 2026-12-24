@@ -6,7 +6,8 @@
 ## raises `SegCancelledError` and unmaps the file, conversions return a
 ## fatal `dcCancelled` and leave no output (nor temporary files), and
 ## `exportHeaders` raises with no output. Without a hook (nil, the default)
-## results are unchanged.
+## results are unchanged. Seen failing with the cancelled sink's message still
+## "cancelled by the progress callback; nothing was written".
 
 import std/[assertions, os, strutils]
 
@@ -194,6 +195,9 @@ proc main*() =
     let y = Calls(cancelAt: 3)
     let clog = convertSegy(src2, sink2, ConvertOptions(), y.hook)
     doAssert cancelled(clog) and y.done.len == 3
+    for d in clog:
+      if d.code == dcCancelled:
+        doAssert d.msg == "cancelled by the progress callback", d.msg
     src2.close()
     sink2.close()
 

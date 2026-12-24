@@ -642,13 +642,15 @@ place, journaled and undoable, without rewriting the file: see [editing.md](edit
 
 ## Batch conversions with progress and cancel
 
-`convertFile`, `convertSegdRevision`, `convertWithGeometry` and `copyWithGeometry` take a
-`Progress` hook as their last parameter (`progress`). It is called with the input bytes
-done and the input's size, about every MiB and once at the end; a conversion that reads its
-input twice (a header scan first, SEG-2 input) spreads both passes over one `0 .. total`
-run. Returning false cancels: the conversion stops, the returned log holds a fatal
-`dcCancelled` diagnostic, and no output is left (an existing `dst` stays as it was). These
-procs never raise, so a batch job checks the log, not an exception.
+`convertFile`, `convertWithGeometry`, `copyWithGeometry` and the path form of
+`convertSegdRevision` take a `Progress` hook as their last parameter
+(`progress`). It is called with the input bytes done and the input's size,
+about every MiB and once at the end; a conversion that reads its input twice
+(a header scan first, SEG-2 input) spreads both passes over one `0 .. total`
+run. Returning false cancels: the conversion stops, the returned log holds a
+fatal `dcCancelled` diagnostic, and no output is left (an existing `dst` stays
+as it was). These path forms never raise, so a batch job checks the log, not
+an exception. A conversion into a sink can leave partial output.
 
 ```nim
 import std/os

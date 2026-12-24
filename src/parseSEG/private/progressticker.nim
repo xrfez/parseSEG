@@ -49,5 +49,5 @@ func progressPhase*(hook: Progress, k, n: int, total = -1'i64): Progress =
 proc reportCancelled*(log: var DiagLog, output: string) =
   ## The fatal `dcCancelled` diagnostic of a cancelled
   ## conversion or export of `output`.
-  log.report(sevFatal, dcCancelled, "cancelled by the progress callback; nothing was written",
+  log.report(sevFatal, dcCancelled, "cancelled by the progress callback",
     loc = Location(file: output))

@@ -8,7 +8,7 @@ For tasks and examples start at [index.md](index.md).
 
 - [parseSEG/common/coordref](#parsesegcommoncoordref): The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum.
 - [parseSEG/common/diagcodes](#parsesegcommondiagcodes): Severity levels and problem codes of the diagnostics log.
-- [parseSEG/common/diagnostics](#parsesegcommondiagnostics): Diagnostics: the never-silent, never-interrupting error log.
+- [parseSEG/common/diagnostics](#parsesegcommondiagnostics): Diagnostics: the log that problems in file content are reported in.
 - [parseSEG/common/endians](#parsesegcommonendians): Big-endian integer and IEEE float access on byte buffers.
 - [parseSEG/common/errors](#parsesegcommonerrors): Exception types shared by all SEG format modules.
 - [parseSEG/common/fieldlayout](#parsesegcommonfieldlayout): Declarative fixed-layout headers.
@@ -230,8 +230,10 @@ Kept apart from `diagnostics` so that `errors` can name a `DiagCode` without imp
 Severity = enum
   sevInfo = "info",         ## Noteworthy but valid, e.g. a vendor block kept raw.
   sevWarning = "warning",   ## Spec-invalid or suspicious, but the data was decoded.
-  sevError = "error",       ## A part could not be decoded and was kept raw.
-  sevFatal = "fatal"         ## The read had to stop early (I/O failure, truncation).
+  sevError = "error", ## A part could not be decoded (kept raw, or read as a zero row), or an
+                       ## edit was refused.
+  sevFatal = "fatal" ## The operation stopped early (I/O failure, truncation, a refusal, a
+                     ## cancel).
 ```
 
 How bad a problem is. Order matters: later members are worse.
@@ -248,14 +250,16 @@ DiagCode = enum
   dcInconsistent = "inconsistent", ## Two header values disagree, e.g. counts vs lengths.
   dcByteOrder = "byteOrder", ## Byte order was inferred rather than declared.
   dcUnsupportedRevision = "unsupportedRevision", ## Unknown revision; parsed as the nearest one.
-  dcUnsupportedFormat = "unsupportedFormat", ## Sample format not decodable; trace kept raw.
+  dcUnsupportedFormat = "unsupportedFormat", ## A standard, a sample format or a conversion pair is not supported; an
+                                              ## undecodable trace reads as a zero row.
   dcUnknownBlock = "unknownBlock", ## Block type not defined by the spec; kept raw.
   dcVendorBlock = "vendorBlock", ## Vendor block without a registered decoder; kept raw.
   dcVendorMap = "vendorMap", ## A vendor map is malformed or does not fit the data.
   dcTapeLayout = "tapeLayout", ## Tape marks, labels or block sizes deviate from the spec.
-  dcValidation = "validation", ## A writer found spec-invalid content.
+  dcValidation = "validation", ## An operation refused data or options, an import stopped, or a
+                                ## conversion reported a loss.
   dcMultiplexed = "multiplexed", ## Multiplexed SEG-D data, demultiplexed as it was read.
-  dcCancelled = "cancelled", ## A progress callback cancelled the operation; no output.
+  dcCancelled = "cancelled", ## A `Progress` hook returned false and the operation stopped.
   dcIndexCache = "indexCache", ## An index cache was missing, stale or unreadable; rebuilt.
   dcIndexSampled = "indexSampled" ## A fixed-length SEG-Y index was computed from the file size and a
                                   ## sample of its trace headers checked (`verify = vfSampled`).
@@ -265,9 +269,9 @@ Catalog of problem kinds. The string spellings appear in NIF output and are stab
 
 ## parseSEG/common/diagnostics
 
-Diagnostics: the never-silent, never-interrupting error log.
+Diagnostics: the log that problems in file content are reported in.
 
-Readers run to completion whenever that is physically possible. Every problem becomes a `Diagnostic` in a `DiagLog` instead of an exception that aborts the read. Internal code raises `SegError` subtypes (see `errors`), and `tryRecord` converts them into entries at the record/trace boundary.
+The index walk and the streaming readers record a problem as a `Diagnostic` in a `DiagLog` and go on wherever the rest can be located.
 
 A log serializes to NIF:
 
@@ -880,7 +884,7 @@ Raises nothing.
 
 Exception types shared by all SEG format modules.
 
-Exceptions are internal: readers convert them into diagnostics at the record/trace boundary (see `diagnostics.tryRecord`), so a read never aborts on a format problem.
+Readers and the index walk turn these into diagnostics at the record/trace boundary (see `diagnostics.tryRecord`). Calls that report by exception, such as `readTraces` without a log, raise them.
 
 ### `SegError`
 
@@ -889,7 +893,7 @@ SegError = object of CatchableError
   offset*: int64 = -1        ## Absolute byte offset of the problem; -1 if unknown.
 ```
 
-Base type for every recoverable error raised by this library.
+Base type of the format errors this library raises. `ValueError`, `KeyError`, `IOError`, `OSError` and `SegCancelledError` are not `SegError`s.
 
 ### `SegFormatError`
 
@@ -922,7 +926,7 @@ The rest of the data cannot be located (e.g. an unknown sample format leaves tra
 SegCancelledError = object of CatchableError
 ```
 
-A `Progress` callback returned false: the caller cancelled the operation (`openSeismic`, `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
+A `Progress` callback returned false: the caller cancelled the operation (`openSeismic`, `buildIndex`, `ensureKeys`, `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
 
 ### `raiseFormat`
 
@@ -1183,7 +1187,7 @@ let bar: Progress = proc (done, total: int64): bool =
 Progress = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
 ```
 
-Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex` and `exportHeaders` then raise `SegCancelledError`. Converters report a fatal `dcCancelled`. Transactional path conversions such as `convertFile` leave the destination untouched. Conversions into a caller-supplied sink can leave partial output. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
+Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` then raise `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal `dcCancelled`. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
 
 ### `ProgressStep`
 
