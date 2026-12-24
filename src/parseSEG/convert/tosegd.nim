@@ -42,8 +42,11 @@
 ##   vibrator fields); every other general header block (text, CRS, position,
 ##   additional source info, vendor) is dropped and listed once by type.
 ##   GH#3 (time zero, sizes, recording modes) is dropped.
-## - Trace extensions after THE#1 are kept as raw Rev 2 extensions, up to 14
-##   (the Rev 2 count is one nibble). THE#1's Rev 3 fields (reshoot, group,
+## - Trace header blocks after THE#1 (positions, source, time stamp, vendor)
+##   are dropped and listed once by type: a Rev 2 extension means something
+##   by its position, a Rev 3 block by its type byte, so a reader would take
+##   one for something else. THE#1's receiver station and sensor type are
+##   written to the Rev 2 extension #1; its Rev 3 fields (reshoot, group,
 ##   depth index, extended trace number, sensor moving, physical unit) are
 ##   dropped.
 ## - CSD fields Rev 2 has no place for (numSamples, filter phase and delay,
@@ -131,10 +134,8 @@ type
     rnNoTimeZero          ## Rev 3 target: no GH#1 date, so relative time mode.
     rnTimeZeroFromGh1     ## Rev 3 target: GH#3 time zero from GH#1.
     rnExtensionsDropped   ## Rev 3 target: Rev 2 trace header extensions after #1.
-    rnExtensionsOver15    ## Rev 2 target: trace header blocks after the 15th.
     rnRev3TrailerDropped  ## Rev 2 target: a Rev 3 general trailer.
     rnExt1FieldsDropped   ## Rev 2 target: THE#1 fields Rev 2 lacks.
-    rnBlocksKeptRaw       ## Rev 2 target: Rev 3 trace header blocks kept as raw extensions.
     rnSourceFieldsDropped ## Rev 2 target: Source Description fields Rev 2 lacks.
     rnChannelTypeApprox   ## Rev 2 target: channel types without a Rev 2 code.
     rnTimesRounded        ## Rev 2 target: start/end times rounded to 2 ms.
@@ -156,7 +157,8 @@ type
   Conv = object
     log: DiagLog
     seen: set[RevisionNote]
-    droppedTypes: set[uint8]
+    droppedTypes: set[uint8] # Rev 3 general header block types noted
+    droppedTraceTypes: set[uint8] # and trace header block types
     loc: Location
     opts: SegdConvertOptions
     inexact: int
@@ -543,7 +545,7 @@ proc unwrapTrailer(b: openArray[byte]): Option[seq[SegdTrailerBlock]] =
 proc toRev2(c: var Conv, rec: SegdRecord, fOut: SegdSampleFormat, minor: uint8,
     scan: SegdRecordScan): SegdRecord =
   ## The Rev 2 record headers for Rev 3 `rec`. Each descriptor's
-  ## `traceHeaderExtensions` is what its traces keep (THE#1 plus up to 14).
+  ## `traceHeaderExtensions` is what its traces keep (THE#1 alone).
   let g2o = rec.gh2Rev3
   result = SegdRecord(layout: slRev2, index: rec.index, format: some(fOut),
     revision: SegdRevision(major: 2, minor: minor))
@@ -599,10 +601,7 @@ proc toRev2(c: var Conv, rec: SegdRecord, fOut: SegdSampleFormat, minor: uint8,
   for st in rec.scanTypes:
     var s2 = SegdScanType(layout: slRev2, skew: st.skew)
     for d in st.descriptorsRev3:
-      if int(d.traceHeaderExtensions) > 15:
-        c.note(rnExtensionsOver15, "Rev 2 holds 15 trace header extensions; later Rev 3 " &
-          "blocks are dropped")
-      s2.descriptors.add c.csdToRev2(d, bsiUs, min(d.traceHeaderExtensions, 15))
+      s2.descriptors.add c.csdToRev2(d, bsiUs, min(d.traceHeaderExtensions, 1))
     result.scanTypes.add s2
   # The trailer is read after the traces: the scan says whether it unwraps.
   g2.generalTrailerBlocks = uint16(max(0, scan.rev2Trailer))
@@ -637,13 +636,13 @@ proc traceToRev2(c: var Conv, t: SegdTrace, fIn, fOut: SegdSampleFormat, the: ui
         e.physicalUnit != 0:
       c.note(rnExt1FieldsDropped, "Trace Header Extension #1 fields Rev 2 lacks (reshoot, " &
         "group and depth index, sensor moving, physical unit) are dropped")
-    let keep = min(t.extensions.len div SegdBlockSize, int(the) - 1)
-    result.extensions = t.extensions[0 ..< SegdBlockSize * keep]
-    if keep > 0:
-      c.note(rnBlocksKeptRaw, "Rev 3 trace header blocks after #1 are kept as raw Rev 2 " &
-        "extensions")
-  result.header.traceHeaderExtensions = uint8(ord(result.ext1.isSome) +
-    result.extensions.len div SegdBlockSize)
+  for _, bt in blocks(t.extensions):
+    if bt notin c.droppedTraceTypes:
+      c.droppedTraceTypes.incl bt
+      c.log.report(sevInfo, dcValidation, "Rev 3 trace header blocks of type 0x" &
+        toHex(bt, 2) & " (" & blockTypeName(bt) & ") have no Rev 2 place and are dropped",
+        loc = c.loc)
+  result.header.traceHeaderExtensions = uint8(ord(result.ext1.isSome))
   result.samples = c.samplesFor(t.samples, t.numSamples, t.numSamples, fIn, fOut)
 
 # ----------------------------------------------------- within a layout --

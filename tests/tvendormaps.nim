@@ -15,7 +15,7 @@ import ./utils/testutils
 const here = currentSourcePath().parentDir
 
 proc ctxAcme(): VendorContext =
-  VendorContext(format: skSegd, revision: VendorRevision(major: 2, minor: 1), manufacturer: 13,
+  VendorContext(format: skSegd, revision: VendorRevision(major: 2, minor: 1), manufacturer: 99,
     serial: 77, byteOrder: boBig)
 
 proc decodeInto(reg: VendorRegistry, ctx: VendorContext, area: VendorArea,
@@ -59,7 +59,7 @@ proc main*() =
     doAssert reg.maps.len == 1
     let m = reg.maps[0]
     doAssert m.name == "acme-extended" and m.version == 1 and m.targets.len == 3
-    doAssert m.match.manufacturers == @[13] and m.match.revisions.get.first == VendorRevision(major: 2) and
+    doAssert m.match.manufacturers == @[99] and m.match.revisions.get.first == VendorRevision(major: 2) and
       m.match.revisions.get.last == VendorRevision(major: 2, minor: 1)
     doAssert m.targets[0].fields.len == 9 and m.targets[1].repeats[0].fields.len == 2
     doAssert m.targets[0].fields[5].sentinel == some(0xFFFFFF'i64)
@@ -116,7 +116,7 @@ proc main*() =
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-extended" and l.len == 0
     r2.addMap loadVendorMap("""(.nif27)
-  (vendormap "rival" (version 1) (match (format segd) (rev 2.0 2.1) (manufacturer 13))
+  (vendormap "rival" (version 1) (match (format segd) (rev 2.0 2.1) (manufacturer 99))
     (target (kind extendedHeader) (blockIndex 1) (field y (at 1) (enc u8))))""")
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert l.len == 1 and "equally" in l[0].msg
@@ -124,14 +124,14 @@ proc main*() =
     proc declines(b: openArray[byte], a: VendorArea, c: VendorContext): Option[VendorBlock] {.
         nimcall.} =
       none(VendorBlock)
-    r2.registerVendorDecoder(13, vtExtendedHeader, "declines", declines)
+    r2.registerVendorDecoder(99, vtExtendedHeader, "declines", declines)
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-extended" # a decoder that declines falls through to maps
     proc acmeCode(b: openArray[byte], a: VendorArea, c: VendorContext): Option[VendorBlock] {.
         nimcall.} =
       some VendorBlock(name: "fromCode", fields: @[VendorField(name: "first",
         value: VendorValue(kind: vvInt, intVal: int64(b[0])))])
-    r2.registerVendorDecoder(13, vtExtendedHeader, "acme-code", acmeCode)
+    r2.registerVendorDecoder(99, vtExtendedHeader, "acme-code", acmeCode)
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-code" and blk["first"].intVal == int64(byte('C'))
 
@@ -271,15 +271,38 @@ proc main*() =
     c.revision = VendorRevision(major: 2, minor: 10)
     doAssert r.decodeInto(c, area(vtExternalHeader), [1'u8], blk, l)
 
+  block design_page_example_loads:
+    # The file format sketch of the design page is a map a reader can start from. Seen to
+    # fail with the repeated fields counted from 0 ("(at) must be 1..1000000") and with the
+    # field that holds the count left out ("(ref nChannels) names no field").
+    let page = readFile(here / ".." / "docs" / "design" / "vendor_maps.md")
+    let first = page.find("(.nif27)")
+    doAssert first >= 0
+    var r: VendorRegistry
+    r.addMap loadVendorMap(page.substr(first, page.find("```", first) - 1))
+    doAssert checkVendorMap(r.maps[0]).len == 0
+    var b = newSeq[byte](32)
+    b[15] = 2
+    putBeU32(b, 16, 7)
+    putBeF32(b, 20, 1.5)
+    var blk: VendorBlock
+    var l: DiagLog
+    var c = ctxAcme()
+    c.revision = VendorRevision(major: 3, minor: 0)
+    doAssert r.decodeInto(c, area(vtExtendedHeader, 1), b, blk, l)
+    doAssert l.len == 0, $l[0]
+    doAssert blk["chanId[0]"].intVal == 7 and blk["gain[0]"].floatVal == 1.5 and
+      "gain[1]" in blk
+
   sampleBlock rev3_user_blocks_by_type:
-    # INOVA (manufacturer 50) user blocks 0xB0-0xB8 on every trace of the Rev 3
+    # Manufacturer 50: user blocks 0xB0-0xB8 on every trace of the Rev 3
     # fixture, handed over by block type.
     let d = readSegd(exampleDir / "inova_rev30_5traces.sgd")
     let rec = d.records[0].record
     var r: VendorRegistry
     r.addMap loadVendorMap("""(.nif27)
-  (vendormap "inova-b0" (match (format segd) (rev 3.0 3.1) (manufacturer 50))
-    (target (kind block) (type 0xB0) (where traceHeader) (name inovaB0)
+  (vendormap "user-b0" (match (format segd) (rev 3.0 3.1) (manufacturer 50))
+    (target (kind block) (type 0xB0) (where traceHeader) (name userB0)
       (field first (at 1) (enc u32)) (field kind (at 32) (enc u8)))
     (target (kind block) (type 0x16) (where generalHeader) (name explosive)
       (field depth (at 15) (enc u16) (unit "cm"))))""")

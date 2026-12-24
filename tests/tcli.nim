@@ -293,8 +293,8 @@ proc main*() =
     writeFile(tmp / "broken_map.nif", "(vendormap \"x\" (version 1) (target")
     doAssert "not loaded" in fails(1, "vendormap", "check", tmp / "broken_map.nif")
     doAssert "[does not match]" in ok("vendormap", "list", s63, "--map=" & example)
-    # The shipped map already decodes manufacturer 50's trace block 0xB0; scaffold what it leaves
-    # unmapped (the external header), check the skeleton, apply it, rescan.
+    # The shipped map decodes manufacturer 50's trace blocks 0xB0, 0xB4, 0xB7 and 0xB8;
+    # scaffold what it leaves unmapped (the external header), check the skeleton, apply it, rescan.
     let o = ok("vendormap", "scaffold", inova, "-o", tmp / "inova.nif")
     doAssert "unmapped vendor areas" in o
     let m = readFile(tmp / "inova.nif")
@@ -444,7 +444,8 @@ proc main*() =
     doAssert "the document is empty" in fails(1, "headers", "import", inglewood, tmp / "empty.nif")
     # An empty extra folder adds nothing; the shipped maps are still listed.
     let shipped = ok("vendormap", "list", "--map=" & tmp / "adir")
-    doAssert "mfr09-rev2" in shipped and "mfr50-rev3" in shipped
+    doAssert "mfr09-rev2" in shipped and "mfr50-rev3" in shipped and
+      "mfr50-rev21" in shipped
     doAssert "no unmapped vendor areas" in ok("vendormap", "scaffold", inglewood, "-o",
       tmp / "none.nif")
     doAssert not fileExists(tmp / "none.nif")

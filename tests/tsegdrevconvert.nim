@@ -82,7 +82,8 @@ proc makeRev2(fileNo: int, format: SegdSampleFormat, ns = 52): SegdRecordData =
       t.extensions[0] = byte(k)
     var vals = newSeq[float64](ns)
     for i in 0..<ns:
-      vals[i] = float64((i mod 9) - 4) * (if format in {sd8036, sd8038, sd9036, sd9038}: 1000.0 else: 0.125)
+      vals[i] = float64((i mod 9) - 4) * (if format in {sd8036, sd8038, sd9036,
+          sd9038}: 1000.0 else: 0.125)
     t.samples = newSeq[byte](dataBytes(format, ns))
     encodeSamples(format, vals, t.samples)
     result.traces.add t
@@ -219,7 +220,7 @@ proc main*() =
     let log = convertSegdRevision(src, tmp / "inova_r2.sgd", rev(2, 1))
     doAssert log.clean, $log
     for text in ["type 0x55 (crs)", "type 0x50 (position)", "General Header #3",
-        "kept as raw Rev 2 extensions", "descale multipliers are approximated"]:
+        "trace header blocks of type 0xB0", "descale multipliers are approximated"]:
       doAssert log.has(text, sevInfo), text
     let d = readSegd(tmp / "inova_r2.sgd")
     doAssert d.log.count(sevWarning) + d.log.count(sevError) == 0, $d.log
@@ -253,9 +254,9 @@ proc main*() =
       doAssert t.ext1.get.receiverPointNumber == t3.ext1Rev3.get.receiverPointNumber
       doAssert t.ext1.get.extReceiverLineNumber == t3.ext1Rev3.get.extReceiverLineNumber
       doAssert t.ext1.get.sensorType == t3.ext1Rev3.get.sensorType
-      # Blocks after THE#1 (vendor 0xB0-0xB8 and others) are kept raw.
-      doAssert t3.extensions.len div 32 <= 14
-      doAssert t.extensions == t3.extensions
+      # Blocks after THE#1 (vendor 0xB0-0xB8 and others) are dropped.
+      doAssert t3.extensions.len > 0 and t.extensions.len == 0
+      doAssert t.header.traceHeaderExtensions == 1
     # Back to Rev 3: readable, sizes right, samples intact.
     let back = convertSegdRevision(tmp / "inova_r2.sgd", tmp / "inova_back.sgd", rev(3, 0))
     doAssert back.clean, $back

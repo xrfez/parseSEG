@@ -23,7 +23,7 @@ express, and both go through the same registry.
 ## Matching (when a map applies)
 A map applies to a file when every clause in its `match` holds. Possible clauses: `format`
 (segd/segy), `rev` range, `manufacturer` code (SEG-D GH1 byte 17), `serial` range,
-`textContains` (a SEG-Y textual header substring, e.g. "INOVA"), `hasBlock` (below) and
+`textContains` (a SEG-Y textual header substring, e.g. "ACME"), `hasBlock` (below) and
 `blockType`. If several maps match, the most specific one wins. Ties raise a diagnostic.
 
 The specificity is the number of clauses that hold: one for `format`, `rev`, `manufacturer`
@@ -200,22 +200,23 @@ vendor layout is never cached.
 ## File format sketch (NIF, `.nif27` header)
 ```
 (.nif27)
-(vendormap "inova-g3i-traceblocks" (version 1)
-  (match (format segd) (rev 3.0 3.1) (manufacturer 50))
-  (doc "INOVA user trace-header blocks")
-  (target (kind block) (type 0xB0) (where traceHeader) (name inovaStatus)
-    (field gpsLat   (at 1)  (enc f64) (unit "deg"))
+(vendormap "acme-traceblocks" (version 1)
+  (match (format segd) (rev 3.0 3.1) (manufacturer 99))
+  (doc "ACME (a made-up maker) user trace-header blocks")
+  (target (kind block) (type 0xC5) (where traceHeader) (name acmeStatus)
+    (field battery  (at 1)  (enc f64) (unit "V"))
     (field flags    (at 9)  (enc u8)
       (bits (0 clipped) (1 dead) (2 reversed)))
-    (field unitSn   (at 10) (len 4n) (enc bcd))          ; nibble-addressed, like the spec notes
+    (field caseNo   (at 10) (len 4n) (enc bcd))          ; nibble-addressed, like the spec notes
     (field mode     (at 13) (enc u8)
       (enum (0 "normal") (1 "test") (2 "calibration")))
-    (field tilt     (at 14) (enc i16) (scale 0.01) (unit "deg"))
+    (field warmth   (at 14) (enc i16) (scale 0.01) (unit "C"))
     (field reserved (at 16) (len 16) (enc raw)))
-  (target (kind extendedHeader) (blockIndex 1) (name inovaRecordInfo)
-    (field crewName (at 1) (len 16) (enc ascii) (trim right))
+  (target (kind extendedHeader) (blockIndex 1) (name acmeRecordInfo)
+    (field crewName  (at 1)  (len 15) (enc ascii) (trim right))
+    (field nChannels (at 16) (enc u8))
     (repeat (count (ref nChannels)) (stride 8) (at 17)       ; repeating groups
-      (field chanId (at 0) (enc u32)) (field gain (at 4) (enc f32)))))
+      (field chanId (at 1) (enc u32)) (field gain (at 5) (enc f32)))))
 ```
 - Encodings reuse the spec-note vocabulary (`docs/spec/CONVENTIONS.md`): `u8..u64`, `i8..i64`,
   `u24`/`i24`, `bcd`, `f32`, `f64`, `ibm32`, `ascii`, `ebcdic`, `bits`, `fixedpt (i24.u16 ...)`,
