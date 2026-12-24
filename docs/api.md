@@ -245,12 +245,14 @@ short by another program, or a failed read) ends the import with a fatal diagnos
 
 ## Streaming readers and writers (disk and tape)
 
-`sectionContent(blocks: openArray[seq[byte]]): SectionContent` inspects the first data block
-between two tape marks. When it starts with a storage unit label, the bytes immediately after the
-label or the next block describe the first record. Pass an empty array for an empty section.
+`sectionContent(blocks: openArray[seq[byte]]): SectionContent` inspects the first data blocks
+between two tape marks: pass the first two, or an empty array for an empty section. It reports a
+storage unit label and the first record apart. The record behind a label is in the label's own
+block or, when the label says FIXREC or only NULs and blanks follow it, in the next one.
 
-- `kind` is a `SectionKind` with values `sckLabel`, `sckLabelAndData`, `sckSegd`, `sckSegy`,
-  `sckToc` (SEG-D Table of Contents), `sckEmpty`, and `sckUnknown`.
+- `kind` is a `SectionKind` for the first record, also behind a label: `sckSegd`, `sckSegy` or
+  `sckToc` (SEG-D Table of Contents). Otherwise it is `sckLabel` (a label with no record
+  recognized behind it), `sckEmpty` or `sckUnknown`.
 - `labelKind` gives the label format (`skSegd`, `skSegy` or `skUnknown`). `serialNumber`,
   `revision` and `structure` are the label's trimmed text. `maxShotsPerFieldRecord` holds the
   SEG-D label's maximum between tape marks as text. A blank field or zero leaves it unspecified.

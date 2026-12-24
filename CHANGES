@@ -4,7 +4,8 @@
 
 ### Added
 
-- `sectionContent` identifies a tape section and reports its label fields and first SEG-D shot.
+- `sectionContent` identifies a tape section: its storage unit label with its fields and, apart
+  from it, the first record (SEG-D with its shot, SEG-Y, Table of Contents).
 - `startsSegyFile` identifies a SEG-Y textual header at a tape block boundary.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,

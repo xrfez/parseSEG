@@ -1,10 +1,13 @@
 ## Section classification. Seen failing with the classification, label, first-shot and
 ## textual-header checks removed individually. File-start tests also fail with the
-## text check or the check for C at every card start removed.
+## text check or the check for C at every card start removed. The label cases fail when
+## a FIXREC label's padding, or NULs and blanks behind a label, are taken for the record,
+## and when an unrecognized record replaces the label's kind.
 
-import std/[assertions, options, random]
+import std/[assertions, options, os, random]
 import parseSEG
 import parseSEG/segy/textheader as segytext
+import ./utils/testutils
 
 proc labelBytes(revision, structure, shots: string): seq[byte] =
   result = newSeq[byte](128)
@@ -19,6 +22,23 @@ proc gh1Shot(): seq[byte] =
 proc textHeader(encoding: TextEncoding): seq[byte] =
   let text = initTextHeader(encoding)
   result = @(text.data)
+
+proc writtenSection(label: SegdStorageUnitLabel, shots: openArray[int]): seq[seq[byte]] =
+  ## The blocks before the first tape mark of a tape image that the library's
+  ## SEG-D writer made: the label and one record without traces per shot.
+  let path = scratchDir("parseseg_tsections") / "section.tap"
+  let sink = openTapeImageSink(path)
+  var w = openSegdWriter(sink, label = some(label))
+  for shot in shots:
+    w.writeRecordHeaders(SegdRecord(format: some(sd8058),
+      gh1: SegdGeneralHeader1(fileNumber: shot, formatCode: 8058)))
+    w.endRecord()
+  w.close()
+  sink.close()
+  let src = openTapeImageSource(path)
+  var data: seq[byte]
+  while src.readRecord(data) == rkData: result.add data
+  src.close()
 
 proc main*() =
   block section_kinds:
@@ -55,16 +75,55 @@ proc main*() =
       doAssert summary.firstShot.isNone, "label alone has no first shot"
       doAssert sectionContent([label[0..^2]]).kind == sckUnknown, "short label " & revision
       let data = if kind == skSegd: gh1Shot() else: textHeader(teAscii)
-      for blocks in [@[label, data], @[label & data]]:
+      let padded = label & newSeq[byte](512)
+      var layouts = @[@[label, data], @[padded, data]]
+      if structure != "FIXREC": layouts.add @[label & data]
+      for blocks in layouts:
         let combined = sectionContent(blocks)
-        doAssert combined.kind == sckLabelAndData, "label and data " & revision
+        doAssert combined.kind == (if kind == skSegd: sckSegd else: sckSegy),
+          "record behind label " & revision
         doAssert combined.labelKind == kind and combined.serialNumber == "ABC123", "leading label"
         doAssert combined.firstShot == (if kind == skSegd: some(1036'i64) else: none(int64)),
           "first record after label"
     let label = labelBytes("SD3.1", "RECORD", "")
-    doAssert sectionContent([label, @[0'u8]]).kind == sckLabelAndData, "unidentified data after label"
-    doAssert sectionContent([label & @[0'u8]]).kind == sckLabelAndData, "data attached to label"
-    doAssert sectionContent([label, @[0'u8], gh1Shot()]).firstShot.isNone, "later shot ignored"
+    for (name, blocks) in {
+        "no data": @[label, newSeq[byte](0)], "one byte": @[label, @[0'u8]],
+        "attached byte": @[label & @[0'u8]], "noise": @[label, @[0x81'u8, 0x99]],
+        "attached noise": @[label & @[0x81'u8, 0x99], gh1Shot()],
+        "a later shot": @[label, @[0'u8], gh1Shot()]}:
+      let content = sectionContent(blocks)
+      doAssert content.kind == sckLabel and content.labelKind == skSegd and
+        content.firstShot.isNone, "nothing recognized behind a label: " & name
+    var toc = newSeq[byte](TocHeaderSize)
+    for i, c in TocIdentifier: toc[i] = byte(c)
+    let labelled = sectionContent([label, toc])
+    doAssert labelled.kind == sckToc and labelled.labelKind == skSegd, "contents behind a label"
+    for fill in [0x00'u8, 0x20, 0x40]:
+      var padded = label
+      for i in 0..<100: padded.add fill
+      doAssert sectionContent([padded]).kind == sckLabel, "padding is no record"
+      doAssert sectionContent([padded, gh1Shot()]).firstShot == some(1036'i64),
+        "record behind padding " & $fill
+    # FIXREC padding need not be zeros: here it would read as a record.
+    let fixrec = labelBytes("SD3.1", "FIXREC", "") & gh1Shot()
+    doAssert sectionContent([fixrec]).kind == sckLabel, "FIXREC padding is never the record"
+
+  block written_labels:
+    # Labels, padding and records as the library's own writer lays them out.
+    for (structure, blockSize, shots) in [
+        ("FIXREC", 65536, @[]), ("FIXREC", 65536, @[12]), ("RECORD", 0, @[12])]:
+      let blocks = writtenSection(SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+        structure: structure, maxBlockSize: blockSize, serialNumber: "TAPE01"), shots)
+      doAssert blocks.len == 1 + shots.len, structure & ": blocks written"
+      doAssert blocks[0].len == max(blockSize, 128), structure & ": label block"
+      let content = sectionContent(blocks)
+      doAssert content.labelKind == skSegd and content.structure == structure and
+        content.serialNumber == "TAPE01", "written label"
+      if shots.len == 0:
+        doAssert content.kind == sckLabel and content.firstShot.isNone, "label alone"
+      else:
+        doAssert content.kind == sckSegd and content.firstShot == some(12'i64),
+          structure & ": shot 12"
 
   block first_shot:
     var later = gh1Shot()

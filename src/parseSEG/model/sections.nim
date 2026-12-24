@@ -10,17 +10,18 @@ from ./indexwalk import hasSegyTapeLabel, looksLikeSegdGh1, looksLikeSegyText
 type
   SectionKind* = enum
     ## Content identified at the start of a tape section.
-    sckUnknown      ## The opening bytes did not identify the content.
-    sckEmpty        ## The section had no data blocks.
-    sckLabel        ## A storage unit label alone.
-    sckLabelAndData ## A storage unit label followed by more bytes.
-    sckSegd         ## A SEG-D General Header #1.
-    sckSegy         ## A SEG-Y textual file header.
-    sckToc          ## A SEG-D Table of Contents.
+    sckUnknown ## The opening bytes did not identify the content.
+    sckEmpty   ## The section had no data blocks.
+    sckLabel   ## A storage unit label, with no record recognized behind it.
+    sckSegd    ## The first record is SEG-D.
+    sckSegy    ## The first record is a SEG-Y file header.
+    sckToc     ## The first record is a SEG-D Table of Contents.
 
   SectionContent* = object
-    ## What the opening blocks state about a tape section.
-    kind*: SectionKind              ## What starts the section.
+    ## What the opening blocks state about a tape section: its storage unit
+    ## label (`labelKind` and the text fields) and its first record (`kind`
+    ## and `firstShot`), each when found.
+    kind*: SectionKind              ## The first record, also behind a label.
     labelKind*: SeismicKind         ## The label's format, or skUnknown without a label.
     serialNumber*: string           ## The label's serial number.
     revision*: string               ## The label's revision text, such as SD3.1 or SY2.1.
@@ -44,9 +45,18 @@ func recordContent(head: openArray[byte]): SectionContent {.raises: [].} =
       # GH#2 starts with the same 24-bit field in every revision that has it.
       result.firstShot = some(int64(beU24(head, SegdBlockSize)))
 
+func isPadding(b: openArray[byte]): bool =
+  # NULs and blanks (ASCII or EBCDIC) only; also true of no bytes at all.
+  result = true
+  for x in b:
+    if x notin {0x00'u8, 0x20'u8, 0x40'u8}: return false
+
 func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].} =
-  ## Identifies the section from the first block and, after a separate label, the next block.
-  ## Pass no blocks for an empty section. Only the first SEG-D record's shot is reported.
+  ## Identifies a section's storage unit label and first record from its
+  ## opening blocks. Pass no blocks for an empty section, and otherwise the
+  ## first two: the record behind a label is in the label's own block (from
+  ## byte 129) or, when the label says FIXREC or only NULs and blanks follow
+  ## it, in the next one. Later records are never reported.
   if blocks.len == 0:
     result = SectionContent(kind: sckEmpty)
   else:
@@ -64,12 +74,14 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
         serialNumber: asciiText(head, 51, 62))
       if labelKind == skSegd:
         result.maxShotsPerFieldRecord = asciiText(head, 119, 128)
-      if head.len > TapeLabelSize:
-        result.kind = sckLabelAndData
-        result.firstShot = recordContent(head.toOpenArray(TapeLabelSize, head.high)).firstShot
-      elif blocks.len > 1:
-        result.kind = sckLabelAndData
-        result.firstShot = recordContent(blocks[1]).firstShot
+      var record = SectionContent()
+      if result.structure == "FIXREC" or isPadding(head.toOpenArray(TapeLabelSize, head.high)):
+        if blocks.len > 1: record = recordContent(blocks[1])
+      else:
+        record = recordContent(head.toOpenArray(TapeLabelSize, head.high))
+      if record.kind != sckUnknown:
+        result.kind = record.kind
+        result.firstShot = record.firstShot
 
 func startsSegyFile*(data: openArray[byte]): bool {.raises: [].} =
   ## Tests for a SEG-Y textual file header at a tape block boundary.
