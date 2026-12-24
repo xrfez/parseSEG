@@ -13,6 +13,8 @@ import std/os
 import std/posix except ioctl
 import ./[tapedevice, records]
 
+when not declared(tapeRead):
+  template tapeRead(fd, buf, len: untyped): untyped = posix.read(fd, buf, len)
 when not declared(ioctl):
   from std/posix import ioctl
 
@@ -21,6 +23,9 @@ type
     mt_op: cshort
     mt_count: cint
 
+  MtPos {.importc: "struct mtpos", header: "<sys/mtio.h>".} = object
+    mt_blkno: clong
+
   MtGet {.importc: "struct mtget", header: "<sys/mtio.h>".} = object
     mt_gstat: clong
     mt_fileno: clong
@@ -28,6 +33,7 @@ type
 
 var
   MTIOCTOP {.importc, header: "<sys/mtio.h>".}: culong
+  MTIOCPOS {.importc, header: "<sys/mtio.h>".}: culong
   MTIOCGET {.importc, header: "<sys/mtio.h>".}: culong
   MTFSF {.importc, header: "<sys/mtio.h>".}: cshort
   MTBSF {.importc, header: "<sys/mtio.h>".}: cshort
@@ -76,6 +82,15 @@ proc linuxStatus(t: LinuxTape): TapeStatus =
     atEndOfData: (s and GmtEod) != 0, atEndOfMedium: (s and GmtEot) != 0,
     writeProtected: (s and GmtWrProt) != 0, online: (s and GmtOnline) != 0)
 
+method position*(t: LinuxTape): int64 {.raises: [CatchableError].} =
+  ## Asks the drive for its position with `MTIOCPOS`. Raises `OSError` on ioctl failure
+  ## or `IOError` if the reported address is negative.
+  var pos: MtPos
+  if ioctl(t.fd, MTIOCPOS, addr pos) < 0: t.fail("MTIOCPOS")
+  if pos.mt_blkno < 0:
+    raise newException(IOError, t.name & ": the drive cannot report its position")
+  result = pos.mt_blkno
+
 method status*(t: LinuxTape): TapeStatus {.raises: [CatchableError].} = t.linuxStatus()
   ## The drive's state from the `st` driver.
 
@@ -84,7 +99,7 @@ method readBlock*(t: LinuxTape; buf: var openArray[byte]; n: var int): RecordKin
   ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
   ## drive failure.
   n = 0
-  let got = posix.read(t.fd, if buf.len > 0: addr buf[0] else: nil, buf.len)
+  let got = tapeRead(t.fd, if buf.len > 0: addr buf[0] else: nil, buf.len)
   if got > 0:
     n = got
     result = rkData

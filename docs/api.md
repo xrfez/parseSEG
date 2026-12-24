@@ -27,6 +27,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/io/records](#parsesegiorecords): Record I/O: the medium-independent layer between storage and the SEG format codecs.
 - [parseSEG/io/tape_linux](#parsesegiotape_linux): Linux SCSI tape drives through the `st(4)` driver.
 - [parseSEG/io/tape_windows](#parsesegiotape_windows): Windows tape drives through the Win32 tape API (`\\.\TAPE0`).
+- [parseSEG/io/tapeappend](#parsesegiotapeappend): Locate and recheck a tape append point using the drive's own position.
 - [parseSEG/io/tapedevice](#parsesegiotapedevice): Tape drives as record sources and sinks.
 - [parseSEG/io/tapeimage](#parsesegiotapeimage): Tape-image files in the SIMH `.tap` format, which preserve record lengths and tape marks.
 - [parseSEG/model/edit](#parsesegmodeledit): In-place header edits on disk, with an undo journal.
@@ -2410,6 +2411,16 @@ Opens a tape drive. Raises `OSError` if the device cannot be opened.
 
 Raises: OSError.
 
+### `position`
+
+```nim fragment
+method position(t: LinuxTape): int64
+```
+
+Asks the drive for its position with `MTIOCPOS`. Raises `OSError` on ioctl failure or `IOError` if the reported address is negative.
+
+Raises: CatchableError.
+
 ### `status`
 
 ```nim fragment
@@ -2576,6 +2587,16 @@ Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tap
 
 Raises: CatchableError.
 
+### `position`
+
+```nim fragment
+method position(t: WindowsTape): int64
+```
+
+Queries the logical position. A failed query forgets the file number and raises `OSError`. A position outside the signed 64-bit range raises `IOError`.
+
+Raises: CatchableError.
+
 ### `status`
 
 ```nim fragment
@@ -2595,6 +2616,55 @@ method close(t: WindowsTape)
 Closes the drive without rewinding.
 
 Raises: CatchableError.
+
+## parseSEG/io/tapeappend
+
+Locate and recheck a tape append point using the drive's own position. Only matching positions permit a write. A read can only rule it out. If the drive reports a wrong position, a write can overwrite recorded data.
+
+### `TapeAppendKind`
+
+```nim fragment
+TapeAppendKind = enum
+  takClosingMarks,          ## Two or more closing marks. Keep the first.
+  takBlank,                 ## Blank tape at the beginning.
+  takSingleMark,            ## One closing mark. Keep it as the separator.
+  takUnterminated            ## Data ends without a mark. Write a separator before appending data.
+```
+
+The closing pattern at the end of recorded data.
+
+### `TapeAppendPoint`
+
+```nim fragment
+TapeAppendPoint = object
+  kind*: TapeAppendKind      ## Closing pattern at the append point.
+  endPosition*: int64        ## Blocks and marks on the tape.
+  position*: int64           ## Blocks and marks to keep before the first write.
+  sectionNumber*: int        ## Last nonempty section from one, zero if none, -1 if unknown.
+  blocks*: seq[seq[byte]]    ## Up to three opening blocks of that section for `sectionContent`.
+```
+
+The end of recorded data and the opening blocks needed to identify its last section.
+
+### `findAppendPoint`
+
+```nim fragment
+proc findAppendPoint(dev: TapeDevice): TapeAppendPoint
+```
+
+Jumps to the end of recorded data and checks the closing marks against the drive's position. Reads up to three opening blocks of the last nonempty section. Leaves the head after the first closing mark or at the end if there are none. Raises `IOError` with the reason if the drive cannot report a position, does not count marks or fails a check. On failure the head position is unspecified. Call `proveAppendPoint` with the result immediately before writing.
+
+Raises: IOError.
+
+### `proveAppendPoint`
+
+```nim fragment
+proc proveAppendPoint(dev: TapeDevice; point: TapeAppendPoint)
+```
+
+Pass the unchanged result of `findAppendPoint` for this tape. Jumps back to the recorded end, compares its position, steps back over any surplus closing marks and verifies the append position without reading. Write only after success. A mismatch or drive failure raises `IOError` and leaves the head position unspecified.
+
+Raises: IOError.
 
 ## parseSEG/io/tapedevice
 
@@ -2641,7 +2711,7 @@ TapeDevice = ref object of RootObj
   name*: string              ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
 ```
 
-Base type of tape drives. A custom drive derives from it and overrides `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceFiles`, `status` and `close`.
+Base type of tape drives. A custom drive derives from it and overrides `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`.
 
 ### `readBlock`
 
@@ -2700,6 +2770,16 @@ method spaceFiles(d: TapeDevice; count: int)
 ```
 
 Positive `count`: skips forward past `count` tape marks. Negative: moves backward over `-count` tape marks and stops on their BOT side. Raises `TapeEndError` if a boundary is reached before all marks are found.
+
+Raises: CatchableError.
+
+### `position`
+
+```nim fragment
+method position(d: TapeDevice): int64
+```
+
+Returns the drive's count of blocks and tape marks before the head, zero at the start. Raises on failure. Devices without a position query raise `IOError`.
 
 Raises: CatchableError.
 
@@ -2981,6 +3061,16 @@ method spaceFiles(t: MemoryTape; count: int)
 ```
 
 Raises `IOError` when the tape ends first.
+
+Raises: CatchableError.
+
+### `position`
+
+```nim fragment
+method position(t: MemoryTape): int64
+```
+
+Returns the index of the next item, counting both blocks and marks.
 
 Raises: CatchableError.
 

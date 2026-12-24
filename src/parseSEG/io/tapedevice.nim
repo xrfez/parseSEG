@@ -30,8 +30,8 @@ type
 
   TapeDevice* = ref object of RootObj
     ## Base type of tape drives. A custom drive derives from it and overrides
-    ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceFiles`,
-    ## `status` and `close`.
+    ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`,
+    ## `spaceFiles`, `position`, `status` and `close`.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
 
 method readBlock*(d: TapeDevice; buf: var openArray[byte]; n: var int): RecordKind {.
@@ -63,6 +63,11 @@ method spaceFiles*(d: TapeDevice; count: int) {.base, raises: [CatchableError].}
   ## backward over `-count` tape marks and stops on their BOT side.
   ## Raises `TapeEndError` if a boundary is reached before all marks are found.
   raiseAssert "spaceFiles not implemented for this device"
+
+method position*(d: TapeDevice): int64 {.base, raises: [CatchableError].} =
+  ## Returns the drive's count of blocks and tape marks before the head, zero at the start.
+  ## Raises on failure. Devices without a position query raise `IOError`.
+  raise newException(IOError, d.name & ": the drive cannot report its position")
 
 method status*(d: TapeDevice): TapeStatus {.base, raises: [CatchableError].} =
   ## Queries the drive state.
@@ -252,6 +257,11 @@ method spaceFiles*(t: MemoryTape; count: int) {.raises: [CatchableError].} =
         raise newException(TapeEndError, t.name & ": beginning of tape while spacing backward")
       dec t.pos
       if t.items[t.pos].kind == tiMark: inc left
+
+method position*(t: MemoryTape): int64 {.raises: [CatchableError].} =
+  ## Returns the index of the next item, counting both blocks and marks.
+  t.clampHead()
+  result = t.pos
 
 method status*(t: MemoryTape): TapeStatus {.raises: [CatchableError].} =
   ## The head's position; `atEndOfMedium` once `capacity` is reached.

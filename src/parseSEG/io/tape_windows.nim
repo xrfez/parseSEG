@@ -29,6 +29,7 @@ const
   TapeSpaceEndOfData = 4'i32
   TapeSpaceFilemarks = 6'i32
   TapeAbsolutePosition = 0'i32
+  TapeLogicalPosition = 1'i32
   TapeFilemarks = 1'i32
   GetTapeMediaInformation = 0'i32
 
@@ -156,6 +157,16 @@ method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
       t.check(code, "space filemarks")
       t.moveFileNumber(count)
       if count > 0: t.positionStatus = ErrorFilemarkDetected
+
+method position*(t: WindowsTape): int64 {.raises: [CatchableError].} =
+  ## Queries the logical position. A failed query forgets the file number and raises
+  ## `OSError`. A position outside the signed 64-bit range raises `IOError`.
+  var partition, low, high: DWORD
+  let code = getTapePosition(t.h, TapeLogicalPosition, addr partition, addr low, addr high)
+  if code != 0: t.check(code, "GetTapePosition")
+  if high < 0:
+    raise newException(IOError, t.name & ": the logical tape position exceeds int64")
+  result = (int64(high) shl 32) or int64(cast[uint32](low))
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
   ## Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown.

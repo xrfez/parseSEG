@@ -6,6 +6,9 @@
 
 - Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
   images through the `TapeDevice` interface.
+- `findAppendPoint` returns the recorded end and append positions, plus the last nonempty
+  section's number and opening blocks. `proveAppendPoint(tape, point)` verifies both positions
+  before writing. Appending requires a drive whose `position` counts blocks and tape marks.
 
 ## 0.30.0
 

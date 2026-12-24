@@ -5,6 +5,7 @@
 
 import std/[assertions, widestrs]
 from std/posix import errno
+import parseSEG/io/[tapedevice, tapeappend, records]
 
 const
   Win32TapeFake = true
@@ -20,6 +21,8 @@ type
 
 var positionMethod, positionError, statusError, readError, writeError, markError: DWORD
 var mediaError, positionQueryError, positionType, blockLow, blockHigh: DWORD
+var medium {.threadvar.}: MemoryTape
+var resetAfterBack: bool
 var offset: int64
 var readSize: int32
 var writeSize = -1'i32
@@ -32,6 +35,14 @@ proc getLastError(): DWORD = readError
 
 proc readFile(h: Handle; buf: pointer; len: DWORD; got: ptr DWORD;
     overlapped: pointer): WINBOOL =
+  if medium != nil:
+    var n: int
+    let item = medium.readBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1), n)
+    readSize = int32(n)
+    readError = case item
+      of rkData: 0
+      of rkTapeMark: 1101
+      of rkEndOfData: 1104
   got[] = readSize
   WINBOOL(readError == 0)
 
@@ -49,7 +60,12 @@ proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DW
 
 proc getTapePosition(h: Handle; kind: DWORD; partition, low, high: ptr DWORD): DWORD =
   positionType = kind
-  if positionQueryError == 0:
+  partition[] = 7
+  if medium != nil:
+    # Even plausible output words cannot authorize a write on a failed query.
+    low[] = DWORD(medium.pos)
+    high[] = 0
+  elif positionQueryError == 0:
     low[] = blockLow
     high[] = blockHigh
   positionQueryError
@@ -59,7 +75,17 @@ proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
   doAssert partition == 0 and immediate == 0
   positionMethod = mode
   offset = (int64(offsetHigh) shl 32) or int64(cast[uint32](offsetLow))
-  positionError
+  if medium != nil:
+    case mode
+    of 4: medium.spaceToEndOfData()
+    of 6:
+      try:
+        medium.spaceFiles(int(offset))
+        if offset < 0 and resetAfterBack: positionQueryError = 1111
+      except TapeEndError:
+        return if offset < 0: 1102 else: 1104
+    else: doAssert false, "unexpected Win32 motion"
+  result = positionError
 
 include ../../src/parseSEG/io/tape_windows
 
@@ -174,6 +200,8 @@ proc testWindowsTapeCount*() =
     readError = code
     doAssert tape.readBlock(buf, n) == rkEndOfData and tape.status.fileNumber == -1,
       "an EOD or EOM read invalidates the count"
+    doAssert tape.status.atEndOfData == (code == 1104) and
+      tape.status.atEndOfMedium == (code == 1100), "only a no-data read is the end of the data"
   tape.rewind()
   readError = 234 # ERROR_MORE_DATA
   doAssertRaises IOError:
@@ -232,3 +260,43 @@ proc testWindowsTapeCount*() =
   doAssert tape.status.fileNumber == -1, "a count that would overflow becomes unknown"
   blockLow = 0
   tape.close()
+
+proc testWindowsAppend*() =
+  ## Dropping GetTapePosition errors loses a bus reset on the last backspace.
+  let tape: TapeDevice = openWindowsTape()
+  defer: tape.close()
+  let a = dataBlock([1'u8])
+  let mark = tapeMark()
+  medium = newMemoryTape(@[a, mark, a, mark, mark])
+  let point = tape.findAppendPoint()
+  doAssert point.sectionNumber == -1 and point.blocks == @[a.data]
+  resetAfterBack = true
+  try:
+    tape.proveAppendPoint(point)
+    doAssert false, "bus reset accepted"
+  except IOError as err:
+    doAssert err.msg == "The tape is not where it was left. Nothing was written."
+  doAssert medium.pos == 4 and positionQueryError == 1111
+  resetAfterBack = false
+  positionQueryError = 0
+  tape.proveAppendPoint(point)
+  doAssert medium.pos == 4
+  medium = nil
+  readError = 0
+  readSize = 0
+  blockLow = low(int32)
+  blockHigh = 1
+  doAssert tape.position() == 0x1_8000_0000'i64 and positionType == 1, "logical low/high words"
+  blockHigh = -1
+  try:
+    discard tape.position()
+    doAssert false, "negative logical position accepted"
+  except IOError: discard
+  blockLow = 0
+  blockHigh = 0
+  for code in [1'i32, 1111'i32]:
+    tape.rewind()
+    positionQueryError = code
+    doAssertRaises OSError: discard tape.position()
+    positionQueryError = 0
+    doAssert tape.status().fileNumber == -1, "logical position error kept the file number"
