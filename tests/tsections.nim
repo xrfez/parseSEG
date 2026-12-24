@@ -2,9 +2,11 @@
 ## textual-header checks removed individually. File-start tests also fail with the
 ## text check or the check for C at every card start removed. The label cases fail when
 ## a FIXREC label's padding, or NULs and blanks behind a label, are taken for the record,
-## and when an unrecognized record replaces the label's kind.
+## and when an unrecognized record replaces the label's kind. The text without cards
+## fails without the binary header test in the same block, in the next one, or the
+## SEG-2 check before it.
 
-import std/[assertions, options, os, random]
+import std/[assertions, options, os, random, sequtils]
 import parseSEG
 import parseSEG/segy/textheader as segytext
 import ./utils/testutils
@@ -124,6 +126,46 @@ proc main*() =
       else:
         doAssert content.kind == sckSegd and content.firstShot == some(12'i64),
           structure & ": shot 12"
+
+  block text_without_cards:
+    # The binary header alone says SEG-Y, wherever `detectKind` finds it.
+    let survey = toBytes(readFile(demoDir() / "survey.sgy"))
+    let binary = survey[TextHeaderSize ..< TextHeaderSize + BinaryHeaderSize]
+    let label = labelBytes("SY2.1", "RECORD", "")
+    var cards = newSeq[byte](TextHeaderSize)
+    var free = cards
+    const words = "SEG-Y written by some tool; line 7; no card numbering. "
+    for i in 0..<TextHeaderSize:
+      if i mod segytext.CardWidth == 0: cards[i] = byte('C')
+      free[i] = byte(words[i mod words.len])
+    var lowerCase = textHeader(teAscii)
+    for card in 0..<segytext.CardCount: lowerCase[card * segytext.CardWidth] = byte('c')
+    for (name, text) in {
+        "ASCII blanks": newSeqWith(TextHeaderSize, 0x20'u8),
+        "EBCDIC blanks": newSeqWith(TextHeaderSize, 0x40'u8),
+        "zeros": newSeq[byte](TextHeaderSize), "free text": free,
+        "lower-case c": lowerCase, "NUL-padded cards": cards}:
+      doAssert detectKind(text & binary) == skSegy, name
+      for blocks in [@[text, binary], @[text & binary]]:
+        let content = sectionContent(blocks)
+        doAssert content.kind == sckSegy and content.labelKind == skUnknown,
+          name & " in " & $blocks.len & " blocks"
+      for blocks in [@[label, text, binary], @[label, text & binary], @[label & text, binary],
+          @[label & text & binary]]:
+        let content = sectionContent(blocks)
+        doAssert content.kind == sckSegy and content.labelKind == skSegy,
+          name & " behind a label in " & $blocks.len & " blocks"
+      doAssert sectionContent([text]).kind == sckUnknown, name & " without its binary header"
+      doAssert sectionContent([text, binary[0..^2]]).kind == sckUnknown, name & ", cut header"
+      doAssert sectionContent([text & binary[0..^2]]).kind == sckUnknown, name & ", cut block"
+      doAssert sectionContent([text[0..^2], binary]).kind == sckUnknown, name & ", cut text"
+      doAssert sectionContent([text, newSeq[byte](BinaryHeaderSize)]).kind == sckUnknown,
+        name & " before zeros"
+    # A SEG-2 file whose bytes at 3200 happen to pass as a binary header.
+    var seg2 = toBytes(readFile(demoDir() / "line.sg2"))
+    seg2.setLen TextHeaderSize
+    doAssert detectKind(seg2 & binary) == skSeg2, "SEG-2 head"
+    doAssert sectionContent([seg2 & binary]).kind == sckUnknown, "SEG-2 is not SEG-Y"
 
   block first_shot:
     var later = gh1Shot()

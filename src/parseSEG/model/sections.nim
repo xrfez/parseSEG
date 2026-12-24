@@ -3,8 +3,10 @@
 import std/options
 import ../common/[bcd, endians, seismickind]
 import ../segd/[headers, rev3]
+from ../seg2/headers as seg2headers import isSeg2
+from ../segy/binheader import looksLikeBinaryHeader
 from ../segy/reader import TapeLabelSize
-from ../segy/textheader import CardCount, CardWidth
+from ../segy/textheader import CardCount, CardWidth, TextHeaderSize
 from ./indexwalk import hasSegyTapeLabel, looksLikeSegdGh1, looksLikeSegyText
 
 type
@@ -45,6 +47,23 @@ func recordContent(head: openArray[byte]): SectionContent {.raises: [].} =
       # GH#2 starts with the same 24-bit field in every revision that has it.
       result.firstShot = some(int64(beU24(head, SegdBlockSize)))
 
+func firstRecord(blocks: openArray[seq[byte]], at, skip: int): SectionContent {.raises: [].} =
+  # The record that starts behind the first `skip` bytes of block `at`.
+  result = SectionContent()
+  if at < blocks.len:
+    let data = blocks[at]
+    result = recordContent(data.toOpenArray(skip, data.high))
+    if result.kind == sckUnknown and not isSeg2(data.toOpenArray(skip, data.high)):
+      # The last resort, as in `detectKind`: a plausible binary header behind a
+      # textual header that is not card text, here also in a block of its own.
+      let binaryAt = skip + TextHeaderSize
+      var found = false
+      if data.len > binaryAt:
+        found = looksLikeBinaryHeader(data.toOpenArray(binaryAt, data.high))
+      elif data.len == binaryAt and at + 1 < blocks.len:
+        found = looksLikeBinaryHeader(blocks[at + 1])
+      if found: result.kind = sckSegy
+
 func isPadding(b: openArray[byte]): bool =
   # NULs and blanks (ASCII or EBCDIC) only; also true of no bytes at all.
   result = true
@@ -57,6 +76,11 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
   ## first two: the record behind a label is in the label's own block (from
   ## byte 129) or, when the label says FIXREC or only NULs and blanks follow
   ## it, in the next one. Later records are never reported.
+  ##
+  ## A SEG-Y file whose textual header is not card text (blank, zero-filled,
+  ## free text) is known by its binary header alone, which on tape is the
+  ## block behind the text: with one block it stays `sckUnknown`, and behind
+  ## a label in a block of its own it takes three.
   if blocks.len == 0:
     result = SectionContent(kind: sckEmpty)
   else:
@@ -66,7 +90,7 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
       if isStorageUnitLabel(head): labelKind = skSegd
       elif hasSegyTapeLabel(head): labelKind = skSegy
     if labelKind == skUnknown:
-      result = recordContent(head)
+      result = firstRecord(blocks, 0, 0)
     else:
       # Both label formats place these fields at the same offsets.
       result = SectionContent(kind: sckLabel, labelKind: labelKind,
@@ -75,10 +99,11 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
       if labelKind == skSegd:
         result.maxShotsPerFieldRecord = asciiText(head, 119, 128)
       var record = SectionContent()
-      if result.structure == "FIXREC" or isPadding(head.toOpenArray(TapeLabelSize, head.high)):
-        if blocks.len > 1: record = recordContent(blocks[1])
-      else:
-        record = recordContent(head.toOpenArray(TapeLabelSize, head.high))
+      if result.structure != "FIXREC":
+        record = firstRecord(blocks, 0, TapeLabelSize)
+      if result.structure == "FIXREC" or
+          (record.kind == sckUnknown and isPadding(head.toOpenArray(TapeLabelSize, head.high))):
+        record = firstRecord(blocks, 1, 0)
       if record.kind != sckUnknown:
         result.kind = record.kind
         result.firstShot = record.firstShot

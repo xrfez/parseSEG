@@ -248,7 +248,9 @@ short by another program, or a failed read) ends the import with a fatal diagnos
 `sectionContent(blocks: openArray[seq[byte]]): SectionContent` inspects the first data blocks
 between two tape marks: pass the first two, or an empty array for an empty section. It reports a
 storage unit label and the first record apart. The record behind a label is in the label's own
-block or, when the label says FIXREC or only NULs and blanks follow it, in the next one.
+block or, when the label says FIXREC or only NULs and blanks follow it, in the next one. A SEG-Y
+file whose textual header is not card text (blank, zero-filled, free text) is known by its binary
+header alone, the block behind the text: pass both, and the label's block before them if it has one.
 
 - `kind` is a `SectionKind` for the first record, also behind a label: `sckSegd`, `sckSegy` or
   `sckToc` (SEG-D Table of Contents). Otherwise it is `sckLabel` (a label with no record
