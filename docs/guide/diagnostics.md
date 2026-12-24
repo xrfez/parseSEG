@@ -60,8 +60,8 @@ A `Diagnostic` has:
 `$d` gives a one-line form (`warning badValue @4340 [record.sgd, record 0, field ...]: ...`).
 A `DiagLog` has `len`, `[]`, `items`, `count(severity)`, `hasErrors` (an error or fatal
 entry), `isFatal`, and `toNif` / `writeNif` (and `readDiagnostics` / `parseDiagnostics` to
-read them back). `writeNif` raises `IOError` on a write or final flush failure
-and preserves the earlier diagnostic file.
+read them back). `writeNif` raises `IOError` on a write or final flush failure,
+which leaves the file incomplete.
 
 ## A damaged file, end to end
 

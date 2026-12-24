@@ -1,4 +1,5 @@
-## A final short flush must fail before a path writer publishes its output.
+## A final short flush must fail before a path writer publishes its output,
+## and must be reported by the calls that write into the existing file.
 ## On the original code, plain close published short exports, surveys,
 ## geometry copies (with and without progress), and User Data attachments.
 ## Also exercises the CLI dispatcher for the header and survey writers
@@ -7,19 +8,27 @@
 ## close on the earlier error leaks a descriptor. Publishing on a fatal log
 ## (checking only sevError) replaces the earlier survey output. Leaving a
 ## refused rename untranslated raises OSError where the API expects IOError.
+## A header import into a copy and extractUserData that installed their output
+## by rename replaced a symlink and changed a 0640 file to 0644; with plain
+## close in either (or in copyFileShared) the final flush went unreported.
 
 import std/[assertions, os, strutils]
 
 import parseSEG
 import parseSEG/cli as cli
+import parseSEG/private/sharedfile
 
-import ./utils/testutils
+import ./utils/[inplacefile, testutils]
 
 when defined(posix):
   import std/posix
   import ./utils/filesizelimit
 
-type WriteOutput = proc (dest: string): string {.closure.}
+type
+  WriteOutput = proc (dest: string): string {.closure.}
+  Target = enum
+    keptWhole   ## written beside the output and renamed when complete
+    writtenInto ## written into the existing file, incomplete after a failure
 
 when defined(posix):
   proc openDescriptors(): int =
@@ -31,6 +40,10 @@ proc ioMessage(log: DiagLog): string =
   for entry in log:
     if entry.severity == sevFatal and entry.code == dcIo:
       return entry.msg
+
+proc fatalMessage(log: DiagLog): string =
+  for entry in log:
+    if entry.severity == sevFatal: result = entry.msg
 
 proc ioMessage(write: proc ()): string =
   try:
@@ -44,7 +57,7 @@ proc cliMessage(args: varargs[string]): string =
   result = if status == 1: "failed" else: ""
 
 proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string],
-    flushMessage = "write failed (close)") =
+    flushMessage = "write failed (close)", target = keptWhole) =
   let dest = dir / name
   doAssert write(dest).len == 0, name & ": normal write failed"
   when defined(posix):
@@ -64,15 +77,25 @@ proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string
           failures.add name & ": " & phase & " left a file open"
         if msg.len == 0 or (phase == "final flush" and flushMessage notin msg):
           failures.add name & ": " & phase & " failure was not reported: " & msg
-        if not fileExists(dest) or readFile(dest) != "old file":
-          failures.add name & ": " & phase & " changed the destination"
+        case target
+        of keptWhole:
+          if not fileExists(dest) or readFile(dest) != "old file":
+            failures.add name & ": " & phase & " changed the destination"
+        of writtenInto:
+          if not fileExists(dest) or getFileSize(dest) > limit:
+            failures.add name & ": " & phase & " did not leave the incomplete file"
         for part in walkFiles(dest & ".*.tmp"):
           failures.add name & ": " & phase & " left " & part.extractFilename
+  if target == writtenInto:
+    failures.add replacedParts(dir, name, proc (path: string) =
+      doAssert write(path).len == 0, name & ": normal write failed")
   when defined(posix):
+    # A folder that takes no new file, and a file that takes no write.
     let readOnly = dir / (name & "-readonly")
     createDir(readOnly)
-    let target = readOnly / name
-    writeFile(target, "old file")
+    let existing = readOnly / name
+    writeFile(existing, "old file")
+    setFilePermissions(existing, {fpUserRead})
     let original = getFilePermissions(readOnly)
     setFilePermissions(readOnly, {fpUserRead, fpUserExec})
     try:
@@ -80,7 +103,7 @@ proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string
       if open(probe, readOnly / "probe", fmWrite):
         # Privileged test runners may write here even without directory write permission.
         probe.close()
-      elif write(target).len == 0 or readFile(target) != "old file":
+      elif write(existing).len == 0 or readFile(existing) != "old file":
         failures.add name & ": an output in a read-only directory was not refused"
     finally:
       setFilePermissions(readOnly, original)
@@ -161,9 +184,27 @@ proc main*() =
   let patch = dir / "empty-patch.nif"
   writeFile(patch, "(headers)")
   checkOutput(dir, "import.sgy", proc (dest: string): string =
-    importHeaders(src, patch, ImportOptions(outPath: dest)).log.ioMessage, failures)
+    importHeaders(src, patch, ImportOptions(outPath: dest)).log.fatalMessage, failures,
+    target = writtenInto)
   checkOutput(dir, "import-cli.sgy", proc (dest: string): string =
-    cliMessage("headers", "import", src, patch, "-o", dest), failures, "failed")
+    cliMessage("headers", "import", src, patch, "-o", dest), failures, "failed", writtenInto)
+
+  checkOutput(dir, "shared-copy.sgy", proc (dest: string): string =
+    try:
+      copyFileShared(src, dest)
+    except IOError, OSError:
+      result = getCurrentExceptionMsg(), failures, target = writtenInto)
+
+  block shared_copy_content:
+    let dest = dir / "shared-content.sgy"
+    writeFile(dest, repeat("a longer old file", 5_000))
+    copyFileShared(src, dest)
+    doAssert readFile(dest) == readFile(src)
+    when defined(windows):
+      doAssertRaises(IOError): copyFileShared(dir / "missing.sgy", dest)
+    else:
+      doAssertRaises(OSError): copyFileShared(dir / "missing.sgy", dest)
+    doAssert readFile(dest) == readFile(src), "a missing source changed the destination"
 
   let geometry = initSurveyGeometry()
   checkOutput(dir, "copy.sgy", proc (dest: string): string =
@@ -177,7 +218,8 @@ proc main*() =
   let attachment = UserDataBlock(dataLabel: "blob", blockSize: 13_000, available: 13_000,
     mediumOffset: 0)
   checkOutput(dir, "attachment.bin", proc (dest: string): string =
-    ioMessage(proc () = extractUserData(src, attachment, dest)), failures)
+    ioMessage(proc () = extractUserData(src, attachment, dest)), failures,
+    target = writtenInto)
 
   doAssert failures.len == 0, failures.join("\n")
 

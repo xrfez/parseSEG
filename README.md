@@ -242,9 +242,11 @@ changed values, or another revision), `writeSps` reports one sentence naming
 the record and withholds the whole write, including in lenient mode. A kind
 read with the standard columns is written in those columns.
 
-Header exports, SPS and P1 file writes, geometry copies and SEG-Y User Data
-extractions replace existing output only after the final flush succeeds.
-The same applies to NIF patches, diagnostic logs, vendor-map scaffolds and index caches.
+A disk that fills when the last bytes are written is reported like any other write
+error. Header exports, NIF patches, SPS and P1 files, geometry copies and index caches
+then leave the existing file as it was. A header import into a copy, a SEG-Y User Data
+extraction, a diagnostic log and a vendor-map scaffold are written into the existing file,
+which a failed write leaves incomplete (on Windows a failed import copy is removed).
 A disk sink reports failures that occur while flushing pending records for a header patch.
 
 ## Command line tool

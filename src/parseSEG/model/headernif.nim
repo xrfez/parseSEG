@@ -363,7 +363,8 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   ## differs, through the journaled editor (batched: one journal sync per few
   ## thousand edits). With `opts.outPath`, `path` is copied there first and
   ## the copy is edited (a journal left from an earlier copy is discarded).
-  ## A copy failure leaves any previous output intact.
+  ## A failed copy, its final flush included, is a fatal diagnostic and
+  ## leaves `outPath` incomplete (on Windows it is removed).
   ## A document whose `(standard)`, `(traces)` or `(records)` disagree with
   ## the file is refused unless `opts.force`. Entry errors (unknown fields or
   ## traces) are logged, the first 50 one by one; refused edits are errors.
@@ -558,4 +559,5 @@ proc writeHeaderPatch*(changes: openArray[HeaderChange], path: string) =
       s.add ")"
     s.add ")"
   s.add ")\n"
-  writeFileChecked(path, s)
+  withTempOutput(path, tmp):
+    writeFileChecked(tmp, s)

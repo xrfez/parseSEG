@@ -227,21 +227,30 @@ template withTempOutput*(path: string, temp, body: untyped) =
     if not published: discard tryRemoveFile(temp)
 
 proc writeFileChecked*(path, text: string) {.raises: [IOError].} =
-  ## Writes `text` and replaces `path` after the final flush succeeds.
-  ## An `IOError` leaves an existing file in place.
-  withTempOutput(path, tmp):
-    let f = openFileShared(tmp, fmWrite)
-    withCheckedClose(f, path):
-      f.write text
+  ## `writeFile`, which also raises `IOError` when the final flush or close
+  ## fails. Writes into an existing file (or the target of a link), so its
+  ## mode, owner and links stay; a failed write leaves the file incomplete.
+  let f = openFileShared(path, fmWrite)
+  withCheckedClose(f, path):
+    f.write text
 
 proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
-  ## Copies through a temporary file and replaces `dest` on success.
-  ## Opens the source with `openShared`. On Windows it also copies the
-  ## modification time, as CopyFileW does.
-  let i = openFileShared(source)
+  ## `os.copyFile`, which also raises `IOError` when the final flush or
+  ## close fails. Writes into an existing `dest` (or the target of a link),
+  ## so its mode, owner and links stay; a failed write leaves the file
+  ## incomplete. On Windows `CopyFileW` does not say how it shares the
+  ## source, so there the source is opened by `openShared` (other programs
+  ## may write to, rename and delete it meanwhile), the copy gets the
+  ## source's modification time, as `CopyFileW` gives it, and a partial copy
+  ## is removed when the copy fails.
+  template refuse(what, path: string) =
+    when defined(windows): raise newException(IOError, what & path)
+    else: raiseOSError(osLastError(), path)
+  var i, o: File = nil
+  if not openShared(i, source): refuse("cannot open for reading: ", source)
   defer: close(i)
-  withTempOutput(dest, tmp):
-    let o = openFileShared(tmp, fmWrite)
+  if not open(o, dest, fmWrite): refuse("cannot write ", dest)
+  template copyAll() =
     withCheckedClose(o, dest):
       var buf = newSeq[byte](1 shl 20)
       while true:
@@ -249,5 +258,12 @@ proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
         if n > 0 and o.writeBuffer(addr buf[0], n) != n:
           raise newException(IOError, "write failed: " & dest)
         if n < buf.len: break
-    when defined(windows):
-      setLastModificationTime(tmp, getLastModificationTime(source))
+  when defined(windows):
+    try:
+      copyAll()
+    except IOError:
+      discard tryRemoveFile(dest)
+      raise
+    setLastModificationTime(dest, getLastModificationTime(source))
+  else:
+    copyAll()

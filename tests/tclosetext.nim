@@ -2,13 +2,15 @@
 ## stdio's buffer. The original unchecked flushes returned success with a
 ## short file and replaced the old output when the last byte did not fit.
 ## Ignoring the trailer flush before fsync reproduces the index-cache failure.
+## The log and the vendor map go into the existing file: installed by rename,
+## they replaced a symlink and changed a 0640 file to 0644.
 
 import std/[assertions, os, strutils]
 
 import parseSEG
 import parseSEG/cli as cli
 
-import ./utils/testutils
+import ./utils/[inplacefile, testutils]
 
 when defined(posix):
   import ./utils/filesizelimit
@@ -22,7 +24,8 @@ proc writeOk(write: proc ()): bool =
   except IOError:
     discard
 
-proc testOutput(path: string, write: WriteOutput, failures: var seq[string]) =
+proc testOutput(path: string, write: WriteOutput, failures: var seq[string],
+    writtenInto = false) =
   doAssert write(path) and fileExists(path), path & ": normal write failed"
   when defined(posix):
     let size = int(getFileSize(path))
@@ -32,7 +35,12 @@ proc testOutput(path: string, write: WriteOutput, failures: var seq[string]) =
       accepted = write(path)
     if accepted:
       failures.add path.extractFilename & ": final flush failure was not reported"
-    if not fileExists(path) or readFile(path) != "old file":
+    if writtenInto:
+      if not fileExists(path) or getFileSize(path) != size - 1:
+        failures.add path.extractFilename & ": final flush did not leave the incomplete file"
+      failures.add replacedParts(path.parentDir, path.extractFilename, proc (dest: string) =
+        doAssert write(dest), dest & ": normal write failed")
+    elif not fileExists(path) or readFile(path) != "old file":
       failures.add path.extractFilename & ": final flush changed the destination"
     for part in walkFiles(path & ".*.tmp"):
       failures.add path.extractFilename & ": final flush left " & part.extractFilename
@@ -47,14 +55,14 @@ proc main*() =
   var log: DiagLog
   log.report(sevWarning, dcIo, "test diagnostic")
   testOutput(tmp / "log.nif", proc (path: string): bool =
-    writeOk(proc () = log.writeNif(path)), failures)
+    writeOk(proc () = log.writeNif(path)), failures, writtenInto = true)
 
   let src = tmp / "input.sgy"
   var bytes = readFile(demoDir() / "survey.sgy")
   bytes[TextHeaderSize + 340] = '\x07' # Unassigned binary header byte.
   writeFile(src, bytes)
   testOutput(tmp / "map.nif", proc (path: string): bool =
-    cli.run(@["vendormap", "scaffold", src, "-o", path]) == 0, failures)
+    cli.run(@["vendormap", "scaffold", src, "-o", path]) == 0, failures, writtenInto = true)
 
   var f = openSeismic(src)
   defer: f.close()

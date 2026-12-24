@@ -246,8 +246,8 @@ short by another program, or a failed read) ends the import with a fatal diagnos
 (`dcTruncated` for a cut), not at the document.
 
 ## Streaming readers and writers (disk and tape)
-- `extractUserData(path, block, dest)` streams an attachment to disk and replaces
-  `dest` only after the final flush succeeds. I/O failures raise `IOError`.
+- `extractUserData(path, block, dest)` streams an attachment to disk. I/O
+  failures, the final flush included, raise `IOError` and leave `dest` incomplete.
 - SEG-Y: `openSegy(src)` / `readTrace`, `readSegy(path)`, `openSegyWriter(sink, file, opts)` /
   `writeTrace` / `close`, `initSegyWriteOptions(file, lenient)`. `file.format` is an
   `Option[SampleFormat]` (none for an undefined format code). Named trace values go through
