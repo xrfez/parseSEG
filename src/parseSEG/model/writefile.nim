@@ -291,7 +291,7 @@ type
       ## `rotationApplied` as well.
     time*: float64 = NaN
       ## UTC POSIX seconds the rotation applies to. NaN (the default) writes
-      ## the trace's recording time.
+      ## the trace's shot time.
 
   SegdKeyTrace = object
     keys: TraceKeys
@@ -302,7 +302,6 @@ type
     orientation: Option[TraceOrientation]
     t0Us: int32
     channel: int ## The trace number in its channel set (assigned when kept).
-    recorded: float64 ## This trace's time, or the record's when the trace has none.
     sample0GpsUs: int64
 
   SegdSetChannels = object
@@ -444,7 +443,7 @@ func initTraceOrientation*(rotationX, rotationY, rotationZ: float32,
     refOrientationValid = false, rotationApplied = false,
     rotationNorthApplied = false, time = NaN): TraceOrientation {.inline.} =
   ## An orientation to pass to `writeTrace`. `time` of NaN uses the trace's
-  ## recording time.
+  ## shot time.
   TraceOrientation(rotationX: rotationX, rotationY: rotationY, rotationZ: rotationZ,
     referenceOrientation: referenceOrientation, orientationType: orientationType,
     refOrientationValid: refOrientationValid, rotationApplied: rotationApplied,
@@ -1822,15 +1821,14 @@ proc overrideSegd(t: var SegdTrace, overrides: openArray[HeaderOverride],
     of "vendor": t.vendorOverride(o, field, reg, ctx)
     of "timestamp":
       # Rev 3: the Timestamp block's fields, e.g. the instant of the first sample.
-      var at = -1
-      var a = 0
-      while at < 0 and t.layout == slRev3 and a + SegdBlockSize <= t.extensions.len:
-        if t.extensions[a + SegdBlockSize - 1] == TimestampBlockType: at = a
-        a += SegdBlockSize
+      let at = if t.layout == slRev3: findBlock(t.extensions, TimestampBlockType) else: -1
       if at < 0: refuse(o.name & ": the trace has no Timestamp block")
       var x = decodeBlock[SegdTimestampHeader](
         t.extensions.toOpenArray(at, at + SegdBlockSize - 1))
       x.setOverride(hbSegdTimestamp, field, o)
+      if field == "timeZeroOfData" and x.timeZeroOfData == 0:
+        let channel = traceNumber(t.header, t.ext1Rev3.get(SegdTraceHeaderExt1Rev3()))
+        refuse(o.name & ": zero means not set for trace channel " & $channel)
       let e = x.encoded
       for q in 0 ..< SegdBlockSize: t.extensions[at + q] = e[q]
     else: refuse(o.name & ": SEG-D trace blocks are trace, ext1, vendor and (Rev 3) timestamp")
@@ -1999,10 +1997,10 @@ proc checkOrientation(o: TraceOrientation) =
   if us < -9.0e18 or us > 9.0e18:
     refuse("orientation time does not fit a SEG-D timestamp (" & $o.time & ")")
 
-proc orientationBlock(o: TraceOrientation, recorded: float64): SegdOrientation =
-  let t = if o.time.isNaN: recorded else: o.time
+proc orientationBlock(o: TraceOrientation, shotGpsUs: int64): SegdOrientation =
+  let stamp = if o.time.isNaN: shotGpsUs else: utcUsToGpsUs(int64(round(o.time * 1e6)))
   SegdOrientation(rotationX: o.rotationX, rotationY: o.rotationY, rotationZ: o.rotationZ,
-    referenceOrientation: o.referenceOrientation, timestamp: unixToTimestamp(t),
+    referenceOrientation: o.referenceOrientation, timestamp: stamp,
     orientationType: o.orientationType,
     refOrientationValid: uint8(ord(o.refOrientationValid)),
     rotationApplied: uint8(ord(o.rotationApplied)),
@@ -2297,14 +2295,15 @@ proc flushSegdKeys(s: var WriterState) =
         else: positionBlock(0, 0, NaN, false, 0)
       extBytes.add pos.encoded
     # A position after the source description belongs to the source.
+    let shotGpsUs = p.sample0GpsUs - p.t0Us
     if setSrc[si]:
-      extBytes.add sourceExtBytes(p.keys, fileNo, p.sample0GpsUs - p.t0Us, stanza,
+      extBytes.add sourceExtBytes(p.keys, fileNo, shotGpsUs, stanza,
         stamped, setSrcPos[si])
     if stamped:
       extBytes.add SegdTimestampHeader(timeZeroOfData: p.sample0GpsUs,
         blockType: TimestampBlockType).encoded
     if setOrient[si]:
-      extBytes.add orientationBlock(p.orientation.get, p.recorded).encoded
+      extBytes.add orientationBlock(p.orientation.get, shotGpsUs).encoded
     t.extensions = extBytes
     t.samples = p.samples
     t.overrideSegd(p.overrides)
@@ -2475,11 +2474,7 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
     if o.name.startsWith("timestamp."):
       probe.extensions = @(SegdTimestampHeader(blockType: TimestampBlockType).encoded)
       break
-  for o in overrides:
-    if o.name == "timestamp.timeZeroOfData" and
-        ((o.value.kind == fvInt and o.value.intVal == 0) or
-        (o.value.kind == fvFloat and o.value.floatVal == 0)):
-      refuse(o.name & ": zero means not set for trace channel " & $num)
+  probe.header.traceNumber = num
   probe.overrideSegd(overrides)
   var raw = newSeq[byte](dataBytes(s.segdOpts.format, n))
   encodeSamples(s.segdOpts.format, samples, raw)
@@ -2507,7 +2502,7 @@ proc writeSegdKeys[T: SampleType](s: var WriterState, k: TraceKeys, samples: ope
   if not s.segdHaveRec: s.segdExternal = @externalHeader # the record's first trace sets it
   s.segdPending.add SegdKeyTrace(keys: k, channelType: channelType, samples: raw,
     timestampOverride: probe.extensions.len > 0,
-    overrides: ov, orientation: orientation, t0Us: t0, channel: num, recorded: recorded,
+    overrides: ov, orientation: orientation, t0Us: t0, channel: num,
     sample0GpsUs: sampleGps)
   s.segdHaveRec = true
   s.segdRecNo = recNo
@@ -2641,10 +2636,8 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## fields (`SubsetPatch`); the traces carry the file number and, in Rev 3,
   ## their Timestamp block. The override `timestamp.timeZeroOfData` (GPS
   ## microseconds, as stored) of a `writeTrace` sets the trace's Timestamp
-  ## when the trace has one; a trace without a Timestamp is refused. Zero is
-  ## the standard's "not set": it is written as given, and the trace reads
-  ## back at the record's time. A value that does not fit, or an unknown field
-  ## name, is a `ValueError` here.
+  ## when the trace has one. A missing Timestamp or a zero override raises
+  ## `ValueError`, as does a value that does not fit or an unknown field name.
   ##
   ## Nothing of a record is written before it ends. A first trace that
   ## `writeTrace` refuses leaves no record: the caller starts another with
@@ -2732,7 +2725,8 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, src: SeismicFile, trace: i
   ## headers and its own CDP, fold, offset and coordinates. Fields that size
   ## the file (sample counts, channel set references, ...) cannot be
   ## overridden; an unknown field, a value that does not fit it or a missing
-  ## block raises `ValueError` and nothing is written. A `segyRevision`
+  ## block raises `ValueError` and nothing is written. SEG-D also refuses
+  ## zero for `timestamp.timeZeroOfData` in whole records and subsets. A `segyRevision`
   ## whose target cannot hold this trace's count or interval skips it (see
   ## `openSeismicWriter`): nothing is written, and `len` does not count it.
   w.writeLike(src, trace, samples, overrides, nil, GeometryFields())
@@ -2909,9 +2903,9 @@ proc writeTrace*[T: SampleType](w: var SeismicWriter, keys: TraceKeys, samples: 
   ## a source station. An override must leave the shot time in int64 range.
   ## `orientation` (`some` of a `TraceOrientation`, or none) writes one
   ## Orientation header (0x60) last in that trace's extensions. Its
-  ## timestamp is `time` when that is set, otherwise the trace's recording
-  ## time. A trace given none gets no Orientation block, so a file written
-  ## without one is unchanged. Every trace of a channel set must be given an
+  ## timestamp uses `orientation.time` rounded to whole UTC microseconds
+  ## when set, otherwise the trace's shot time. A trace given none gets
+  ## no Orientation block. Every trace of a channel set must be given an
   ## orientation, or none of them: a mix is refused, and the message names
   ## the channel set and the first trace without one (a filler block would
   ## be a fake attitude). Metres or feet are

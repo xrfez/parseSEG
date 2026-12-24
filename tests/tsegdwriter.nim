@@ -16,6 +16,10 @@
 ## - lengths_are_n_times_dt: the window was (N - 1) x dt again (12 samples at
 ##   1 ms wrote 11 ms in the record length and the channel set end; the
 ##   2000 ms file came back as 1998 ms)
+## - zero_like_override: removing the shared override check accepted integer
+##   and floating zero on both the whole-record and subset paths.
+## - orientation_clock: converting the float before rounding to UTC microseconds
+##   put the orientation one second early at the 2017 leap boundary.
 ## - shot_out_of_range: an extreme override accepted an unrepresentable shot.
 ## - stamped_resize: recomputing the stamped end changed 0/0 to 0/3000.
 ## - record_timestamps: keeping the delay in stamped descriptors gave 2500/4500.
@@ -92,6 +96,55 @@ proc openOut(path: string, o: SegdOutputOptions): SeismicWriter =
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdwriter")
+
+  block orientation_clock:
+    # Rounding to the next UTC second also changes the GPS offset here.
+    const NearMidnight = 1_483_228_799.9999995
+    const NewYearUs = 1_483_228_800_000_000'i64
+    var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+    for i in 0..2:
+      var k = initTraceKeys()
+      k.record = 1
+      k.time = NearMidnight + float64(i)
+      k.t0Ms = 2.5
+      if i == 2:
+        k.time += 0.0025
+        k.noteRecordedTime(toFirstSample, NewYearUs + 2_002_500)
+      let att = initTraceOrientation(0, 0, 0, time = if i == 1: NearMidnight else: NaN)
+      w.writeTrace(k, [1'f32, 2], orientation = some(att))
+    var f = openSeismicBytes(w.finishBytes(), "orientation", keys = true)
+    for i, offset in [0, 0, 2_000_000]:
+      let error = f.traceOrientation(i).get.timestamp - utcUsToGpsUs(NewYearUs + offset)
+      doAssert error == 0, "orientation " & $i & " off by " & $error & " us"
+    f.close()
+
+  block zero_like_override:
+    var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
+    for i in 0..1:
+      var k = initTraceKeys()
+      k.record = 1
+      k.time = ShotTime + 60 * float64(i)
+      k.channel = float64(i + 10000)
+      w.writeTrace(k, [1'f32, 2])
+    var f = openSeismicBytes(w.finishBytes(), "stamped")
+    var accepted: seq[string] = @[]
+    for subset in [false, true]:
+      for zero in [headerOverride("timestamp.timeZeroOfData", 0),
+          headerOverride("timestamp.timeZeroOfData", 0.0)]:
+        var u = openSeismicWriterBytes(f, "zero")
+        if subset: u.startSubset(f, [1])
+        else: u.writeTrace(f, 0, [1'f32, 2])
+        try:
+          u.writeTrace(f, 1, [1'f32, 2], [zero])
+          accepted.add (if subset: "subset" else: "whole")
+        except ValueError as e:
+          doAssert e.msg == "timestamp.timeZeroOfData: zero means not set for trace channel 10001",
+            e.msg
+          if subset: u.startSubset(f, [1])
+          u.writeTrace(f, 1, [1'f32, 2])
+        doAssert u.finishBytes().len > 0
+    f.close()
+    doAssert accepted.len == 0, "accepted zero " & $accepted
 
   block timestamp_zero_override:
     var w = openSeismicWriterBytes(opts(2))

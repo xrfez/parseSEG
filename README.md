@@ -144,7 +144,8 @@ its delay. Undated traces start at record time zero plus their channel set's del
 omits Timestamp blocks if those set delays give every trace's start and no Timestamp is overridden.
 With Timestamps, both channel set times are zero. Each trace gives its own shot time
 even when the source station is unknown. A `like:` copy keeps a stamped set's original
-times when the sample count changes.
+times when the sample count changes. Both writers reject zero for
+`timestamp.timeZeroOfData`. Orientation headers default to the shot time.
 Use `firstSampleUs` for the first sample's UTC time on reread, with or without a Timestamp.
 
 ### Edit headers in place

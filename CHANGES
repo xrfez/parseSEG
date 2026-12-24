@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- A SEG-D `like:` copy now raises `ValueError` for a zero `timestamp.timeZeroOfData`
+  override in both whole records and subsets. This matches writing from keys.
+- SEG-D Rev 3 Orientation headers written from keys default to the shot time.
+  Explicit orientation times round to whole UTC microseconds before conversion to GPS.
 - SEG-D Rev 3 records written from keys with Timestamps now have zero channel set start
   and end times. Each trace states its shot time, even without a source station. Rewriting
   the keys keeps the delay and the shot time separate.

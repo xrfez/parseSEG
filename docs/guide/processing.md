@@ -284,6 +284,8 @@ Options and rules:
   negative start still covers the trace. Existing trace header extensions get the new
   count. A Rev 3 channel set with Timestamps keeps its original start and end times
   in both whole records and subsets, including nonzero times from older files.
+  In either case a `timestamp.timeZeroOfData` override requires an existing Timestamp
+  and a nonzero value in GPS microseconds. Otherwise `writeTrace` raises `ValueError`.
   Other sets get the new end time, even when negative. A count of 0 is refused (a
   short-form record length of 000 is indeterminate, not 0), and nothing of that record
   is written. A channel set with no channels is left unchanged. A trace written with its
@@ -503,8 +505,9 @@ are coordinates with units unknown and no `crsText`. A recording time outside 19
 Pass `orientation = some(att)` to give a trace a SEG-D Orientation header (0x60): the three
 rotations and the reference orientation
 in radians, the orientation type and the flags (`initTraceOrientation`). Its timestamp is
-`att.time` when that is set, otherwise the trace's recording time. A trace given none gets
-no Orientation block. Every trace of a channel set
+`att.time` rounded to whole UTC microseconds before conversion to GPS when set. Otherwise
+it uses the trace's shot time, even when `keys.time` describes sample 0. A trace given
+none gets no Orientation block. Every trace of a channel set
 must be given an orientation, or none of them: a mix is refused, and the message names the
 channel set and the first trace without one (a filler block would be a fake attitude).
 NaN or an infinite rotation is
