@@ -218,6 +218,46 @@ Use `sectionContent` to identify a section from its opening blocks and read its 
 first SEG-D shot number when available. `startsSegyFile` recognizes another SEG-Y file at a block
 boundary within a section.
 
+### Append after the recorded data
+
+Call `let point = findAppendPoint(tape)` to locate the end of the recorded data
+the drive can reach, including anything written after an earlier pair of marks. The
+drive's `position()` counts blocks and marks from the start of the tape.
+`point.endPosition` is the count at that end. `point.position` is the count to keep when
+appending.
+
+| Closing pattern | Append position |
+| --- | --- |
+| Two or more closing marks | After the first closing mark |
+| Blank tape | At the beginning |
+| One closing mark | After that mark |
+| Data without a closing mark | At the end of the data |
+
+The result includes up to three opening blocks of the last nonempty section for
+`sectionContent`. Its section number starts at one, is zero on a blank tape or a tape
+with only marks, and can be `-1` when the file number is unknown. The file number
+and the drive's end-of-data status cannot establish where it is safe to write.
+
+Ask for confirmation before writing. Keep the same tape mounted and hold exclusive
+access through the write. Call `proveAppendPoint(tape, point)` with the unchanged
+result immediately before writing. It jumps to the recorded end again, compares the
+position, steps back over any surplus closing marks and checks the append position.
+This works even if the head moved between the two calls. The proof reads no blocks or
+marks. Only a successful proof permits a write. If the tape ends without a mark, its
+last record may be incomplete. In that case write a mark before the first new record.
+
+Neither call writes. A failed check raises `IOError`. Appending requires a drive that
+reports its position and counts each mark as one item. There is no fallback for a drive
+without that capability. Tape images are read-only.
+
+If the drive reports a wrong position, or its end of data stands in front of older data
+(a tape written or erased in its middle), a write can overwrite recorded data. A successful
+proof does not rule out either fault. Before confirming, compare the last section's content (`point.blocks`
+through `sectionContent`) and, where known, `point.sectionNumber` with what the tape should
+hold. On Linux, call `rewind` before `findAppendPoint` to make the number known. It stays
+`-1` past the first section if the driver option `MT_ST_FAST_MTEOM` is set. On Windows it
+is always `-1` past the first section.
+
 ## Survey files: give the traces their geometry
 
 SEG-D 2.x headers usually carry station numbers but no coordinates, and some files not even
