@@ -220,10 +220,11 @@ boundary within a section.
 
 ### Append after the recorded data
 
-Call `let point = findAppendPoint(tape)` to locate the end of all recorded data,
-including anything written after an earlier pair of marks. The drive's `position()`
-counts blocks and marks from the start of the tape. `point.endPosition` is the count
-at the end of the recording. `point.position` is the count to keep when appending.
+Call `let point = findAppendPoint(tape)` to locate the end of the recorded data
+the drive can reach, including anything written after an earlier pair of marks. The
+drive's `position()` counts blocks and marks from the start of the tape.
+`point.endPosition` is the count at that end. `point.position` is the count to keep when
+appending.
 
 | Closing pattern | Append position |
 | --- | --- |
@@ -248,7 +249,14 @@ last record may be incomplete. In that case write a mark before the first new re
 Neither call writes. A failed check raises `IOError`. Appending requires a drive that
 reports its position and counts each mark as one item. There is no fallback for a drive
 without that capability. Tape images are read-only.
-If the drive reports a wrong position, a write can overwrite recorded data.
+
+If the drive reports a wrong position, or its end of data stands in front of older data
+(a tape written or erased in its middle), a write can overwrite recorded data. A successful
+proof does not rule out either fault. Before confirming, compare the last section's content (`point.blocks`
+through `sectionContent`) and, where known, `point.sectionNumber` with what the tape should
+hold. On Linux, call `rewind` before `findAppendPoint` to make the number known. It stays
+`-1` past the first section if the driver option `MT_ST_FAST_MTEOM` is set. On Windows it
+is always `-1` past the first section.
 
 ## Survey files: give the traces their geometry
 

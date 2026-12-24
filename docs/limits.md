@@ -26,6 +26,10 @@
 - **Appending to a tape** requires a drive that reports its position and counts each
   tape mark as one item. `findAppendPoint` checks the closing marks. `proveAppendPoint`
   checks the recorded end and append positions. A tape image is read-only.
+  If the drive reports a wrong position, or its end of data stands in front of older data
+  (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
+  [last section](guide/conversion.md#append-after-the-recorded-data) with what the tape
+  should hold before writing.
 - See the [thread rules](guide/getting-started.md#thread-rules) before sharing an open file.
 
 ## What an error means

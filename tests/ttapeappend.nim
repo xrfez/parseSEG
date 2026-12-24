@@ -2,6 +2,8 @@
 ## requested mark used to permit a write in front of data. Passing only the kind
 ## also let a moved head join two sections. Removing each position comparison
 ## separately breaks the boundary, mark, opening, skip or final position checks.
+## Without its range check the proof moves the head for a point the caller changed, and
+## `low(int64)` ends in an `OverflowDefect`.
 
 import std/[assertions, os, strutils, tempfiles]
 import parseSEG/io/[tapedevice, tapeappend, tapeimage, records]
@@ -22,7 +24,7 @@ type
     tape: MemoryTape
     calls, faultAt, reads, jumps: int
     fault: Fault
-    blank, ignoreMarks, unknown: bool
+    blank, ignoreMarks, unknown, startFailed: bool
 
 proc step(d: Script): Fault =
   inc d.calls
@@ -41,6 +43,7 @@ method spaceToEndOfData(d: Script) {.raises: [CatchableError].} =
   else: d.tape.spaceToEndOfData()
 
 method spaceFiles(d: Script; count: int) {.raises: [CatchableError].} =
+  if count < 0 and d.tape.pos == 0 and d.calls + 1 == d.faultAt: d.startFailed = true
   case d.step()
   of noMove: discard
   of toStart: d.tape.pos = 0
@@ -126,7 +129,8 @@ proc checkAppend(items: seq[TapeItem]; kind: TapeAppendKind; section, at: int;
         d.proveAppendPoint(point)
         d.tape.checkWrite(items, at, point.kind)
         doAssert point == expected, "fault changed the confirmed append point"
-        doAssert fault != failure, "drive failure ignored"
+        # Position zero proves the start, however the backward skip from there fails.
+        doAssert fault != failure or d.startFailed, "drive failure ignored"
       except IOError:
         doAssert d.calls >= i, "fault was never reached"
 
@@ -166,6 +170,7 @@ proc main*() =
     let closed = @[a, mark]
     for (items, call, fault, reason) in [
         (short, 3, boundary, "unexpected boundary"),
+        (short, 3, failure, "drive failure"),
         (short, 5, noMove, "did not advance by one block"),
         (short, 7, noMove, "last section did not end as expected"),
         (long, 11, noMove, "last section did not end as expected"),
@@ -212,6 +217,23 @@ proc main*() =
     tape.writeBlock(b.data)
     doAssert tape.proveFailure(point) == ChangedTape, "changed end accepted"
     doAssert tape.pos == tape.len, "backspaced after an end mismatch"
+
+  block changedPoint:
+    let dev = Script(tape: newMemoryTape(@[a, mark, mark]))
+    let point = dev.findAppendPoint()
+    dev.tape.pos = 1
+    let calls = dev.calls
+    for position in [low(int64), -1'i64, point.endPosition + 1, high(int64)]:
+      var changed = point
+      changed.position = position
+      doAssert dev.proveFailure(changed) == ChangedTape, "accepted position " & $position
+      doAssert dev.calls == calls and dev.tape.pos == 1, "moved for position " & $position
+    for ending in [low(int64), -1'i64, point.position - 1]:
+      var changed = point
+      changed.endPosition = ending
+      doAssert dev.proveFailure(changed) == ChangedTape, "accepted end " & $ending
+      doAssert dev.calls == calls and dev.tape.pos == 1, "moved for end " & $ending
+    dev.proveAppendPoint(point)
 
   block tooLarge:
     let tape = newMemoryTape(@[dataBlock(newSeq[byte](DefaultMaxBlockSize + 1)), mark])

@@ -1,5 +1,7 @@
 ## Exercises Linux tape positioning with scripted MTIOCTOP and MTIOCGET results.
 ## Removing the errno, status, or direction checks misclassifies a failed skip.
+## Accepting only `TapeEndError` at position zero refuses a one-section tape whose file
+## number the driver does not know.
 
 import std/[assertions, strutils]
 import parseSEG/io/[tapedevice, tapeappend, records]
@@ -14,7 +16,7 @@ var
   medium {.threadvar.}: MemoryTape
   fileNumber, blockNumber: clong
   eomAt = -1
-  runToStart, positionFails: bool
+  runToStart, positionFails, fastEom: bool
 
 proc motion(op: cshort; count: int): cint {.raises: [CatchableError].}
 proc tapeRead(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
@@ -45,9 +47,16 @@ proc motion(op: cshort; count: int): cint =
   statusBits = 0
   if op == MTEOM:
     medium.spaceToEndOfData()
-    fileNumber = medium.status().fileNumber
+    # MT_ST_FAST_MTEOM forgets the file number. Otherwise st counts on from a known one.
+    if fastEom: fileNumber = -1
+    elif fileNumber >= 0: fileNumber = medium.status().fileNumber
     blockNumber = -1
     statusBits = GmtEod
+  elif op == MTREW:
+    medium.rewind()
+    fileNumber = 0
+    blockNumber = 0
+    statusBits = GmtBot
   else:
     doAssert op == MTBSF or op == MTFSF
     let forward = op == MTFSF
@@ -58,7 +67,7 @@ proc motion(op: cshort; count: int): cint =
       else:
         medium.spaceFiles(delta)
       # st subtracts the requested count even if the head actually ran on to BOT.
-      fileNumber += delta
+      if fileNumber >= 0: fileNumber += delta
       blockNumber = if forward: 0 else: -1
       if forward: statusBits = GmtEof
     except TapeEndError:
@@ -66,9 +75,10 @@ proc motion(op: cshort; count: int): cint =
         statusBits = GmtEod # BLANK_CHECK leaves ST_EOD until the next motion.
         blockNumber = -1
       else:
-        statusBits = GmtBot
-        fileNumber = 0
+        # st reports block zero as BOT only in file zero. In an unknown file it is GMT_EOF.
+        if fileNumber >= 0: fileNumber = 0
         blockNumber = 0
+        statusBits = if fileNumber == 0: GmtBot else: GmtEof
       result = EIO
 
 proc tapeRead(fd: cint; buf: pointer; len: int): int =
@@ -87,7 +97,7 @@ proc tapeRead(fd: cint; buf: pointer; len: int): int =
       statusBits = 0
       result = n
     of rkTapeMark:
-      inc fileNumber
+      if fileNumber >= 0: inc fileNumber
       blockNumber = 0
       statusBits = GmtEof
       result = 0
@@ -164,6 +174,7 @@ proc testLinuxAppend*() =
     statusBits = 0
     blockNumber = 0
     fileNumber = 0
+    fastEom = false
 
   medium = newMemoryTape(@[a, mark, a, mark, b, c])
   eomAt = 4
@@ -207,3 +218,27 @@ proc testLinuxAppend*() =
     doAssert found.position == items.len and medium.pos == items.len
     tape.proveAppendPoint(found)
     doAssert medium.pos == items.len
+
+  # The file number is unknown after a bus reset until a rewind, and after every
+  # jump with MT_ST_FAST_MTEOM.
+  for fast in [false, true]:
+    fastEom = fast
+    for marks in 0..5:
+      var items = @[a, b]
+      for _ in 1..marks: items.add mark
+      medium = newMemoryTape(items)
+      fileNumber = if fast: 0 else: -1
+      let found = tape.findAppendPoint()
+      let at = 2 + min(marks, 1)
+      let kind = [takUnterminated, takSingleMark, takClosingMarks][min(marks, 2)]
+      doAssert found == TapeAppendPoint(kind: kind, sectionNumber: 1,
+        blocks: @[a.data, b.data], endPosition: items.len, position: at), $found
+      doAssert medium.pos == at and fileNumber == -1
+      tape.proveAppendPoint(found)
+      doAssert medium.pos == at
+
+    medium = newMemoryTape(@[a, mark, b, mark])
+    fileNumber = -1
+    doAssert tape.findAppendPoint().sectionNumber == -1
+    tape.rewind()
+    doAssert tape.findAppendPoint().sectionNumber == (if fast: -1 else: 2)

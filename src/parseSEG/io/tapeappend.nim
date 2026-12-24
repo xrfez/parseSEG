@@ -1,6 +1,7 @@
 ## Locate and recheck a tape append point using the drive's own position.
 ## Only matching positions permit a write. A read can only rule it out.
-## If the drive reports a wrong position, a write can overwrite recorded data.
+## If the drive reports a wrong position, or its end of data stands in front of older data
+## (a tape written or erased in its middle), a write can overwrite recorded data.
 
 import records, tapedevice
 
@@ -13,9 +14,9 @@ type
     takUnterminated ## Data ends without a mark. Write a separator before appending data.
 
   TapeAppendPoint* = object
-    ## The end of recorded data and the opening blocks needed to identify its last section.
+    ## The end of the recorded data the drive can reach, and how its last section opens.
     kind*: TapeAppendKind   ## Closing pattern at the append point.
-    endPosition*: int64     ## Blocks and marks on the tape.
+    endPosition*: int64     ## Blocks and marks before that end.
     position*: int64        ## Blocks and marks to keep before the first write.
     sectionNumber*: int     ## Last nonempty section from one, zero if none, -1 if unknown.
     blocks*: seq[seq[byte]] ## Up to three opening blocks of that section for `sectionContent`.
@@ -47,7 +48,8 @@ proc lastSection(dev: TapeDevice; buf: var seq[byte]; ending: int64; marks: var 
   while true:
     try:
       dev.spaceFiles(-1)
-    except TapeEndError:
+    except CatchableError:
+      # At the start of the tape a driver that lost its file number reports a plain I/O error.
       if dev.position() != 0: raise
       return 0
     let before = dev.position()
@@ -92,9 +94,10 @@ proc restore(dev: TapeDevice; point: TapeAppendPoint) =
     raise newException(IOError, "the head missed the append point")
 
 proc findAppendPoint*(dev: TapeDevice): TapeAppendPoint =
-  ## Jumps to the end of recorded data and checks the closing marks against the
-  ## drive's position. Reads up to three opening blocks of the last nonempty section.
-  ## Leaves the head after the first closing mark or at the end if there are none.
+  ## Jumps to the end of the recorded data the drive can reach and checks the closing
+  ## marks against the drive's position. Reads up to three opening blocks of the last
+  ## nonempty section. Leaves the head after the first closing mark or at the end if
+  ## there are none.
   ## Raises `IOError` with the reason if the drive cannot report a position, does
   ## not count marks or fails a check. On failure the head position is unspecified.
   ## Call `proveAppendPoint` with the result immediately before writing.
@@ -126,8 +129,11 @@ proc proveAppendPoint*(dev: TapeDevice; point: TapeAppendPoint) =
   ## Pass the unchanged result of `findAppendPoint` for this tape. Jumps back to the
   ## recorded end, compares its position, steps back over any surplus closing marks
   ## and verifies the append position without reading. Write only after success.
+  ## A point whose `position` is outside `0..endPosition` raises `IOError` before any move.
   ## A mismatch or drive failure raises `IOError` and leaves the head position unspecified.
   try:
+    if point.position notin 0'i64..point.endPosition:
+      raise newException(IOError, "the append point is not between the start and the end")
     dev.restore(point)
   except CatchableError as err:
     raise newException(IOError, ChangedTape, err)

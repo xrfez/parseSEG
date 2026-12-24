@@ -2619,7 +2619,7 @@ Raises: CatchableError.
 
 ## parseSEG/io/tapeappend
 
-Locate and recheck a tape append point using the drive's own position. Only matching positions permit a write. A read can only rule it out. If the drive reports a wrong position, a write can overwrite recorded data.
+Locate and recheck a tape append point using the drive's own position. Only matching positions permit a write. A read can only rule it out. If the drive reports a wrong position, or its end of data stands in front of older data (a tape written or erased in its middle), a write can overwrite recorded data.
 
 ### `TapeAppendKind`
 
@@ -2638,13 +2638,13 @@ The closing pattern at the end of recorded data.
 ```nim fragment
 TapeAppendPoint = object
   kind*: TapeAppendKind      ## Closing pattern at the append point.
-  endPosition*: int64        ## Blocks and marks on the tape.
+  endPosition*: int64        ## Blocks and marks before that end.
   position*: int64           ## Blocks and marks to keep before the first write.
   sectionNumber*: int        ## Last nonempty section from one, zero if none, -1 if unknown.
   blocks*: seq[seq[byte]]    ## Up to three opening blocks of that section for `sectionContent`.
 ```
 
-The end of recorded data and the opening blocks needed to identify its last section.
+The end of the recorded data the drive can reach, and how its last section opens.
 
 ### `findAppendPoint`
 
@@ -2652,7 +2652,7 @@ The end of recorded data and the opening blocks needed to identify its last sect
 proc findAppendPoint(dev: TapeDevice): TapeAppendPoint
 ```
 
-Jumps to the end of recorded data and checks the closing marks against the drive's position. Reads up to three opening blocks of the last nonempty section. Leaves the head after the first closing mark or at the end if there are none. Raises `IOError` with the reason if the drive cannot report a position, does not count marks or fails a check. On failure the head position is unspecified. Call `proveAppendPoint` with the result immediately before writing.
+Jumps to the end of the recorded data the drive can reach and checks the closing marks against the drive's position. Reads up to three opening blocks of the last nonempty section. Leaves the head after the first closing mark or at the end if there are none. Raises `IOError` with the reason if the drive cannot report a position, does not count marks or fails a check. On failure the head position is unspecified. Call `proveAppendPoint` with the result immediately before writing.
 
 Raises: IOError.
 
@@ -2662,7 +2662,7 @@ Raises: IOError.
 proc proveAppendPoint(dev: TapeDevice; point: TapeAppendPoint)
 ```
 
-Pass the unchanged result of `findAppendPoint` for this tape. Jumps back to the recorded end, compares its position, steps back over any surplus closing marks and verifies the append position without reading. Write only after success. A mismatch or drive failure raises `IOError` and leaves the head position unspecified.
+Pass the unchanged result of `findAppendPoint` for this tape. Jumps back to the recorded end, compares its position, steps back over any surplus closing marks and verifies the append position without reading. Write only after success. A point whose `position` is outside `0..endPosition` raises `IOError` before any move. A mismatch or drive failure raises `IOError` and leaves the head position unspecified.
 
 Raises: IOError.
 
