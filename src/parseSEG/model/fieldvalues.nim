@@ -13,7 +13,7 @@ type
     fvText  ## Character fields.
 
   FieldValue* = object
-    ## A header field's value.
+    ## A header field's value: `intVal`, `floatVal` or `text`, by `kind`.
     case kind*: FieldValueKind
     of fvInt: intVal*: int64
     of fvFloat: floatVal*: float64
@@ -58,7 +58,7 @@ type
     ## Where one header block of a file lies.
     kind*: HeaderBlock
     offset*: int64     ## Medium offset of the block's first byte.
-    size*: int
+    size*: int             ## Bytes in the block.
     order*: ByteOrder
     name*: string      ## The block name as written (`trace`, `gh3`, ...).
     sourceIndex*: int  ## For `hbSegdGhN`: index into `SegdRecord.sourceHeaders`.

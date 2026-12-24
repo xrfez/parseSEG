@@ -134,7 +134,10 @@ proc `=dup`(src: MapPin): MapPin {.error.}
 type
   SeismicFile* = object
     ## An open file with its trace index: a disk file (mapped or unmapped) or
-    ## bytes in memory (`openSeismicBytes`).
+    ## bytes in memory (`openSeismicBytes`). Several threads may read one
+    ## file (samples, headers, keys) at once; `close`, `ensureKeys`,
+    ## `applyGeometry`, `applySurvey` and header edits need it to
+    ## themselves. A file that goes out of scope unmaps itself.
     idx: TraceIndex ## See `index`.
     gr: GeometryReader
       ## SEG-Y: the file's layout resolved for the keys, once, when the index
@@ -329,6 +332,9 @@ proc cutShort*(f: SeismicFile): bool =
   ## again. False for a closed file, on Windows for a cut (a mapped file cannot
   ## be cut; a failed read there is `readFailed`), and when a read failed
   ## with the size unchanged (`readFailed`): that is an I/O error, not a cut.
+  ## A read past a cut does not end the program with `SIGBUS`, except in a
+  ## build with `-d:parseSegNoMapGuard`, where a read past a cut that nothing
+  ## has found yet does. The editor then refuses edits.
   f.mapped and f.map.src.cutShort
 
 proc readFailed*(f: SeismicFile): bool =
@@ -509,12 +515,15 @@ proc openMapped(path: string, twosComplement8015, keys, writable: bool,
 
 proc openSeismic*(path: string, keys = false, progress: Progress = nil,
     opts = OpenOptions()): SeismicFile =
-  ## Maps the disk file `path` read-only, detects SEG-Y, SEG-D or SEG-2, and
-  ## builds the trace index (with per-trace geometry when `keys`). Format
-  ## problems are in `index.log`; an undetectable file gives a fatal
-  ## diagnostic and an empty index. Raises `IOError`/`OSError` if the file
-  ## cannot be opened or mapped. To change headers in place, use
-  ## `openEditor` (`model/edit`).
+  ## Opens the disk file `path` read-only (mapped or unmapped, `opts.access`),
+  ## detects SEG-Y, SEG-D or SEG-2 (`opts.kind` names the standard instead),
+  ## and builds the trace index (24 bytes a trace, plus `TraceKeys`, 184, when
+  ## `keys`). Format problems are in `index.log`; an undetectable file gives a
+  ## fatal diagnostic and an empty index. Raises `IOError`/`OSError` if the
+  ## file cannot be opened or mapped, and `IOError` for a failed unmapped read
+  ## or a file cut short or unreadable while it was opened. To change headers
+  ## in place, use `openEditor` (`model/edit`), which refuses a multiplexed
+  ## SEG-D file.
   ##
   ## `progress` is called about every MiB of the index walk with the bytes
   ## walked and the file's size, and once at the end (a multiplexed file:
@@ -556,6 +565,9 @@ proc openSeismic*(path: string, keys = false, progress: Progress = nil,
   ##
   ## `twosComplement8015` also reads SEG-2 format-3 mantissas as two's
   ## complement.
+  ##
+  ## `vendors`: the `(layout)` entries of the most specific map that applies
+  ## to a SEG-Y file go over its layout (`vendorLayout`).
   openMapped(path, opts.twosComplement8015, keys, false, opts.demuxDir, progress, opts.cache,
     opts.verify, opts.kind, opts.access, opts.vendors)
 
@@ -825,7 +837,7 @@ proc unsafeGuard*(f: SeismicFile): MapGuard {.inline.} =
   if f.mapped: f.map.src.mapGuard else: nil
 
 func isOpen*(f: SeismicFile): bool {.inline.} =
-  ## The file is still mapped (range reads work).
+  ## The file is open (not yet closed), so range reads work.
   f.mapped
 
 proc copyBytes*(f: SeismicFile, offset: int64, n: Natural): seq[byte] =
@@ -1594,7 +1606,9 @@ proc readTracesInto*[T: SampleType](f: SeismicFile, traces: Slice[int], dst: var
   ## file or a tensor without room. A large or scattered read whose pages
   ## are not in memory first asks the OS to read them all ahead (POSIX
   ## `madvise(MADV_WILLNEED)`), so a cold gather waits for the disk once
-  ## rather than once per trace.
+  ## rather than once per trace. That is done for 32 traces or 1 MB and up,
+  ## mapped files only, when the traces probed are not in memory and the
+  ## range does not continue a sequential read.
   f.checkSelection(traces) # before its length is taken: that can overflow
   let count = traces.spanLen
   f.checkReadable(count)
@@ -1839,9 +1853,10 @@ proc readTraces*(f: SeismicFile, traces: Slice[int],
     T: typedesc[SampleType] = float32): Tensor[T] =
   ## `traces` as a new `[traces.len, maxSamples]` tensor (shorter traces are
   ## zero-padded). Raises `ValueError` for traces outside the file (an empty
-  ## range must still start in `0 .. f.len`) or a closed file, and `SegFormatError` (`SegTruncatedError` for samples past
-  ## the end of the file) when a trace cannot be decoded: pass a `log` to
-  ## get zero rows and diagnostics instead.
+  ## range must still start in `0 .. f.len`) or a closed file, and
+  ## `SegFormatError` (`SegTruncatedError` for samples past the end of the
+  ## file), naming the first such trace, when a trace cannot be decoded: pass
+  ## a `log` to get zero rows and diagnostics instead.
   var log: DiagLog
   result = f.readTraces(traces, log, T)
   if log.len > 0: raiseUndecodable(log)
@@ -1888,7 +1903,9 @@ proc applyGeometry*(ix: var TraceIndex, g: GeometryTable, overwrite = false): in
 
 proc applyGeometry*(f: var SeismicFile, g: GeometryTable, overwrite = false): int =
   ## `applyGeometry` on the file's index (its stored keys): the number of
-  ## traces changed. Raises `ValueError` for a file opened without keys.
+  ## traces changed. Line and point are matched rounded to 1/100; a trace
+  ## without a point index also matches index 1. Raises `ValueError` for a
+  ## file opened without keys.
   f.idx.applyGeometry(g, overwrite)
 
 # ------------------------------------------------------------ index cache --
@@ -1930,7 +1947,8 @@ proc saveIndex*(f: SeismicFile, path: string) =
   ## layout (`OpenOptions.vendors`: a cache is read without the map), keys changed by `applyGeometry`/`applySurvey` (the
   ## cache holds the file's own index), a file that changed since it was
   ## opened, a file found cut short or with a failed read (`stopCause`), a file
-  ## in memory (`openSeismicBytes`), or `path` naming the file itself; `IOError`/`OSError` if the cache cannot be written.
+  ## in memory (`openSeismicBytes`), or `path` naming the file itself; `IOError`/`OSError` if the cache cannot be written or read back:
+  ## then nothing is published.
   f.requireOpen()
   if f.inMemory:
     raise newException(ValueError, f.path & " lives in memory, which has no index cache " &

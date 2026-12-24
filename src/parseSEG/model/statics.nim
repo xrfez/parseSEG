@@ -25,7 +25,9 @@ import ../private/[checks, readcache]
 
 type
   TraceStatics* = object
-    ## The elevation and statics fields of one SEG-Y trace, scaled.
+    ## The elevation and statics fields of one SEG-Y trace, scaled; depths and
+    ## elevations in the file's length unit. NaN where unknown, and every
+    ## value for SEG-D, SEG-2 and headers that lie outside the file.
     srcDepth*: float64   ## Source depth below the surface (bytes 49-52; Ext1 57-64).
     rcvDepth*: float64   ## Receiver depth below its surface (Ext1 41-48 only).
     rcvDatum*: float64

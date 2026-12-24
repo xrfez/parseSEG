@@ -220,7 +220,11 @@ proc listTraceHeaders(f: SeismicFile, trace: int): seq[HeaderRow] =
 
 proc traceHeaders*(f: SeismicFile, trace: int): seq[HeaderRow] =
   ## Every header block of trace `trace`, as rows in file order: `trace`,
-  ## `ext1` and any further extensions (see the module documentation).
+  ## `ext1` and any further extensions (`ext2`, ...; SEG-D Rev 3 blocks typed
+  ## by byte 32). Read-only; block and field names are those of `traceField`
+  ## and the editor. Raw bytes of a block: `copyBytes(row.blockOffset,
+  ## row.blockSize)`. A SEG-2 trace gives its fixed fields, then one row per
+  ## keyword string (`field` is the keyword).
   ## Raises `ValueError` for a trace out of range or a closed file.
   result = f.listTraceHeaders(trace)
   f.requireUncut()
@@ -277,8 +281,9 @@ proc listRecordHeaders(f: SeismicFile, record: int): seq[HeaderRow] =
 
 proc recordHeaders*(f: SeismicFile, record: int): seq[HeaderRow] =
   ## Every header block of SEG-D record `record`, as rows in file order:
-  ## general headers, channel set descriptors, skew, extended and external
-  ## headers, and the trailer (see the module documentation). Empty for
+  ## general headers (`gh1`, `gh2`, ...), channel set descriptors
+  ## (`st<s>cs<c>`), skew, `extended` and `external` headers, and the
+  ## `trailer`. Empty for
   ## record 0 of a SEG-Y file, which has no record headers. Raises
   ## `ValueError` for a record out of range or a closed file.
   result = f.listRecordHeaders(record)

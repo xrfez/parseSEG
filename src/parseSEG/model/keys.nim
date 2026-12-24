@@ -428,6 +428,8 @@ proc applyGeometry*(k: var TraceKeys, g: GeometryTable, overwrite = false): bool
   ## unknown, unless `overwrite`), then its offset and midpoint. True if a
   ## value changed: a trace that already holds the table's values is not
   ## changed, with or without `overwrite`.
+  ## Line and point are matched rounded to 1/100, and a trace without a point
+  ## index (0) also matches index 1.
   ## A table z of NaN keeps a known elevation. With `overwrite`, the offset
   ## and midpoint are recomputed from the new coordinates; otherwise only
   ## unknown ones are filled (a signed SEG-Y header offset stays).

@@ -40,7 +40,12 @@ type
     toHeaderSubsec   ## Header clock with a sub-second part (SEG-Y nanoseconds).
 
   TraceKeys* = object
-    ## Geometry of one trace (NaN / 0 where unknown).
+    ## Geometry of one trace (NaN / 0 where unknown), 184 bytes. SEG-Y values
+    ## come through the file's layout. A SEG-D Rev 3 source Position attaches
+    ## only to the Source Description that was chosen as the trace's source,
+    ## not to a later one; a Position in the trace extensions that follows no
+    ## source description is the receiver's, even when the only source
+    ## description is in the general header.
     record*: float64     ## SEG-Y field record number; SEG-D file number.
     ensemble*: float64   ## SEG-Y ensemble (CDP) number; NaN for SEG-D.
     offset*: float64     ## SEG-Y source-receiver offset; NaN for SEG-D.
@@ -97,7 +102,9 @@ type
       ## `delay`: bytes 109-110) times the time scalar (bytes 215-216, Rev 1
       ## and later; 0 means 1). SEG-D uses the channel set's start time. With
       ## a Rev 3 Timestamp and zero set start, it uses sample 0 minus the
-      ## trace's own source time, or zero if sample 0 equals record zero.
+      ## trace's own source time (a zero source time means record zero when
+      ## it follows the trace's named source description), or zero if sample 0
+      ## equals record zero. The same rules apply to relative Timestamps.
       ## SEG-2 uses DELAY × 1000. NaN when the headers cannot give a delay.
     intervalUs*: float64
       ## The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time

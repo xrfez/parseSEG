@@ -90,32 +90,38 @@ proc traceField*(f: SeismicFile, trace: int, name: string): FieldValue =
   ## A trace header field by name, e.g. "trace.sourceX" or
   ## "ext1.receiverLine" (SEG-2: "trace.numSamples", "trace.SAMPLE_INTERVAL").
   ## Raises `ValueError` for an unknown field, a trace
-  ## out of range or a closed file; the message says which.
+  ## out of range or a closed file; the message says which. Raises
+  ## `SegTruncatedError` for a file found cut short (`cutShort`).
   f.lookup(hsTrace, trace, name).required(name)
 
 proc recordField*(f: SeismicFile, record: int, name: string): FieldValue =
   ## A SEG-D record (general header) field by name, e.g. "gh1.formatCode" or
   ## "gh3.sourcePointNumber" (Rev 1/2 source headers). Raises `ValueError`
-  ## for an unknown field or record, or a closed file.
+  ## for an unknown field or record, or a closed file, and
+  ## `SegTruncatedError` for a file found cut short.
   f.lookup(hsRecord, record, name).required(name)
 
 proc fileField*(f: SeismicFile, name: string): FieldValue =
   ## A file-level field by name, e.g. "binary.formatCode" (SEG-Y) or
   ## "file.UNITS" (SEG-2). Raises
-  ## `ValueError` for an unknown field or a closed file.
+  ## `ValueError` for an unknown field or a closed file, and
+  ## `SegTruncatedError` for a file found cut short.
   f.lookup(hsFile, 0, name).required(name)
 
 proc findTraceField*(f: SeismicFile, trace: int, name: string): Option[FieldValue] =
-  ## `traceField` when the trace has the field; none otherwise (e.g. a trace
-  ## without an `ext1` block).
+  ## `traceField` as an `Option`: none when the field cannot be read (an
+  ## unknown name, a trace without that block such as `ext1`, a trace out of
+  ## range). A file found cut short still raises `SegTruncatedError`.
   f.lookup(hsTrace, trace, name).optional
 
 proc findRecordField*(f: SeismicFile, record: int, name: string): Option[FieldValue] =
-  ## `recordField` when the record has the field; none otherwise.
+  ## `recordField` as an `Option`: none when the field cannot be read. A file
+  ## found cut short still raises `SegTruncatedError`.
   f.lookup(hsRecord, record, name).optional
 
 proc findFileField*(f: SeismicFile, name: string): Option[FieldValue] =
-  ## `fileField` when the file has the field; none otherwise.
+  ## `fileField` as an `Option`: none when the field cannot be read. A file
+  ## found cut short still raises `SegTruncatedError`.
   f.lookup(hsFile, 0, name).optional
 
 proc blockKind*(f: SeismicFile, scope: HeaderScope, index: int,
