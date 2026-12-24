@@ -1,5 +1,5 @@
 ## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
-## a link leads nowhere (a file or a heading), when a page cannot be reached from docs/index.md,
+## a link or image leads nowhere (a file or a heading), when a page cannot be reached from docs/index.md,
 ## when README.md grows past `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md
 ## is not what `nim apidoc` writes. The examples of the pages are tests/tdocs.nim's to run.
 ## Use inline Markdown links with a destination on the same line. The guard refuses
@@ -12,6 +12,7 @@
 ## in names, the headings for the revision comparison operators were escaped.
 ## The old page checks rejected a newline-terminated 150-line README, accepted a path in a code
 ## span in place of the index link, and accepted a reference link with a missing destination.
+## Seen failing with `![x](docs/none.png)` in README.md: image targets were not checked.
 
 import std/[os, sequtils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -47,7 +48,7 @@ iterator places(page: string): (Place, string) =
       yield (text, line)
 
 proc links(page: string): seq[string] =
-  ## Local destinations of inline links, including heading fragments.
+  ## Local destinations of inline links and images, including heading fragments.
   for place, line in page.places:
     if place != text:
       continue
@@ -70,7 +71,7 @@ proc links(page: string): seq[string] =
         break
       let open = prose.rfind('[', start, at)
       if open >= start:
-        if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] notin {'!', '\\'}):
+        if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] != '\\'):
           let target = prose[at + 2 ..< stop]
           if target.len > 0 and ":" notin target:
             result.add target
