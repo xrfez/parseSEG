@@ -291,8 +291,8 @@ proc main*() =
     writeFile(tmp / "broken_map.nif", "(vendormap \"x\" (version 1) (target")
     doAssert "not loaded" in fails(1, "vendormap", "check", tmp / "broken_map.nif")
     doAssert "[does not match]" in ok("vendormap", "list", s63, "--map=" & example)
-    # The shipped map already decodes manufacturer 50's trace block 0xB0; scaffold what it leaves
-    # unmapped (the external header), check the skeleton, apply it, rescan.
+    # The shipped map decodes manufacturer 50's trace blocks 0xB0, 0xB4, 0xB7 and 0xB8;
+    # scaffold what it leaves unmapped (the external header), check the skeleton, apply it, rescan.
     let o = ok("vendormap", "scaffold", inova, "-o", tmp / "inova.nif")
     doAssert "unmapped vendor areas" in o
     let m = readFile(tmp / "inova.nif")

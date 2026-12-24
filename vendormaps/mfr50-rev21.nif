@@ -5,8 +5,11 @@
 ; noise, the test results, the test flags, the edit and status bits, the azimuth, the digital sensor serial and
 ; the built-in test: these fields follow the description alone.
 ; APPLIES TO every Rev 2.1 file of this manufacturer code. Rev 3.0 files have a map of their own (mfr50-rev3.nif).
-; READS trace header extensions #2 and #3 (big-endian) and two of the eight extensions #4-#11, which together hold
+; READS trace header extensions #2 and #3 (big-endian) and three of the eight extensions #4-#11, which together hold
 ; a 240-byte SEG-Y style trace header of the maker's own, little-endian.
+; SERIAL NUMBER: extension #2 holds the low three bytes (sensorSerial). The high byte comes from the copy in
+; extension #10, sensorSerialHighByte, shown when it is not 0: it is mostly the maker's own mark, but where it is
+; 0x10 it belongs to the number, so two units may share a sensorSerial and differ only there.
 ; NO VALUE: 0 stands for "none" in every field with a sentinel, so a dead trace (extensions all zero) shows no
 ; field. A tilt, a coordinate or an elevation of exactly 0 is hidden with it.
 ; POSITIONS: Rev 2.1 has no standard place for the receiver position. The three numbers are divided by 100 where
@@ -16,11 +19,14 @@
 ; on an analog and on a digital sensor, and extension #3 does not say which sensor it is (sensorInterface, in
 ; extension #10, does). They have neutral names and no unit; the names of sensorTestFlags give both meanings.
 ; rmsNoise has no unit for the same reason. preampGain is 0 on a digital sensor.
+; OUR READING: the names "DAC updated" and "DAC update failed", "orientation correction on" and "orientation
+; correction not valid", "arithmetic corrected" and "sensor restarted" are our reading of abbreviations in the
+; description, not wording it explains.
 ; LEFT OUT: the lines and points of extension #2 (the standard's extension #1 has them); version numbers; filters,
 ; sweep, shot number and the copies of fields read here; the extended and external headers.
 (vendormap "mfr50-rev21" (version 1)
   (match (format segd) (rev 2.1 2.1) (manufacturer 50))
-  (doc "Manufacturer code 50, SEG-D Rev 2.1: recording device and serial number, GPS lock and start time, receiver position, tilt, gain, noise, sensor tests and error bits from the trace header extensions 2, 3, 7 and 10")
+  (doc "Manufacturer code 50, SEG-D Rev 2.1: recording device and serial number, GPS lock and start time, receiver position, time stamp origin, tilt, gain, noise, sensor tests and error bits from the trace header extensions 2, 3, 7, 10 and 11")
   (target (kind traceExt) (extension 2) (name deviceHeader)
     (field deviceCode (at 13) (enc u8) (sentinel 0)
       (enum (0x10 "G3i RAM") (0x17 "Hawk Aux Unit") (0x20 "G3i PSU") (0x30 "Hawk FSU")
@@ -61,6 +67,7 @@
     ; byte 23 is the kind of gain, 0 on a dead trace: a gain of 0 dB on a live trace is shown
     (field preampGain (at 25) (enc u16) (byteOrder little) (unit "dB") (when (byte 23) (range 1 255))))
   (target (kind traceExt) (extension 10) (name segyHeader10)
+    (field sensorSerialHighByte (at 8) (enc u8) (sentinel 0))
     (field sensorInterface (at 11) (enc u8) (sentinel 0)
       (enum (0x15 "digital sensor, code 0x15") (0x28 "digital sensor, code 0x28")
             (0x30 "node sensor, code 0x30") (0x31 "analog input, code 0x31")
@@ -77,4 +84,8 @@
             (9 "arithmetic corrected") (10 "orientation correction not valid") (11 "DAC updated")
             (12 "sensor tilted") (13 "some samples set to zero")))
     ; the number of the built-in test; each device has a list of its own, so it has no labels
-    (field builtInTest (at 26) (enc u8) (sentinel 0))))
+    (field builtInTest (at 26) (enc u8) (sentinel 0)))
+  (target (kind traceExt) (extension 11) (name segyHeader11)
+    ; the origin of the time stamp; byte 13 is a high byte of the stamp's copy here, 0 without a stamp
+    (field gpsTimeOrigin (at 15) (enc u8) (when (byte 13) (range 1 255))
+      (enum (0 "GPS") (1 "system clock")))))

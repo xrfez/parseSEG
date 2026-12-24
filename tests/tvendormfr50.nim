@@ -209,7 +209,7 @@ proc main*() =
     m3 = maps(3, 0)
     m21 = maps(2, 1)
     blocks3 = [(0xB0, 0), (0xB4, 0x80), (0xB7, 0x60), (0xB8, 0x20)]
-    blocks21 = [(2, 0), (3, 0x20), (7, 0x60), (10, 0xA0)]
+    blocks21 = [(2, 0), (3, 0x20), (7, 0x60), (10, 0xA0), (11, 0xC0)]
     live3 = m3.distinctTrace(blocks3)
     live21 = m21.distinctTrace(blocks21)
 
@@ -247,7 +247,8 @@ proc main*() =
 
   block rev3_every_field:
     m3.checkFields(live3, [
-      want("deviceCode", 0x01), want("sensorSerial", 0x030405), want("gpsTimeLock", 0x18),
+      want("deviceCode", 0x01), want("sensorSerial", 0x030405), want("sensorSerialHighByte", 0x02),
+      want("gpsTimeLock", 0x18),
       want("sensorTilt", 0x191A / 1000 * Deg, "deg"), want("channelOnPort", 0x1B),
       want("rmsNoise", cast[float32](0x0A0B0C0D'u32)), want("sensorTestFlags", 0x14),
       want("traceEditBits", 0x15), want("sensorStatus", 0x1617), want("sensorTest1", 0x0E0F),
@@ -262,7 +263,8 @@ proc main*() =
   block rev3_high_bits_are_not_a_sign:
     # The same bytes with the top bit turned over: only the 64-bit time is signed.
     m3.checkFields(m3.distinctTrace(blocks3, flip = 0x80), [
-      want("deviceCode", 0x81), want("sensorSerial", 0x838485), want("gpsTimeLock", 0x98),
+      want("deviceCode", 0x81), want("sensorSerial", 0x838485), want("sensorSerialHighByte", 0x82),
+      want("gpsTimeLock", 0x98),
       want("sensorTilt", 0x999A / 1000 * Deg, "deg"), want("channelOnPort", 0x9B),
       want("rmsNoise", cast[float32](0x8A8B8C8D'u32)), want("sensorTestFlags", 0x94),
       want("traceEditBits", 0x95), want("sensorStatus", 0x9697), want("sensorTest1", 0x8E8F),
@@ -308,7 +310,8 @@ proc main*() =
   block rev21_every_field:
     # The coordinate scalar is not -100: it is shown, the position is not.
     let common = @[
-      want("deviceCode", 0x0D), want("sensorSerial", 0x0E0F10), want("gpsTimeLock", 0x14),
+      want("deviceCode", 0x0D), want("sensorSerial", 0x0E0F10), want("sensorSerialHighByte", 0xA8),
+      want("gpsTimeLock", 0x14), want("gpsTimeOrigin", 0xCF),
       want("firstSampleTime", float64(0x15161718191A1B1C'i64), "us GPS"),
       want("sensorTilt", 0x3D3E / 1000 * Deg, "deg"), want("channelOnPort", 0x3F),
       want("rmsNoise", cast[float32](0x36373839'u32)), want("sensorTestFlags", 0x35),
@@ -333,7 +336,8 @@ proc main*() =
     var ext = m21.distinctTrace(blocks21, flip = 0x80)
     for i, b in ScalarBytes: ext[m21.at(3, 13 + i)] = b
     m21.checkFields(ext, [
-      want("deviceCode", 0x8D), want("sensorSerial", 0x8E8F90), want("gpsTimeLock", 0x94),
+      want("deviceCode", 0x8D), want("sensorSerial", 0x8E8F90), want("sensorSerialHighByte", 0x28),
+      want("gpsTimeLock", 0x94), want("gpsTimeOrigin", 0x4F),
       want("firstSampleTime", float64(cast[int64](0x95969798999A9B9C'u64)), "us GPS"),
       want("coordScalar", -100),
       want("positionEasting", float64(cast[int32](0xA1A2A3A4'u32)) / 100),
@@ -347,6 +351,14 @@ proc main*() =
       want("digitalSensorSerial", 0x3231302F),
       want("sensorAzimuth", 0x3433 / 10_000 * Deg, "deg"), want("sensorTypeStatus", 0x3938),
       want("builtInTest", 0x3A)])
+
+  block rev21_time_origin:
+    m21.checkLabels(live21, "gpsTimeOrigin", 11, 15,
+      @[(0, "GPS"), (1, "system clock"), (2, "")])
+    # A trace without the stamp's copy states no origin.
+    var ext = live21
+    ext[m21.at(11, 13)] = 0
+    doAssert "gpsTimeOrigin" notin m21.decoded(ext)
 
   block rev21_labels:
     m21.checkLabels(live21, "deviceCode", 2, 13, DeviceLabels)

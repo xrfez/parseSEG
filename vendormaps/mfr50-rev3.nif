@@ -8,15 +8,19 @@
 ; Rev 3.1 files are not decoded.
 ; READS four of the maker's own trace header blocks, by their type byte: 0xB0 (big-endian) and three of the eight
 ; blocks 0xB1-0xB8, which together hold a 240-byte SEG-Y style trace header of the maker's own, little-endian.
+; SERIAL NUMBER: sensorSerial is the low three bytes. The high byte is a field of its own, sensorSerialHighByte,
+; shown when it is not 0: it is mostly the maker's own mark, but where it is 0x10 it belongs to the number, so two
+; units may share a sensorSerial and differ only there.
 ; NO VALUE: 0 stands for "none" in every field with a sentinel, so a dead trace (0xB0 all zero) shows no field. A
 ; tilt of exactly 0 is hidden with it: older files leave these bytes at 0.
 ; DEPENDS ON THE SENSOR: sensorTest1, sensorTest2 and sensorTest3 are different measurements, in different units,
 ; on an analog and on a digital sensor, and block 0xB0 does not say which sensor it is (sensorInterface, in block
 ; 0xB7, does). They have neutral names and no unit; the names of sensorTestFlags give both meanings. rmsNoise has no
 ; unit for the same reason. preampGain is 0 on a digital sensor.
-; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); 0xB0 byte 2, the
-; high byte of the serial number, which is the maker's own mark (where it is 0x10 it belongs to the number, and
-; sensorSerial then lacks it); what the standard's own headers already give (lines, points, coordinates, times);
+; OUR READING: the names "DAC updated" and "DAC update failed", "orientation correction on" and "orientation
+; correction not valid", "arithmetic corrected" and "sensor restarted" are our reading of abbreviations in the
+; description, not wording it explains.
+; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); what the standard's own headers already give (lines, points, coordinates, times);
 ; filters, sweep, shot number and versions; the external header.
 (vendormap "mfr50-rev3" (version 2)
   (match (format segd) (rev 3.0 3.0) (manufacturer 50))
@@ -28,6 +32,7 @@
     (group (when (field deviceCode) (range 1 255))
       ; the serial number of the unit that recorded the trace (README, "The sensor serial")
       (field sensorSerial (at 3) (enc u24) (byteOrder big) (sentinel 0))
+      (field sensorSerialHighByte (at 2) (enc u8) (sentinel 0))
       (field gpsTimeLock (at 24) (enc u8) (sentinel 0)
         (enum (1 "not locked to GPS") (2 "locked to GPS")))
       ; stored in 0.001 radian

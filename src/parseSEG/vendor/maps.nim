@@ -4,7 +4,7 @@
 ## ```
 ## (.nif27)
 ## (vendormap "acme-extended" (version 1)
-##   (match (format segd) (rev 2.0 2.1) (manufacturer 13))
+##   (match (format segd) (rev 2.0 2.1) (manufacturer 99))
 ##   (doc "ACME record info in the SEG-D extended header")
 ##   (target (kind extendedHeader) (blockIndex 1) (name acmeRecordInfo)
 ##     (field crewName (at 1) (len 16) (enc ascii) (trim right))

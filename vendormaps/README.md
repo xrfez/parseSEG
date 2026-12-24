@@ -16,8 +16,11 @@ in the map's `match`), decode a field only under `(when ...)` or in a `(group ..
 |---|---|---|---|
 | `mfr09-rev2.nif` | Geospace GeoRes System (GeoRes Imagine and XTC) files that carry the Acquisition Detail extended header module: the extended header modules and trace header extensions #2 and #3 | SEG-D Rev 2.0 | 9 |
 | `mfr50-rev3.nif` | Trace header extension blocks 0xB0, 0xB4, 0xB7 and 0xB8: recording device and its serial number, GPS lock, start time and its origin, channel, tilt, azimuth, gain, noise, sensor interface and serial number, sensor tests, edit and error bits | SEG-D Rev 3.0 | 50 |
-| `mfr50-rev21.nif` | Trace header extensions #2, #3, #7 and #10: recording device and its serial number, GPS lock, start time, receiver position (Rev 2.1 has no standard place for it), channel, tilt, azimuth, gain, noise, sensor interface and serial number, sensor tests, edit and error bits | SEG-D Rev 2.1 | 50 |
+| `mfr50-rev21.nif` | Trace header extensions #2, #3, #7, #10 and #11: recording device and its serial number, GPS lock, start time and its origin, receiver position (Rev 2.1 has no standard place for it), channel, tilt, azimuth, gain, noise, sensor interface and serial number, sensor tests, edit and error bits | SEG-D Rev 2.1 | 50 |
 | `segy-x100-stations.nif` | SEG-Y files whose textual header says the source and receiver line and point numbers are times 100 in the trace headers: bytes 181-196 read as `rec_line`, `rec_point`, `sht_line`, `sht_point`, divided by 100, and the offset (bytes 37-40) read through the coordinate scalar (`coor4`), as the coordinates are (a `(layout)`, no target) | SEG-Y Rev 0 | none |
+
+The mfr50 maps were checked on files of device code 0x32 only; for other devices and sensors the
+fields named in each map's header follow the description alone.
 
 ## Well-known field names
 
@@ -29,7 +32,8 @@ a trace header extension); the library only decodes them.
 A field named `sensorSerial` holds the serial number of the unit that recorded the trace: a
 node, a field unit or a digitizer module. Keep it in a trace-level block. A controller or
 recorder serial must not use this name. A value that is blank or a declared sentinel is no
-serial. The fields of a map may not overlap, so a unit serial has this one name.
+serial. The fields of a map may not overlap, so a unit serial has this one name. The mfr50 maps
+show the serial's high byte apart, as `sensorSerialHighByte`: two units may differ only there.
 
 ### The first sample time
 

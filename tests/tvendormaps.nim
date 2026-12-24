@@ -15,7 +15,7 @@ import ./utils/testutils
 const here = currentSourcePath().parentDir
 
 proc ctxAcme(): VendorContext =
-  VendorContext(format: skSegd, revision: VendorRevision(major: 2, minor: 1), manufacturer: 13,
+  VendorContext(format: skSegd, revision: VendorRevision(major: 2, minor: 1), manufacturer: 99,
     serial: 77, byteOrder: boBig)
 
 proc decodeInto(reg: VendorRegistry, ctx: VendorContext, area: VendorArea,
@@ -59,7 +59,7 @@ proc main*() =
     doAssert reg.maps.len == 1
     let m = reg.maps[0]
     doAssert m.name == "acme-extended" and m.version == 1 and m.targets.len == 3
-    doAssert m.match.manufacturers == @[13] and m.match.revisions.get.first == VendorRevision(major: 2) and
+    doAssert m.match.manufacturers == @[99] and m.match.revisions.get.first == VendorRevision(major: 2) and
       m.match.revisions.get.last == VendorRevision(major: 2, minor: 1)
     doAssert m.targets[0].fields.len == 9 and m.targets[1].repeats[0].fields.len == 2
     doAssert m.targets[0].fields[5].sentinel == some(0xFFFFFF'i64)
@@ -116,7 +116,7 @@ proc main*() =
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-extended" and l.len == 0
     r2.addMap loadVendorMap("""(.nif27)
-  (vendormap "rival" (version 1) (match (format segd) (rev 2.0 2.1) (manufacturer 13))
+  (vendormap "rival" (version 1) (match (format segd) (rev 2.0 2.1) (manufacturer 99))
     (target (kind extendedHeader) (blockIndex 1) (field y (at 1) (enc u8))))""")
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert l.len == 1 and "equally" in l[0].msg
@@ -124,14 +124,14 @@ proc main*() =
     proc declines(b: openArray[byte], a: VendorArea, c: VendorContext): Option[VendorBlock] {.
         nimcall.} =
       none(VendorBlock)
-    r2.registerVendorDecoder(13, vtExtendedHeader, "declines", declines)
+    r2.registerVendorDecoder(99, vtExtendedHeader, "declines", declines)
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-extended" # a decoder that declines falls through to maps
     proc acmeCode(b: openArray[byte], a: VendorArea, c: VendorContext): Option[VendorBlock] {.
         nimcall.} =
       some VendorBlock(name: "fromCode", fields: @[VendorField(name: "first",
         value: VendorValue(kind: vvInt, intVal: int64(b[0])))])
-    r2.registerVendorDecoder(13, vtExtendedHeader, "acme-code", acmeCode)
+    r2.registerVendorDecoder(99, vtExtendedHeader, "acme-code", acmeCode)
     doAssert r2.decodeInto(ctxAcme(), area(vtExtendedHeader, 1), block1(), blk, l)
     doAssert blk.mapName == "acme-code" and blk["first"].intVal == int64(byte('C'))
 

@@ -201,7 +201,7 @@ vendor layout is never cached.
 ```
 (.nif27)
 (vendormap "acme-traceblocks" (version 1)
-  (match (format segd) (rev 3.0 3.1) (manufacturer 13))
+  (match (format segd) (rev 3.0 3.1) (manufacturer 99))
   (doc "ACME (a made-up maker) user trace-header blocks")
   (target (kind block) (type 0xC5) (where traceHeader) (name acmeStatus)
     (field battery  (at 1)  (enc f64) (unit "V"))
