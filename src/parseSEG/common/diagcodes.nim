@@ -9,8 +9,8 @@ type
     sevInfo = "info"       ## Noteworthy but valid, e.g. a vendor block kept raw.
     sevWarning = "warning" ## Spec-invalid or suspicious, but the data was decoded.
     sevError = "error"
-      ## A part could not be decoded (kept raw, or read as a zero row), or an
-      ## edit was refused.
+      ## A part could not be decoded (kept raw, or read as a zero row), an
+      ## edit was refused, or a write was refused.
     sevFatal = "fatal"
       ## The operation stopped early (I/O failure, truncation, a refusal, a
       ## cancel).
@@ -27,8 +27,9 @@ type
     dcByteOrder = "byteOrder" ## Byte order was inferred rather than declared.
     dcUnsupportedRevision = "unsupportedRevision" ## Unknown revision; parsed as the nearest one.
     dcUnsupportedFormat = "unsupportedFormat"
-      ## A standard, a sample format or a conversion pair is not supported; an
-      ## undecodable trace reads as a zero row.
+      ## A standard, a sample format or a conversion pair is not supported.
+      ## A fatal one is not a zero row. An indexed trace is a zero row only
+      ## on a tolerant read (a log); a strict read raises `SegFormatError`.
     dcUnknownBlock = "unknownBlock" ## Block type not defined by the spec; kept raw.
     dcVendorBlock = "vendorBlock" ## Vendor block without a registered decoder; kept raw.
     dcVendorMap = "vendorMap" ## A vendor map is malformed or does not fit the data.

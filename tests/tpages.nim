@@ -1,5 +1,6 @@
 ## Guard test: the pages people and coding agents read (README.md and docs/) are true. It fails when
-## a link or image leads nowhere (a file or a heading), when a page cannot be reached from docs/index.md,
+## a link or image leads nowhere (a file or a heading),
+## when a page cannot be reached from docs/index.md,
 ## when README.md grows past `ReadmeLines` or does not lead to docs/index.md, and when docs/api.md
 ## is not what `nim apidoc` writes. The examples of the pages are tests/tdocs.nim's to run.
 ## Use inline Markdown links with a destination on the same line. The guard refuses
@@ -13,6 +14,9 @@
 ## The old page checks rejected a newline-terminated 150-line README, accepted a path in a code
 ## span in place of the index link, and accepted a reference link with a missing destination.
 ## Seen failing with `![x](docs/none.png)` in README.md: image targets were not checked.
+## Seen failing with the only README link to docs/index.md replaced by
+## `![docs/index.md](docs/index.md)`, and with that image as the only link from
+## docs/index.md to a page: an image counted as navigation.
 
 import std/[os, sequtils, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -25,11 +29,11 @@ type Place = enum
   fence ## the line that opens or closes a code block
   code  ## a line of a code block
 
-iterator places(page: string): (Place, string) =
-  ## Each line of `page` with where it stands. A block opens with three or more backticks or
+iterator linePlaces(body: string): (Place, string) =
+  ## Each line of `body` with where it stands. A block opens with three or more backticks or
   ## tildes and closes with at least as many of the same; its first word is the language.
   var open = ""
-  for line in readFile(page).splitLines:
+  for line in body.splitLines:
     let bare = line.strip
     var mark = ""
     if bare.startsWith("```") or bare.startsWith("~~~"):
@@ -47,36 +51,51 @@ iterator places(page: string): (Place, string) =
     else:
       yield (text, line)
 
-proc links(page: string): seq[string] =
-  ## Local destinations of inline links and images, including heading fragments.
-  for place, line in page.places:
-    if place != text:
-      continue
-    let bare = line.strip
-    let labelEnd = bare.find(']')
-    doAssert not (bare.startsWith("[") and labelEnd > 0 and bare.continuesWith("]:", labelEnd)),
-      page.extractFilename & " uses a reference-style link definition. Use an inline link"
-    var prose = ""
-    var quoted = false # inside a `code span`, where `[x](y)` is Nim, not a link
-    for c in line:
-      if c == '`':
-        quoted = not quoted
-      elif not quoted:
-        prose.add c
-    var start = 0
-    var at = prose.find("](")
-    while at >= 0:
-      let stop = prose.find(')', at)
-      if stop < 0:
-        break
-      let open = prose.rfind('[', start, at)
-      if open >= start:
-        if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] != '\\'):
-          let target = prose[at + 2 ..< stop]
-          if target.len > 0 and ":" notin target:
-            result.add target
-      start = stop + 1
-      at = prose.find("](", start)
+iterator places(page: string): (Place, string) =
+  for place, line in linePlaces(readFile(page)):
+    yield (place, line)
+
+type Target = object
+  image: bool
+  path: string
+
+proc targets(body, name: string): seq[Target] =
+  ## Inline link and image destinations in `body`, including heading fragments.
+  ## `name` names the page in an error.
+  for place, line in body.linePlaces:
+    if place == text:
+      let bare = line.strip
+      let labelEnd = bare.find(']')
+      doAssert not (bare.startsWith("[") and labelEnd > 0 and bare.continuesWith("]:", labelEnd)),
+        name & " uses a reference-style link definition. Use an inline link"
+      var prose = ""
+      var quoted = false # inside a `code span`, where `[x](y)` is Nim, not a link
+      for c in line:
+        if c == '`':
+          quoted = not quoted
+        elif not quoted:
+          prose.add c
+      var start = 0
+      var at = prose.find("](")
+      while at >= 0:
+        let stop = prose.find(')', at)
+        if stop < 0:
+          break
+        let open = prose.rfind('[', start, at)
+        if open >= start:
+          if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] != '\\'):
+            let target = prose[at + 2 ..< stop]
+            if target.len > 0 and ":" notin target:
+              result.add Target(image: open > 0 and prose[open - 1] == '!', path: target)
+        start = stop + 1
+        at = prose.find("](", start)
+
+proc linkPaths(found: seq[Target]): seq[string] =
+  ## Inline link destinations. An image is not a link: it does not reach a page
+  ## and it is not the README's link to the index.
+  for t in found:
+    if not t.image:
+      result.add t.path
 
 proc headings(page: string): HashSet[string] =
   ## The names a repository page gives the headings of `page`: small letters, "-" for a space,
@@ -115,8 +134,17 @@ proc main*() =
   ]:
     doAssert firstSentence(whole & " More.") == whole, "cut short: " & whole
 
+  let imageLink = "![docs/index.md](docs/index.md)"
+  doAssert targets(imageLink, "fixture").len == 1 and
+    targets(imageLink, "fixture")[0].image and
+    targets(imageLink, "fixture")[0].path == "docs/index.md",
+    "an image target was not collected"
+  doAssert linkPaths(targets(imageLink, "fixture")).len == 0,
+    "an image counted as a link to docs/index.md"
+
   for page in pages:
-    for link in page.links:
+    for t in targets(readFile(page), page.extractFilename):
+      let link = t.path
       let parts = link.split('#')
       let target =
         if parts[0].len == 0:
@@ -133,7 +161,7 @@ proc main*() =
   var next = @[index]
   while next.len > 0:
     let page = next.pop
-    for link in page.links:
+    for link in linkPaths(targets(readFile(page), page.extractFilename)):
       let target = normalizedPath(page.parentDir / link.split('#')[0])
       if target.endsWith(".md") and fileExists(target) and
           not reached.containsOrIncl(target):
@@ -148,7 +176,8 @@ proc main*() =
     inc lineCount
   doAssert lineCount <= ReadmeLines,
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
-  doAssert readme.links.anyIt(normalizedPath(root / it.split('#', maxsplit = 1)[0]) == index),
+  doAssert linkPaths(targets(readFile(readme), readme.extractFilename)).anyIt(
+    normalizedPath(root / it.split('#', maxsplit = 1)[0]) == index),
     "README.md needs an inline link to docs/index.md"
 
   let api = apiText(root)

@@ -142,7 +142,7 @@ proc recordException*(log: var DiagLog; loc: Location; e: ref CatchableError;
     else: (sevError, dcInternal)
   log.report(if fatal: sevFatal else: severity, code, e.msg, offset, loc)
 
-proc raiseUnlocatable*(code: DiagCode; msg: string; offset: int64 = -1) {.noinline, noreturn.} =
+proc raiseUnlocatable*(code: DiagCode, msg: string, offset: int64 = -1) {.noinline, noreturn.} =
   ## Raises `SegUnlocatableError`: the reader cannot locate the rest of the
   ## data and stops; `tryRecord` logs it as `fatal` with `code`.
   raise (ref SegUnlocatableError)(msg: msg, offset: offset, diagCode: code)
@@ -189,9 +189,9 @@ proc toNif*(log: DiagLog): string =
   ## Serializes `log` as a NIF document.
   result = newStringOfCap(64 + 96 * log.len)
   result.add "(.nif27)\n(.vendor " & nifString(NifVendor) & ")\n(diagnostics"
-  template child(tag: string; value: int64) =
+  template child(tag: string, value: int64) =
     if value >= 0: result.add "\n  (" & tag & " " & $value & ")"
-  template child(tag: string; value: string) =
+  template child(tag: string, value: string) =
     if value.len > 0: result.add "\n  (" & tag & " " & nifString(value) & ")"
   for d in log.entries:
     result.add "\n (diag " & $d.severity & " " & $d.code & " " & nifString(d.msg)

@@ -233,8 +233,8 @@ Kept apart from `diagnostics` so that `errors` can name a `DiagCode` without imp
 Severity = enum
   sevInfo = "info",         ## Noteworthy but valid, e.g. a vendor block kept raw.
   sevWarning = "warning",   ## Spec-invalid or suspicious, but the data was decoded.
-  sevError = "error", ## A part could not be decoded (kept raw, or read as a zero row), or an
-                       ## edit was refused.
+  sevError = "error", ## A part could not be decoded (kept raw, or read as a zero row), an
+                       ## edit was refused, or a write was refused.
   sevFatal = "fatal" ## The operation stopped early (I/O failure, truncation, a refusal, a
                      ## cancel).
 ```
@@ -253,8 +253,9 @@ DiagCode = enum
   dcInconsistent = "inconsistent", ## Two header values disagree, e.g. counts vs lengths.
   dcByteOrder = "byteOrder", ## Byte order was inferred rather than declared.
   dcUnsupportedRevision = "unsupportedRevision", ## Unknown revision; parsed as the nearest one.
-  dcUnsupportedFormat = "unsupportedFormat", ## A standard, a sample format or a conversion pair is not supported; an
-                                              ## undecodable trace reads as a zero row.
+  dcUnsupportedFormat = "unsupportedFormat", ## A standard, a sample format or a conversion pair is not supported.
+                                              ## A fatal one is not a zero row. An indexed trace is a zero row only
+                                              ## on a tolerant read (a log); a strict read raises `SegFormatError`.
   dcUnknownBlock = "unknownBlock", ## Block type not defined by the spec; kept raw.
   dcVendorBlock = "vendorBlock", ## Vendor block without a registered decoder; kept raw.
   dcVendorMap = "vendorMap", ## A vendor map is malformed or does not fit the data.
@@ -929,7 +930,7 @@ The rest of the data cannot be located (e.g. an unknown sample format leaves tra
 SegCancelledError = object of CatchableError
 ```
 
-A `Progress` callback returned false: the caller cancelled the operation (`openSeismic`, `buildIndex`, `ensureKeys`, `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
+A `Progress` callback returned false: the caller cancelled the operation (such as `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders`). Not a `SegError`, so the readers' format-error boundaries never swallow it.
 
 ### `raiseFormat`
 
@@ -1190,7 +1191,7 @@ let bar: Progress = proc (done, total: int64): bool =
 Progress = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
 ```
 
-Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` then raise `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal `dcCancelled`. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
+Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. Calls such as `openSeismic`, `buildIndex`, `ensureKeys` and `exportHeaders` then raise `SegCancelledError`. Converters, `readSps` and `readP1` report a fatal `dcCancelled`. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
 
 ### `ProgressStep`
 
