@@ -134,6 +134,12 @@ proc roundTrip(b: sink seq[byte], ss: openArray[Shot], segd: bool) =
 
 # -------------------------------------------------------- same answers --
 
+proc samplesText(t: Tensor[float32]): string =
+  # The shape and every sample's bits. `$` of a tensor lays out a table: under
+  # AddressSanitizer that took over 20 minutes for one demo file.
+  result = $t.shape & " "
+  for v in t: result.add toHex(cast[uint32](v))
+
 proc digest(f: SeismicFile): string =
   # Everything the viewer reads from an open file, as one text.
   result.add $f.len & " " & $f.kind & " " & $f.recordCount & " " & $f.maxSamples & "\n"
@@ -160,14 +166,14 @@ proc digest(f: SeismicFile): string =
     result.add $f.sortTraces([column]) & "\n"
     result.add $f.traceFieldColumn(column, 0 ..< n) & "\n"
   let x = f.readTraces(0 ..< f.len, log)
-  result.add $x & $log & "\n"
+  result.add x.samplesText & $log & "\n"
   let sel = @[f.len - 1, 0, min(1, f.len - 1)]
-  result.add $f.readTraces(sel, log) & "\n"
-  result.add $f.readTraces(0 ..< f.len, 2 .. 9, log) & "\n"
+  result.add f.readTraces(sel, log).samplesText & "\n"
+  result.add f.readTraces(0 ..< f.len, 2 .. 9, log).samplesText & "\n"
   result.add $f.copyBytes(0, 64) & " " & $f.copyBytes(int64(f.mappedSize) - 10, 10) & "\n"
   # Prefetch.
   var p = newPrefetcher[float32](f, 0 ..< f.len, 3)
-  for c in p.chunks: result.add $c.samples & "\n"
+  for c in p.chunks: result.add c.samples.samplesText & "\n"
   discard p.close()
 
 proc sameAnswers(path: string, tmp: string) =
