@@ -45,17 +45,17 @@ type
     fieldName*: string   ## The field's own name (without `[i]`).
     map*: string         ## The first loaded map that defines it.
     kind*: VendorValueKind ## `vvInt`, `vvFloat`, `vvText` or `vvBytes`.
-    unit*: string
+    unit*: string ## The map's unit text, "" for none.
     hasLabels*: bool     ## The field has `(enum ...)` labels.
-    level*: VendorLevel
+    level*: VendorLevel ## One value per record or per trace.
     isRepeat*: bool      ## A field of a `(repeat)`: address an element as `name[i]`.
 
   VendorColumn* = object
     ## One field's value for every trace.
-    name*: string
-    kind*: VendorValueKind
-    unit*: string
-    level*: VendorLevel
+    name*: string ## The name asked for.
+    kind*: VendorValueKind ## `vvInt`, `vvFloat`, `vvText` or `vvBytes`.
+    unit*: string ## The map's unit text, "" for none.
+    level*: VendorLevel ## One value per record or per trace (the column is per trace either way).
     numbers*: seq[float64] ## `vvInt` and `vvFloat`: a value per trace, NaN where absent.
     texts*: seq[string]  ## `vvText` and `vvBytes` (as lowercase hex): "" where absent.
     absent*: int         ## Traces with no value: the field's `(when)` is off, it holds its
@@ -66,13 +66,13 @@ type
 
   VendorColumnInt* = object
     ## An integer field's value for every trace, exact.
-    name*: string
-    unit*: string
-    level*: VendorLevel
+    name*: string ## The name asked for.
+    unit*: string ## The map's unit text, "" for none.
+    level*: VendorLevel ## One value per record or per trace.
     values*: seq[int64]  ## 0 where absent (see `present`).
-    present*: seq[bool]
-    absent*: int
-    stopped*: bool
+    present*: seq[bool] ## Per trace: whether it has a value.
+    absent*: int ## Traces with no value, as `VendorColumn.absent`.
+    stopped*: bool ## `stop` returned true: the column is empty.
     mixed*: bool         ## As `VendorColumn.mixed`.
     mixedWhy*: string
 
