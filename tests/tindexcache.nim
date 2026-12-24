@@ -7,6 +7,7 @@
 ## missing keys, another version or schema) or a damaged one (truncated,
 ## flipped byte, not a cache) is never used: the file is indexed again
 ## with an info diagnostic. Demultiplexed copies are not cached (tsegdmux).
+## The cache version assertion fails when FIXREC walks keep the previous version.
 
 import std/[assertions, os, strutils, times]
 
@@ -233,8 +234,8 @@ proc main*() =
   block stale_version_or_schema:
     let (p, cache) = fresh("version.sgy")
     let s = readFile(cache)
-    doAssert "(version 4)" in s
-    writeFile(cache, s.replace("(version 4)", "(version 3)"))
+    doAssert "(version 5)" in s, "FIXREC block offsets require a new cache version"
+    writeFile(cache, s.replace("(version 5)", "(version 4)"))
     rebuiltBecause(p, cache, "another version")
     let i = s.find("(schema \"") + 9
     var t = s

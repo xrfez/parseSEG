@@ -1,6 +1,12 @@
 ## SEG-D Rev 2 reader and writer (tasks 4.3 and 4.4): 63.sgd, synthetic
 ## multi-record streams in every format, disk and tape images, RECORD and
 ## FIXREC structures, damaged input.
+## The raw FIXREC tape copy failed with block boundaries measured from byte 0.
+## Short gaps before raw FIXREC traces failed when only the record alignment was fixed.
+## Padded files failed when the label probe accepted an invalid format, file number or scan
+## count.
+## A 130-byte label block failed when only the overlapping header at byte 128 was checked.
+## A label-only RECORD stream failed when probed with a zero fixed block size.
 
 import std/[assertions, math, os, strutils, times]
 
@@ -9,6 +15,7 @@ import parseSEG/common/errors
 import parseSEG/io/[records, diskio, tapeimage]
 
 import parseSEG/segd/[reader, writer]
+import parseSEG/model/traceindex
 
 import ./utils/testutils
 
@@ -374,6 +381,159 @@ proc main*() =
         let e = if tape: fromTape(path) else: readSegd(path)
         doAssert e.log.len == 0, "block " & $bs & ": " & $e.log[0]
         sameRecords(d, e)
+        if not tape:
+          let bytes = readBytes(path)
+          let rawPath = tmp / "gap2-raw.sgd"
+          writeBytes(rawPath, bytes[0..<raw.len] & bytes[int(bs)..^1])
+          let compact = readSegd(rawPath)
+          doAssert compact.log.len == 0, "raw FIXREC trace gap at block size " & $bs &
+            "\n" & $compact.log
+          sameRecords(e, compact)
+
+  block fixrec_raw_tape_copy:
+    const blockBytes = 1000
+    let paddedPath = tmp / "padded.sgd"
+    let rawPath = tmp / "raw.sgd"
+    let tapePath = tmp / "raw.tap"
+    var d = makeStream([sd8058, sd8036, sd8058, sd8036, sd8058, sd8036])
+    d.label = some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+      structure: "FIXREC", bindingEdition: "B1", maxBlockSize: blockBytes)
+    doAssert d.toDisk(paddedPath).len == 0
+    let paddedBytes = readBytes(paddedPath)
+    let labelBytes = d.label.get.raw.len
+    let sink = openTapeImageSink(tapePath)
+    try:
+      sink.writeRecord(paddedBytes.toOpenArray(0, labelBytes - 1))
+      for at in countup(blockBytes, paddedBytes.len - blockBytes, blockBytes):
+        sink.writeRecord(paddedBytes.toOpenArray(at, at + blockBytes - 1))
+      sink.writeTapeMark(2)
+    finally: sink.close()
+    let tape = fromTape(tapePath)
+    doAssert tape.log.len == 0 and tape.records.len == 6
+    let rawBytes = paddedBytes[0..<labelBytes] & paddedBytes[blockBytes..^1]
+    writeBytes(rawPath, rawBytes)
+
+    let raw = readSegd(rawPath)
+    doAssert raw.records.len == 6 and raw.log.len == 0,
+      "expected six raw FIXREC records, got " & $raw.records.len & "\n" & $raw.log
+    let padded = readSegd(paddedPath)
+    doAssert padded.log.len == 0
+    sameRecords(tape, raw)
+    sameRecords(padded, raw)
+    let shift = blockBytes - labelBytes
+    for i in 0..<raw.records.len:
+      doAssert raw.records[i].record.offset + shift == padded.records[i].record.offset
+      for j in 0..<raw.records[i].traces.len:
+        doAssert raw.records[i].traces[j].offset + shift == padded.records[i].traces[j].offset
+
+    let src = openDiskSource(rawPath)
+    let ix = try: buildIndex(src, skSegd, keys = true)
+             finally: src.close()
+    doAssert ix.segdRecords.len == 6 and ix.entries.len == 30 and ix.log.len == 0
+
+    var f = openSeismic(rawPath, keys = true)
+    var p = openSeismic(paddedPath, keys = true)
+    defer:
+      f.close()
+      p.close()
+    doAssert f.log.len == 0 and p.log.len == 0
+    doAssert f.index.entries == ix.entries and $f.index.keys == $ix.keys
+    doAssert $f.index.keys == $p.index.keys
+    doAssert f.readTraces(0..<30) == p.readTraces(0..<30)
+
+    var memory = openSeismicBytes(rawBytes, "raw.sgd", keys = true)
+    defer: memory.close()
+    doAssert memory.log.len == 0 and memory.index.entries == f.index.entries
+    doAssert $memory.index.keys == $f.index.keys
+    doAssert memory.readTraces(0..<30) == f.readTraces(0..<30)
+
+    for structure in ["RECORD", ""]:
+      d.label = if structure.len > 0: some SegdStorageUnitLabel(storageUnitSeqNum: "1",
+        revision: "SD2.0", structure: structure, maxBlockSize: blockBytes)
+        else: none(SegdStorageUnitLabel)
+      let path = tmp / (structure & "-variable.sgd")
+      doAssert d.toDisk(path).len == 0
+      let variable = readSegd(path)
+      doAssert variable.label.isSome == (structure.len > 0) and variable.log.len == 0
+      sameRecords(raw, variable)
+      var g = openSeismic(path, keys = true)
+      defer: g.close()
+      doAssert g.log.len == 0 and $g.index.keys == $f.index.keys
+      doAssert g.readTraces(0..<30) == f.readTraces(0..<30)
+
+    let cache = rawPath & ".pidx"
+    f.saveIndex(cache)
+    var cached = openSeismic(rawPath, keys = true, opts = OpenOptions(cache: cache))
+    defer: cached.close()
+    doAssert cached.fromCache and cached.log.len == 0
+    doAssert cached.index.entries == f.index.entries and $cached.index.keys == $f.index.keys
+    doAssert cached.readTraces(0..<30) == f.readTraces(0..<30)
+
+    let cutPath = tmp / "raw-cut.sgd"
+    let cut = rawBytes.len - labelBytes
+    doAssert cut mod blockBytes == 0
+    writeBytes(cutPath, rawBytes[0..<cut])
+    let cutRaw = readSegd(cutPath)
+    doAssert cutRaw.records.len == 6 and cutRaw.records[0].record.offset == labelBytes,
+      "a cut FIXREC copy must still start after the 128-byte label"
+    let lastTrace = raw.records[^1].traces[^1]
+    writeBytes(cutPath, rawBytes[0 ..< int(lastTrace.offset) + SegdTraceHeaderSize])
+    let truncated = readSegd(cutPath)
+    doAssert truncated.records.len == 6 and truncated.records[^1].traces.len == 4
+    doAssert truncated.log.isFatal and truncated.log[0].code == dcTruncated
+
+    var tocBlock = toBytes(tocFile())
+    tocBlock.setLen(blockBytes)
+    let tocPath = tmp / "raw-toc.sgd"
+    writeBytes(tocPath, rawBytes[0..<labelBytes] & tocBlock & rawBytes[labelBytes..^1])
+    let withToc = readSegd(tocPath)
+    doAssert withToc.log.len == 0 and withToc.records.len == 6,
+      "expected the TOC after the 128-byte FIXREC label"
+    sameRecords(raw, withToc)
+    var indexedToc = openSeismic(tocPath)
+    defer: indexedToc.close()
+    doAssert indexedToc.index.segdToc.len == 1
+
+    let nonzeroPath = tmp / "nonzero-padding.sgd"
+    # A format code after the label may belong to padding that resembles a header.
+    for (fieldOffset, invalid) in [(0, 0xFA'u8), (27, 0xFF'u8)]:
+      var nonzeroPadding = paddedBytes
+      for i in 0..<SegdBlockSize: nonzeroPadding[labelBytes + i] = paddedBytes[blockBytes + i]
+      nonzeroPadding[labelBytes + fieldOffset] = invalid
+      writeBytes(nonzeroPath, nonzeroPadding)
+      let withPadding = readSegd(nonzeroPath)
+      doAssert withPadding.log.len == 0 and withPadding.records.len == 6,
+        "expected the first FIXREC header after nonzero label padding at field " & $fieldOffset
+      sameRecords(raw, withPadding)
+
+  block fixrec_short_label_padding:
+    let path = tmp / "short-label-padding.sgd"
+    for recordLength in [BcdAllF, 2]:
+      var d = SegdData(records: @[makeRecord(8058, sd8058)],
+        label: some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+          structure: "FIXREC", maxBlockSize: 130))
+      d.records[0].record.gh1.recordLength = recordLength
+      doAssert d.toDisk(path).len == 0
+      let padded = readSegd(path)
+      doAssert padded.log.len == 0 and padded.records.len == 1 and
+        padded.records[0].record.offset == 130,
+        "expected the first FIXREC header at byte 130 with record length " & $recordLength
+      sameRecords(d, padded)
+      let bytes = readBytes(path)
+      let labelBytes = d.label.get.raw.len
+      writeBytes(path, bytes[0..<labelBytes] & bytes[130..^1])
+      let compact = readSegd(path)
+      doAssert compact.log.len == 0 and compact.records.len == 1 and
+        compact.records[0].record.offset == labelBytes
+      sameRecords(padded, compact)
+
+  block record_label_without_data:
+    let path = tmp / "label-only.sgd"
+    let label = SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+      structure: "RECORD")
+    writeBytes(path, @(label.encoded))
+    let d = readSegd(path)
+    doAssert d.label.isSome and d.records.len == 0 and d.log.len == 0
 
   sampleBlock layout_variants_12_3:
     # 12.3 C6: the record, its scan types and traces carry the Rev 0-2 layout,

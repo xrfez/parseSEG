@@ -1,4 +1,5 @@
 ## SEG-D Rev 3 writer and round trips (tasks 5.3 and 5.4).
+## Raw FIXREC copies failed when the reader aligned headers and traces from byte 0.
 
 import std/[assertions, os, strutils, math]
 
@@ -165,6 +166,17 @@ proc main*() =
           doAssert readBytes(path).len mod bs == 0
           for rd in g.records:
             doAssert rd.record.offset mod bs == 0 and rd.traces[0].offset mod bs == 0
+          let padded = readBytes(path)
+          let labelBytes = f.label.get.raw.len
+          let rawPath = tmp / "rev3-raw.sgd"
+          writeBytes(rawPath, padded[0..<labelBytes] & padded[int(bs)..^1])
+          let raw = readSegd(rawPath)
+          doAssert raw.log.len == 0 and raw.records.len == 2,
+            "expected two Rev 3 FIXREC records after a 128-byte label"
+          same(g, raw)
+          for rd in raw.records:
+            doAssert (rd.record.offset - labelBytes) mod bs == 0
+            doAssert (rd.traces[0].offset - labelBytes) mod bs == 0
 
   block rev3_trailer_count_unknown:
     for useSizes in [true, false]:

@@ -4,6 +4,7 @@
 ## multiplexed sample file, so every record here is built by `muxRecord`,
 ## which writes the bytes the spec describes (`segd_rev0.md` §2.3, §3.6, §5).
 ## Header keys seen failing when `headerKeysInto` copied the changed stored keys.
+## A raw FIXREC copy lost its record when the label probe omitted multiplexed formats.
 
 import std/[assertions, os, math, options]
 
@@ -202,6 +203,20 @@ proc oneSet(code: int, channels = 4, scans = 6): MuxSpec =
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdmux")
+
+  block compact_fixrec_label_before_multiplexed_record:
+    const blockBytes = 1000
+    let s = oneSet(15)
+    let label = SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+      structure: "FIXREC", maxBlockSize: blockBytes)
+    var record = s.muxRecord()
+    record.setLen(blockBytes)
+    let path = tmp / "raw-mux.sgd"
+    writeBytes(path, @(label.encoded) & record)
+    let raw = readSegd(path)
+    doAssert raw.records.len == 1 and raw.records[0].record.multiplexed,
+      "expected a multiplexed record after the 128-byte FIXREC label"
+    s.checkTraces(raw.records[0])
 
   # --------------------------------------------------------------- codecs --
 

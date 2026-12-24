@@ -262,7 +262,10 @@ short by another program, or a failed read) ends the import with a fatal diagnos
   `(rec, trace)` and as `(rec, scanType, channelSet)`: the second form serves code that
   holds an index entry and no `SegdTrace` (`f.index.segdRecords[e.record]`,
   `int(e.scanType)`, `e.channelSetIndex`). The reader's `record`, `label`, `log` and `toc`
-  are read-only.
+  are read-only. On disk, FIXREC blocks can start after the 128-byte storage unit label or after
+  a full label block. Both the streaming reader and the trace index check for a record header or
+  Table of Contents after the label. When short padding yields two plausible headers, the full
+  label block takes precedence. The writer emits a full FIXREC label block.
 - SEG-2 (random access, so the reader works on the whole file as an `openArray[byte]`,
   normally the map): `readSeg2(bytes, log, name): Seg2File` (File Descriptor Block: `order`,
   `revision`, `stringTerm`, `lineTerm`, `pointers`, `strings`), `traces(bytes, file, log)` /

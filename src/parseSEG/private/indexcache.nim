@@ -5,7 +5,7 @@
 ##   (.nif27)
 ##   (.vendor "parseSEG")
 ##   (indexcache
-##    (version 4) (library "0.7.0") (schema "<hex>") (endian littleEndian)
+##    (version 5) (library "0.7.0") (schema "<hex>") (endian littleEndian)
 ##    (path "<absolute path>") (size <bytes>) (mtime <s> <ns>)
 ##    (head "<hex>") (tail "<hex>") (twosComplement8015 0) (keys 1))
 ##   NUL, zero bytes to an 8-byte boundary,
@@ -14,7 +14,7 @@
 ##
 ## One field per header line; a cache is valid when its header is the one
 ## the file would get now. `schema` changes with any stored type, `library`
-## with every release, `version` with this layout.
+## with every release, `version` with the layout or the results of the walk.
 ##
 ## This module knows the format only; `traceindex` checks the file it is
 ## asked to save and passes what identifies it (`CacheKey`).
@@ -65,8 +65,8 @@ type
     twos*: bool  ## `twosComplement8015`.
 
 const
-  IndexCacheVersion = 4
-    # 4: SEG-D Rev 3 Timestamp clocks and delays use the trace's own timing.
+  IndexCacheVersion = 5
+    # 5: SEG-D FIXREC files can have a 128-byte label before the first block.
   StampSpan* = 64 shl 10 ## Bytes hashed at each end of the file.
   HeaderLimit = 64 shl 10 ## Longest cache header read.
 

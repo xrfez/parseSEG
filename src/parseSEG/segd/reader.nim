@@ -15,7 +15,8 @@
 ## general headers, scan type headers (channel set descriptors and skew
 ## blocks), extended and external headers, traces, general trailer blocks.
 ## Tape marks may separate records; a FIXREC label pads every record to the
-## label's block size. Every trace is sized from its own header: extension
+## label's block size. In a byte stream, the FIXREC label may occupy just
+## 128 bytes or a full block. Every trace is sized from its own header: extension
 ## count (byte 10), sample count from Trace Header Extension #1, else from its
 ## channel set's descriptor.
 ##
@@ -37,7 +38,7 @@
 ## Like the SEG-Y reader it never raises on format problems; reading stops
 ## only when the rest cannot be located (truncation, an unknown sample
 ## format, an unsized trace), logged as `fatal`. Headers and traces keep
-## their bytes, so a read/write round trip is byte-identical.
+## their bytes. The writer emits a full label block for FIXREC.
 
 import std/[math, tables, strutils]
 import ../common/[errors, diagnostics]
@@ -160,6 +161,7 @@ type
     input: PushbackInput
     name: string
     byteStream: bool
+    fixedBlockOrigin: int64   # Byte-stream block offsets are relative to this position.
     records: int
     tracesRead: int
     inRecord: bool
@@ -445,11 +447,14 @@ func fixedBlockSize(r: SegdReader): int64 =
   if r.label.isSome and r.label.get.isFixedRecord: max(r.label.get.maxBlockSize, 0)
   else: 0
 
+func blockPadding(r: SegdReader, bs: int64): int64 {.inline.} =
+  (bs - (r.input.offset - r.fixedBlockOrigin) mod bs) mod bs
+
 proc skipToBlockEnd(r: var SegdReader) =
-  # Disk: the next multiple of the FIXREC block size; tape: the next block.
+  # Byte stream: the next FIXREC block boundary. Tape: the next physical block.
   if r.byteStream:
     let bs = r.fixedBlockSize
-    if bs > 0: r.input.skip((bs - r.input.offset mod bs) mod bs)
+    if bs > 0: r.input.skip(r.blockPadding(bs))
   else:
     discard r.input.skipRecordRest()
 
@@ -465,7 +470,7 @@ proc skipTracePadding(r: var SegdReader) =
   # peek never looks past the block boundary.
   let bs = r.fixedBlockSize
   if bs > 0:
-    let gap = if r.byteStream: int((bs - r.input.offset mod bs) mod bs)
+    let gap = if r.byteStream: int(r.blockPadding(bs))
               else: r.input.remainingInRecord
     if gap > 0:
       var peek: array[SegdTraceHeaderSize, byte]
@@ -478,10 +483,31 @@ proc skipTracePadding(r: var SegdReader) =
       if zero:
         r.skipFixedPadding()
 
+func hasFirstRecordHeader(peek: openArray[byte]): bool =
+  let gh1 = decodeBlock[SegdGeneralHeader1](peek)
+  result = isTocFile(peek) or (gh1.fileNumber != BcdInvalid and gh1.scanTypesPerRecord >= 0 and
+    (toSegdFormat(gh1.formatCode).isSome or gh1.formatCode.isMultiplexedCode))
+
+proc readFixedLabelPadding(r: var SegdReader, bs: int64) =
+  # Up to three zero padding bytes can leave part of the first record's
+  # file number or format in the four-byte prefix just after the label.
+  const MaxShortPadding = 3
+  let padding = r.blockPadding(bs)
+  var peek: array[SegdBlockSize + MaxShortPadding, byte]
+  let got = r.input.readAvail(peek)
+  r.input.unread(peek.toOpenArray(0, got - 1))
+  let paddedHeader = if padding <= MaxShortPadding:
+      hasFirstRecordHeader(peek.toOpenArray(int(padding), peek.high))
+    else: false
+  if not paddedHeader and hasFirstRecordHeader(peek):
+    r.fixedBlockOrigin = r.input.offset
+  else:
+    r.input.skip(padding)
+
 proc readLabel(r: var SegdReader) =
-  var head: array[128, byte]
+  var head: typeof(SegdStorageUnitLabel.default.raw)
   let got = r.input.readAvail(head)
-  if got == 128 and isStorageUnitLabel(head):
+  if got == head.len and isStorageUnitLabel(head):
     let label = decodeLabel(head)
     if label.isFixedRecord and label.maxBlockSize <= 0:
       r.note(sevWarning, dcTapeLayout, "FIXREC label without a block size; " &
@@ -490,14 +516,19 @@ proc readLabel(r: var SegdReader) =
     if not r.byteStream:
       discard r.input.skipRecordRest() # the label is its own tape block
     else:
-      r.skipFixedPadding()
+      let bs = r.fixedBlockSize
+      if bs > 0: r.readFixedLabelPadding(bs)
   else:
     r.input.unread(head.toOpenArray(0, got - 1))
 
 proc openSegd*(src: RecordSource, twosComplement8015 = false,
     headersOnly = false): SegdReader =
   ## Opens a SEG-D stream positioned at its start and reads the storage unit
-  ## label if there is one. Call `nextRecord` for each shot record.
+  ## label if there is one. A FIXREC byte stream may start its data blocks
+  ## after the 128-byte label or after a full label block. The reader checks
+  ## for a record header or a Table of Contents signature after the label.
+  ## When short padding yields two plausible headers, the full label block
+  ## takes precedence. Call `nextRecord` for each shot record.
   ##
   ## With `headersOnly`, `readTrace` skips the sample bytes (seeking on disk,
   ## reading and discarding on tape): `samples` stays empty, `numSamples` and
