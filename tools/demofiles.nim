@@ -76,7 +76,7 @@ proc writeSurveySegy*(path: string) =
   f.trailer = initExtendedTextHeader()
   f.binary = SegyBinaryHeader(jobId: 1, lineNumber: 1001, reelNumber: 1,
     dataTracesPerEnsemble: 1, sampleInterval: 2000, samplesPerTrace: ns, formatCode: 1,
-    ensembleFold: 1, traceSorting: 2, measurementSystem: 1, segyMajor: 2, segyMinor: 1,
+    ensembleFold: 1, traceSorting: 4, measurementSystem: 1, segyMajor: 2, segyMinor: 1,
     fixedLengthTraces: 1, numExtTextHeaders: int16(ext.recordCount),
     byteOrderMarker: ByteOrderMarker)
   let sink = openDiskSink(path)

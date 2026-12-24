@@ -108,8 +108,14 @@ and NaN otherwise. Stored and on-demand keys give the same values. These delay r
 apply to relative Timestamp values.
 
 ## Gathers and components
-`gathers(f or index)`: a split into `Gather` (`kind`, a `GatherKind`: shot, receiver, cmp, offset, other or
-unknown; `traces`; `sources`; `receivers`), derived from the geometry, never assumed. One receiver
+`gathers(f or index)` splits an index with keys into `Gather` values (`kind`, `traces`, `sources`,
+`receivers`). `GatherKind` is `shot`, `receiver`, `cmp`, `offset`, `other`, `stack` or `unknown`.
+SEG-Y sorting code 4 (stacked) gives `gkStack` sections, whatever the ensemble numbers are: one
+for each run of the same inline or the same crossline number, whichever gives fewer runs (inline
+if equal). A trace without a line number (0 or NaN) belongs to the run before it, or to the first
+run at the start of the file, and so do the traces of a line numbered 0. Without line numbers,
+or when no run has two traces that state one, the file is one section. `sources` and `receivers`
+are not counted for `gkStack` (0). Other kinds come from the keys and the declared sort. One receiver
 and at most one source is a shot when it is one trace or one trace per component; repeated shots
 at that one point (times differ, components do not account for the traces) are a receiver gather,
 also a continuous record of one receiver. The same shape in SEG-Y (sorting 0) is a receiver

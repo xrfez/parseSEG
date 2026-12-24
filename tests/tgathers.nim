@@ -2,16 +2,20 @@
 ##
 ## Seen to fail first: the times-differ branch of `classify` removed
 ## (six pilots at one point 30 s apart were `gkUnknown`, not `gkReceiver`).
+## Stack cases failed first with sorting code 4 split by ensemble when an
+## ensemble number repeated, a trace without a line number turning off its axis,
+## the inline axis taken at its first repeat, and stations counted.
 
 import std/[assertions, os, math, sets, random, sequtils]
 
 import parseSEG/io/diskio
 
 import parseSEG/segy/[reader as segyreader, writer as segywriter, fields]
+from parseSEG/seg2/headers import `[]=`
 
 import parseSEG/segd/[reader as segdreader, writer as segdwriter]
 
-import parseSEG/model/[traceindex, gathers, writefile]
+import parseSEG/model/[traceindex, gathers, summary, writefile]
 
 import ./utils/testutils
 
@@ -32,6 +36,52 @@ proc segyIndex(sorting: int16, ks: openArray[TraceKeys]): TraceIndex =
 
 proc kinds(gs: seq[Gather]): seq[GatherKind] =
   for g in gs: result.add g.kind
+
+type StackLines = object
+  ## The line and ensemble numbers of a stacked file's traces, in file order.
+  inlines, crosslines, ensembles: seq[int]
+
+proc initVolume(inlines, crosslines: int, byCrossline = false): StackLines =
+  # Every inline and crossline from 100 and 200, with unique ensemble numbers.
+  for i in 0..<inlines * crosslines:
+    let (inline, crossline) = if byCrossline: (i mod inlines, i div inlines)
+                              else: (i div crosslines, i mod crosslines)
+    result.inlines.add 100 + inline
+    result.crosslines.add 200 + crossline
+    result.ensembles.add inline * crosslines + crossline + 1
+
+proc clearLines(v: var StackLines, trace: int) =
+  v.inlines[trace] = 0
+  v.crosslines[trace] = 0
+  v.ensembles[trace] = 0
+
+proc writeStack(path: string, v: StackLines, dead = -1) =
+  var w = openSeismicWriter(path, SegyOutputOptions(traceSorting: 4))
+  for i, ensemble in v.ensembles:
+    var k = key(ensemble = float64(ensemble))
+    k.record = float64(i + 1)
+    k.intervalUs = 2000
+    k.inline = float64(v.inlines[i])
+    k.crossline = float64(v.crosslines[i])
+    k.status = if i == dead: tsDead else: tsLive
+    w.writeTrace(k, [0'f32, 1])
+  discard w.close()
+
+proc checkSections(gs: seq[Gather], ranges: openArray[Slice[int]], what: string,
+    kind = gkStack) =
+  doAssert gs.len == ranges.len, what & ": expected " & $ranges.len & " gathers, got " & $gs.len
+  for i, s in ranges:
+    doAssert gs[i].traces == s and gs[i].kind == kind, what & ": unexpected gather " & $gs[i]
+
+proc checkStack(path: string, v: StackLines, ranges: openArray[Slice[int]], what: string,
+    dead = -1) =
+  # Writes the traces to a SEG-Y file with sorting code 4 and reads it back.
+  writeStack(path, v, dead)
+  var f = openSeismic(path, keys = true)
+  defer: f.close()
+  doAssert f.summary.traceCount == v.ensembles.len and f.summary.recordCount == 1
+  doAssert dead < 0 or f.traceKeys(dead).status == tsDead
+  checkSections(f.gathers, ranges, what)
 
 proc writeSegdFile(d: SegdData, path: string) =
   let sink = openDiskSink(path)
@@ -167,13 +217,135 @@ proc main*() =
         if g.traces.len == 1: inc single
         if g.receivers > 8 or g.sources > 8: inc large
     doAssert kinds == {gkUnknown, gkShot, gkReceiver, gkOther} and single > 3000 and large > 100
-    # A post-stack volume: one trace per ensemble, declared CMP.
-    var stack: seq[TraceKeys]
-    for i in 0 ..< 50: stack.add key(ensemble = float64(i + 1), sx = float64(i), rx = float64(i))
-    stack[7].rcvX = NaN # no receiver known
-    let gs = segyIndex(4, stack).gathers
-    doAssert gs.len == 50 and gs.kinds == newSeq[GatherKind](50).mapIt(gkCmp)
-    doAssert gs[3].sources == 1 and gs[3].receivers == 1 and gs[7].receivers == 0
+
+  block stacked_demo_line:
+    let path = demoDir() / "survey.sgy"
+    var f = openSeismic(path, keys = true)
+    let cache = tmp / "stack.pidx"
+    f.saveIndex(cache)
+    doAssert f.summary.traceCount == 200 and f.summary.recordCount == 1
+    checkSections(f.gathers, [0..199], "demo line")
+    f.close()
+    f = openSeismic(path, keys = true, opts = OpenOptions(cache: cache))
+    doAssert f.fromCache
+    checkSections(f.index.gathers, [0..199], "cached demo line")
+    f.close()
+
+  let path = tmp / "stack.sgy"
+  block stack_volume_sections:
+    var v = initVolume(4, 50)
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "inline volume")
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "dead trace with its lines", dead = 60)
+    path.checkStack(initVolume(4, 50, byCrossline = true), toSeq(0..<50).mapIt(4*it .. 4*it + 3),
+      "crossline volume")
+    path.checkStack(initVolume(1, 50), [0..49], "single inline")
+    path.checkStack(initVolume(50, 1), [0..49], "single crossline")
+    # CDP numbers restart on each inline, or are used twice: the declared sort counts.
+    v.ensembles = v.crosslines
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "CDP numbers restart on each inline")
+    v = initVolume(4, 50)
+    v.ensembles[1] = v.ensembles[0]
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "one CDP used twice")
+    v = StackLines(inlines: @[10, 10, 10, 11, 11, 11], crosslines: @[20, 20, 20, 21, 21, 21],
+      ensembles: @[1, 1, 1, 2, 2, 2])
+    path.checkStack(v, [0..2, 3..5], "three traces per ensemble")
+
+  block stack_traces_without_lines:
+    # Dead traces whose headers are all zero belong to the section before them.
+    var v = initVolume(4, 50)
+    v.clearLines(60)
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "one dead trace without lines",
+      dead = 60)
+    v.clearLines(150)
+    path.checkStack(v, [0..49, 50..99, 100..150, 151..199], "two unset dead traces")
+    v = initVolume(4, 50)
+    v.clearLines(0)
+    v.clearLines(1)
+    path.checkStack(v, [0..49, 50..99, 100..149, 150..199], "unset traces start the file")
+    v = initVolume(4, 50, byCrossline = true)
+    v.clearLines(4)
+    var want = toSeq(0..<50).mapIt(4*it .. 4*it + 3)
+    (want[0], want[1]) = (0..4, 5..7)
+    path.checkStack(v, want, "crossline volume with an unset trace")
+
+  block stack_axis_with_fewer_runs:
+    # Crossline n has n inlines from 100: inline 100 repeats once, across the
+    # first boundary, which gives 819 inline runs and 40 crossline runs.
+    var v: StackLines
+    var want: seq[Slice[int]]
+    for crossline in 1..40:
+      want.add v.inlines.len .. v.inlines.len + crossline - 1
+      for i in 0..<crossline:
+        v.inlines.add 100 + i
+        v.crosslines.add crossline
+        v.ensembles.add v.ensembles.len + 1
+    path.checkStack(v, want, "triangular crossline sort")
+    for (inlines, crosslines, want, what) in [
+        (@[10, 10, 11, 11], @[20, 21, 21, 21], @[0..1, 2..3], "equal runs: inline"),
+        (@[0, 0, 0, 0], @[20, 20, 21, 21], @[0..1, 2..3], "no inlines"),
+        (@[10, 10, 11, 11], @[0, 0, 0, 0], @[0..1, 2..3], "no crosslines"),
+        (@[0, 0, 0, 0], @[0, 0, 0, 0], @[0..3], "no lines"),
+        (@[10, 11, 12, 13], @[20, 21, 22, 23], @[0..3], "no run of two traces"),
+        (@[10, 0, 11, 12], @[20, 0, 21, 22], @[0..3], "no run of two traces that state a line"),
+        (@[10, 0, 10, 11], @[20, 21, 22, 23], @[0..2, 3..3], "an unset trace ends no run"),
+        # A line numbered 0 reads as unset: it joins the line before it, or
+        # the first numbered line.
+        (@[0, 0, 1, 1, 2, 2], @[1, 2, 1, 2, 1, 2], @[0..3, 4..5], "first line numbered 0"),
+        (@[-1, -1, 0, 0, 1, 1], @[1, 2, 1, 2, 1, 2], @[0..3, 4..5], "middle line numbered 0")]:
+      path.checkStack(StackLines(inlines: inlines, crosslines: crosslines,
+        ensembles: toSeq(1..inlines.len)), want, what)
+
+  block stack_counts_no_stations:
+    var ks: seq[TraceKeys]
+    for i in 0..<20: ks.add key(ensemble = float64(i), sx = float64(i), rx = float64(i))
+    for (i, line) in [(0, 10.0), (1, 10.0), (2, NaN), (10, 11.0)]: ks[i].inline = line
+    let gs = segyIndex(4, ks).gathers
+    checkSections(gs, [0..9, 10..19], "lines unset with NaN")
+    for g in gs: doAssert g.sources == 0 and g.receivers == 0, $g
+    checkSections(segyIndex(4, ks[0..0]).gathers, [0..0], "one trace")
+
+  block random_stacks_like_filled_lines:
+    # The same rule, written over line numbers with the unset ones filled in.
+    proc boundaries(lines: seq[float64]): tuple[stated: int, starts: seq[int]] =
+      var filled = lines.filterIt(not it.isNaN and it != 0)
+      result.stated = filled.len
+      if result.stated > 0:
+        var line = filled[0]
+        result.starts.add 0
+        for i, x in lines:
+          if not x.isNaN and x != 0 and x != line:
+            result.starts.add i
+            line = x
+    var rng = initRand(79)
+    var split = 0
+    for round in 0..<3000:
+      var ks = newSeqWith(rng.rand(1..12), key())
+      let many = rng.rand(1..4)
+      for k in ks.mitems:
+        k.inline = rng.sample([NaN, 0.0, -1.0, 1.0, 2.0, 3.0].toOpenArray(0, 1 + many))
+        k.crossline = rng.sample([NaN, 0.0, 5.0, 6.0, 7.0])
+      let inline = boundaries(ks.mapIt(it.inline))
+      let crossline = boundaries(ks.mapIt(it.crossline))
+      let best = if inline.stated == 0: crossline
+                 elif crossline.stated == 0 or inline.starts.len <= crossline.starts.len: inline
+                 else: crossline
+      let starts = if best.starts.len == best.stated: @[0] else: best.starts
+      var want: seq[Slice[int]]
+      for i, start in starts:
+        want.add start .. (if i == starts.high: ks.high else: starts[i + 1] - 1)
+      checkSections(segyIndex(4, ks).gathers, want, "round " & $round)
+      if want.len > 1: inc split
+    doAssert split > 500
+
+  block seg2_keeps_its_cdp_stack_split:
+    var ix = TraceIndex(kind: skSeg2, keys: @[key(ensemble = 1), key(ensemble = 2)],
+      entries: newSeq[TraceEntry](2))
+    ix.seg2["TRACE_SORT"] = "CDP_STACK"
+    checkSections(ix.gathers, [0..0, 1..1], "SEG-2 CDP_STACK", gkCmp)
+
+  block segy_cdp_gathers_remain_cmp:
+    let ix = segyIndex(2, [key(ensemble = 1), key(ensemble = 2)])
+    checkSections(ix.gathers, [0..0, 1..1], "SEG-Y CDP ensembles", gkCmp)
 
   block repeated_shots_one_point:
     # Six pilot traces, one receiver, one source point, times 30 s apart.
@@ -373,7 +545,7 @@ proc main*() =
     doAssert k.srcX == 1000 and k.srcZ == 5 and k.rcvX == 1300 and k.rcvZ.isNaN
     doAssert k.offset == 500 and k.cmpX == 1150 and k.cmpY == 2200
     doAssert f.applyGeometry(g) == 0 # already filled, not overwritten
-    g.addReceiver(13, 104, 1, 1000, 2000)  # an exact index wins over the wildcard
+    g.addReceiver(13, 104, 1, 1000, 2000) # an exact index wins over the wildcard
     doAssert f.applyGeometry(g, overwrite = true) == 1
     doAssert f.index.keys[0].offset == 0 and f.index.keys[0].cmpX == 1000
     f.close()

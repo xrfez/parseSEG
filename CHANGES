@@ -4,6 +4,9 @@
 
 ### Added
 
+- `GatherKind` has a new value, `gkStack` ("stack"): a section of a stacked SEG-Y file.
+  A `case` over `GatherKind` without an `else` needs a branch for it. `sources` and
+  `receivers` of such a gather are 0: they are not counted.
 - `sectionContent` identifies a tape section: its storage unit label with its fields and, apart
   from it, the first record (SEG-D with its shot, SEG-Y, Table of Contents).
 - `startsSegyFile` identifies a SEG-Y textual header at a tape block boundary.
@@ -19,6 +22,11 @@
 
 ### Fixed
 
+- `gathers` splits a SEG-Y file with sorting code 4 (stacked) into sections, not into
+  one-trace `gkCmp` gathers. A section is a run of the same inline or the same crossline
+  number, whichever gives fewer runs. A trace without a line number, or with line number 0,
+  belongs to the run before it, or to the first run at the start of the file. Without
+  line numbers, or when no run has two traces that state one, the file is one section.
 - Tape copies propagate sink exceptions. SEG-D copying reports files with no shots and
   checks progress within a shot, stopping at the shot boundary if cancelled.
 

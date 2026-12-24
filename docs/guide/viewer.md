@@ -134,15 +134,24 @@ doAssert f.gathers.len == 1 and f.channelSets.len == 4 and s.crsFormat == ctStan
 
 Things worth knowing for the overview:
 
+- `summary.recordCount` reports physical records. It is 1 for SEG-Y. Use `f.gathers`
+  for the display sections.
 - `summary` fields that differ between traces are NaN or -1 (`sampleIntervalUs`,
   `samplesPerTrace`). For SEG-D, take intervals and windows per channel set
   (`channelSets`) or per trace (`f.sampleIntervalUs(i)`).
 - SEG-D traces are in file order, which is not necessarily channel set order: in the example
   above, trace 1 is in channel set index 2 and trace 2 in index 1. Use
   `traceEntry(i).channelSetIndex` instead of assuming.
-- Gather kinds are derived from the keys. A post-stack SEG-Y volume has no source or
-  receiver to group by: in `survey.sgy`, whose traces carry CDP numbers, each trace is a
-  one-trace `gkCmp` gather; a volume without them is one gather of kind `gkUnknown`.
+- In a SEG-Y file that says it is stacked (sorting code 4), each `gkStack` gather is a
+  section to display together. `survey.sgy` is one 200-trace section. A volume gives one
+  section for each run of the same inline or the same crossline number, whichever gives
+  fewer runs (inline if equal). Ensemble numbers play no part.
+- A stacked trace without a line number (0 in the file, as in a dead trace with an empty
+  header) belongs to the section before it, or to the first one at the start of the file.
+  A line that is really numbered 0 looks the same: in a volume with inlines 0 to 3, the
+  first section holds inlines 0 and 1. When no trace has a line number, or no run has two
+  traces that do, the file is one section.
+- `sources` and `receivers` of a `gkStack` gather are 0: they are not counted.
 - A receiver-gather SEG-D file is one record per receiver. The traces are the shots that
   receiver recorded, in file order, so display them side by side in that order. Callers
   usually sort by source line then source point before writing; one system sorts by shot
