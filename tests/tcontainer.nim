@@ -1,37 +1,113 @@
-## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up with
-## CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, when ci.yml
-## installs a system package the Dockerfile lacks (only the Linux jobs use apt-get; a line that ends
-## in `# container: not needed` is left out: a job the container does not do), when a README no
-## longer names what is there, or when ci.yml does not build the folder. CI's job `container` is
-## what builds the image and runs the suite in it.
+## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up
+## with CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, when ci.yml
+## installs a system package the Dockerfile lacks (a line of ci.yml that ends in
+## `# container: not needed` is left out: a job the container does not do), when a README no
+## longer names what is there, when ci.yml no longer builds the image, or when the editor
+## container stops fetching the locked dependencies.
 ##
-## Seen failing: with ci.yml's first `nim-version` at 2.4.2; with `apt-get install -y libfoo-dev`
-## in a step of ci.yml's linux job; with the container README naming Nim 2.4.2; with
-## `contrib/devcontainer` taken out of README.md; with the job's `docker build` line removed.
+## Seen to fail, one at a time: another `NIM_VERSION` in the Dockerfile; an added
+## `apt-get install` line in ci.yml (also with CRLF line endings, a package on a continuation
+## line); "Nim 2.4.0" taken out of contrib/devcontainer/README.md; "contrib/devcontainer" taken
+## out of README.md; the `docker build` line taken out of ci.yml; the `postCreateCommand`
+## commented out in devcontainer.json.
+## The parser checks failed with apt option and comment handling, command splitting, and the
+## exemption removed. The Docker build checks failed with continuation or list-prefix handling
+## removed, or with a partial command or context match. The README checks failed with partial
+## version or folder matches and with sentence-ending periods rejected.
 
-import std/[os, strutils]
+import std/[json, os, strutils]
+
+const commandBreaks = [("&&", ";"), ("|", ";")]
+
+proc unixLines(path: string): string =
+  ## The file's text with "\n" line ends, so a Windows checkout reads the same.
+  readFile(path).replace("\r\n", "\n")
 
 proc installed(text: string): seq[string] =
-  ## The packages of every `apt-get install` in `text`, continuation lines included.
+  ## The packages installed by `apt-get` or `apt` in `text`, with options before or after
+  ## `install`, continuation lines included and comments left out.
   for line in text.replace("\\\n", " ").splitLines:
     if "# container: not needed" notin line:
-      for command in line.split("&&"):
-        let at = command.find("apt-get install")
-        if at >= 0:
-          for word in command[at + "apt-get install".len .. ^1].splitWhitespace:
-            if not word.startsWith("-"):
+      block commands:
+        for command in line.multiReplace(commandBreaks).split(';'):
+          var manager, install, optionValue = false
+          for word in command.splitWhitespace:
+            if word.startsWith("#"):
+              break commands
+            elif optionValue:
+              optionValue = false
+            elif manager and word in ["-c", "--config-file", "-o", "--option"]:
+              optionValue = true
+            elif install and not word.startsWith("-"):
               result.add word
+            elif word in ["apt", "apt-get"]:
+              manager = true
+            elif manager and word == "install":
+              install = true
+
+proc buildsContainer(text: string): bool =
+  ## Looks for a `docker build` with `contrib/devcontainer` as its context argument.
+  for line in text.replace("\\\n", " ").splitLines:
+    var code = line.split('#', 1)[0].strip
+    code.removePrefix("- ")
+    code.removePrefix("run:")
+    for command in code.multiReplace(commandBreaks).split(';'):
+      let words = command.splitWhitespace
+      if words.len >= 3:
+        if words[0] == "docker" and words[1] == "build":
+          var context = words[^1].strip(chars = {'\'', '"'})
+          context.removePrefix("./")
+          if context == "contrib/devcontainer":
+            return true
+
+proc names(text, name: string): bool =
+  ## Matches a whole name in Markdown prose, including before a sentence-ending period.
+  const boundaries = Whitespace + {'`', '\'', '"', '(', ')', '[', ']', '<', '>', ',', ':',
+    ';', '!', '?', '*'}
+  var at = text.find(name)
+  while at >= 0:
+    let stop = at + name.len
+    let after = if stop < text.len and text[stop] == '.': stop + 1 else: stop
+    if (at == 0 or text[at - 1] in boundaries) and
+        (after == text.len or text[after] in boundaries):
+      return true
+    at = text.find(name, at + 1)
 
 proc main*() =
+  ## Checks the development container and its documentation against CI.
+  doAssert installed("sudo apt-get -y install libfoo-dev") == @["libfoo-dev"],
+    "apt-get options before install hide the package"
+  doAssert installed("sudo apt install -y libfoo-dev") == @["libfoo-dev"],
+    "apt or options after install hide the package"
+  doAssert installed("apt-get install -o APT::Install-Recommends=false git") == @["git"],
+    "an apt option value was counted as a package"
+  doAssert installed("apt-get install git # libfoo-dev && apt install libbar-dev") == @["git"],
+    "a trailing comment contributes packages"
+  doAssert installed("# sudo apt-get install libfoo-dev").len == 0,
+    "a commented-out install contributes packages"
+  doAssert installed("apt-get install git | tee log; apt update; install -m 755 foo bar" &
+    " && apt install curl && echo done") == @["git", "curl"],
+    "commands outside apt install contribute packages"
+  doAssert installed("apt install libfoo-dev # container: not needed").len == 0,
+    "a container exemption was ignored"
+  doAssert buildsContainer("- run: docker build -t parseseg-dev \\\n  './contrib/devcontainer'"),
+    "a continued docker build was missed"
+  doAssert not buildsContainer("run: docker build -t dev contrib/devcontainer-old"),
+    "a Docker context with a suffix was accepted"
+  doAssert not buildsContainer("run: echo docker build contrib/devcontainer") and
+    not buildsContainer("run: docker run contrib/devcontainer") and
+    not buildsContainer("run: docker"), "a different command was accepted as docker build"
+  doAssert names("Use Nim 2.4.0.", "Nim 2.4.0"), "a full version before a period was missed"
+  doAssert not names("Nim 2.4.0-rc1 or Nim 2.4.0.1", "Nim 2.4.0"),
+    "a longer version was accepted"
+  doAssert not names("contrib/devcontainer-old or other/contrib/devcontainer",
+      "contrib/devcontainer"),
+    "a different README folder was accepted"
+
   let root = currentSourcePath().parentDir.parentDir
   let folder = root / "contrib" / "devcontainer"
-
-  proc text(path: string): string =
-    # A Windows checkout may end lines with CR LF.
-    readFile(path).replace("\r\n", "\n")
-
-  let dockerfile = text(folder / "Dockerfile")
-  let ci = text(root / ".github" / "workflows" / "ci.yml")
+  let dockerfile = unixLines(folder / "Dockerfile")
+  let ci = unixLines(root / ".github" / "workflows" / "ci.yml")
 
   var nim = ""
   for line in dockerfile.splitLines:
@@ -40,7 +116,6 @@ proc main*() =
   doAssert nim.len > 0, "the Dockerfile has no ARG NIM_VERSION"
 
   var seen = 0
-  var built = false
   for line in ci.splitLines:
     let code = line.split('#')[0]
     let at = code.find("nim-version:")
@@ -48,19 +123,20 @@ proc main*() =
       let version = code[at + "nim-version:".len .. ^1].strip(chars = {' ', '\'', '"', '}'})
       doAssert version == nim, "ci.yml uses Nim " & version & ", the Dockerfile " & nim
       inc seen
-    if "docker build" in code and "contrib/devcontainer" in code:
-      built = true
   doAssert seen > 0, "ci.yml names no nim-version"
+  doAssert ci.buildsContainer, "CI does not build contrib/devcontainer"
 
   let there = dockerfile.installed
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
-  doAssert "Nim " & nim in text(folder / "README.md"),
+  doAssert unixLines(folder / "README.md").names("Nim " & nim),
     "contrib/devcontainer/README.md does not name Nim " & nim
-  doAssert "contrib/devcontainer" in text(root / "README.md"),
+  doAssert unixLines(root / "README.md").names("contrib/devcontainer"),
     "README.md does not tell of contrib/devcontainer"
-  doAssert built, "CI does not build contrib/devcontainer"
+  let editor = parseJson(unixLines(folder / "devcontainer.json"))
+  doAssert editor{"postCreateCommand"}.getStr == "atlas rep atlas.lock",
+    "devcontainer.json does not fetch the dependencies with atlas rep atlas.lock"
 
 when isMainModule:
   main()

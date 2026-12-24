@@ -11,16 +11,26 @@ need it.
 
 ## With an editor that supports dev containers
 
-1. Copy this folder to `.devcontainer/` at the repository's root:
-   `cp -r contrib/devcontainer .devcontainer`
+1. Remove any existing `.devcontainer/` at the repository root. Copy this folder there with
+   `cp -r contrib/devcontainer .devcontainer`.
 2. Open the repository and choose "Reopen in Container"; the dependencies are fetched once it
    starts.
 
 ## With Docker alone
 
-    docker build -t parseseg-dev contrib/devcontainer
-    docker run --rm -it -v "$PWD":/src -w /src parseseg-dev bash
-    atlas rep atlas.lock        # the dependencies, at the commits atlas.lock names
+Run the same commands on Linux, macOS, and Windows PowerShell. Run the last two commands inside
+the container.
+
+```
+docker build -t parseseg-dev contrib/devcontainer
+docker run --rm -it -v "${PWD}:/src" -w /src parseseg-dev bash
+atlas rep atlas.lock
+nim test
+```
+
+On Linux, if your UID or GID differs from 1000, add
+`--build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g)` to `docker build` so the container
+can write to the mounted clone. The arm64 build for Apple silicon is untested.
 
 ## Inside the container
 

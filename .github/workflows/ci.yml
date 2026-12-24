@@ -108,11 +108,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Build the image
         run: docker build -t parseseg-dev contrib/devcontainer
 
-      # On a copy that belongs to the image's own user, as in an editor.
+      # The copy belongs to the image's user, as it does in an editor.
       - name: Run test suite inside it
         run: |
           docker run -d --init --name dev parseseg-dev sleep infinity

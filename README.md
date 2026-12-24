@@ -30,11 +30,20 @@ With Nimble, in your `.nimble` file:
 requires "https://github.com/xrfez/parseSEG >= 0.23.1"
 ```
 
-To build and test a clone of this repository in a container, use [contrib/devcontainer](contrib/devcontainer/README.md) with an editor that reads dev containers, or with Docker alone:
+Use [contrib/devcontainer](contrib/devcontainer/README.md) with a dev container editor. With Docker
+alone, run the same commands on Linux, macOS, and Windows PowerShell. Run the last two commands
+inside the container.
 
-```sh
-docker build -t parseseg-dev contrib/devcontainer && docker run --rm -it -v "$PWD":/src -w /src parseseg-dev bash -c "atlas rep atlas.lock && nim test"
 ```
+docker build -t parseseg-dev contrib/devcontainer
+docker run --rm -it -v "${PWD}:/src" -w /src parseseg-dev bash
+atlas rep atlas.lock
+nim test
+```
+
+On Linux, if your UID or GID differs from 1000, add
+`--build-arg USER_UID=$(id -u) --build-arg USER_GID=$(id -g)` to `docker build` so the container
+can write to the mounted clone. The arm64 build for Apple silicon is untested.
 
 Releases are git tags (`v0.23.1`). Then:
 
