@@ -63,7 +63,7 @@ const
 type
   SegdRevision* = object
     ## From General Header #2 bytes 11-12; 0.0 for Rev 0 records (no GH#2).
-    major*, minor*: uint8
+    major*, minor*: uint8 ## The two bytes: `2.1` is major 2, minor 1.
 
   SegdLayout* = enum
     ## The header layout of a record, which its revision decides.
@@ -75,7 +75,7 @@ type
   SegdScanType* = object
     ## The scan type header of one scan type.
     skew*: seq[byte]                            ## Skew blocks, raw (32 bytes each).
-    case layout*: SegdLayout
+    case layout*: SegdLayout                    ## The record's layout; picks the fields below.
     of slRev2:
       descriptors*: seq[SegdChannelSetDescriptor] ## One per channel set.
     of slRev3:
@@ -85,8 +85,8 @@ type
     ## One shot record's headers and trailer.
     index*: int                ## 0-based record index in the stream.
     offset*: int64             ## Medium offset of General Header #1.
-    gh1*: SegdGeneralHeader1
-    revision*: SegdRevision
+    gh1*: SegdGeneralHeader1   ## General Header #1, decoded.
+    revision*: SegdRevision    ## The record's SEG-D revision.
     scanTypes*: seq[SegdScanType] ## Each of the record's layout.
     extended*: seq[byte]       ## Extended header blocks, raw.
     external*: seq[byte]       ## External header blocks, raw.
@@ -99,23 +99,23 @@ type
     traceCount*: int           ## Traces announced by the channel set descriptors.
     incomplete*: bool
       ## A header area or the trailer was too large to hold and was skipped.
-    case layout*: SegdLayout
+    case layout*: SegdLayout   ## Which header fields below the record has.
     of slRev2:
       gh2*: Option[SegdGeneralHeader2] ## None for Rev 0 records.
       sourceHeaders*: seq[SegdGeneralHeaderN] ## General Headers #3 and later.
       trailer*: seq[SegdTrailerBlock] ## General trailer, after the last trace.
     of slRev3:
-      gh2Rev3*: SegdGeneralHeader2Rev3
-      gh3*: SegdGeneralHeader3
+      gh2Rev3*: SegdGeneralHeader2Rev3 ## General Header #2.
+      gh3*: SegdGeneralHeader3   ## General Header #3.
       generalBlocks*: seq[byte]  ## General header blocks after GH#3, raw (32 bytes each).
       trailerRev3*: seq[byte]    ## General trailer, raw (32-byte blocks).
 
   SegdTrace* = object
     ## One trace. `readTrace` reuses the buffers of the trace it is given.
-    header*: SegdTraceHeader
+    header*: SegdTraceHeader   ## The 20-byte demux trace header, decoded.
     extensions*: seq[byte]
       ## Trace header extensions after #1, raw (32 bytes each; Rev 3: typed by byte 32).
-    numSamples*: int
+    numSamples*: int           ## Samples the trace holds (set with `headersOnly` too).
     samples*: seq[byte]
       ## Raw sample bytes (of a multiplexed record: demultiplexed, in the
       ## record's `format`).
@@ -1153,14 +1153,14 @@ proc decodeInto*[T: SegdSampleType](rec: SegdRecord, t: SegdTrace, dst: var Tens
 type
   SegdRecordData* = object
     ## One shot record in memory.
-    record*: SegdRecord
-    traces*: seq[SegdTrace]
+    record*: SegdRecord ## The record's headers and trailer.
+    traces*: seq[SegdTrace] ## Its traces, in file order.
     samples*: Tensor[float32] ## `[traces, maxSamples]`, zero-padded.
 
   SegdData* = object
     ## A whole SEG-D stream in memory.
     label*: Option[SegdStorageUnitLabel] ## The storage unit label, if any.
-    records*: seq[SegdRecordData]
+    records*: seq[SegdRecordData]        ## The records, in stream order.
     log*: DiagLog                        ## The reader's diagnostics.
 
 proc readSegd*(src: RecordSource, twosComplement8015 = false, headersOnly = false): SegdData =

@@ -17,21 +17,21 @@ import ./headers
 type
   SegdGeneralHeader2Rev3* = object
     ## General Header Block #2 (block type 0x02), Rev 3 layout.
-    extFileNumber* {.at24(1).}: uint32
-    extChannelSetsPerScanType* {.at: 4.}: uint16
-    extExtendedHeaderBlocks* {.at24(6).}: uint32
-    extSkewBlocks* {.at: 9.}: uint16
-    revisionMajor* {.at: 11.}: uint8
-    revisionMinor* {.at: 12.}: uint8
+    extFileNumber* {.at24(1).}: uint32 ## File number, used when GH#1's is `FFFF`.
+    extChannelSetsPerScanType* {.at: 4.}: uint16 ## Used when GH#1's count is `FF`.
+    extExtendedHeaderBlocks* {.at24(6).}: uint32 ## Used when GH#1's count is `FF`.
+    extSkewBlocks* {.at: 9.}: uint16 ## Used when GH#1's count is `FF`.
+    revisionMajor* {.at: 11.}: uint8 ## SEG-D major revision.
+    revisionMinor* {.at: 12.}: uint8 ## SEG-D minor revision.
     generalTrailerBlocks* {.at: 13.}: uint32  ## 0xFFFFFFFF = unknown.
     extRecordLength* {.at: 17.}: uint32       ## µs.
-    recordSetNumber* {.at: 21.}: uint16
+    recordSetNumber* {.at: 21.}: uint16 ## Record set number.
     extAdditionalGhBlocks* {.at: 23.}: uint16 ## Used when GH#1 byte 12H = F.
     dominantSamplingInterval* {.at24(25).}: uint32 ## µs; used when GH#1 byte 23 = FF.
-    extExternalHeaderBlocks* {.at24(28).}: uint32
+    extExternalHeaderBlocks* {.at24(28).}: uint32 ## Used when GH#1's count is `FF`.
     undef31* {.at: 31.}: uint8
     blockType* {.at: 32.}: uint8              ## 0x02.
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdGeneralHeader3* = object
     ## General Header Block #3 (0x03): time zero and sizes.
@@ -39,11 +39,12 @@ type
     recordSize* {.at: 9.}: uint64             ## 0 = unknown.
     dataSize* {.at: 17.}: uint64              ## Headers + traces; offset of the trailer.
     headerSize* {.at: 25.}: uint32            ## Offset of the first trace.
-    extendedRecordingMode* {.at: 29.}: uint8
+    extendedRecordingMode* {.at: 29.}: uint8 ## 1 = extended recording mode.
     relativeTimeMode* {.at: 30.}: uint8
+      ## 1 = no absolute timestamps: times are relative to the record start.
     undef31* {.at: 31.}: uint8
     blockType* {.at: 32.}: uint8              ## 0x03.
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdChannelSetDescriptorRev3* = object
     ## Channel Set Descriptor, Rev 3 (96 bytes: block types 0x30, 0x31, 0x32).
@@ -52,15 +53,17 @@ type
     channelType* {.at: 4.}: uint8             ## e.g. 0x10 seis, 0x20-0x70 auxiliary.
     startTime* {.at: 5.}: int32               ## µs.
     endTime* {.at: 9.}: int32                 ## µs.
-    numSamples* {.at: 13.}: uint32
+    numSamples* {.at: 13.}: uint32 ## Samples per trace.
     descaleMultiplier* {.at: 17.}: float32    ## mV per unit (DSM).
     channelsInSet* {.at24(21).}: uint32       ## Traces in this set; 0 = unused.
     samplingInterval* {.at24(24).}: uint32    ## µs.
-    arrayForming* {.at: 27.}: uint8
+    arrayForming* {.at: 27.}: uint8 ## 0x01 none, 0x0N = N groups summed, 0x1N = N groups weighted.
     traceHeaderExtensions* {.at: 28.}: uint8  ## Extension blocks per trace.
-    extendedHeaderFlag* {.nibAt(29).}: uint8
+    extendedHeaderFlag* {.nibAt(29).}: uint8 ## 1 = the extended header says more about this set.
     channelGainControl* {.nibAtL(29).}: uint8
+      ## 1 individual AGC, 2 ganged AGC, 3 fixed, 4 programmed, 8 binary, 9 IFP gain.
     verticalStack* {.at: 30.}: uint8
+      ## 0 = data intentionally zeroed, 1 = no stack, n = stack order.
     streamerNumber* {.at: 31.}: uint8
     blockType1* {.at: 32.}: uint8             ## 0x30.
     aliasFilterFreq* {.at: 33.}: float32      ## Hz.
@@ -70,136 +73,140 @@ type
     notch1Freq* {.at: 49.}: float32
     notch2Freq* {.at: 53.}: float32
     notch3Freq* {.at: 57.}: float32
-    filterPhase* {.at: 61.}: uint8
+    filterPhase* {.at: 61.}: uint8 ## 0 unknown, 1 minimum, 2 linear, 3 zero, 4 mixed, 5 maximum.
     physicalUnit* {.at: 62.}: uint8
+      ## Sample unit: 0 unknown, 1 mbar, 3 mm/s, 4 m/s, 6 m/s², 15 V (spec table).
     undef63* {.at: 63.}: uint8
     blockType2* {.at: 64.}: uint8             ## 0x31.
-    filterDelay* {.at: 65.}: uint32
+    filterDelay* {.at: 65.}: uint32 ## µs.
     description* {.at: 69.}: array[27, char]
     blockType3* {.at: 96.}: uint8             ## 0x32.
-    raw*: array[96, byte]
+    raw*: array[96, byte] ## The descriptor as read; `encode` rewrites only changed fields.
 
   SegdTraceHeaderExt1Rev3* = object
     ## Trace Header Extension #1 (0x40), Rev 3 layout; required on every trace.
     receiverLineNumber* {.at24(1).}: int32    ## -1 (`FFFFFF`): see extReceiverLineNumber.
     receiverPointNumber* {.at24(4).}: int32   ## -1 (`FFFFFF`): see extReceiverPointNumber.
     receiverPointIndex* {.at: 7.}: int8
-    reshootIndex* {.at: 8.}: uint8
+    reshootIndex* {.at: 8.}: uint8 ## 0 = first recording.
     groupIndex* {.at: 9.}: uint8              ## Component number in multi-component data.
-    depthIndex* {.at: 10.}: uint8
+    depthIndex* {.at: 10.}: uint8 ## 1 = shallowest, increasing downward; 0 is not allowed.
     extReceiverLineNumber* {.fix40(11).}: float64
     extReceiverPointNumber* {.fix40(16).}: float64
     sensorType* {.at: 21.}: uint8
+      ## Sensor code: 1 hydrophone, 2-5 geophone, 6-9 accelerometer, 15 electric, 16
+      ## magnetic.
     extTraceNumber* {.at24(22).}: uint32      ## Used when the demux trace number is `FFFF`.
-    numSamples* {.at: 25.}: uint32
-    sensorMoving* {.at: 29.}: uint8
+    numSamples* {.at: 25.}: uint32 ## Samples in the trace; equals the channel set's count.
+    sensorMoving* {.at: 29.}: uint8 ## 1 = moving, 0 = stationary.
     undef30* {.at: 30.}: uint8
-    physicalUnit* {.at: 31.}: uint8
+    physicalUnit* {.at: 31.}: uint8 ## Unit code as in the channel set's `physicalUnit`.
     blockType* {.at: 32.}: uint8              ## 0x40.
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdPositionBlock* = object
     ## Position Block (96 bytes: 0x50, 0x51, 0x52); coordinates per the CRS
     ## (0x55 blocks). IEEE +Inf is used in practice for "not set".
-    timeOfPosition* {.at: 1.}: int64
-    timeOfMeasurement* {.at: 9.}: int64
+    timeOfPosition* {.at: 1.}: int64 ## SEG-D timestamp (GPS µs) of the position.
+    timeOfMeasurement* {.at: 9.}: int64 ## SEG-D timestamp (GPS µs) of the measurement.
     verticalError* {.at: 17.}: float32
     horizErrorSemiMajor* {.at: 21.}: float32
     horizErrorSemiMinor* {.at: 25.}: float32
     horizErrorOrientation* {.at: 29.}: uint16
-    positionType* {.at: 31.}: uint8
+    positionType* {.at: 31.}: uint8 ## 1 planned, 2 measured, 3 processed, 4 final, 15 unknown.
     blockType1* {.at: 32.}: uint8
     tuple1Coord1* {.at: 33.}: float64
     tuple1Coord2* {.at: 41.}: float64
     tuple1Coord3* {.at: 49.}: float64
     stanzaId1* {.at: 57.}: uint16
-    position1Valid* {.at: 59.}: uint8
-    position1Quality* {.at: 60.}: uint8
+    position1Valid* {.at: 59.}: uint8 ## 1 = tuple 1 is valid.
+    position1Quality* {.at: 60.}: uint8 ## Tuple 1: 0 not present, 1 good, 2 uncertain, 3 bad.
     undef61* {.at: 61.}: array[3, byte]
     blockType2* {.at: 64.}: uint8
     tuple2Coord1* {.at: 65.}: float64
     tuple2Coord2* {.at: 73.}: float64
     tuple2Coord3* {.at: 81.}: float64
     stanzaId2* {.at: 89.}: uint16
-    position2Valid* {.at: 91.}: uint8
-    position2Quality* {.at: 92.}: uint8
+    position2Valid* {.at: 91.}: uint8 ## 1 = tuple 2 is valid.
+    position2Quality* {.at: 92.}: uint8 ## Tuple 2: 0 not present, 1 good, 2 uncertain, 3 bad.
     undef93* {.at: 93.}: array[3, byte]
     blockType3* {.at: 96.}: uint8
-    raw*: array[96, byte]
+    raw*: array[96, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdSourceDescription* = object
     ## Source Description block (0x15 vibrator, 0x16 explosive, 0x17 airgun,
     ## 0x18 watergun, 0x19 EM, 0x1F other). Bytes 15-18 and 28-29 are
     ## type-specific: see the accessors.
-    extFileNumber* {.at24(1).}: uint32
+    extFileNumber* {.at24(1).}: uint32 ## File number of the source event.
     sourceLineNumber* {.fix40(4).}: float64
     sourcePointNumber* {.fix40(9).}: float64
-    sourcePointIndex* {.at: 14.}: uint8
+    sourcePointIndex* {.at: 14.}: uint8 ## 0 = not set.
     typeSpecific15* {.at: 15.}: array[4, byte]
-    sourceId* {.at: 19.}: uint8
-    sourceSetNumber* {.at: 20.}: uint8
-    reshootIndex* {.at: 21.}: uint8
+    sourceId* {.at: 19.}: uint8 ## 0 = not set.
+    sourceSetNumber* {.at: 20.}: uint8 ## 0 = not set.
+    reshootIndex* {.at: 21.}: uint8 ## 0 = first.
     groupIndex* {.at: 22.}: uint8
-    depthIndex* {.at: 23.}: uint8
-    offsetCrossline* {.at: 24.}: int16
-    offsetInline* {.at: 26.}: int16
+    depthIndex* {.at: 23.}: uint8 ## 0 is not allowed.
+    offsetCrossline* {.at: 24.}: int16 ## cm; -32768 = unknown.
+    offsetInline* {.at: 26.}: int16 ## cm; -32768 = unknown.
     typeSpecific28* {.at: 28.}: array[2, byte]
-    offsetDepth* {.at: 30.}: int16
+    offsetDepth* {.at: 30.}: int16 ## cm, positive up; -32768 = unknown.
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdAdditionalSourceInfo* = object
     ## Additional Source Info (0x20; 0x1A in a 3.0 table typo).
-    time* {.at: 1.}: int64
-    sourceStatus* {.at: 9.}: uint8
+    time* {.at: 1.}: int64 ## SEG-D timestamp (GPS µs) of the source event.
+    sourceStatus* {.at: 9.}: uint8 ## 0 unknown, 1 fired OK, 0x12-0x18 failures, 0xFF unknown error.
     sourceId* {.at: 10.}: uint8
-    sourceMoving* {.at: 11.}: uint8
+    sourceMoving* {.at: 11.}: uint8 ## 1 = moving, 0 = stationary.
     errorDescription* {.at: 12.}: array[20, char]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdSensorInfo* = object
     ## Sensor Info header extension (0x41).
-    instrumentTestTime* {.at: 1.}: int64
-    sensorSensitivity* {.at: 9.}: float32
-    instrumentTestResult* {.at: 13.}: uint8
+    instrumentTestTime* {.at: 1.}: int64 ## SEG-D timestamp (GPS µs); 0 = not recorded.
+    sensorSensitivity* {.at: 9.}: float32 ## Physical value = sample / sensitivity; 0 = unknown.
+    instrumentTestResult* {.at: 13.}: uint8 ## 0 untested, 1 passed, 2 failed, 3 uncertain.
     serialNumber* {.at: 14.}: array[18, char]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdTimestampHeader* = object
     ## Timestamp header (0x42). Add the first timing word and sample skew for
     ## sample 0. The value is GPS microseconds in absolute mode and microseconds
     ## from record zero in relative mode.
-    timeZeroOfData* {.at: 1.}: int64
+    timeZeroOfData* {.at: 1.}: int64 ## SEG-D timestamp (µs) of the data's time zero; see the type.
     undef9* {.at: 9.}: array[23, byte]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdSensorCalibration* = object
     ## Sensor Calibration header (0x43): two (frequency, amplitude, phase) triplets.
-    frequency1* {.at: 1.}: float32
+    frequency1* {.at: 1.}: float32 ## 0 = triplet unused.
     amplitude1* {.at: 5.}: float32
     phase1* {.at: 9.}: float32
-    frequency2* {.at: 13.}: float32
+    frequency2* {.at: 13.}: float32 ## 0 = triplet unused.
     amplitude2* {.at: 17.}: float32
     phase2* {.at: 21.}: float32
-    calibrationApplied* {.at: 25.}: uint8
+    calibrationApplied* {.at: 25.}: uint8 ## 1 = the trace is already corrected.
     undef26* {.at: 26.}: array[6, byte]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdTimeDrift* = object
     ## Time Drift header (0x44).
-    timeOfDeployment* {.at: 1.}: int64
-    timeOfRetrieval* {.at: 9.}: int64
-    timeOffsetDeployment* {.at: 17.}: int32
-    timeOffsetRetrieval* {.at: 21.}: int32
-    timeDriftCorrected* {.at: 25.}: uint8
+    timeOfDeployment* {.at: 1.}: int64 ## SEG-D timestamp (GPS µs).
+    timeOfRetrieval* {.at: 9.}: int64 ## SEG-D timestamp (GPS µs).
+    timeOffsetDeployment* {.at: 17.}: int32 ## µs.
+    timeOffsetRetrieval* {.at: 21.}: int32 ## µs.
+    timeDriftCorrected* {.at: 25.}: uint8 ## 1 = corrected.
     correctionMethod* {.at: 26.}: uint8
+      ## 0 uncorrected, 1 linear (values in this header), 0xFF other.
     undef27* {.at: 27.}: array[5, byte]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdOrientation* = object
     ## Orientation header (0x60): sensor attitude and the rotation flags used
@@ -209,13 +216,16 @@ type
     rotationZ* {.at: 9.}: float32
     referenceOrientation* {.at: 13.}: float32
     timestamp* {.at: 17.}: int64
+      ## SEG-D timestamp (GPS µs) the rotation applies to; 0 = first sample.
     orientationType* {.at: 25.}: uint8
-    refOrientationValid* {.at: 26.}: uint8
-    rotationApplied* {.at: 27.}: uint8
-    rotationNorthApplied* {.at: 28.}: uint8
+      ## 0 unknown, 1 true north, 2 cable, 3 sensor housing, 4 survey, 5 magnetic, 9
+      ## other.
+    refOrientationValid* {.at: 26.}: uint8 ## 1 = `referenceOrientation` is valid.
+    rotationApplied* {.at: 27.}: uint8 ## 1 = the samples are already rotated.
+    rotationNorthApplied* {.at: 28.}: uint8 ## 1 = already rotated to true north.
     undef29* {.at: 29.}: array[3, byte]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdTrailerDescription* = object
     ## General Trailer Description block (0x70).
@@ -226,7 +236,7 @@ type
     description* {.at: 9.}: array[16, char]
     zero25* {.at: 25.}: array[7, byte]
     blockType* {.at: 32.}: uint8
-    raw*: array[SegdBlockSize, byte]
+    raw*: array[SegdBlockSize, byte] ## The block as read; `encode` rewrites only changed fields.
 
   SegdRev3Block* = SegdGeneralHeader2Rev3 | SegdGeneralHeader3 | SegdChannelSetDescriptorRev3 |
     SegdTraceHeaderExt1Rev3 | SegdPositionBlock | SegdSourceDescription |
@@ -333,10 +343,11 @@ func crsText*(area: openArray[byte]): string =
 
 type
   CrsTextFormat* = enum
+    ## The format of a record's CRS text (`crsFormat`).
     ctNone = "none"       ## No CRS text.
     ctStanza = "stanza"   ## SEG Location Data stanzas (3.0; deprecated in 3.1).
     ctP1_11 = "P1/11"     ## OGP P1/11 header records (3.1 App. D1).
-    ctUnknown = "unknown"
+    ctUnknown = "unknown" ## Text in neither format.
 
 func crsFormat*(text: string): CrsTextFormat =
   ## Which format a `crsText` is in (`segd_rev3_1_delta.md` §6.3): text
