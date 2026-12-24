@@ -17,15 +17,16 @@ on:
       - 'docs/api.md'     # the tests check the exports against it
   workflow_dispatch:     # the "Run workflow" button
 
-# A new push cancels the run still going for the same branch or pull request.
+# One run per branch or pull request at a time: a newer push waits, so every run finishes.
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # The test suite and the command line tool, built with Nim's default C
   # compiler and with zig.
   linux:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -105,6 +106,7 @@ jobs:
   # `tests/twinshare.nim` checks there that an open file can be appended to,
   # renamed and written by a recorder meanwhile.
   windows:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -131,8 +133,8 @@ jobs:
   # button only.
   vhd:
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/devel')
+      !github.event.repository.private && (github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/devel'))
     runs-on: windows-latest
     timeout-minutes: 20 # a disk command that waits on the open file must not hold a runner
     steps:
@@ -191,6 +193,7 @@ jobs:
 
   # The command line tool on Windows.
   native:
+    if: ${{ !github.event.repository.private }}   # free on public repositories only
     strategy:
       fail-fast: false
       matrix:
