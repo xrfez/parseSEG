@@ -12,7 +12,7 @@
 ## `GetFileAttributesW`, `DeviceIoControl`), of unmapped reads (`private/readcache`) and of the
 ## shared open and map (`private/sharedfile`, `private/filemap`:
 ## `CreateFileW`, `CreateFileMappingW`, `MapViewOfFile`, `_open_osfhandle`)
-## against the real `windows.h`.
+## against the real `windows.h`. It also compiles the Windows tape backend.
 ##
 ## The same cross build must give `PackageVersion` (it read the nimble file
 ## by a path the `\` of the target broke: "unknown"); checked by compiling
@@ -54,7 +54,8 @@ proc main*() =
     "w.addStanza(\"acme\", \"x\", [byte 1])\n" &
     "var dw = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1))\n" &
     "dw.writeTrace(initTraceKeys(), [1'f32], externalHeader = newSeq[byte](32))\n" &
-    "var m = openSeismicBytes(w.finishBytes(), \"memory\")\necho m.inMemory\n")
+    "var m = openSeismicBytes(w.finishBytes(), \"memory\")\necho m.inMemory\n" &
+    "let tape: TapeDevice = openWindowsTape()\ntape.spaceToEndOfData()\ntape.close()\n")
 
   let cache = tmp / "nimcache"
 
@@ -80,7 +81,8 @@ proc main*() =
 
   doAssert checked >= 2, "the generated C that includes cpu.h: " & $checked & " files"
 
-  for name in ["netfs.nim.c", "readcache.nim.c", "filemap.nim.c", "sharedfile.nim.c"]:
+  for name in ["netfs.nim.c", "readcache.nim.c", "filemap.nim.c", "sharedfile.nim.c",
+      "tape_windows.nim.c"]:
     var found = false
     for path in walkFiles(cache / "*.c"):
       if path.endsWith(name):

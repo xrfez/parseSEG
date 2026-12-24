@@ -7,6 +7,8 @@
 - `sectionContent` identifies a tape section: its storage unit label with its fields and, apart
   from it, the first record (SEG-D with its shot, SEG-Y, Table of Contents).
 - `startsSegyFile` identifies a SEG-Y textual header at a tape block boundary.
+- `TapeDevice.spaceToEndOfData` positions a memory, Linux or Windows tape at the end
+  of its recorded data.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

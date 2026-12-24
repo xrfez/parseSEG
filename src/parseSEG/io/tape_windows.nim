@@ -3,12 +3,15 @@
 ## Each `ReadFile`/`WriteFile` transfers one tape block (the drive should be
 ## in variable-block mode, block size 0). Tape marks surface as
 ## `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`.
+## End-of-data positioning is untried on a physical drive.
 
-when not defined(windows):
+when defined(windows):
+  import std/winlean
+elif not declared(Win32TapeFake):
   {.error: "tape_windows is only available on Windows".}
 
-import std/[os, winlean]
-import tapedevice, records
+import std/os
+import ./[tapedevice, records]
 
 const
   ErrorMoreData = 234'i32
@@ -19,6 +22,7 @@ const
   ErrorNoDataDetected = 1104'i32
   ErrorWriteProtect = 19'i32
   TapeRewind = 0'i32
+  TapeSpaceEndOfData = 4'i32
   TapeSpaceFilemarks = 6'i32
   TapeFilemarks = 1'i32
   GetTapeMediaInformation = 0'i32
@@ -29,18 +33,19 @@ type
     blockSize, partitionCount: int32
     writeProtected: uint8
 
-proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD {.
-  stdcall, dynlib: "kernel32", importc: "WriteTapemark".}
-proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
-  immediate: WINBOOL): DWORD {.stdcall, dynlib: "kernel32", importc: "SetTapePosition".}
-proc getTapeStatus(h: Handle): DWORD {.stdcall, dynlib: "kernel32", importc: "GetTapeStatus".}
-proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DWORD {.
-  stdcall, dynlib: "kernel32", importc: "GetTapeParameters".}
+when defined(windows):
+  proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD {.
+    stdcall, dynlib: "kernel32", importc: "WriteTapemark".}
+  proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
+    immediate: WINBOOL): DWORD {.stdcall, dynlib: "kernel32", importc: "SetTapePosition".}
+  proc getTapeStatus(h: Handle): DWORD {.stdcall, dynlib: "kernel32", importc: "GetTapeStatus".}
+  proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DWORD {.
+    stdcall, dynlib: "kernel32", importc: "GetTapeParameters".}
 
 type
   WindowsTape* = ref object of TapeDevice
     h: Handle
-    lastError: int32  ## Error code of the last read (0 after a data block).
+    lastError: int32 ## Error code of the last read (0 after a data block).
 
 proc check(t: WindowsTape; code: DWORD; what: string) =
   if code != 0:
@@ -88,6 +93,11 @@ method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableErro
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
   t.lastError = ErrorBeginningOfMedia
+
+method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
+  ## Positions at recorded end of data with `SetTapePosition(TAPE_SPACE_END_OF_DATA)`.
+  t.check(setTapePosition(t.h, TapeSpaceEndOfData, 0, 0, 0, 0), "space to end of data")
+  t.lastError = ErrorNoDataDetected
 
 method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
   if count != 0:

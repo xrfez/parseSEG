@@ -345,6 +345,10 @@ More SEG-Y records may follow the header in that block.
   through the read-only `recordIndex` and `fileIndex`.
   Close a `TapeImageSink` after writing to flush its last bytes. A failed flush raises
   `IOError` and releases the file. Closing again or after a reported write failure is safe.
+  `writeTapeMarks`, `rewind`, `spaceFiles`, `spaceToEndOfData`, `status` and `close`.
+  `spaceToEndOfData()` moves the head to the end of recorded data. Linux uses `MTEOM`
+  and Windows uses `SetTapePosition` with `TAPE_SPACE_END_OF_DATA`. Both calls are untried
+  on physical drives. Sources and sinks count through the read-only `recordIndex` and `fileIndex`.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)

@@ -11,6 +11,7 @@ or after a full label block.
 Use `sectionContent` to identify a tape section from its opening blocks and read its label fields
 and first SEG-D shot number when available. `startsSegyFile` recognizes another SEG-Y file at a
 block boundary within a section.
+For tape positioning, `TapeDevice` can rewind, skip tape marks and jump to the end of recorded data.
 
 - **Any file size.** One pass over the headers builds an index of about 24 bytes per trace without loading the whole file. By default, parseSEG reads network files unmapped. On Windows it maps only files on disks that cannot be unplugged, so even USB disks reported as fixed are [read unmapped](docs/guide/viewer.md#files-on-a-network-drive). A fixed-length SEG-Y file opens in milliseconds whatever its size: 12 GB and 10 M traces open in about 20 ms.
 - **Samples go straight into tensors.** You get Arraymancer `Tensor[float32]` or `Tensor[float64]` arrays shaped `[traces, samples]`. A request can be a range, a list of traces (a gather or a sort order) or a sample window. Several threads can read from one open file, and a multi-threaded prefetcher can read ahead. Decoding runs at up to 20-27 GB/s per thread.

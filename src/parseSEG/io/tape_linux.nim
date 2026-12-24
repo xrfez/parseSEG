@@ -4,12 +4,17 @@
 ## does not rewind. The drive must be in variable-block mode (the default for
 ## most drives; `mt -f /dev/nst0 setblk 0`), so that each `read()`/`write()`
 ## transfers exactly one tape block.
+## End-of-data positioning through `MTEOM` is untried on a physical drive.
 
 when not defined(linux):
   {.error: "tape_linux is only available on Linux".}
 
-import std/[posix, os]
-import tapedevice, records
+import std/os
+import std/posix except ioctl
+import ./[tapedevice, records]
+
+when not declared(ioctl):
+  from std/posix import ioctl
 
 type
   MtOp {.importc: "struct mtop", header: "<sys/mtio.h>".} = object
@@ -28,6 +33,7 @@ var
   MTBSF {.importc, header: "<sys/mtio.h>".}: cshort
   MTWEOF {.importc, header: "<sys/mtio.h>".}: cshort
   MTREW {.importc, header: "<sys/mtio.h>".}: cshort
+  MTEOM {.importc, header: "<sys/mtio.h>".}: cshort
 
 const # mt_gstat bits (GMT_* macros in <sys/mtio.h>)
   GmtEof = 0x8000_0000
@@ -103,6 +109,10 @@ method writeTapeMarks*(t: LinuxTape; count: Positive) {.
     raises: [CatchableError].} = t.op(MTWEOF, count, "MTWEOF")
 
 method rewind*(t: LinuxTape) {.raises: [CatchableError].} = t.op(MTREW, 1, "MTREW")
+
+method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
+  ## Positions at recorded end of data with the Linux `st(4)` `MTEOM` command.
+  t.op(MTEOM, 1, "MTEOM")
 
 method spaceFiles*(t: LinuxTape; count: int) {.raises: [CatchableError].} =
   if count > 0: t.op(MTFSF, count, "MTFSF")

@@ -4,6 +4,7 @@
 ## with plain close loses the last flush error. Checking close after a
 ## reported write failure raises again. Leaving the handle set after close
 ## makes a second close access the released file.
+## Leaving the head in place on an EOD jump fails the position assertion.
 
 import std/[assertions, os]
 
@@ -18,6 +19,10 @@ when defined(posix):
 
   proc c_sigaction(sig: cint; act, old: ptr Sigaction): cint {.
       cdecl, importc: "sigaction", header: "<signal.h>".}
+when defined(linux):
+  from ./utils/tapelinuxfake import testLinuxTapeJump
+when not defined(windows):
+  from ./utils/tapewinfake import testWindowsTapeJump
 
 proc bytes(n: int; seed = 0): seq[byte] =
   result = newSeq[byte](n)
@@ -87,6 +92,21 @@ proc main*() =
     tape.rewind
     doAssertRaises IOError:
       tape.spaceFiles -1
+
+  block memory_tape_jump_to_end:
+    let tape: TapeDevice = newMemoryTape(@[dataBlock(bytes(128)), tapeMark(),
+      dataBlock(bytes(7)), tapeMark(), dataBlock(bytes(7)), tapeMark(), tapeMark()])
+    tape.spaceToEndOfData()
+    doAssert tape.status.atEndOfData and tape.status.fileNumber == 4,
+      "EOD jump must pass all four tape marks"
+
+    let blank: TapeDevice = newMemoryTape()
+    blank.spaceToEndOfData()
+    doAssert blank.status.atBeginning and blank.status.atEndOfData
+    doAssert blank.status.fileNumber == 0
+
+  when defined(linux): testLinuxTapeJump()
+  when not defined(windows): testWindowsTapeJump()
 
   block memory_tape_overwrite_truncates:
     let tape = newMemoryTape()

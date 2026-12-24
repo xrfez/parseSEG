@@ -48,6 +48,10 @@ method rewind*(d: TapeDevice) {.base, raises: [CatchableError].} =
   ## Rewinds to the beginning of tape.
   raiseAssert "rewind not implemented for this device"
 
+method spaceToEndOfData*(d: TapeDevice) {.base, raises: [CatchableError].} =
+  ## Positions the head at the end of recorded data.
+  raiseAssert "spaceToEndOfData not implemented for this device"
+
 method spaceFiles*(d: TapeDevice; count: int) {.base, raises: [CatchableError].} =
   ## Positive `count`: skips forward past `count` tape marks. Negative: moves
   ## backward over `-count` tape marks and stops on their BOT side.
@@ -212,6 +216,10 @@ method writeTapeMarks*(t: MemoryTape; count: Positive) {.raises: [CatchableError
     inc t.pos
 
 method rewind*(t: MemoryTape) {.raises: [CatchableError].} = t.pos = 0
+
+method spaceToEndOfData*(t: MemoryTape) {.raises: [CatchableError].} =
+  ## Positions the head after the last block or tape mark.
+  t.pos = t.items.len
 
 method spaceFiles*(t: MemoryTape; count: int) {.raises: [CatchableError].} =
   t.clampHead()
