@@ -4,6 +4,7 @@
 
 ### Added
 
+- `sectionContent` identifies a tape section and reports its label fields and first SEG-D shot.
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.

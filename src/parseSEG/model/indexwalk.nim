@@ -23,9 +23,9 @@ import ../seg2/headers as seg2headers
 
 # ------------------------------------------------------------- detection --
 
-func looksLikeSegdGh1(b: openArray[byte]): bool =
-  # General Header #1: BCD file number (or FFFF) in bytes 1-2, a BCD format
-  # code 0xxx/8xxx/9xxx in bytes 3-4.
+func looksLikeSegdGh1*(b: openArray[byte]): bool =
+  ## Tests for a complete SEG-D GH#1 with a BCD file number (or FFFF) and a
+  ## recognized format code. Shared with tape section inspection.
   if b.len < 32: return false
   let fileOk = isAllF(b, 0, 4) or (block:
     var ok = true
@@ -48,17 +48,20 @@ func printable(b: byte, ebcdic: bool): bool {.inline.} =
   else:
     b in 0x20'u8..0x7E'u8
 
-func looksLikeSegy(head: openArray[byte], at: int): bool =
-  # A 3200-byte textual header at `at` that starts with `C` and is mostly
-  # printable text in its character set (EBCDIC for 0xC3, ASCII for 0x43).
-  # The binary header is left to the reader, so a file with an undefined
-  # format code is still read as SEG-Y and gets the reader's diagnostics.
-  if head.len < at + 3600 or head[at] notin {0xC3'u8, 0x43'u8}: return false
-  let ebcdic = head[at] == 0xC3
-  var n = 0
-  for i in at ..< at + 3200:
-    if printable(head[i], ebcdic): inc n
-  n >= 3200 * 6 div 10
+func looksLikeSegyText*(head: openArray[byte], at: Natural): bool =
+  ## Tests for a complete SEG-Y textual header starting with `C` and mostly
+  ## printable in its character set. Shared with tape section inspection.
+  if at <= head.len - TextHeaderSize:
+    if head[at] in {0xC3'u8, 0x43'u8}:
+      let ebcdic = head[at] == 0xC3
+      var n = 0
+      for i in at ..< at + TextHeaderSize:
+        if printable(head[i], ebcdic): inc n
+      result = n >= TextHeaderSize * 6 div 10
+
+func looksLikeSegy(head: openArray[byte], at: Natural): bool =
+  # The binary header is left to the reader so it can diagnose format codes.
+  head.len >= at + TextHeaderSize + BinaryHeaderSize and looksLikeSegyText(head, at)
 
 func segyBinaryAt(head: openArray[byte], at: int): bool =
   # A plausible binary header behind a 3200-byte textual header at `at`,
@@ -68,9 +71,9 @@ func segyBinaryAt(head: openArray[byte], at: int): bool =
   head.len >= at + TextHeaderSize + BinaryHeaderSize and looksLikeBinaryHeader(
     head.toOpenArray(at + TextHeaderSize, at + TextHeaderSize + BinaryHeaderSize - 1))
 
-func hasSegyTapeLabel(head: openArray[byte]): bool =
-  # As the SEG-Y reader takes a tape label: a storage unit sequence number
-  # (digits or blanks) and "SY" in bytes 5-6.
+func hasSegyTapeLabel*(head: openArray[byte]): bool =
+  ## Tests the SEG-Y tape label signature (storage unit sequence number and
+  ## "SY" in bytes 5-6). Shared with tape section inspection.
   head.len >= 6 and head[0] in {0x20'u8, 0x30'u8..0x39'u8} and head[4] == 0x53 and
     head[5] == 0x59
 

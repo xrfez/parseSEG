@@ -244,6 +244,17 @@ short by another program, or a failed read) ends the import with a fatal diagnos
 (`dcTruncated` for a cut), not at the document.
 
 ## Streaming readers and writers (disk and tape)
+
+`sectionContent(blocks: openArray[seq[byte]]): SectionContent` inspects the first data block
+between two tape marks. When it starts with a storage unit label, the bytes immediately after the
+label or the next block describe the first record. Pass an empty array for an empty section.
+
+- `kind` is a `SectionKind` with values `sckLabel`, `sckLabelAndData`, `sckSegd`, `sckSegy`,
+  `sckToc` (SEG-D Table of Contents), `sckEmpty`, and `sckUnknown`.
+- `labelKind` gives the label format (`skSegd`, `skSegy` or `skUnknown`). `serialNumber`,
+  `revision` and `structure` are the label's trimmed text. `maxShotsPerFieldRecord` holds the
+  SEG-D label's maximum between tape marks as text. A blank field or zero leaves it unspecified.
+- `firstShot` is an `Option[int64]` with the first SEG-D record's file number when available.
 - SEG-Y: `openSegy(src)` / `readTrace`, `readSegy(path)`, `openSegyWriter(sink, file, opts)` /
   `writeTrace` / `close`, `initSegyWriteOptions(file, lenient)`. `file.format` is an
   `Option[SampleFormat]` (none for an undefined format code). Named trace values go through
