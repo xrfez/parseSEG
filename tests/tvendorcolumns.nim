@@ -144,6 +144,9 @@ proc main*() =
         extended: @[9'u8, 0, 0, 1] & newSeq[byte](28))),
       ("mfr50-rev3", VendorContext(format: skSegd, revision: VendorRevision(major: 3),
         manufacturer: 50, serial: -1, byteOrder: boBig)),
+      ("mfr50-rev21", VendorContext(format: skSegd,
+        revision: VendorRevision(major: 2, minor: 1), manufacturer: 50, serial: -1,
+        byteOrder: boBig)),
       ("segy-x100-stations", VendorContext(format: skSegy,
         revision: VendorRevision(major: 2), manufacturer: -1, serial: -1, byteOrder: boBig,
         text: "LINE AND POINT NUMBERS ARE X 100 IN TRACE HEADERS"))]

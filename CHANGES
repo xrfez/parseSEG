@@ -5,6 +5,9 @@
 ### Added
 
 - `traceShotTime` reads the shot time stated by a SEG-D Rev 3 trace's extension bytes.
+- The vendor map `mfr50-rev21.nif` reads the maker's own trace header extensions in SEG-D
+  Rev 2.1 files of manufacturer code 50: device, serial number, GPS lock, start time,
+  receiver position, tilt, gain, noise, sensor tests and error bits.
 - CI builds the container of `contrib/devcontainer` and runs the test suite in it,
   and the README says how to use it.
 
