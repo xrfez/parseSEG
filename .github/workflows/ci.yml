@@ -8,8 +8,6 @@ on:
       - '!**.md'
       - 'docs/guide/**'   # the guides' examples are compiled and run by the tests
       - 'docs/api.md'     # the tests check the exports against it
-      - 'README.md'       # tests/tcontainer.nim reads both
-      - 'contrib/devcontainer/README.md'
   pull_request:
     branches: [ main, devel ]
     paths:
@@ -17,8 +15,6 @@ on:
       - '!**.md'
       - 'docs/guide/**'   # the guides' examples are compiled and run by the tests
       - 'docs/api.md'     # the tests check the exports against it
-      - 'README.md'       # tests/tcontainer.nim reads both
-      - 'contrib/devcontainer/README.md'
   workflow_dispatch:     # the "Run workflow" button
 
 # One run per branch or pull request at a time: a newer push waits, so every run finishes.
