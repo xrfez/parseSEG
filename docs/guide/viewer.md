@@ -723,7 +723,7 @@ Some data never was a file: a vibrator controller's signature files, say, which 
 decoder turns into trace headers and samples. Write such a shot as SEG-Y or SEG-D into
 memory and open it from memory, and the viewer needs no temporary file, no cache folder
 and no clean-up. Everything after the open works as on a disk file: the index, headers,
-keys, sample reads, gathers, summaries, prefetchers, and reads from several threads.
+keys, sample reads, gathers, summaries and prefetchers.
 
 ```nim
 import parseSEG
@@ -748,10 +748,9 @@ f.close() # frees the bytes (a running prefetcher keeps them until it closes)
 
 What to know:
 
-- The file is as read-only as a mapped one, and reading it from many threads is as safe.
-  The bytes are never copied by the open, and no file system call is made for the name,
-  which can be anything (the same name for two files is allowed; give them different ones
-  so that messages tell them apart).
+- The same [thread rules](getting-started.md#thread-rules) apply to in-memory files.
+  The name is for diagnostics and does not have to exist on disk. Use distinct names
+  to tell their diagnostics apart.
 - The open takes `bytes` over. It is moved in, with no copy, when the call is the last use
   of the `seq` or it is passed with `move` (the `seq` is then empty); a `seq` that is used
   again afterwards is copied, as Nim does for any `sink` parameter. A view of memory the

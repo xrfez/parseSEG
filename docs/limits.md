@@ -3,55 +3,60 @@
 ## What it does not do
 
 - **No C, Python or other bindings.** It is a Nim library and a command line tool.
-- **SEG-2 headers cannot be edited in place** (keyword strings are variable length). Rewrite
-  the file: the SEG-2 writer, or `convertFile` with target SEG-2.
-- **Joined geometry cannot be written to SEG-2 files.** Convert to SEG-Y and write it there
-  (`convertWithGeometry`).
-- **Vendor maps do not apply to SEG-2.**
-- **SEG-2 is not written to memory** (`openSeismicWriterBytes` has no SEG-2 form). Write a
-  file.
-- **SEG-2 is not streamed from tape:** its index needs a memory-mapped file.
-- **Multiplexed SEG-D cannot be edited or opened from bytes.** Opening it from disk makes a
-  demultiplexed temporary copy; `demultiplexSegd` or `copyWithGeometry` gives a
-  demultiplexed file to edit.
-- **A file opened from bytes cannot be edited or cached** (`openEditor`, `saveIndex`).
-- **Coordinates are never rescaled** to another grid unit, and no coordinate system is
-  looked up or transformed: `crs` returns what the file says.
-- **Tape drives** are supported on Linux and Windows. Tape images work everywhere.
-- **One open file is not fully thread-safe.** Sample reads and a few column reads may run in
-  parallel; see [thread rules](guide/getting-started.md#thread-rules).
+- **SEG-2 header edits require a rewrite.** The editor and `importHeaders` refuse changes
+  to SEG-2 headers. Use `openSeg2Writer` to rewrite the descriptors.
+- **SEG-2 geometry write-back.** `writeGeometry`, `copyWithGeometry` and
+  `convertWithGeometry` refuse SEG-2. For a SEG-2 copy with joined geometry, open a
+  disk writer with `openSeismicWriter(path, like = f)` and pass the joined `TraceKeys`
+  to `writeTrace`.
+- **Vendor maps cover SEG-Y and SEG-D.** Read SEG-2 keywords with `fileField` or
+  `traceField`.
+- **The SEG-2 writer takes a file path.** The memory writers support SEG-Y and SEG-D.
+- **SEG-2 indexing requires random access.** Use `openSeismic` (mapped or unmapped),
+  `openSeismicBytes`, or `buildIndex` with a `MemFileSource`. Tape streams lack the
+  random access SEG-2 trace pointers need.
+- **Multiplexed SEG-D needs demultiplexing before edits or an in-memory open.**
+  `openSeismic` reads it through a temporary demultiplexed copy. Use
+  `demultiplexSegd` to write a file you can edit.
+- **A file opened with `openSeismicBytes` cannot be edited in place or cached on disk.**
+  `openEditor(f)` and `saveIndex` refuse these files.
+- **`crs` parses the file's coordinate reference text.** Coordinate transformations
+  between reference systems are the caller's job.
+- **Tape drives** use the Linux or Windows adapter. Both systems can read SIMH tape images.
+- See the [thread rules](guide/getting-started.md#thread-rules) before sharing an open file.
 
 ## What an error means
 
-Exceptions report a mistake in the call, a refusal by the operating system, or your own
-cancel:
+The exceptions below can arise from caller input, file reads and writes, or cancellation.
 
 | Exception | What happened | What to do |
 |---|---|---|
-| `ValueError` | A bad argument: trace out of range, closed file, unknown field, missing keys, something the call does not support | Read the message; it says which |
+| `ValueError` | A call refused an argument or state, such as a trace out of range, a closed file, an unknown field in `traceField`, or missing stored keys | Read the message for the argument or state that was refused |
+| `KeyError` | `blk[name]` asked a `VendorBlock` for a field it did not decode | Check `name in blk` before indexing |
 | `IOError`, `OSError` | A file is missing or cannot be read or written, the disk is full, or a file was cut short or unreadable while it was opened | Fix the path, permissions or space, or copy the file again |
-| `SegFormatError` | A strict read (no `log`) met a trace it cannot decode, or a writer was given a value the format cannot hold | Read with a `log` to get a zero row instead, or change the value or output format |
-| `SegTruncatedError` | The data ran out, or another program cut the open file short | Get a whole copy, then open it again |
-| `SegCancelledError` | Your `Progress` hook returned false | Nothing was left behind; run it again |
+| `SegFormatError` | Strict `readTraces` met a trace it could not decode, or a writer was given a value the format cannot hold | Pass a `log` to `readTraces` for zero rows and diagnostics, or change the value or output format |
+| `SegTruncatedError` | The data ran out, the open file was cut short, or a mapped read failed | Check the source, then reopen it or get a complete copy |
+| `SegCancelledError` | Your `Progress` hook stopped a call such as `openSeismic`, `buildIndex`, `ensureKeys` or `exportHeaders` | Retry the call when ready |
 
-A `fatal` diagnostic means that an operation stopped early. `log.isFatal` tests for one.
+Use `log.isFatal` to check for a fatal diagnostic and read its message before using the result.
 
 | Fatal code | What happened | What to do |
 |---|---|---|
-| `dcUnsupportedFormat` | The file or its sample format was not recognized | Check that it is SEG-Y, SEG-D or SEG-2; if it is, name the standard with `OpenOptions(kind: ...)` |
-| `dcTruncated` | The data ends inside a structure | Traces before the cut are indexed and read normally; copy the file again |
-| `dcIo` | The operating system failed a read or write | Check the path, permissions and space, then retry |
-| `dcValidation` | A writer, converter or import was asked for something the target cannot hold, or forbids | Nothing usable was written; change the options or the data as the message says |
-| `dcTapeLayout` | A tape image is damaged and cannot be framed past this point | What came before was read; copy the tape again |
-| `dcCancelled` | A `Progress` hook stopped a conversion | Nothing was written; run it again |
+| `dcUnsupportedFormat` | Detection, decoding, or the requested conversion could not handle the input | Check the message and the conversion pairs below. If only detection failed and you know the standard, pass `OpenOptions(kind: ...)` to `openSeismic` |
+| `dcTruncated` | The data ended inside a structure | Get a complete copy and check the index and log again |
+| `dcIo` | The operating system failed a read or write | Check the path, permissions and space |
+| `dcValidation` | The operation refused data or options, or an import stopped | Check the message. Edits from `importHeaders` may already have reached the file. Inspect `applied`, `refused` and the journal before retrying |
+| `dcTapeLayout` | A tape image record could not be framed | Check the reported offset and get a fresh copy |
+| `dcCancelled` | A `Progress` hook stopped a conversion | `convertFile` leaves its destination untouched. A conversion into a caller-supplied sink can leave partial output |
 
-A read that stops for another reason is `fatal` too, under the code of what stopped it: the
-message says what. [guide/diagnostics.md](guide/diagnostics.md) lists every code, errors and warnings included.
+`convertFile` accepts SEG-Y, SEG-D and SEG-2 inputs for SEG-Y or SEG-2 output.
+For SEG-D output it accepts SEG-D and SEG-2. See the full code table in
+[guide/diagnostics.md](guide/diagnostics.md).
 
 ## Common mistakes
 
-- **Expecting an exception for a bad file.** Opening a damaged or unrecognized file
-  succeeds. Check the log:
+- **Ignoring the open log.** `openSeismic` can return an index with fatal diagnostics,
+  for example when the standard was unrecognized. Check the log after opening.
 
   ```nim
   import parseSEG
@@ -60,8 +65,9 @@ message says what. [guide/diagnostics.md](guide/diagnostics.md) lists every code
   doAssert not f.log.isFatal and f.len > 0
   ```
 
-- **Reading damaged data without a log** raises on the first bad trace. Pass a `DiagLog` to
-  get zero rows and one entry per trace:
+- **Ignoring failures in sample reads.** `readTraces` without a log raises for an
+  undecodable trace. Pass a `DiagLog` for zero rows and a diagnostic per failed trace.
+  Check the returned failure count from `readTracesInto` even when you omit the log.
 
   ```nim
   import parseSEG
@@ -72,17 +78,20 @@ message says what. [guide/diagnostics.md](guide/diagnostics.md) lists every code
   doAssert data.shape[0] == 10 and not log.hasErrors
   ```
 
-- **Catching an exception for an optional field.** `traceField` raises when the field cannot
-  be read; `findTraceField` returns an `Option`.
-- **Asking for keys or gathers from a file opened without them.** Open with `keys = true`
-  (or call `ensureKeys`). Leave it off when you need neither: the index is much smaller.
-- **Looping over `traceField`** to read one field of many traces. Use `traceFieldColumn`.
+- **Treating an optional field lookup as an I/O check.** `findTraceField` gives `none`
+  for an unknown or absent field. Truncation and I/O exceptions can still propagate.
+- **Asking for stored keys from a file opened without them.** `traceKeys(i)` and
+  `gathers` need stored keys. Open with `keys = true` or call `ensureKeys`. The
+  range and list forms of `traceKeys` can decode the requested keys on demand.
+- **Looping over `traceField`** to read one numeric field of many traces. Use
+  `traceFieldColumn` for supported numeric trace fields.
 - **Allocating a tensor per chunk.** Read large chunks into a reused tensor
   (`readTracesInto`), or stream with `newPrefetcher(..., workers = N)`.
-- **Copying a `SeismicFile`, `Prefetcher`, `SeismicWriter` or `HeaderEditor`.** They can only
-  be moved (`move f`). Values that reads return are owned copies and stay valid after
-  `close`. A `TraceRows` view reads the index in place, so it lives only as long as its file
-  or prefetcher.
+- **Copying a `SeismicFile`, `Prefetcher`, `SeismicWriter` or `HeaderEditor`.** Transfer
+  ownership with `move`. A `TraceRows` view borrows its backing arrays. Keep the file
+  or prefetcher and its backing index alive and stable. For a list selection, keep
+  the list alive and stable too. For synthetic rows, keep both the keys and sample
+  count arrays alive and stable.
 - **Keeping data derived from keys after they change.** `keysRevision` goes up when stored
   keys change (`ensureKeys`, `applySurvey`, header edits); tag derived data with it.
 - **Importing `parseSEG/private/...`.** `import parseSEG` is the public API.

@@ -1181,7 +1181,7 @@ let bar: Progress = proc (done, total: int64): bool =
 Progress = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
 ```
 
-Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex` and `exportHeaders` then raise `SegCancelledError`; the converters and copiers return a fatal `dcCancelled` with nothing written. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
+Called with the input bytes done and the input's size (-1 if unknown); returns false to cancel the operation. `openSeismic`, `buildIndex` and `exportHeaders` then raise `SegCancelledError`. Converters report a fatal `dcCancelled`. Transactional path conversions such as `convertFile` leave the destination untouched. Conversions into a caller-supplied sink can leave partial output. Called about every `ProgressStep` bytes and once at the end (`done == total`). It must be gcsafe: capture a parameter or a local `ref`, not a global.
 
 ### `ProgressStep`
 
@@ -5050,9 +5050,9 @@ f.close()
 
 `buildIndex` (`indexwalk`, re-exported here) walks any `RecordSource` (disk, tape image, tape device) with the readers' `headersOnly` mode. Each trace costs one 24-byte `TraceEntry`, so 10 million traces take 240 MB, and 184 bytes of `TraceKeys` with `keys`. The index cache format (`saveIndex`) is in `private/indexcache`.
 
-SEG-2 is a random-access disk format (a pointer per trace), so it is indexed from a memory-mapped file only (`openSeismic`, or `buildIndex` on a `MemFileSource`): `offset` is the Trace Descriptor Block, `headerBytes` its size, and `record` indexes one codec per sample format met.
+SEG-2 uses file offsets to find each trace. Indexing it requires random access through a `MemFileSource`, which `openSeismic` opens mapped or unmapped and `openSeismicBytes` opens over the supplied bytes. `offset` is the Trace Descriptor Block, `headerBytes` its size, and `record` indexes one codec per sample format met.
 
-`openSeismic` maps a disk file with `std/memfiles` and keeps the map, so range reads decode straight from the mapped bytes into the tensor's buffer (`decodeEntry`), with no intermediate copy. The OS pages the file in on demand, and all offsets are 64-bit, so files larger than RAM work.
+For mapped files, `openSeismic` keeps the mapping, so range reads decode straight from the mapped bytes into the tensor's buffer (`decodeEntry`), with no intermediate copy. The OS pages the file in on demand, and all offsets are 64-bit, so files larger than RAM work.
 
 A SEG-D file with multiplexed records (Rev 0/1 formats 0015 ... 0058) has no contiguous bytes per trace, so `openSeismic` demultiplexes it once into a temporary demultiplexed copy (`segd/demux`) and maps and indexes that instead (`demuxPath`); the copy is deleted on `close`.
 
@@ -5062,7 +5062,7 @@ A SEG-D file with multiplexed records (Rev 0/1 formats 0015 ... 0058) has no con
 SeismicFile = object
 ```
 
-An open file with its trace index: a disk file (mapped or unmapped) or bytes in memory (`openSeismicBytes`). Several threads may read one file (samples, headers, keys) at once; `close`, `ensureKeys`, `applyGeometry`, `applySurvey` and header edits need it to themselves. A file that goes out of scope unmaps itself.
+An open file with its trace index: a disk file (mapped or unmapped) or bytes in memory (`openSeismicBytes`). See the thread rules in `docs/guide/getting-started.md#thread-rules` for supported concurrent reads and their lifetime requirements. A file that goes out of scope releases its mapping unless a prefetcher still pins it.
 
 ### `index`
 
@@ -5140,7 +5140,7 @@ proc openSeismicBytes(bytes: sink seq[byte]; name: string; keys = false;
                       progress: Progress = nil; opts = OpenOptions()): SeismicFile
 ```
 
-Opens a SEG-Y, SEG-D or SEG-2 file that lives in memory: `bytes`, the whole file, which the result takes over: moved in, with no copy, when this call is the argument's last use or it is passed with `move` (the caller's `seq` is then empty); a `seq` used again later is copied, as Nim does for any `sink` parameter. Everything after the open is as for `openSeismic`, from `bytes`: detection, the index, headers, keys, sample reads, gathers, summaries, and reads from any number of threads. `name` is a display name, or a virtual path, for messages and diagnostics and for `path`: it need not exist and is never looked at on disk. Give files that are written side by side different names, for the messages' sake.
+Opens a SEG-Y, SEG-D or SEG-2 file that lives in memory: `bytes`, the whole file, which the result takes over: moved in, with no copy, when this call is the argument's last use or it is passed with `move` (the caller's `seq` is then empty); a `seq` used again later is copied, as Nim does for any `sink` parameter. Everything after the open is as for `openSeismic`, from `bytes`: detection, the index, headers, keys, sample reads, gathers and summaries. The same thread rules apply (see `SeismicFile`). `name` is a display name or virtual path for messages, diagnostics and `path`. It is never looked up on disk. Give files that are written side by side different names, for the messages' sake.
 
 `opts` is as for `openSeismic`, except that `access` has no effect (the file is reached in place, `faMapped`) and `cache` is not used: the index is always walked, with an info diagnostic (`dcIndexCache`) saying so, and nothing is read from disk. What needs a disk file is refused in plain words, with `ValueError`: `saveIndex`, `openEditor(f)` (edits go to a disk file) and a multiplexed SEG-D file, which `openSeismic` demultiplexes through a temporary file (convert it to a demultiplexed file first). Bytes that are no seismic file, or a truncated one, give the library's usual diagnostics and errors, never a crash. Empty `bytes` give an unrecognized file with a fatal diagnostic.
 

@@ -1,28 +1,29 @@
 # Conventions
 
-Rules that hold throughout the library. [../api.md](../api.md) has the signatures.
+Reading, selecting and writing traces. [The API reference](../api.md) has the signatures.
 
-- **Reads never raise on file content.** Problems go into a `DiagLog` (`f.log`, or a read's
-  `log`) with a severity, code, byte offset and location
-  ([diagnostics.md](diagnostics.md)). A read ends early only when it cannot go on
-  (truncation, an I/O failure), and that is logged as `fatal`. A sample read without a log
-  argument is the strict form: it raises `SegFormatError` for a trace it cannot decode.
-- **Bad arguments raise `ValueError`:** a trace or range out of range, a closed file, or a
-  file opened without `keys` where keys are needed.
-- **Lookups: a raising form for required data, an `Option` for optional data.**
-  `traceField(f, trace, name)` raises `ValueError` with the reason when the field cannot be
-  read; `findTraceField(f, trace, name)` returns none. `findChannelSet`, `fieldValue`,
-  `resolveLine` and `relation` return an `Option` too. No lookup fills a `var` result.
-- **Trace ranges are `Slice[int]`** (`0 ..< f.len`; both ends are included, as in Nim) and
-  selections are `openArray[int]`; both parameters are named `traces`. An empty range
-  (`a > b`) must still start in `0 .. f.len`: `f.len .. f.len - 1` is valid, `7..6` on five
-  traces raises `ValueError`.
-- **Sorting is a selection:** a sort gives a list of trace indices, and no data is moved.
-- **Samples are Arraymancer tensors** shaped `[traces, samples]` (`float32`, or `float64`
-  where it matters). Headers are plain objects that keep their raw bytes, so a write then
-  read round trip is byte-identical.
-- **Offsets are 64-bit**, and nothing loads a whole file unless asked to (`readSegy`,
-  `readSegd`).
+- **Diagnostics and exceptions.** Check `f.log` after `openSeismic`. The strict
+  `readTraces` overloads without a log raise `SegFormatError` for an undecodable trace,
+  including `SegTruncatedError` for truncated samples. `readTracesInto` returns the
+  number of failed rows even without a log. See [diagnostics](diagnostics.md).
+- **Bad selections and missing stored keys.** `readTraces` raises `ValueError` for an
+  out-of-range trace. `traceKeys(i)` raises it when keys are absent.
+- **Field lookup.** `traceField` raises `ValueError` for an unknown or absent field.
+  `findTraceField` gives `none` for either. Both calls can still raise on truncation or
+  I/O failures. `findChannelSet`, `fieldValue`, `resolveLine` and `relation` also
+  return an `Option`.
+- **Trace selection.** `readTraces` and `readTracesInto` accept a `Slice[int]` with
+  inclusive endpoints or an `openArray[int]` of trace indices. An empty slice must
+  start in `0 .. f.len`. For five traces, `5..4` is valid and `7..6` raises
+  `ValueError`.
+- **Sorting.** `sortTraces` returns a list of trace indices in sorted order. The
+  source file stays in its original order.
+- **Sample storage.** `readTraces` returns an Arraymancer tensor shaped
+  `[traces, samples]`. Its default element type is `float32`. You can request `float64`.
+- **SEG-2 rewrites.** `Seg2Writer` normalizes string spacing, zeros reserved bytes and
+  regenerates pointer padding. A file from another writer can differ after a rewrite.
+- **File access.** `TraceEntry.offset` is a 64-bit byte offset. `openSeismic` indexes
+  headers, and sample reads decode the traces you request.
 
 ## What to import
 

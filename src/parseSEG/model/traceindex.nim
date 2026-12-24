@@ -15,12 +15,12 @@
 ## 184 bytes of `TraceKeys` with `keys`. The index cache format (`saveIndex`)
 ## is in `private/indexcache`.
 ##
-## SEG-2 is a random-access disk format (a pointer per trace), so it is
-## indexed from a memory-mapped file only (`openSeismic`, or `buildIndex` on
-## a `MemFileSource`): `offset` is the Trace Descriptor Block, `headerBytes`
+## SEG-2 uses file offsets to find each trace. Indexing it requires random access through a
+## `MemFileSource`, which `openSeismic` opens mapped or unmapped and `openSeismicBytes`
+## opens over the supplied bytes. `offset` is the Trace Descriptor Block, `headerBytes`
 ## its size, and `record` indexes one codec per sample format met.
 ##
-## `openSeismic` maps a disk file with `std/memfiles` and keeps the map, so
+## For mapped files, `openSeismic` keeps the mapping, so
 ## range reads decode straight from the mapped bytes into the tensor's
 ## buffer (`decodeEntry`), with no intermediate copy. The OS pages the file
 ## in on demand, and all offsets are 64-bit, so files larger than RAM work.
@@ -134,10 +134,10 @@ proc `=dup`(src: MapPin): MapPin {.error.}
 type
   SeismicFile* = object
     ## An open file with its trace index: a disk file (mapped or unmapped) or
-    ## bytes in memory (`openSeismicBytes`). Several threads may read one
-    ## file (samples, headers, keys) at once; `close`, `ensureKeys`,
-    ## `applyGeometry`, `applySurvey` and header edits need it to
-    ## themselves. A file that goes out of scope unmaps itself.
+    ## bytes in memory (`openSeismicBytes`). See the thread rules in
+    ## `docs/guide/getting-started.md#thread-rules` for supported concurrent
+    ## reads and their lifetime requirements. A file that goes out of scope
+    ## releases its mapping unless a prefetcher still pins it.
     idx: TraceIndex ## See `index`.
     gr: GeometryReader
       ## SEG-Y: the file's layout resolved for the keys, once, when the index
@@ -579,9 +579,9 @@ proc openSeismicBytes*(bytes: sink seq[byte], name: string, keys = false,
   ## `seq` is then empty); a `seq` used again later is copied, as Nim does for any
   ## `sink` parameter. Everything after the open is as for
   ## `openSeismic`, from `bytes`: detection, the index, headers, keys, sample
-  ## reads, gathers, summaries, and reads from any number of threads. `name`
-  ## is a display name, or a virtual path, for messages and diagnostics and
-  ## for `path`: it need not exist and is never looked at on disk. Give
+  ## reads, gathers and summaries. The same thread rules apply (see
+  ## `SeismicFile`). `name` is a display name or virtual path for messages,
+  ## diagnostics and `path`. It is never looked up on disk. Give
   ## files that are written side by side different names, for the messages'
   ## sake.
   ##

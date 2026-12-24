@@ -1,10 +1,8 @@
 # Diagnostics: how problems are reported, and what to do about them
 
-Real seismic files break the standards in small ways all the time. parseSEG's rule is
-**never silent, never interrupting**: reading a file runs to completion whenever that is
-physically possible, and every problem becomes an entry in a log instead of an exception.
-Exceptions are reserved for mistakes in the *call*, for the operating system refusing, and
-for a cancel you asked for.
+`openSeismic` records indexing problems in `f.log`. Sample reads let you choose between
+diagnostics and the strict `readTraces` overloads. Check the log or exception from the
+call you used.
 
 ## Four kinds of outcome
 
@@ -12,11 +10,11 @@ for a cancel you asked for.
 |---|---|---|
 | The file breaks a rule (bad value, unknown block, truncated data) | A `Diagnostic` in a `DiagLog` | `f.log`, a read's `log`, a result's `log` |
 | You passed a bad argument (trace out of range, closed file, unknown field name, missing keys) | An exception | `ValueError` |
-| The OS refused (missing file, permissions, disk full) | An exception | `IOError` / `OSError` |
-| Your `Progress` hook returned false (the user cancelled) | A fatal `dcCancelled` diagnostic from a conversion; `SegCancelledError` from `openSeismic`, `buildIndex` and `exportHeaders` | The returned log; the exception. No output is left either way |
+| The OS refused (missing file, permissions, disk full) | An exception or diagnostic | `IOError` / `OSError`, or `dcIo` in the log |
+| Your `Progress` hook returned false | A fatal `dcCancelled` diagnostic from a conversion, or `SegCancelledError` from calls such as `openSeismic`, `buildIndex` and `exportHeaders` | The returned log or the exception |
 
-Opening a damaged or unrecognized file *succeeds*: you get a `SeismicFile` with what could be
-indexed and a log saying what could not.
+`openSeismic` can return an index with fatal diagnostics for damaged or unrecognized
+content. It can also raise if the source cannot be opened or fails during the open.
 
 ```nim
 import std/os
@@ -86,11 +84,8 @@ let data = f.readTraces(0 ..< f.len, log)            # the healthy part reads cl
 doAssert log.len == 0 and data.shape == [199, 2001]
 ```
 
-`isFatal` on an index log means "the walk stopped early", not "the file is unusable": decide
-from `f.len` and the entry's location whether what was indexed is enough. It holds the other
-way round too: whatever makes a walk or a streaming read stop where it cannot go on (a
-failed read, a damaged tape image, a record it cannot locate) leaves a `fatal` entry, so
-without one the reader came to the end it was looking for.
+When an index has a fatal diagnostic, use `f.len` and the entry's location to see how
+much was indexed. The example above can still read the complete traces.
 
 ### Traces that cannot be decoded
 
@@ -104,6 +99,7 @@ policy:
   per chunk (`c.failed`, `c.log`).
 - `readTraces(f, traces)` without a log: refuse damaged data. It raises `SegFormatError`
   (`SegTruncatedError` for samples past the end) naming the first such trace.
+- Check the returned count of failed rows when calling `readTracesInto(f, traces, dst)`.
 - `f.summary.decodable` says up front whether every trace's format can be decoded.
 
 ## How to act on each code
@@ -125,9 +121,9 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | `vendorBlock` | A vendor block with no registered decoder | Kept raw; add a vendor map (`docs/design/vendor_maps.md`) to decode it |
 | `vendorMap` | A vendor map is malformed or does not fit | Fix the map; the block stays raw |
 | `tapeLayout` | Tape marks, labels or block sizes off the spec; a tape image (`.tap`) with a record it cannot frame (a bad record class, a trailer word that differs from its header) | `warning`: usually harmless on disk copies of tapes. `fatal`: the image is damaged there, and the read has what came before |
-| `validation` | A writer or converter found something the target cannot hold or forbids; also conversion loss notes (`info`) | `error`: nothing was written unless `lenient`. `info`: read the note, it says what was dropped |
+| `validation` | An operation refused data or options, an import stopped, or a conversion reported loss (`info`) | Read the message. For an import, check `applied`, `refused` and the journal before retrying |
 | `multiplexed` | The file holds multiplexed SEG-D, demultiplexed into a temporary copy | `warning`: reads and keys use the copy (`f.demuxPath`); edits need a demultiplexed file |
-| `cancelled` | A `Progress` hook returned false during a conversion (`dcCancelled`; opening and exporting raise `SegCancelledError` instead) | `fatal`: nothing was written; run it again to finish |
+| `cancelled` | A `Progress` hook returned false during a conversion | Transactional path conversions such as `convertFile` leave the destination untouched. A conversion into a caller-supplied sink can leave partial output |
 | `indexCache` | `openSeismic(opts = OpenOptions(cache: ...))` did not use the index cache (none, stale, damaged, or a failed read; the message says which) | `info`: the file was indexed; `saveIndex` writes a fresh cache |
 | `indexSampled` | `openSeismic` indexed a fixed-length SEG-Y file from its size and checked a sample of its trace headers (the default `verify = vfSampled`; the message says how many) | `info`: nothing to do. Open with `verify = vfFull` to check every header |
 | `internal` | A library bug | Please report it with the message |
@@ -141,8 +137,10 @@ The table gives each code's stable name (as `$` and NIF print it); the `DiagCode
 | `Prefetcher` | each chunk's `c.log` | (errors only, one per failed row) |
 | Streaming readers (`openSegy`, `openSegd`) and writers | `r.log`, `w.log` | The stream ended early |
 | `HeaderEditor` | `ed.log` | Refused edits (`error`) and journal problems |
-| `importHeaders` | `result.log` | The document was refused or unreadable |
-| `convertFile`, `convertSegdRevision`, `copyWithGeometry` (its `log`), `convertWithGeometry`, `rollbackJournal`, `applyJournal` | the returned `DiagLog` | Nothing usable was written (`dst` is untouched) |
+| `importHeaders` | `result.log` | The import stopped. Check `applied`, `refused` and the journal for edits that may already have reached the file |
+| `convertFile`, `convertSegdRevision` with paths, `copyWithGeometry` (its `log`), `convertWithGeometry` | the returned `DiagLog` | The temporary output was not published to the destination |
+| `convertSegy`, `convertSegdRevision` with a sink | the returned `DiagLog` | The sink may hold partial output |
+| `rollbackJournal`, `applyJournal` | the returned `DiagLog` | Replay stopped. Read the message and check the file before retrying |
 | `SurveyGeometry.addSps` / `addP1`, `readSps`, `readP1` | `g.log`, the file's `log` | |
 
 ## Logs as files

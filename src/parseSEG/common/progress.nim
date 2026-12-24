@@ -22,9 +22,11 @@ type
   Progress* = proc (done, total: int64): bool {.closure, gcsafe, raises: [].}
     ## Called with the input bytes done and the input's size (-1 if
     ## unknown); returns false to cancel the operation. `openSeismic`,
-    ## `buildIndex` and `exportHeaders` then raise `SegCancelledError`; the
-    ## converters and copiers return a fatal `dcCancelled` with nothing
-    ## written. Called about every `ProgressStep` bytes and once at the end
+    ## `buildIndex` and `exportHeaders` then raise `SegCancelledError`.
+    ## Converters report a fatal `dcCancelled`. Transactional path conversions
+    ## such as `convertFile` leave the destination untouched. Conversions into
+    ## a caller-supplied sink can leave partial output.
+    ## Called about every `ProgressStep` bytes and once at the end
     ## (`done == total`). It must be gcsafe: capture a parameter or a local
     ## `ref`, not a global.
 

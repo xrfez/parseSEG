@@ -144,10 +144,8 @@ SEG-Y datum and statics fields come per trace from `traceStatics(f, traces)`.
 
 ## Read in parallel
 
-`readTraces` and `readTracesInto` on one open `SeismicFile` may run on many threads at once:
-they only read the map and the index. Share the file by pointer, give each thread its own
-tensor and log, and do not close the file or change its index (`applySurvey`) until every
-thread has finished. Compile with `--threads:on` (Nim 2's default).
+Share the file by pointer, with a tensor and log per thread as in the
+[thread rules](getting-started.md#thread-rules). Compile with `--threads:on` (Nim 2's default).
 
 ```nim
 import std/typedthreads

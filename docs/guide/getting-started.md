@@ -121,11 +121,9 @@ one in the request. The decoders write straight from the mapped bytes into the t
 `fileField(f, "binary.formatCode")`. `fieldNames(hbSegyTrace)` lists the names of a block
 kind. Values are `FieldValue`s (`intVal`, `floatVal` or `text` by `kind`).
 
-**Diagnostics.** Reading never raises on bad file content. Every problem becomes a
-`Diagnostic` (severity, code, byte offset, location, message) in a `DiagLog`: the index's
-log (`f.log`), a read's log, an editor's log, a conversion's result. Exceptions are kept
-for bad *arguments* (`ValueError`) and for the operating system refusing (`IOError`,
-`OSError`). See [diagnostics.md](diagnostics.md).
+**Diagnostics.** Check `f.log` for indexing problems. For samples, choose strict
+`readTraces` or pass a log to collect failed trace details while reading. See
+[diagnostics.md](diagnostics.md).
 
 **Files change only on an explicit write.** Opening, indexing, reading and joining survey
 geometry never touch the file, which is mapped read-only. Bytes on disk change only through
@@ -164,9 +162,9 @@ moved; when it goes out of scope it unmaps itself, and `close` does that early.
 | In-memory index | `len`, `kind`, `log`, `recordCount`, `maxSamples`, `traceEntry`, `traceKeys(i)` (stored keys), `gathers`, `componentGroupIds`, `textHeader`, `f.index` | |
 | Reads from the map | | `readTraces`, `readTracesInto`, `traceField` & co, `traceFieldColumn` & co, `traceKeys(traces)` without stored keys, `sortTraces`, `traceHeaders` & co, `summary`, `sampleIntervalUs`, `copyBytes`, `newPrefetcher`, `saveIndex` |
 
-Everything a read returns is an owned copy: tensors, `FieldValue`s, header listings, byte
-copies and logs stay valid after the file is closed. The library never hands out pointers
-into the map.
+Tensors, individual `FieldValue`s, header listings and copies made with `copyBytes`
+stay valid after the file is closed. `TraceRows` borrows its backing arrays, and
+`f.index` is a borrowed reference to the index.
 
 ```nim
 import parseSEG
@@ -186,7 +184,7 @@ echo "the tensor is still ours: ", kept.shape
 doAssert kept.shape == [10, 2001]
 ```
 
-Four contracts go beyond "values are copies":
+### Ownership and callbacks
 
 | Object | Contract |
 |---|---|
@@ -197,17 +195,22 @@ Four contracts go beyond "values are copies":
 
 ## Thread rules
 
-- `readTraces`, `readTracesInto` and their sample-window forms on one open `SeismicFile` may
-  run on several threads at once: they only read the map and the index. So may
-  `traceFieldColumnInto` and `traceKeysInto`.
-  Share the file by pointer and give each thread its own tensor (or buffer) and log. While
-  any thread reads, nothing may `close` the file or change its index (`applySurvey`,
-  `applyGeometry`). [processing.md](processing.md#read-in-parallel) has a complete example.
-- Everything else on a `SeismicFile` (and every `HeaderEditor`, `SeismicWriter` and
-  `SurveyGeometry`) is single-threaded: call it from one thread, or serialize the calls
-  yourself.
-- A `Prefetcher` decodes on its own worker thread; its consumer procs (`next`, `tryNext`,
-  `nextInto`, `tryNextInto`, `recycle`, `seek`, `close`) must all be called from one thread.
+- These reads may run concurrently on one open `SeismicFile`. This applies to range and
+  list overloads.
+  - `readTraces` and `readTracesInto`, including sample windows
+  - `traceFieldColumnInto`
+  - `traceKeysInto` and `headerKeysInto`
+
+  Share the file by pointer. Give each thread its own destination storage, diagnostics
+  log and failed-row list as applicable. Keep the file open and its index stable until
+  all readers finish. See the [parallel read example](processing.md#read-in-parallel).
+- Serialize other read calls, header edits and index changes such as `ensureKeys`,
+  `applySurvey` and `applyGeometry`. Use one thread at a time per
+  `HeaderEditor`, `SeismicWriter` and `SurveyGeometry`.
+- Each thread can make and use its own prefetcher on the shared file. A `Prefetcher`
+  decodes on its worker thread and has one consumer thread. Call `next`, `tryNext`,
+  `nextInto`, `tryNextInto`, `recycle`, `seek` and `close` on that consumer thread.
+  See the [read-ahead lifetime rules](viewer.md#read-ahead-without-blocking-the-ui).
 - A `Progress` hook is called on the thread that runs the operation (the opening or
   converting thread), never on a worker.
 

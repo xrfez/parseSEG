@@ -13,7 +13,8 @@ needs no parser of its own per format.
 - **Headers by name,** per-trace geometry, gathers, and the SEG-Y textual header.
 - **Safe writes.** Header edits are journaled and can be undone; writers produce files like
   the input; conversions report what they lose.
-- **Diagnostics, not crashes.** Bad file content never raises an exception.
+- **Diagnostics for file problems.** Check `f.log` after opening. Strict `readTraces`
+  raises on undecodable samples. Pass a log to get zero rows and diagnostics.
 - **Files in memory** can be written and read with no temporary file.
 
 **Measured:** a fixed-length SEG-Y file of 10 M traces (12.4 GB) opens in about 20 ms when
