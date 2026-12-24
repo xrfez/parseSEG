@@ -530,20 +530,30 @@ template runsOf(s: RunStore, rr: RecordRuns): untyped =
   s.runs.toOpenArray(rr.first, rr.first + rr.count - 1)
 
 type Overlap = enum
-  olNone      ## No earlier run of the record shares a channel range and step.
+  olNone      ## No earlier run of the record shares a whole-station channel.
   olSameFixed ## Only runs of this station do (all listings are kept).
   olOther     ## Only runs of other stations do.
   olBoth      ## Runs of this station and of others do.
 
 func overlaps(s: RunStore, runs: openArray[Run], run: Run): Overlap =
   var same, other = false
+  let runLast = run.lastChannel(multi = false)
   for o in runs:
-    # The steps of two runs meet only if their starts differ by a multiple of
-    # the steps' greatest common divisor (odd and even channels never do).
-    if run.fromChannel <= o.toChannel and o.fromChannel <= run.toChannel and
-        (run.fromChannel - o.fromChannel) mod gcd(run.step, o.step) == 0:
-      if s.fixedOf(o) == s.fixedOf(run): same = true
-      else: other = true
+    let first = max(run.fromChannel, o.fromChannel)
+    let last = min(runLast, o.lastChannel(multi = false))
+    if first <= last:
+      let offset = first - run.fromChannel
+      let firstStation = offset div run.step + int64(offset mod run.step != 0)
+      let lastStation = (last - run.fromChannel) div run.step
+      # The new run's residues modulo the earlier step repeat after one period.
+      let period = o.step div gcd(run.step, o.step)
+      let count = min(lastStation - firstStation + 1, period)
+      for i in 0'i64..<count:
+        let channel = run.fromChannel + (firstStation + i) * run.step
+        if (channel - o.fromChannel) mod o.step == 0:
+          if s.fixedOf(o) == s.fixedOf(run): same = true
+          else: other = true
+          break
   result = if same and other: olBoth
     elif same: olSameFixed
     elif other: olOther
@@ -688,8 +698,10 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   ## class gets (`pointCodeWarnings` names the stations where that is not
   ## clear; nothing about point codes goes to `g.log`). `KL` and `PM` still
   ## replace the station. A warning when the later coordinates differ, an
-  ## info when they are the same. `g.log` gets the first few reports of each
-  ## kind per file, then a count (the count names how many were not logged).
+  ## info when they are the same. An overlap warning requires a channel at
+  ## a whole station of both runs of the same field record or gather.
+  ## `g.log` gets the first few reports of each kind per file, then a count
+  ## (the count names how many were not logged).
   var unresolved: HashSet[string]
   var cap: RepeatCap
   # (by index: `pairs` of a seq gives each record as a copy, its strings too)

@@ -2,6 +2,10 @@
 ## to traces. Records are built at exact columns from the spec examples
 ## (`docs/spec/sps.md` §5.3, `docs/spec/p1_p2_p3.md` §3.4); the extracted
 ## spec text collapses blanks, so its lines cannot be used verbatim.
+## With only the GCD test, runs_whose_steps_meet_outside_the_shared_range
+## saw a warning for the second run and a mixed-station warning for the third.
+## Without the shared-range check or rounding up to the first station,
+## disjoint_whole_station_ranges_do_not_warn saw an extra warning.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -604,15 +608,52 @@ proc main*() =
 
   block runs_whose_steps_meet_overlap:
     # 1, 3, 5 and 3, 6, 9 share channel 3; 1, 3, 5 and 3, 5, 7 share 3 and 5.
-    # (Failed with the step test asking for equal starts modulo the new
-    # run's step: the first pair gave no warning.)
-    for (toCh, inc, rcvTo) in [(9, '3', "103.00"), (7, '2', "103.00")]:
+    # 1, 3, 5 and 2, 5, 8 share channel 5, the new run's second station.
+    # The first pair failed with the starts compared modulo the new run's step.
+    for (fromCh, toCh, inc) in [(3, 9, '3'), (3, 7, '2'), (2, 8, '3')]:
       let x = [H00,
         x21("T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'),
-        x21("T1", 1, "20.00", "24.00", '1', 3, toCh, inc, "11.00", "101.00", rcvTo, '1')]
+        x21("T1", 1, "20.00", "24.00", '1', fromCh, toCh, inc, "11.00", "101.00", "103.00", '1')]
       var g: SurveyGeometry
       g.addSps(parseSps(x.join("\n")))
       doAssert g.log.count(sevWarning) == 1 and "earlier one wins" in g.log[0].msg, $g.log
+
+  block runs_whose_steps_meet_outside_the_shared_range:
+    var messages, expected: seq[string]
+    for (kind, domain, prefix) in [('X', rdSource, "field record"), ('O', rdReceiver, "gather")]:
+      var cards = [H00,
+        x21("T1", 1, "20.00", "23.00", '1', 1, 3, '2', "10.00", "101.00", "102.00", '1'),
+        x21("T1", 1, "20.00", "24.00", '1', 2, 5, '3', "11.00", "101.00", "102.00", '1'),
+        x21("T1", 1, "20.00", "23.00", '1', 1, 3, '2', "12.00", "101.00", "102.00", '1')]
+      for i in 1..<cards.len: cards[i][0] = kind
+      let text = cards.join("\n")
+      let path = getTempDir() / ("tsurvey_overlap." & $kind)
+      writeFile(path, text)
+      defer: removeFile(path)
+      for fromPath in [false, true]:
+        var g = initSurveyGeometry()
+        if fromPath: g.addSps(path)
+        else: g.addSps(parseSps(text))
+        var channels24: seq[int64]
+        for (channel, rel) in g.relations(1, domain):
+          let fixed = if domain == rdSource: rel.source else: rel.receiver
+          if fixed.point == 24: channels24.add channel
+        doAssert channels24 == @[2'i64, 5], prefix & ": " & $channels24
+        for entry in g.log: messages.add entry.msg
+        expected.add prefix & " 1: channels 1..3 overlap an earlier record of the same " &
+          "station (a reshoot?); both are kept"
+    doAssert messages == expected, $messages
+
+  block disjoint_whole_station_ranges_do_not_warn:
+    let x = [H00,
+      x21("T1", 1, "20.00", "23.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
+      x21("T1", 1, "20.00", "23.00", '1', 1, 1, '1', "11.00", "101.00", "101.00", '1'),
+      x21("T1", 1, "20.00", "24.00", '1', 4, 6, '2', "12.00", "101.00", "102.00", '1'),
+      x21("T1", 2, "20.00", "23.00", '1', 3, 3, '2', "10.00", "101.00", "101.00", '1'),
+      x21("T1", 2, "20.00", "24.00", '1', 1, 5, '4', "11.00", "101.00", "102.00", '1')]
+    var g = initSurveyGeometry()
+    g.addSps(parseSps(x.join("\n")))
+    doAssert g.log.len == 1 and "same station" in g.log[0].msg, $g.log
 
   # --------------------------------------------------------- review (10.4) ---
 

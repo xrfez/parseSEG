@@ -10,8 +10,8 @@
 
 - The warning about overlapping relation runs of one record no longer says that
   the earlier one wins for the whole range when the run also overlaps a run of
-  its own station: it names both. Runs whose channel steps never meet (odd and
-  even channels) no longer warn.
+  its own station: it names both. Runs overlap only when they share a channel
+  at a whole station of each run, within both runs' bounds.
 - A SEG-D `like:` copy now raises `ValueError` for a zero `timestamp.timeZeroOfData`
   override in both whole records and subsets. This matches writing from keys.
 - A new SEG-D subset time (`SubsetPatch.time`) sets one record time in General
