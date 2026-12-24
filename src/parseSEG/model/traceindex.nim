@@ -606,7 +606,8 @@ proc openSeismicBytes*(bytes: sink seq[byte], name: string, keys = false,
 
 func inMemory*(f: SeismicFile): bool {.inline.} =
   ## The file was opened from bytes (`openSeismicBytes`), not from a disk
-  ## file: `path` is only a display name.
+  ## file: `path` is only a display name. `cutShort` and `readFailed` are
+  ## false for it.
   f.memId != 0
 
 func memoryId*(f: SeismicFile): int {.inline.} =

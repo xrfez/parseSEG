@@ -37,6 +37,7 @@ export textrec, diagnostics, coordref
 
 type
   SpsRevision* = enum
+    ## The SPS format revision, which fixes the record columns.
     spsAuto = "auto" ## Detect (only as an option).
     sps10 = "1.0"    ## SEG 1993 (original Shell format).
     sps21 = "2.1"    ## Rev 2.1 (2006).
@@ -63,12 +64,12 @@ type
     index*: int ## Point index 1-9 (blank reads as 1).
     code*: string ## Point code (A2, trimmed).
     staticCorrection*: float64 ## ms.
-    pointDepth*: float64
-    seismicDatum*: float64
+    pointDepth*: float64   ## Depth below the surface to the top of the charge or array.
+    seismicDatum*: float64 ## Datum relative to the H17 vertical datum, + above.
     upholeTime*: float64 ## ms.
-    waterDepth*: float64
+    waterDepth*: float64   ## Water surface above the bottom; 1.0 in metres, 2.1 header units.
     easting*, northing*: float64 ## Grid units (H20).
-    elevation*: float64
+    elevation*: float64    ## Surface elevation (m) relative to the H17 vertical datum.
     dayOfYear*: int
     hour*, minute*, second*: int
     raw*: string
@@ -88,16 +89,16 @@ type
     recordType*: char = 'X' ## `X`, or `O` for a receiver-domain record.
     fieldTape*: string
     fieldRecord*: int64
-    recordIncrement*: int
-    instrumentCode*: char
+    recordIncrement*: int  ## Step between consecutive records of one shot and spread.
+    instrumentCode*: char  ## Code of the instrument in the header tables.
     srcLineName*, srcPointName*: string
     srcLine*, srcPoint*: float64
-    srcIndex*: int
+    srcIndex*: int         ## The source's point index (as `SpsPoint.index`).
     fromChannel*, toChannel*: int64
-    channelIncrement*: int
+    channelIncrement*: int ## Channel step from one receiver to the next.
     rcvLineName*, fromReceiverName*, toReceiverName*: string
     rcvLine*, fromReceiver*, toReceiver*: float64
-    rcvIndex*: int
+    rcvIndex*: int         ## The receivers' point index.
     raw*: string
 
   GridUnit* = object
@@ -1605,6 +1606,7 @@ proc previewSps*(text: string, opts = SpsOptions(), maxLines: Natural = 200): Sp
 
 type
   SpsWriteOptions* = object
+    ## How `writeSps` and `spsText` write.
     revision*: SpsRevision = spsAuto ## Target revision; `spsAuto` keeps the file's.
     lineEnding*: string              ## "" keeps the file's (CR LF if it had them, else LF).
     lenient*: bool                   ## Write records that fail to encode as read (raw).

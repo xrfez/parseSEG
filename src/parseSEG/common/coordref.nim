@@ -34,7 +34,7 @@ type
   CrsParameter* = object
     ## One parameter of a map projection, as the file gives it.
     name*: string            ## As written (`False easting`, `scale factor`).
-    value*: float64 = NaN
+    value*: float64 = NaN    ## In `unit`; NaN when it does not read.
     unit*: string            ## As written (`metre`, `degree`); "" when not given.
     epsg*: int
       ## EPSG parameter code (8806 false easting, ...); 0 when not given (P1/11

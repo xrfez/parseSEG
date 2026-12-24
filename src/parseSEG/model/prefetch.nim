@@ -952,6 +952,7 @@ proc close*[T](p: var Prefetcher[T], timeout: Duration): bool {.discardable, gcs
   ## frees them. The prefetcher is closed either way, and the caller may
   ## close the file and open it again. A worker inside the `transform` is
   ## waited for, however long: it is the caller's code, and may use `user`.
+  ## A worker given up on never runs the `transform` again.
   ## The chunks taken stay valid. Idempotent (true after the first).
   ##
   ## The result is `discardable`: `p.close()` is a statement. The compiler

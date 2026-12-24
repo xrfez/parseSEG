@@ -92,7 +92,7 @@ type
     traceCount*: int       ## Traces of this set in the index.
     samplesPerTrace*: int  ## Samples of its longest trace; 0 when it has none.
     sampleIntervalUs*: float64
-    startTimeMs*, endTimeMs*: float64
+    startTimeMs*, endTimeMs*: float64 ## The set's start and end time in the record.
 
 func `$`*(r: StandardRevision): string =
   ## `major.minor`, e.g. `2.1`.

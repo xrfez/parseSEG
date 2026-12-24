@@ -55,11 +55,11 @@ type
       ## fraction), unless the file's Layout stanza names `sht_line`,
       ## `sht_point`, `sht_index` (as a SEG-D file converted by this library
       ## does).
-    srcX*, srcY*: float64
+    srcX*, srcY*: float64 ## Source position, in the file's (or survey's) coordinate units.
     rcvLine*, rcvPoint*: float64
       ## The receiver station; SEG-Y: only from a Layout stanza's `rec_line`,
       ## `rec_point`, `rec_index`.
-    rcvX*, rcvY*: float64
+    rcvX*, rcvY*: float64 ## Receiver position, in the same units as `srcX`.
     srcZ*, rcvZ*: float64 ## Source and receiver elevation (SEG-Y scaled; SEG-D coordinate 3).
     cmpX*, cmpY*: float64 ## Midpoint: SEG-Y CDP X/Y, else halfway between source and receiver.
     srcIndex*: int16     ## SEG-D source point index.
