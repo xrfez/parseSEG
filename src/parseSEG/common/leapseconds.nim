@@ -41,16 +41,16 @@ const
 type
   LeapDate* = object
     ## A UTC calendar date (proleptic Gregorian).
-    year*, month*, day*: int
+    year*, month*, day*: int ## Month and day count from 1.
 
   LeapSecond* = object
     ## The UTC date a GPS−UTC offset starts, and that offset in whole seconds.
-    year*, month*, day*: int
+    year*, month*, day*: int ## The UTC date the offset starts.
     gpsMinusUtc*: int ## GPS − UTC from 00:00:00 UTC of `year`-`month`-`day`.
 
   LeapTable* = object
     ## Leap seconds in date order, and the last date the list is known complete.
-    entries*: seq[LeapSecond]
+    entries*: seq[LeapSecond] ## The offsets, oldest first.
     checkedTo*: LeapDate ## Through the end of this UTC date the list is complete.
 
   Published = object

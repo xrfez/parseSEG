@@ -14,10 +14,10 @@ type
 
   FieldValue* = object
     ## A header field's value: `intVal`, `floatVal` or `text`, by `kind`.
-    case kind*: FieldValueKind
-    of fvInt: intVal*: int64
-    of fvFloat: floatVal*: float64
-    of fvText: text*: string
+    case kind*: FieldValueKind ## Picks the value field below.
+    of fvInt: intVal*: int64 ## An integer value.
+    of fvFloat: floatVal*: float64 ## A float value.
+    of fvText: text*: string ## A text value.
 
   HeaderBlock* = enum
     ## The header block types that have named fields. Fields and edits by
@@ -56,10 +56,10 @@ type
 
   BlockRef* = object
     ## Where one header block of a file lies.
-    kind*: HeaderBlock
+    kind*: HeaderBlock ## The block's type.
     offset*: int64     ## Medium offset of the block's first byte.
-    size*: int             ## Bytes in the block.
-    order*: ByteOrder
+    size*: int         ## Bytes.
+    order*: ByteOrder  ## Byte order of its binary fields.
     name*: string      ## The block name as written (`trace`, `gh3`, ...).
     sourceIndex*: int  ## For `hbSegdGhN`: index into `SegdRecord.sourceHeaders`.
 

@@ -51,12 +51,12 @@ type
 
   StandardRevision* = object
     ## A revision of the standard, e.g. 2.1.
-    major*, minor*: int
+    major*, minor*: int ## 2.1 is major 2, minor 1.
 
   FileSummary* = object
     ## A file's common metadata, the same for every standard and revision.
     ## Unknown or non-uniform numbers are NaN (floats) or -1 (integers).
-    standard*: SeismicKind
+    standard*: SeismicKind ## `skUnknown` for an unrecognized file.
     revision*: StandardRevision
       ## SEG-Y: the revision whose rules were applied. SEG-D: the first
       ## record's (0.0 for Rev 0); see `mixedRevisions`.
@@ -66,7 +66,7 @@ type
       ## The sample format code (SEG-Y 1-16, SEG-D 8058, ...); -1 when SEG-D
       ## records differ or there are none.
     decodable*: bool ## Every trace's sample format can be decoded.
-    traceCount*, recordCount*: int
+    traceCount*, recordCount*: int ## Traces and records in the index.
     firstFieldRecord*, lastFieldRecord*: int64
       ## SEG-Y: field record numbers of the first and last trace; SEG-D: file
       ## numbers of the first and last record; -1 when there are none.
@@ -79,7 +79,7 @@ type
       ## samples at 1 ms are 4000 ms, the last sample at 3999 ms). SEG-D: the
       ## general header's record length when every record has the same (NaN
       ## for 0, "indeterminate", and for a field that is not valid BCD).
-    coordinateUnits*: CoordinateUnits
+    coordinateUnits*: CoordinateUnits ## `cuUnknown` when the headers do not say.
     crsFormat*: CrsTextFormat ## Format of `crsText`; `ctNone` when there is none.
 
   ChannelSetSummary* = object
@@ -91,8 +91,8 @@ type
     channelType*: int      ## Rev 1/2 nibble (1 = seismic) or Rev 3 byte (0x10 = seismic).
     traceCount*: int       ## Traces of this set in the index.
     samplesPerTrace*: int  ## Samples of its longest trace; 0 when it has none.
-    sampleIntervalUs*: float64
-    startTimeMs*, endTimeMs*: float64 ## The set's start and end time in the record.
+    sampleIntervalUs*: float64 ## The set's sample interval in µs.
+    startTimeMs*, endTimeMs*: float64 ## The set's start and end times in the record, in ms.
 
 func `$`*(r: StandardRevision): string =
   ## `major.minor`, e.g. `2.1`.
