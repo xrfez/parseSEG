@@ -8,9 +8,10 @@
 ##
 ## Seen to fail, one change of a map at a time: every place, width, byte order, sign, scale,
 ## unit, label, bit number, block and extension number changed; every `(sentinel 0)`,
-## `(when)` and manufacturer code removed; the revision range widened. In the converter:
-## the typed blocks kept as extensions, the channel set's count left at theirs, and every
-## trace's blocks listed again.
+## `(when)` and manufacturer code removed; the revision range widened; the high byte of the
+## serial number shown whenever it is not 0. In the converter:
+## the typed blocks kept as extensions, the channel set's count left at theirs, every
+## trace's blocks listed again, and extension #1's receiver line not carried over.
 
 import std/[assertions, math, os, sets, strutils, tables]
 
@@ -144,7 +145,8 @@ proc fileBytes(m: Maps, traces: openArray[seq[byte]]): seq[byte] =
   for i, ext in traces:
     var t = SegdTrace(layout: r.layout, index: i, numSamples: 1, extensions: ext)
     if m.rev3:
-      t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(numSamples: 1, sensorType: 1, depthIndex: 1,
+      t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(receiverLineNumber: 1204, receiverPointNumber: 5031,
+        receiverPointIndex: 2, numSamples: 1, sensorType: 3, depthIndex: 1,
         blockType: BlockTypeTraceHeaderExt1))
     else:
       t.ext1 = some(SegdTraceHeaderExt1())
@@ -231,6 +233,10 @@ proc main*() =
       doAssert listed == 1, text & ": " & $listed
     var f = openSeismic(dir / "r21.sgd")
     doAssert f.len == 2
+    # What Rev 2 has a place for in extension #1 is carried over.
+    let e = readSegd(dir / "r21.sgd").records[0].traces[0].ext1.get
+    doAssert e.receiverLineNumber == 1204 and e.receiverPointNumber == 5031, $e
+    doAssert e.receiverPointIndex == 2 and e.sensorType == 3, $e
     # The channel set announces what its traces carry: extension #1 alone.
     doAssert f.index.segdRecords[0].scanTypes[0].descriptors[0].traceHeaderExtensions == 1
     let names = m21.reg.vendorFieldNames(vendorContext(f.index.segdRecords[0]))
@@ -247,7 +253,7 @@ proc main*() =
 
   block rev3_every_field:
     m3.checkFields(live3, [
-      want("deviceCode", 0x01), want("sensorSerial", 0x030405), want("sensorSerialHighByte", 0x02),
+      want("deviceCode", 0x01), want("sensorSerial", 0x030405),
       want("gpsTimeLock", 0x18),
       want("sensorTilt", 0x191A / 1000 * Deg, "deg"), want("channelOnPort", 0x1B),
       want("rmsNoise", cast[float32](0x0A0B0C0D'u32)), want("sensorTestFlags", 0x14),
@@ -263,7 +269,7 @@ proc main*() =
   block rev3_high_bits_are_not_a_sign:
     # The same bytes with the top bit turned over: only the 64-bit time is signed.
     m3.checkFields(m3.distinctTrace(blocks3, flip = 0x80), [
-      want("deviceCode", 0x81), want("sensorSerial", 0x838485), want("sensorSerialHighByte", 0x82),
+      want("deviceCode", 0x81), want("sensorSerial", 0x838485),
       want("gpsTimeLock", 0x98),
       want("sensorTilt", 0x999A / 1000 * Deg, "deg"), want("channelOnPort", 0x9B),
       want("rmsNoise", cast[float32](0x8A8B8C8D'u32)), want("sensorTestFlags", 0x94),
@@ -294,6 +300,18 @@ proc main*() =
     ext[m3.at(0xB4, 26)] = 0
     doAssert "preampGain" notin m3.decoded(ext)
 
+  block serial_high_byte_only_when_part_of_the_number:
+    # 0x10 belongs to the serial number; any other value is a constant of the maker.
+    for (m, blk, codeAt, highAt) in [(m3, 0xB0, 1, 2), (m21, 2, 13, 0)]:
+      for high in [0x0F, 0x10, 0x11, 0x20]:
+        var ext = m.deadTrace
+        ext[m.at(blk, codeAt)] = 0x32
+        if highAt > 0: ext[m.at(blk, highAt)] = byte(high)
+        else: ext[m.at(10, 8)] = byte(high)
+        var expected = @[want("deviceCode", 0x32)]
+        if high == 0x10: expected.add want("sensorSerialHighByte", 0x10)
+        m.checkFields(ext, expected)
+
   block rev3_dead_trace:
     m3.checkFields(m3.deadTrace, [])
     # Without a device code nothing else of 0xB0 is shown.
@@ -310,7 +328,7 @@ proc main*() =
   block rev21_every_field:
     # The coordinate scalar is not -100: it is shown, the position is not.
     let common = @[
-      want("deviceCode", 0x0D), want("sensorSerial", 0x0E0F10), want("sensorSerialHighByte", 0xA8),
+      want("deviceCode", 0x0D), want("sensorSerial", 0x0E0F10),
       want("gpsTimeLock", 0x14), want("gpsTimeOrigin", 0xCF),
       want("firstSampleTime", float64(0x15161718191A1B1C'i64), "us GPS"),
       want("sensorTilt", 0x3D3E / 1000 * Deg, "deg"), want("channelOnPort", 0x3F),
@@ -336,7 +354,7 @@ proc main*() =
     var ext = m21.distinctTrace(blocks21, flip = 0x80)
     for i, b in ScalarBytes: ext[m21.at(3, 13 + i)] = b
     m21.checkFields(ext, [
-      want("deviceCode", 0x8D), want("sensorSerial", 0x8E8F90), want("sensorSerialHighByte", 0x28),
+      want("deviceCode", 0x8D), want("sensorSerial", 0x8E8F90),
       want("gpsTimeLock", 0x94), want("gpsTimeOrigin", 0x4F),
       want("firstSampleTime", float64(cast[int64](0x95969798999A9B9C'u64)), "us GPS"),
       want("coordScalar", -100),

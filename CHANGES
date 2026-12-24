@@ -6,8 +6,8 @@
 
 - `mfr50-rev3.nif` (version 2) reads GPS lock, start time, tilt, gain, noise, sensor tests
   and error bits of Rev 3.0 files too, where it read only the device code and serial
-  number. The labels of the device codes change. Both maps show a non-zero high byte of the
-  serial number as `sensorSerialHighByte`.
+  number. The labels of the device codes change. Both maps show the high byte of the serial
+  number as `sensorSerialHighByte` only when it is 16 (0x10), where it is part of the number.
 - The vendor map `mfr50-rev21.nif` reads the maker's own trace header extensions in SEG-D
   Rev 2.1 files of manufacturer code 50: device, serial number, GPS lock, start time,
   receiver position, time stamp origin, tilt, gain, noise, sensor tests and error bits.
@@ -32,6 +32,8 @@
 - Converting SEG-D Rev 3 to Rev 2 no longer keeps the trace header blocks after
   extension #1 as raw Rev 2 extensions, where their position gave them another meaning
   (a vendor map showed them as wrong sensor values). They are dropped and listed by type.
+- Converting SEG-2 to SEG-D Rev 2.0 or 2.1 no longer logs that Position blocks carry the
+  coordinates. The log says they have no place in Rev 2 and are dropped.
 - `gathers` splits a SEG-Y file with sorting code 4 (stacked) into sections, not into
   one-trace `gkCmp` gathers. A section is a run of the same inline or the same crossline
   number, whichever gives fewer runs. A trace without a line number, or with line number 0,

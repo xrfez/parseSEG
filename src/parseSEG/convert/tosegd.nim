@@ -79,7 +79,9 @@
 ## | external header | every file string, as `KEYWORD value` lines |
 ##
 ## Coordinates are SEG-2's local ones (in its UNITS); no CRS block is
-## written. Trace strings without a slot are listed in one info note.
+## written. Rev 2.x has no place for the Position blocks, so there the
+## coordinates are dropped and the log says so. Trace strings without a slot
+## are listed in one info note.
 ## Format (`SegdConvertOptions.format`, "keep"): 8036 for 16-bit integers,
 ## 8038 for 32-bit, 8058 for formats 3 and 4 (and 16-bit integers mixed
 ## with them), 8080 for doubles or 32-bit integers mixed with floats (8058
@@ -1034,7 +1036,9 @@ func sameSource(a, b: TraceKeys): bool =
   eq(a.srcLine, b.srcLine) and eq(a.srcPoint, b.srcPoint) and eq(a.srcX, b.srcX) and
     eq(a.srcY, b.srcY) and eq(a.srcZ, b.srcZ)
 
-proc writeSeg2AsSegd(c: var Seg2Conv, f: SeismicFile, sink: RecordSink, opts: SegdConvertOptions) =
+proc writeSeg2AsSegd(c: var Seg2Conv, f: SeismicFile, sink: RecordSink, opts: SegdConvertOptions,
+    forRev2: bool) =
+  ## `forRev2`: the Rev 3 output is the temporary file of a Rev 2 conversion.
   let fdb = f.index.seg2
   let rev3Minor = if opts.revision.major == 3: opts.revision.minor else: 0'u8
   # The traces that can be converted, and their channel sets.
@@ -1107,8 +1111,10 @@ proc writeSeg2AsSegd(c: var Seg2Conv, f: SeismicFile, sink: RecordSink, opts: Se
     if k.hasReceiverXY: anyRcv = true
     if k.hasSourceXY: anySrc = true
   if anyRcv or anySrc:
+    let fate = if forRev2: "they have no place in SEG-D Rev 2 and are dropped"
+               else: "the Position blocks carry them without a CRS block"
     c.note(snLocalCoordinates, "SEG-2 coordinates are local (UNITS " &
-      fdb.value("UNITS").get("unknown") & "); the Position blocks carry them without a CRS block")
+      fdb.value("UNITS").get("unknown") & "); " & fate)
   let ext = 1 + (if anyRcv: 3 else: 0) + (if oneSource: 0 else: 1 + (if anySrc: 3 else: 0))
   # File number and time.
   var shot = fdb.integer("SHOT_SEQUENCE_NUMBER")
@@ -1276,7 +1282,7 @@ proc convertSeg2ToSegd*(srcPath, dstPath: string, opts = SegdConvertOptions(),
       var o3 = opts
       if not direct: o3.revision = SegdRevision(major: 3, minor: 0)
       c.tk = initProgressTicker(progressPhase(progress, 1, passes), f.mappedSize)
-      c.writeSeg2AsSegd(f, sink, o3)
+      c.writeSeg2AsSegd(f, sink, o3, forRev2 = not direct)
     finally:
       if sink != nil: sink.close()
   except CatchableError as e:

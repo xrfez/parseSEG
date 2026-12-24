@@ -1,6 +1,9 @@
 ## SEG-D revision conversion (task 8.7): Rev 2 ↔ Rev 3 on the real samples
 ## and on synthetic records (every Rev 2 format, trailers, labels, tape),
 ## the logged losses, and records that cannot be represented.
+##
+## `seg2_coordinates_note_by_target` was seen to fail with `convertSeg2ToSegd`
+## saying for every target that Position blocks carry the coordinates.
 
 import std/[assertions, os, math, strutils]
 
@@ -12,7 +15,9 @@ import parseSEG/segd/[reader, writer, headers, samples, rev3]
 
 import parseSEG/convert/tosegd
 
-import parseSEG/model/traceindex
+import parseSEG/model/[traceindex, keys]
+
+import parseSEG/seg2/writer as seg2writer
 
 import ./utils/testutils
 
@@ -687,6 +692,30 @@ proc main*() =
     o.format = tf8036
     log = convertSegdRevision(tmp / "big.sgd", tmp / "big36.sgd", o)
     doAssert log.has("written as zeros", sevError), $log
+
+  block seg2_coordinates_note_by_target:
+    # Rev 2 has no place for the Position blocks: the log must not say they
+    # carry SEG-2's coordinates there.
+    var w = openSeg2Writer(tmp / "xy.sg2", Seg2File(order: boLittle, revision: 1,
+      traceCount: 1, stringTerm: "\0", lineTerm: "\n",
+      strings: @[Seg2String(key: "UNITS", value: "METERS")]))
+    w.writeTrace(Seg2Trace(formatCode: 4, strings: @[
+      Seg2String(key: "SAMPLE_INTERVAL", value: "0.001"),
+      Seg2String(key: "RECEIVER_LOCATION", value: "30 4 1"),
+      Seg2String(key: "SOURCE_LOCATION", value: "10 2 1")]), [1.0'f32, 2.0])
+    w.close()
+    for (major, minor) in [(2, 0), (2, 1), (3, 0), (3, 1)]:
+      let
+        dst = tmp / ("xy" & $major & $minor & ".sgd")
+        log = convertSeg2ToSegd(tmp / "xy.sg2", dst, rev(major, minor))
+        kept = major == 3
+      doAssert not log.isFatal, $log
+      doAssert log.has("the Position blocks carry them", sevInfo) == kept, $log
+      doAssert log.has("no place in SEG-D Rev 2 and are dropped", sevInfo) != kept, $log
+      var f = openSeismic(dst, keys = true)
+      let k = f.traceKeys(0)
+      doAssert k.hasReceiverXY == kept and k.hasSourceXY == kept, $major & "." & $minor
+      f.close()
 
   echo "tsegdrevconvert: ok"
 

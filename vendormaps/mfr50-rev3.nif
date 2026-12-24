@@ -9,8 +9,8 @@
 ; READS four of the maker's own trace header blocks, by their type byte: 0xB0 (big-endian) and three of the eight
 ; blocks 0xB1-0xB8, which together hold a 240-byte SEG-Y style trace header of the maker's own, little-endian.
 ; SERIAL NUMBER: sensorSerial is the low three bytes. The high byte is a field of its own, sensorSerialHighByte,
-; shown when it is not 0: it is mostly the maker's own mark, but where it is 0x10 it belongs to the number, so two
-; units may share a sensorSerial and differ only there.
+; shown only when it is 16 (0x10), where it belongs to the number, so two units may share a sensorSerial and
+; differ only there. Any other value is the maker's own mark.
 ; NO VALUE: 0 stands for "none" in every field with a sentinel, so a dead trace (0xB0 all zero) shows no field. A
 ; tilt of exactly 0 is hidden with it: older files leave these bytes at 0.
 ; DEPENDS ON THE SENSOR: sensorTest1, sensorTest2 and sensorTest3 are different measurements, in different units,
@@ -20,8 +20,9 @@
 ; OUR READING: the names "DAC updated" and "DAC update failed", "orientation correction on" and "orientation
 ; correction not valid", "arithmetic corrected" and "sensor restarted" are our reading of abbreviations in the
 ; description, not wording it explains.
-; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); what the standard's own headers already give (lines, points, coordinates, times);
-; filters, sweep, shot number and versions; the external header.
+; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); what the
+; standard's own headers already give (lines, points, coordinates, times); filters, sweep, shot number and
+; versions; the external header.
 (vendormap "mfr50-rev3" (version 2)
   (match (format segd) (rev 3.0 3.0) (manufacturer 50))
   (doc "Manufacturer code 50, SEG-D Rev 3.0: recording device and serial number, GPS lock and start time, tilt, gain, noise, sensor tests and error bits from the trace header blocks 0xB0, 0xB4, 0xB7 and 0xB8")
@@ -32,7 +33,9 @@
     (group (when (field deviceCode) (range 1 255))
       ; the serial number of the unit that recorded the trace (README, "The sensor serial")
       (field sensorSerial (at 3) (enc u24) (byteOrder big) (sentinel 0))
-      (field sensorSerialHighByte (at 2) (enc u8) (sentinel 0))
+      ; 0x10 belongs to the serial number (by the description: no file checked had it); other values are
+      ; a constant of the maker and are not shown
+      (field sensorSerialHighByte (at 2) (enc u8) (when (byte 2) (range 16 16)))
       (field gpsTimeLock (at 24) (enc u8) (sentinel 0)
         (enum (1 "not locked to GPS") (2 "locked to GPS")))
       ; stored in 0.001 radian
