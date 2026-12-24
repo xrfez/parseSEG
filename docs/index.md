@@ -20,6 +20,11 @@ For people and for coding agents. Start here, and read the one page your task ne
 | change its code, run the tests | [guide/development.md](guide/development.md) |
 | see measured speeds and the method | [benchmarks.md](benchmarks.md) |
 
+[api.md](api.md) is long. It opens with a list of the modules, one line and a link each. Search it
+instead of reading it: `grep -n "^### " docs/api.md` prints every name with its line number (add
+the start of a name, as in ``grep -n '^### `open' docs/api.md``, to narrow it), and
+`grep -n "^## " docs/api.md` the modules.
+
 Every `nim` example in the guides, this page, [limits.md](limits.md) and the README is a
 whole program, and the test suite runs them all. They use the small demo files that
 `nim c -r --path:src tools/demofiles.nim demo` writes into `demo/`.

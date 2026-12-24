@@ -1,5 +1,6 @@
 ## Writes docs/api.md: every symbol `import parseSEG` brings in, with its signature and its doc comment,
-## as plain text for an editor, a repository page or a coding agent. The source is the doc comments:
+## as plain text for an editor, a repository page or a coding agent. It opens with a list of the
+## modules, each with its first sentence and a link to its section. The source is the doc comments:
 ## change those, then run `nim apidoc`. tests/tpages.nim fails when the page is out of date.
 ##
 ##   nim apidoc          # or: nim r tools/apidoc.nim
@@ -195,6 +196,34 @@ proc sourceDoc(source: seq[string], line: int): string =
     inc i
   lines.join("\n")
 
+proc firstSentence*(about: string): string =
+  ## The first sentence of a module's doc comment, on one line. A period inside a `code span`
+  ## or parentheses, or of "e.g." or "i.e.", does not end it.
+  let text = about.split("\n\n")[0].splitWhitespace.join(" ")
+  var quoted = false
+  var depth = 0
+  for i, c in text:
+    case c
+    of '`':
+      quoted = not quoted
+    of '(':
+      if not quoted:
+        inc depth
+    of ')':
+      if not quoted:
+        dec depth
+    of '.':
+      if not quoted and depth == 0 and (i == text.high or text[i + 1] == ' ') and
+          not text[0 ..< i].endsWith("e.g") and not text[0 ..< i].endsWith("i.e"):
+        return text[0 .. i]
+    else:
+      discard
+  text
+
+proc anchor(module: string): string =
+  ## The name a repository page gives the heading of a module's section.
+  module.toLowerAscii.replace("/", "")
+
 proc section(title, about: string, source: seq[string], entries: seq[JsonNode]): string =
   if entries.len == 0:
     return
@@ -260,13 +289,23 @@ proc apiText*(root: string): string =
     "For tasks and examples start at [index.md](index.md).\n"
   var modules = toSeq(entries.keys)
   modules.sort
+  var contents = ""
+  var sections = ""
   for module in modules:
     var chosen: seq[JsonNode]
     for entry in entries[module]:
       if (module, entry["name"].getStr.strip(chars = {'`'})) in public:
         chosen.add entry
     let source = readFile(root / "src" / module & ".nim").splitLines
-    result.add section(module, about[module], source, chosen)
+    let text = section(module, about[module], source, chosen)
+    if text.len > 0:
+      let summary = about[module].firstSentence
+      contents.add "- [" & module & "](#" & module.anchor & ")"
+      if summary.len > 0:
+        contents.add ": " & summary
+      contents.add "\n"
+      sections.add text
+  result.add "\n" & contents & sections
 
 when isMainModule:
   let root = currentSourcePath().parentDir.parentDir

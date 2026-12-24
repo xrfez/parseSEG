@@ -5,7 +5,7 @@
 ##
 ## Seen failing with a link to a page, or to a heading, that is not there added to docs/index.md,
 ## with a new page under docs/ that nothing links to, and with a doc comment changed and docs/api.md
-## not written again.
+## not written again; with each exception of `firstSentence` taken out in turn.
 
 import std/[os, sets, strutils, tables]
 from std/unicode import Rune, `$`, `==`, isAlpha, runes, size, toLower
@@ -91,6 +91,13 @@ proc main*() =
   for page in walkDirRec(root / "docs"):
     if page.endsWith(".md"):
       pages.add page
+
+  # A period that does not end the first sentence of a line in api.md's list of modules.
+  for whole in [
+    "Reads `a . b` files.", "Reads files (see 1. and 2.) whole.", "Reads e.g. SEG-Y files.",
+    "Reads one kind, i.e. SEG-Y files."
+  ]:
+    doAssert firstSentence(whole & " More.") == whole, "cut short: " & whole
 
   for page in pages:
     for link in page.links:

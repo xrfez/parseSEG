@@ -5,6 +5,75 @@ Everything of this library that `import parseSEG` gives you, by module. It also 
 Written by `nim apidoc` from the doc comments in `src/`: change those, not this page.
 For tasks and examples start at [index.md](index.md).
 
+- [parseSEG/common/coordref](#parsesegcommoncoordref): The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum.
+- [parseSEG/common/diagcodes](#parsesegcommondiagcodes): Severity levels and problem codes of the diagnostics log.
+- [parseSEG/common/diagnostics](#parsesegcommondiagnostics): Diagnostics: the never-silent, never-interrupting error log.
+- [parseSEG/common/endians](#parsesegcommonendians): Big-endian integer and IEEE float access on byte buffers.
+- [parseSEG/common/errors](#parsesegcommonerrors): Exception types shared by all SEG format modules.
+- [parseSEG/common/fieldlayout](#parsesegcommonfieldlayout): Declarative fixed-layout headers.
+- [parseSEG/common/leapseconds](#parsesegcommonleapseconds): GPS−UTC leap seconds as a NIF document a caller can replace.
+- [parseSEG/common/progress](#parsesegcommonprogress): Progress reports and cancellation for long operations: opening (the index walk), converting and exporting.
+- [parseSEG/common/seismickind](#parsesegcommonseismickind): The seismic standards a file can be in; shared by the trace index and the vendor maps.
+- [parseSEG/common/tensors](#parsesegcommontensors): Trace samples in Arraymancer tensors.
+- [parseSEG/convert](#parsesegconvert): Conversion between revisions and standards, one module per target standard: `convert/tosegy` (`convertSegy`, `convertSegdToSegy`, `convertSeg2ToSegy`), `convert/tosegd` (`convertSegdRevision`, `convertSeg2ToSegd`) and `convert/toseg2` (`convertToSeg2`), each documenting its mapping.
+- [parseSEG/convert/toseg2](#parsesegconverttoseg2): Conversion to SEG-2.
+- [parseSEG/convert/tosegd](#parsesegconverttosegd): Conversion to SEG-D.
+- [parseSEG/convert/tosegy](#parsesegconverttosegy): Conversion to SEG-Y.
+- [parseSEG/io/diskio](#parsesegiodiskio): Plain disk files as record sources and sinks.
+- [parseSEG/io/memsource](#parsesegiomemsource): Files whose bytes are reached in memory: a disk file mapped (`private/filemap`), or unmapped, read into parseSEG's own cache (`private/readcache`); or no file at all, bytes the caller handed over (`openMemorySource`).
+- [parseSEG/io/records](#parsesegiorecords): Record I/O: the medium-independent layer between storage and the SEG format codecs.
+- [parseSEG/io/tape_linux](#parsesegiotape_linux): Linux SCSI tape drives through the `st(4)` driver.
+- [parseSEG/io/tapedevice](#parsesegiotapedevice): Tape drives as record sources and sinks.
+- [parseSEG/io/tapeimage](#parsesegiotapeimage): Tape-image files in the SIMH `.tap` format, which preserve record lengths and tape marks.
+- [parseSEG/model/edit](#parsesegmodeledit): In-place header edits on disk, with an undo journal.
+- [parseSEG/model/fieldvalues](#parsesegmodelfieldvalues): Header field values and block descriptions (`FieldValue`, `HeaderBlock`, `HeaderScope`, `BlockRef`), shared by `model/headerfields`, the editor and the header listings; `model/headerfields` re-exports this module.
+- [parseSEG/model/gathers](#parsesegmodelgathers): Gather detection and multi-component grouping.
+- [parseSEG/model/headerfields](#parsesegmodelheaderfields): Header fields by name: read any header field of a mapped file as `<block>.<field>`, with the field names of the header types.
+- [parseSEG/model/headerlist](#parsesegmodelheaderlist): Header listing for a viewer's headers tab: every header of a trace, a SEG-D record or the file as ordered rows of (block, field, value, byte offset, size).
+- [parseSEG/model/headernif](#parsesegmodelheadernif): Header export and import as NIF.
+- [parseSEG/model/indextypes](#parsesegmodelindextypes): The trace index's data: where each trace lives (`TraceEntry`), how its samples are encoded (`TraceCodec`), and the whole index with the file headers (`TraceIndex`).
+- [parseSEG/model/indexwalk](#parsesegmodelindexwalk): Format detection and the index walk: `detectKind` tells SEG-Y, SEG-D and SEG-2 apart from a file's first bytes, and `buildIndex` walks any `RecordSource` (disk, tape image, tape device) with the readers' `headersOnly` mode to index every trace: sample bytes are skipped, by seeking where the source can (a fixed-length SEG-Y file on a `MemFileSource` is indexed from its size when asked for, `vfSampled`, and its keys are then read from the mapped headers).
+- [parseSEG/model/keys](#parsesegmodelkeys): Per-trace geometry keys: who shot a trace and where it was recorded.
+- [parseSEG/model/keytypes](#parsesegmodelkeytypes): The per-trace geometry keys (`TraceKeys`) and their helpers, apart from the code that reads them from each standard (`model/keys`, which re-exports this module), so the library's SEG-Y key reader (`private/segykeys`) can build them.
+- [parseSEG/model/prefetch](#parsesegmodelprefetch): Read-ahead on worker threads.
+- [parseSEG/model/sorting](#parsesegmodelsorting): Sorting traces by header fields: `sortTraces` returns a permutation, a list of trace indices, and never moves data.
+- [parseSEG/model/statics](#parsesegmodelstatics): SEG-Y datum, depth, uphole, statics and weathering fields per trace read on demand: a column set apart from `TraceKeys`, so the stored keys stay small.
+- [parseSEG/model/summary](#parsesegmodelsummary): Format-independent file summary: the metadata a viewer or a processing job needs, with no branch on the standard or the revision.
+- [parseSEG/model/traceindex](#parsesegmodeltraceindex): Trace index: a header-only walk over a SEG-Y, SEG-D or SEG-2 file that records where every trace lives, so a viewer or a processing job can read any trace range without loading the file.
+- [parseSEG/model/tracerows](#parsesegmodeltracerows): Zero-copy views of which trace each row of a block of samples is (`TraceRows`).
+- [parseSEG/model/writefile](#parsesegmodelwritefile): Writing a processed result "like" its input: the same standard, revision, byte order and headers, with new samples.
+- [parseSEG/seg2/headers](#parsesegseg2headers): SEG-2 header model (spec note `seg2.md` §2-§4): the File Descriptor Block (`Seg2File`), the Trace Descriptor Blocks (`Seg2Trace`) and their keyword strings, with typed getters for the standard keywords.
+- [parseSEG/seg2/reader](#parsesegseg2reader): SEG-2 reader (spec note `seg2.md` §2, §3, §6): parses the File Descriptor Block, the trace pointers and every Trace Descriptor Block of a SEG-2 file held in memory, and decodes Data Blocks, with every problem logged as a diagnostic.
+- [parseSEG/seg2/samples](#parsesegseg2samples): SEG-2 sample codecs on byte buffers (spec note `seg2.md` §4.4, §5).
+- [parseSEG/seg2/writer](#parsesegseg2writer): SEG-2 writer (spec note `seg2.md` §2, §3, §6.4): streams a File Descriptor Block and one Trace Descriptor Block plus Data Block per trace to a disk file, then fills in the trace pointers.
+- [parseSEG/segd/blocks](#parsesegsegdblocks): The codec shared by every typed SEG-D header block: the Rev 1/2 blocks of `headers` and the Rev 3 blocks of `rev3` (both re-exported).
+- [parseSEG/segd/demux](#parsesegsegddemux): Demultiplexed copies of SEG-D streams with multiplexed records (Rev 0 and Rev 1 format codes 0015 ... 0058).
+- [parseSEG/segd/headers](#parsesegsegdheaders): SEG-D Rev 1 / 2.x header blocks (spec notes `segd_rev2_0.md` §3, `segd_rev2_1.md`): General Headers #1, #2 and #N, Channel Set Descriptor, Demux Trace Header, Trace Header Extension #1.
+- [parseSEG/segd/mux](#parsesegsegdmux): Multiplexed SEG-D (Rev 0 and Rev 1 format codes 0015 ... 0058) on byte buffers: the scan layout, the start-of-scan and timing word, and demultiplexing one channel into the demultiplexed format's bytes (spec notes `segd_rev0.md` §2.3, §3.6, §5, `segd_rev2_1.md` §4).
+- [parseSEG/segd/reader](#parsesegsegdreader): SEG-D reader for every revision (Rev 0, 1, 2.x and 3.x): a streaming walk over any `RecordSource` (disk file, tape image, tape device, memory), with every problem logged as a diagnostic (spec notes `segd_rev2_0.md` §2, §6, `segd_rev3_0_a.md` §2).
+- [parseSEG/segd/rev3](#parsesegsegdrev3): SEG-D Rev 3.x header blocks (spec notes `segd_rev3_0_a.md` §3, `segd_rev3_0_b.md` §3, `segd_rev3_0_verified.md`).
+- [parseSEG/segd/samples](#parsesegsegdsamples): SEG-D demultiplexed sample codecs on byte buffers (spec notes `segd_rev2_0.md` §5, `segd_rev3_0_a.md` §5, `segd_rev3_1_delta.md` §5).
+- [parseSEG/segd/writer](#parsesegsegdwriter): SEG-D writer for every revision: emits records read by `segd/reader` (or built in memory) to any `RecordSink`, in the record's own layout (Rev 0-2 or Rev 3).
+- [parseSEG/segy/binheader](#parsesegsegybinheader): SEG-Y binary file header: 400 bytes at file bytes 3201-3600 (spec notes `segy_rev1.md` §3.2, `segy_rev2_1.md` §3.2).
+- [parseSEG/segy/exttext](#parsesegsegyexttext): SEG-Y extended textual file header: 3200-byte records after the binary header, holding stanzas (spec notes `segy_rev1.md` §3.3, `segy_rev2_1.md` §3.3, §6.3, §7.4).
+- [parseSEG/segy/fields](#parsesegsegyfields): Named trace header values resolved through the file's layout.
+- [parseSEG/segy/layout](#parsesegsegylayout): SEG-Y trace header layouts: the `((SEG:Layout:text/xml))` stanza (D-8, spec note `segy_rev2_1.md` §7.3) and the standard layouts of Rev 0, 1 and 2.
+- [parseSEG/segy/reader](#parsesegsegyreader): SEG-Y reader: a streaming walk over any `RecordSource` (disk file, tape image, tape device, memory), with every problem logged as a diagnostic.
+- [parseSEG/segy/samples](#parsesegsegysamples): SEG-Y sample codecs on byte buffers (spec notes `segy_rev1.md` §5, `segy_rev2_1.md` §5).
+- [parseSEG/segy/textheader](#parsesegsegytextheader): SEG-Y textual file header: 3200 bytes, 40 card images of 80 columns, EBCDIC or ASCII (spec note `segy_rev1.md` §3.1, `segy_rev2_1.md` §3.1).
+- [parseSEG/segy/traceheader](#parsesegsegytraceheader): SEG-Y standard trace header: the first 240 bytes of every trace record (spec notes `segy_rev1.md` §3.4, `segy_rev2_1.md` §3.4).
+- [parseSEG/segy/writer](#parsesegsegywriter): SEG-Y writer: emits a `SegyFile` and its traces to any `RecordSink`.
+- [parseSEG/survey/join](#parsesegsurveyjoin): Joins survey geometry (SPS, SEG P1) to seismic traces.
+- [parseSEG/survey/p1](#parsesegsurveyp1): SEG positional exchange formats P1-P4 (1983).
+- [parseSEG/survey/sps](#parsesegsurveysps): SPS (Shell Processing Support) survey files: Rev 1.0 (1993) and Rev 2.1 (2006).
+- [parseSEG/survey/textrec](#parsesegsurveytextrec): Card-image text records shared by the survey formats (SPS, SEG P1).
+- [parseSEG/survey/writeback](#parsesegsurveywriteback): Explicit write-back of joined survey geometry.
+- [parseSEG/vendor/apply](#parsesegvendorapply): Applies vendor maps and decoders to SEG-D and SEG-Y data read by the format readers: builds the matching context and hands each vendor area to `maps.decode`.
+- [parseSEG/vendor/columns](#parsesegvendorcolumns): Vendor fields by name: the fields the loaded vendor maps can decode for a file (`vendorFieldNames`) and one field's value for every trace (`vendorColumn`, `vendorColumnInt`), for a display line, a sort key or a file-name token.
+- [parseSEG/vendor/maps](#parsesegvendormaps): Vendor maps: declarative NIF descriptions of vendor-specific header areas, loaded at runtime (design: `docs/design/vendor_maps.md`).
+- [parseSEG/vendor/scaffold](#parsesegvendorscaffold): Vendor map scaffolding: finds the vendor areas of a file that no loaded map or decoder handles, and writes a skeleton map for them, the starting point for describing a new vendor's layout.
+- [parseSEG/version](#parsesegversion): The package version, defined once: in `parseSEG.nimble`.
+
 ## parseSEG/common/coordref
 
 The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum. Read from what the file gives: a SEG-Y Rev 1/2 or SEG-D Rev 3 Location Data stanza or OGP P1/11 header records (`parseCrsText`, and `crs(SeismicFile)` in `model/summary`), or SPS header records (`crs(SpsFile)` in `survey/sps`). Nothing is looked up: an EPSG code is the code the file gives, a name the name as written, and whatever the file does not give is unknown (an empty name, code 0, NaN). Nothing is guessed either: a value that does not read as its field's format is unknown, not read some other way.
@@ -4435,7 +4504,7 @@ Raises nothing.
 
 ## parseSEG/model/prefetch
 
-Read-ahead on worker threads .
+Read-ahead on worker threads.
 
 A `Prefetcher` decodes a trace range of a `SeismicFile` in chunks of `chunkTraces` traces, ahead of the consumer, into a bounded ring of `depth` chunks, on `workers` threads (1 by default; more for the slow formats: IBM float, SEG-D 8015/8024). Chunks still reach the consumer in order. The ring is capped at `maxRingBytes` (4 MiB by default), so the chunk just decoded is still in the CPU cache when it is taken. The consumer (e.g. a viewer's UI thread) polls with `tryNext` (never blocks) or waits with `next`; `seek` jumps elsewhere (chunks decoded for the old position are dropped). With `quickFirst`, the first chunk of the range and of every `seek` holds a quarter of `chunkTraces`, so it is decoded about 4 times sooner; the rest follow at full size.
 

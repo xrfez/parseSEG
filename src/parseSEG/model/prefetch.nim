@@ -1,4 +1,4 @@
-## Read-ahead on worker threads .
+## Read-ahead on worker threads.
 ##
 ## A `Prefetcher` decodes a trace range of a `SeismicFile` in chunks of
 ## `chunkTraces` traces, ahead of the consumer, into a bounded ring of
