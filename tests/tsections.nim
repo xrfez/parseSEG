@@ -5,7 +5,8 @@
 ## and when an unrecognized record replaces the label's kind. The text without cards
 ## fails without the binary header test in the same block, in the next one, or the
 ## SEG-2 check before it. The free text that is no label fails when any of the three
-## revision characters of a SEG-Y label is not checked.
+## revision characters of a SEG-Y label is not checked. NUL-padded cards fail when their
+## padding counts as unprintable, and the trace block when NULs between values are padding.
 
 import std/[assertions, options, os, random, sequtils]
 import parseSEG
@@ -110,12 +111,14 @@ proc main*() =
     # FIXREC padding need not be zeros: here it would read as a record.
     let fixrec = labelBytes("SD3.1", "FIXREC", "") & gh1Shot()
     doAssert sectionContent([fixrec]).kind == sckLabel, "FIXREC padding is never the record"
+    doAssert sectionContent([fixrec, toc]).kind == sckToc, "record behind FIXREC padding"
 
   block free_text_that_reads_like_a_label:
     # "SY" in bytes 5-6 is a label's only with a revision such as 2.1 behind it.
     let binary = toBytes(readFile(demoDir() / "survey.sgy"))[
       TextHeaderSize ..< TextHeaderSize + BinaryHeaderSize]
-    for start in ["    SYNTHETIC SHOT", "1   SYSTEM: SERCEL", "   1SYx.1", "   1SY2 1", "   1SY2.x"]:
+    for start in ["    SYNTHETIC SHOT", "1   SYSTEM: SERCEL", "   1SYx.1", "   1SY2 1",
+        "   1SY2.x"]:
       var text = newSeqWith(TextHeaderSize, byte(' '))
       for i, c in start: text[i] = byte(c)
       doAssert sectionContent([text]) == SectionContent(), "no label: " & start
@@ -172,6 +175,9 @@ proc main*() =
       doAssert sectionContent([text[0..^2], binary]).kind == sckUnknown, name & ", cut text"
       doAssert sectionContent([text, newSeq[byte](BinaryHeaderSize)]).kind == sckUnknown,
         name & " before zeros"
+    var segd = gh1Shot()
+    segd.setLen TextHeaderSize
+    doAssert sectionContent([segd, binary]).kind == sckSegd, "SEG-D before the binary header"
     # A SEG-2 file whose bytes at 3200 happen to pass as a binary header.
     var seg2 = toBytes(readFile(demoDir() / "line.sg2"))
     seg2.setLen TextHeaderSize
@@ -216,6 +222,19 @@ proc main*() =
         var mixed = text
         mixed[card * segytext.CardWidth] = otherC
         doAssert not startsSegyFile(mixed), "mixed encoding on card " & $(card + 1)
+      # Cards filled up with NULs, down to a lone C.
+      var padded = text
+      for card in 0..<segytext.CardCount:
+        let start = card * segytext.CardWidth
+        for i in start + (if card mod 2 == 0: 1 else: 20) ..< start + segytext.CardWidth:
+          padded[i] = 0
+      doAssert startsSegyFile(padded), "NUL-padded cards in " & $encoding
+      padded[segytext.CardWidth] = otherC
+      doAssert not startsSegyFile(padded), "mixed encoding in NUL-padded cards"
+      # One damaged card does not hide a header that is text as a whole.
+      var damaged = text
+      for i in 1..<segytext.CardWidth: damaged[i] = 0x01
+      doAssert startsSegyFile(damaged), "one unreadable card in " & $encoding
     var trace = newSeq[byte](TextHeaderSize)
     # Sample count in the trace header for the trailing four-byte samples.
     const traceSamples = (TextHeaderSize - TraceHeaderSize) div 4
@@ -226,6 +245,7 @@ proc main*() =
     doAssert not startsSegyFile(trace), "binary trace with C at every card start"
     doAssert not startsSegyFile(textHeader(teAscii)[0..^2]), "incomplete textual header"
     doAssert not startsSegyFile([]), "empty block"
+    doAssert not startsSegyFile(newSeq[byte](TextHeaderSize)), "zero-filled block"
 
   block random_blocks:
     var rng = initRand(0x7132026)

@@ -48,16 +48,20 @@ func printable(b: byte, ebcdic: bool): bool {.inline.} =
   else:
     b in 0x20'u8..0x7E'u8
 
+func mostlyPrintable*(b: openArray[byte], ebcdic: bool): bool =
+  ## Tests whether at least 60 % of `b` is printable in EBCDIC or ASCII.
+  ## Shared with tape section inspection.
+  var n = 0
+  for x in b:
+    if printable(x, ebcdic): inc n
+  result = n >= b.len * 6 div 10
+
 func looksLikeSegyText*(head: openArray[byte], at: Natural): bool =
   ## Tests for a complete SEG-Y textual header starting with `C` and mostly
   ## printable in its character set. Shared with tape section inspection.
   if at <= head.len - TextHeaderSize:
     if head[at] in {0xC3'u8, 0x43'u8}:
-      let ebcdic = head[at] == 0xC3
-      var n = 0
-      for i in at ..< at + TextHeaderSize:
-        if printable(head[i], ebcdic): inc n
-      result = n >= TextHeaderSize * 6 div 10
+      result = mostlyPrintable(head.toOpenArray(at, at + TextHeaderSize - 1), head[at] == 0xC3)
 
 func looksLikeSegy(head: openArray[byte], at: Natural): bool =
   # The binary header is left to the reader so it can diagnose format codes.

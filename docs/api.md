@@ -261,7 +261,8 @@ header alone, the block behind the text: pass both, and the label's block before
 - `firstShot` is an `Option[int64]` with the first SEG-D record's file number when available.
 
 `startsSegyFile(data: openArray[byte]): bool` checks whether a tape block begins with a SEG-Y
-textual file header whose 40 cards all start with `C` in the same ASCII or EBCDIC encoding.
+textual file header whose 40 cards all start with `C` in the same ASCII or EBCDIC encoding and
+hold mostly printable text; NULs that fill a card up count as padding.
 More SEG-Y records may follow the header in that block.
 
 - SEG-Y: `openSegy(src)` / `readTrace`, `readSegy(path)`, `openSegyWriter(sink, file, opts)` /

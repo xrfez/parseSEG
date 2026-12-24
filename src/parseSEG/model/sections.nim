@@ -7,7 +7,7 @@ from ../seg2/headers as seg2headers import isSeg2
 from ../segy/binheader import looksLikeBinaryHeader
 from ../segy/reader import TapeLabelSize
 from ../segy/textheader import CardCount, CardWidth, TextHeaderSize
-from ./indexwalk import hasSegyTapeLabel, looksLikeSegdGh1, looksLikeSegyText
+from ./indexwalk import hasSegyTapeLabel, looksLikeSegdGh1, looksLikeSegyText, mostlyPrintable
 
 type
   SectionKind* = enum
@@ -104,9 +104,7 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
         serialNumber: asciiText(head, 51, 62))
       if labelKind == skSegd:
         result.maxShotsPerFieldRecord = asciiText(head, 119, 128)
-      var record = SectionContent()
-      if result.structure != "FIXREC":
-        record = firstRecord(blocks, 0, TapeLabelSize)
+      var record = firstRecord(blocks, 0, TapeLabelSize)
       if result.structure == "FIXREC" or
           (record.kind == sckUnknown and isPadding(head.toOpenArray(TapeLabelSize, head.high))):
         record = firstRecord(blocks, 1, 0)
@@ -116,9 +114,17 @@ func sectionContent*(blocks: openArray[seq[byte]]): SectionContent {.raises: [].
 
 func startsSegyFile*(data: openArray[byte]): bool {.raises: [].} =
   ## Tests for a SEG-Y textual file header at a tape block boundary.
-  ## All 40 card images must start with C in the same encoding, ASCII or EBCDIC.
-  if looksLikeSegyText(data, 0):
-    let first = data[0]
-    for card in 1..<CardCount:
-      if data[card * CardWidth] != first: return false
-    result = true
+  ## All 40 card images must start with C in the same encoding, ASCII or EBCDIC,
+  ## and hold mostly printable text; NULs that fill a card up count as padding.
+  if data.len >= TextHeaderSize and data[0] in {0x43'u8, 0xC3'u8}:
+    var cardsAreText = true
+    for card in 0..<CardCount:
+      let start = card * CardWidth
+      if data[start] != data[0]: return false
+      # Only NULs behind a card's text are padding: a trace header has them
+      # between its values, and is refused by the card that holds these.
+      var last = start + CardWidth - 1
+      while data[last] == 0: dec last
+      if not mostlyPrintable(data.toOpenArray(start, last), data[0] == 0xC3):
+        cardsAreText = false
+    result = cardsAreText or looksLikeSegyText(data, 0)
