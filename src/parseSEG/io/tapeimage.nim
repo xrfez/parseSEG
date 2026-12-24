@@ -15,7 +15,7 @@
 ## fatal entry.
 
 from std/strutils import toHex
-import ../common/[errors, diagnostics]
+import ../common/[errors, diagnostics, outputfile]
 import records
 import ../private/sharedfile
 
@@ -36,6 +36,7 @@ type
     ## Acyclic, as `TapeImageSource`.
     f: File
     padOdd: bool
+    failed: bool
 
 func le32(b: openArray[byte]): uint32 =
   uint32(b[0]) or (uint32(b[1]) shl 8) or (uint32(b[2]) shl 16) or (uint32(b[3]) shl 24)
@@ -118,8 +119,12 @@ proc openTapeImageSink*(path: string; padOdd = true): TapeImageSink =
   TapeImageSink(f: f, name: path, padOdd: padOdd)
 
 proc writeBytes(s: TapeImageSink; p: pointer; n: int) =
-  if n > 0 and writeBuffer(s.f, p, n) != n:
-    raise newException(IOError, "write failed: " & s.name)
+  try:
+    if n > 0 and writeBuffer(s.f, p, n) != n:
+      raise newException(IOError, "write failed: " & s.name)
+  except IOError:
+    s.failed = true
+    raise
   s.offset += n
 
 proc writeWord(s: TapeImageSink; w: uint32) =
@@ -141,6 +146,13 @@ method writeTapeMarkImpl*(s: TapeImageSink) {.raises: [CatchableError].} =
   s.writeWord TapMark
 
 method close*(s: TapeImageSink) {.raises: [CatchableError].} =
+  ## Flushes and closes the image. Raises `IOError` if the last bytes could
+  ## not be written. The handle is released even on failure. Repeated close
+  ## calls and cleanup after a reported write failure do not raise.
   if s.f != nil:
-    close(s.f)
+    let f = s.f
     s.f = nil
+    if s.failed:
+      close(f) # The failing write already reported the error.
+    else:
+      closeChecked(f, s.name)

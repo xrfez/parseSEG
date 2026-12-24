@@ -1,11 +1,23 @@
 ## Tests for the record I/O layer: memory tape (mock drive), tape images,
 ## disk files and the byte cursor.
+## The file-size-limit checks run only on POSIX. Replacing checked close
+## with plain close loses the last flush error. Checking close after a
+## reported write failure raises again. Leaving the handle set after close
+## makes a second close access the released file.
 
 import std/[assertions, os]
 
 import parseSEG/common/[errors, diagnostics]
 
 import parseSEG/io/[records, diskio, tapeimage, tapedevice, pushback, memsource]
+
+when defined(posix):
+  import std/posix
+
+  var RLIMIT_FSIZE {.importc, header: "<sys/resource.h>".}: cint
+
+  proc c_sigaction(sig: cint; act, old: ptr Sigaction): cint {.
+      cdecl, importc: "sigaction", header: "<signal.h>".}
 
 proc bytes(n: int; seed = 0): seq[byte] =
   result = newSeq[byte](n)
@@ -117,6 +129,47 @@ proc main*() =
     doAssert src.hasRecordBoundaries
     doAssert src.drain == sampleKinds
     src.close
+
+  when defined(posix):
+    block tape_image_write_failures:
+      const limit = 1024
+      var originalLimit: RLimit
+      doAssert getrlimit(RLIMIT_FSIZE, originalLimit) == 0
+      var originalAction, ignore: Sigaction
+      ignore.sa_handler = SIG_IGN
+      discard sigemptyset(ignore.sa_mask)
+      doAssert c_sigaction(SIGXFSZ, addr ignore, addr originalAction) == 0
+      defer: doAssert c_sigaction(SIGXFSZ, addr originalAction, nil) == 0
+      var capped = originalLimit
+      capped.rlim_cur = limit
+      doAssert setrlimit(RLIMIT_FSIZE, capped) == 0
+      defer: doAssert setrlimit(RLIMIT_FSIZE, originalLimit) == 0
+
+      block last_flush:
+        let path = tmp / "last_flush.tap"
+        let sink: RecordSink = openTapeImageSink(path)
+        sink.writeRecord bytes(limit - 8) # The framed record fits, the marks do not.
+        sink.writeTapeMark 2
+        doAssertRaises IOError:
+          sink.close()
+        sink.close() # The handle was released even though the flush failed.
+        doAssert getFileSize(path) == limit
+
+      block block_write:
+        let sink: RecordSink = openTapeImageSink(tmp / "block_write.tap")
+        doAssertRaises IOError:
+          sink.writeRecord bytes(64 * limit)
+        # Buffer a mark after the short write so cleanup also has bytes to flush.
+        sink.writeTapeMark()
+        sink.close()
+        sink.close()
+
+      block mark_write:
+        let sink: RecordSink = openTapeImageSink(tmp / "mark_write.tap")
+        doAssertRaises IOError:
+          sink.writeTapeMark(64 * limit)
+        sink.close()
+        sink.close()
 
   block tape_image_e11_unpadded:
     let path = tmp / "e11.tap"

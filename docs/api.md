@@ -322,6 +322,8 @@ short by another program, or a failed read) ends the import with a fatal diagnos
   `readBlock(buf, n): RecordKind` (the block length goes to `n`), `writeBlock`,
   `writeTapeMarks`, `rewind`, `spaceFiles`, `status` and `close`. Sources and sinks count
   through the read-only `recordIndex` and `fileIndex`.
+  Close a `TapeImageSink` after writing to flush its last bytes. A failed flush raises
+  `IOError` and releases the file. Closing again or after a reported write failure is safe.
 
 ## Conversion
 - `convertFile(src, dst, ConvertOptions(...), progress = nil)` detects the input (SEG-Y, SEG-D or SEG-2)
