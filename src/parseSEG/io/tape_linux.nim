@@ -136,9 +136,11 @@ proc reports(t: LinuxTape; flag: int): bool =
   except OSError:
     result = false
 
-proc failWrite(t: LinuxTape; err: cint; what: string; advance: int) {.noreturn.} =
+proc failWrite(t: LinuxTape; err: cint; what: string; marks = 0) {.noreturn.} =
+  ## `marks`: the number of marks that failed, zero for a block.
   if err == ENOSPC:
-    t.writeRun.fullAdvance = advance
+    if marks > 0: t.writeRun.refuseMarks(marks)
+    else: t.writeRun.refuseBlock(1)
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
   t.writeRun = TapeWriteRun()
   if err == EROFS or (err == EACCES and (t.writable or t.reports(GmtWrProt))):
@@ -149,17 +151,17 @@ method writeBlock*(t: LinuxTape; data: openArray[byte]) {.raises: [CatchableErro
   ## Reports the early warning on `ENOSPC`. A short write only reports a full tape
   ## when the driver also reports end of medium. Other errors keep their I/O type.
   let n = tapeWrite(t.fd, if data.len > 0: addr data[0] else: nil, data.len)
-  if n < 0: t.failWrite(errno, "write", 1)
+  if n < 0: t.failWrite(errno, "write")
   if n != data.len:
     if t.reports(GmtEot):
-      t.failWrite(ENOSPC, "write", 1)
+      t.failWrite(ENOSPC, "write")
     t.writeRun = TapeWriteRun()
     raise newException(IOError, t.name & ": short write (" & $n & " of " & $data.len & " bytes)")
   t.writeRun.acceptBlock()
 
 method writeTapeMarks*(t: LinuxTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` marks. Linux st can report a mark that does not fit as `EIO`
-  ## with its end-of-medium flag set.
+  ## with its end-of-medium flag set. Some of the marks can be on the tape after the error.
   var m = MtOp(mt_op: MTWEOF, mt_count: cint(count))
   if ioctl(t.fd, MTIOCTOP, addr m) < 0:
     let err = errno

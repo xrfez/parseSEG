@@ -146,10 +146,14 @@ Both derive from `IOError` and propagate through the writers and `copySection`.
 A drive may report the warning after transferring the block.
 
 If a write raises `TapeFullError`, call `endAfterLastFile(tape)` before moving or reading
-from the drive. It uses the drive's position to return to the last successfully written
-mark and adds the final mark, discarding the incomplete file after it. The same tape
-must stay mounted with exclusive access. With no mark written in the current run,
-recovery refuses before writing. If the final mark does not fit, the call raises
+from the drive. It keeps every file whose closing mark is on the tape, discards the
+incomplete file after the last of them and adds the final mark. The drive can report a full
+tape for a closing mark it has written. The drive's position then shows that the mark is
+there, and the file is kept. The same tape must stay mounted with exclusive access.
+
+Recovery refuses before writing if no mark written in the current run has a known position.
+This includes a first file whose own closing mark raised the error: the file stays on the
+tape as it is, and it can be whole. If the final mark does not fit, the call raises
 `TapeFullError`. Positioning and other drive errors also propagate.
 
 ## Copy a tape section to a file

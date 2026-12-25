@@ -117,10 +117,12 @@ method readBlock*(t: WindowsTape; buf: var openArray[byte]; n: var int): RecordK
     t.positionStatus = ErrorFilemarkDetected
     t.moveFileNumber(1)
 
-proc checkWrite(t: WindowsTape; code: DWORD; what: string; advance: int) =
+proc checkWrite(t: WindowsTape; code: DWORD; what: string; marks = 0) =
+  ## `marks`: the number of marks `code` is the result for, zero for a block.
   case code
   of ErrorEndOfMedia, ErrorEomOverflow:
-    t.writeRun.fullAdvance = advance
+    if marks > 0: t.writeRun.refuseMarks(marks)
+    else: t.writeRun.refuseBlock(1)
     t.fileNumber = -1
     t.positionStatus = code
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
@@ -138,7 +140,7 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
-    t.checkWrite(getLastError(), "write", 1)
+    t.checkWrite(getLastError(), "write")
   if n != data.len:
     t.writeRun = TapeWriteRun()
     t.fileNumber = -1
@@ -150,6 +152,7 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
 
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` tape marks and reports the same media errors as `writeBlock`.
+  ## The warning can accompany marks the drive has already written.
   t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark", count)
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected

@@ -377,8 +377,12 @@ proc testWindowsTapeWriteErrors*(which: string) =
   else:
     doAssert false, which
 
+const FailedMarkCases = ["windowsRecovery", "windowsMarkLanded", "windowsBothMarksLanded",
+  "windowsMarkMissing"]
+
 proc testWindowsTapeRecovery*(which: string) =
-  ## Runs recovery after a transferred block warning or a partial mark write.
+  ## Runs recovery after a transferred block warning or a mark write that failed.
+  ## Forgetting that the failed write was a mark cuts away the second whole file.
   medium = newMemoryTape()
   let tape: TapeDevice = openWindowsTape("Windows recovery", write = true)
   defer:
@@ -395,15 +399,32 @@ proc testWindowsTapeRecovery*(which: string) =
     writeError = ErrorEndOfMedia
     doAssertRaises TapeFullError: tape.writeBlock([3'u8])
     writeError = 0
+  elif which in FailedMarkCases:
+    # Requested marks, marks that reached the tape and the error for each case.
+    let (count, landed, code) = case which
+      of "windowsRecovery": (2, 1, ErrorEndOfMedia)
+      of "windowsMarkLanded": (1, 1, ErrorEndOfMedia)
+      of "windowsBothMarksLanded": (2, 2, ErrorEndOfMedia)
+      else: (1, 0, ErrorEomOverflow)
+    markError = code
+    partialMarks = landed
+    doAssertRaises TapeFullError: tape.writeTapeMarks(count)
   else:
-    markError = ErrorEndOfMedia
-    partialMarks = 1
-    doAssertRaises TapeFullError: tape.writeTapeMarks(2)
-  doAssert medium.position == 4 and medium.len == 4
+    writeError = ErrorEndOfMedia
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    writeError = 0
   markError = 0
   partialMarks = 0
 
-  if which in ["windowsRecovery", "windowsBlockRecovery"]:
+  if which in ["windowsRecovery", "windowsMarkLanded", "windowsBothMarksLanded"]:
+    # A third mark would fail here: with both on the tape there is nothing left to write.
+    if which == "windowsBothMarksLanded": markError = ErrorEomOverflow
+    endAfterLastFile(tape)
+    doAssert medium.position == 5 and medium.len == 5, "the second whole file was dropped"
+    doAssert medium[2].data == @[2'u8] and medium[3].kind == tiMark and medium[4].kind == tiMark
+    doAssertRaises IOError: endAfterLastFile(tape)
+    doAssert medium.len == 5
+  elif which in ["windowsMarkMissing", "windowsBlockRecovery"]:
     endAfterLastFile(tape)
     doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark
   elif which == "windowsRecoveryFailure":
@@ -442,3 +463,102 @@ proc testWindowsBoundaryRecovery*() =
   positionError = 1117
   endAfterLastFile(tape)
   doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark
+
+proc testWindowsMarkRecovery*(which: string) =
+  ## A failed mark with no block before it, and one with no known mark before its file.
+  ## Without the boundary check a third mark is written. Without the known-mark check the
+  ## first file is taken for one that lies behind a mark of this run.
+  medium = newMemoryTape()
+  let tape: TapeDevice = openWindowsTape("Windows marks", write = true)
+  defer:
+    medium = nil
+    markError = 0
+    partialMarks = 0
+  tape.writeBlock([1'u8])
+  if which == "windowsSecondMark": tape.writeTapeMarks(1)
+  markError = ErrorEndOfMedia
+  partialMarks = 1
+  doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+  markError = 0
+  partialMarks = 0
+  if which == "windowsSecondMark":
+    endAfterLastFile(tape)
+    doAssert medium.len == 3 and medium.position == 3, "the tape already had its two marks"
+  else:
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "a mark was proved without a known position before its file"
+    except IOError as err:
+      doAssert err.msg == "Windows marks: cannot tell whether the last tape mark was written, " &
+        "no earlier mark has a known position"
+    doAssert medium.len == 2 and medium.position == 2 and medium[0].data == @[1'u8]
+
+proc testWindowsMixedRecovery*(which: string) =
+  ## Repeated failures after the first file. Counting only the last failed write takes a
+  ## landed block for a mark, or a landed mark for a block, and drops or ends the wrong file.
+  medium = newMemoryTape()
+  let tape: TapeDevice = openWindowsTape("Windows mixed", write = true)
+  defer:
+    medium = nil
+    markError = 0
+    partialMarks = 0
+    writeError = 0
+    writeSize = -1
+    positionQueryError = 0
+
+  proc failBlock(landed: bool) =
+    writeError = if landed: ErrorEndOfMedia else: ErrorEomOverflow
+    writeSize = if landed: -1 else: 0
+    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    writeError = 0
+    writeSize = -1
+
+  proc failMark(landed: bool) =
+    markError = if landed: ErrorEndOfMedia else: ErrorEomOverflow
+    partialMarks = int(landed)
+    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    markError = 0
+    partialMarks = 0
+
+  tape.writeBlock([1'u8])
+  tape.writeTapeMarks(1)
+  tape.writeBlock([2'u8])
+  case which
+  of "windowsRetriedMark":
+    failMark(landed = true)
+    failMark(landed = true)
+    endAfterLastFile(tape)
+    doAssert medium.len == 5 and medium[4].kind == tiMark and medium[2].data == @[2'u8]
+  of "windowsNothingLanded":
+    failBlock(landed = false)
+    failMark(landed = false)
+    endAfterLastFile(tape)
+    doAssert medium.len == 3 and medium[2].kind == tiMark
+  of "windowsUnreadablePosition":
+    failMark(landed = true)
+    positionQueryError = 1 # ERROR_INVALID_FUNCTION
+    doAssertRaises OSError: endAfterLastFile(tape)
+    doAssert medium.len == 4 and medium.position == 4, "an unproved mark permitted a write"
+  of "windowsBlockThenMark", "windowsMarkThenBlock":
+    # One item more than was accepted: the block or the mark.
+    for blockLanded in [false, true]:
+      let tapeBefore = medium.len
+      if which == "windowsBlockThenMark":
+        failBlock(blockLanded)
+        failMark(not blockLanded)
+      else:
+        failMark(not blockLanded)
+        failBlock(blockLanded)
+      doAssert medium.len == tapeBefore + 1
+      try:
+        endAfterLastFile(tape)
+        doAssert false, "recovery guessed which of two failed writes is on the tape"
+      except IOError as err:
+        doAssert err.msg == "Windows mixed: cannot tell whether a block or a tape mark was " &
+          "written last"
+      doAssert medium.len == tapeBefore + 1 and medium.position == medium.len
+      if not blockLanded:
+        tape.writeTapeMarks(1)
+        tape.writeBlock([2'u8])
+  else:
+    doAssert false, which

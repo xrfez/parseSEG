@@ -1,5 +1,6 @@
 ## Reverting the typed errors breaks the protection, capacity and adapter cases.
 ## Replacing recovery with a refusal leaves the partial third file on the tape.
+## Forgetting that the failed write was a mark drops a file whose closing mark landed.
 ## Removing the write history or position checks allows recovery from an unproven head.
 
 import std/[assertions, os, tempfiles]
@@ -10,7 +11,7 @@ when defined(linux):
   from ./utils/tapelinuxfake import testLinuxTapeWriteErrors, testLinuxTapeRecovery
 when not defined(windows):
   from ./utils/tapewinfake import testWindowsTapeWriteErrors, testWindowsTapeRecovery,
-    testWindowsBoundaryRecovery
+    testWindowsBoundaryRecovery, testWindowsMarkRecovery, testWindowsMixedRecovery
 
 proc main*() =
   let which = getEnv("PARSESEG_TAPE_CASE")
@@ -201,14 +202,20 @@ proc main*() =
   when defined(linux):
     for name in ["linuxOpen", "linuxData", "linuxMarks"]:
       run(name): testLinuxTapeWriteErrors(name)
-    for name in ["linuxRecovery", "linuxRecoveryFull"]:
+    for name in ["linuxRecovery", "linuxRecoveryFull", "linuxMarkLanded"]:
       run(name): testLinuxTapeRecovery(name)
   when not defined(windows):
     for name in ["windowsOpen", "windowsData", "windowsMarks"]:
       run(name): testWindowsTapeWriteErrors(name)
-    for name in ["windowsRecovery", "windowsBlockRecovery", "windowsRecoveryFailure",
-        "windowsMovedEnd", "windowsStalledBack", "windowsMissedMark", "windowsStalledForward"]:
+    for name in ["windowsRecovery", "windowsMarkLanded", "windowsBothMarksLanded",
+        "windowsMarkMissing", "windowsBlockRecovery", "windowsRecoveryFailure", "windowsMovedEnd",
+        "windowsStalledBack", "windowsMissedMark", "windowsStalledForward"]:
       run(name): testWindowsTapeRecovery(name)
+    for name in ["windowsSecondMark", "windowsFirstFileMark"]:
+      run(name): testWindowsMarkRecovery(name)
+    for name in ["windowsRetriedMark", "windowsNothingLanded", "windowsUnreadablePosition",
+        "windowsBlockThenMark", "windowsMarkThenBlock"]:
+      run(name): testWindowsMixedRecovery(name)
 
 when isMainModule:
   main()

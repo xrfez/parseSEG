@@ -88,23 +88,36 @@ method close*(d: TapeDevice) {.base, raises: [CatchableError].} =
   d.writeRun = TapeWriteRun()
 
 proc endAfterLastFile*(dev: TapeDevice) =
-  ## After `TapeFullError`, discard the incomplete file and write the final mark
-  ## after the last mark successfully written in this uninterrupted write run.
-  ## The drive must count blocks and marks in its position. With no such mark,
-  ## or after reading, moving or closing the device, raises `IOError` before writing.
+  ## After `TapeFullError`, discards the incomplete file and writes the final mark
+  ## after the last whole file of this uninterrupted write run. A file is whole when its
+  ## closing mark is on the tape. If the failed write was that mark, the drive's position
+  ## decides whether it is there, whatever the error said, and a file so closed is kept.
+  ## Writes nothing more if two marks already stand behind that file.
+  ## The drive must count blocks and marks in its position. Raises `IOError` before writing
+  ## if no mark of this run has a known position, after reading, moving or closing the
+  ## device, or if a block and a mark both failed and one of them can be on the tape.
+  ## So the first file of a run is not ended when its own closing mark raised the
+  ## error: that file stays on the tape as it is, and it can be whole.
   ## Keep the same tape loaded and hold exclusive access throughout.
   ## A positioning or drive failure propagates unchanged. If the final mark
   ## does not fit, raises `TapeFullError`. On failure during recovery the head
   ## can have moved and the tape may lack its final mark.
   let run = dev.writeRun
-  if run.mark <= 0 or run.fullAdvance < 0:
-    raise newException(IOError, dev.name & ": no completed tape file to recover after a full write")
+  if run.mark <= 0 or not run.full:
+    raise newException(IOError, dev.name & (if run.fullMarks > 0:
+      ": cannot tell whether the last tape mark was written, no earlier mark has a known position"
+    else: ": no completed tape file to recover after a full write"))
   dev.writeRun = TapeWriteRun()
   let at = dev.position()
-  let sinceMark = at - run.mark
-  if sinceMark notin run.blocks..(run.blocks + run.fullAdvance):
+  # Items beyond the accepted blocks were added by the writes that failed.
+  let added = at - run.mark - run.blocks
+  if added notin 0..(run.fullBlocks + run.fullMarks):
     raise newException(IOError, dev.name & ": tape head moved after the full write")
-  if at != run.mark:
+  if added > 0 and run.fullBlocks > 0 and run.fullMarks > 0:
+    raise newException(IOError, dev.name &
+      ": cannot tell whether a block or a tape mark was written last")
+  let landedMarks = if run.fullMarks > 0: added else: 0
+  if landedMarks == 0 and at != run.mark:
     # Linux st leaves write mode on MTEOM. Backspacing directly from write
     # mode can try to write an extra mark at the very place that ran out of room.
     dev.spaceToEndOfData()
@@ -122,7 +135,9 @@ proc endAfterLastFile*(dev: TapeDevice) =
     dev.spaceFiles(1)
     if dev.position() != run.mark:
       raise newException(IOError, dev.name & ": the head missed the position after the last mark")
-  dev.writeTapeMarks(1)
+  # With no block between them, the mark at `run.mark` and a landed one are the two closing marks.
+  if landedMarks == 0 or (landedMarks == 1 and run.blocks > 0):
+    dev.writeTapeMarks(1)
 
 # ------------------------------------------------------ record adapters --
 
@@ -277,7 +292,7 @@ method writeBlock*(t: MemoryTape; data: openArray[byte]) {.raises: [CatchableErr
   let kept = t.bytesBeforeHead()
   if t.capacity >= 0 and data.len > t.capacity - kept:
     t.refusedBlock = true
-    t.writeRun.fullAdvance = 0
+    t.writeRun.refuseBlock(0)
     raise newException(TapeFullError, t.name & ": tape is full (end of medium)")
   t.items.setLen t.pos
   t.items.add dataBlock(data)

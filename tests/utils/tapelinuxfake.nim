@@ -21,6 +21,7 @@ var
   runToStart, positionFails, fastEom: bool
   dataPending: bool
   markFailure: cint
+  landedMarks: int ## Marks that reach the tape although the call fails.
 
 proc tapeOpen(path: cstring; flags: cint): cint =
   openFlags = flags
@@ -68,6 +69,9 @@ proc motion(op: cshort; count: int): cint =
   statusBits = 0
   if op == MTWEOF:
     if markFailure != 0:
+      if landedMarks > 0:
+        medium.writeTapeMarks(landedMarks)
+        dataPending = false
       statusBits = GmtEot
       result = markFailure
     else:
@@ -346,12 +350,14 @@ proc testLinuxTapeWriteErrors*(which: string) =
 
 proc testLinuxTapeRecovery*(which: string) =
   ## A warning permits a trailer after backing up. An unwriteable trailer propagates.
+  ## Two marks in one call of which the first landed still close the second file.
   medium = newMemoryTape()
   let tape: TapeDevice = openLinuxTape("Linux recovery", write = true)
   defer:
     medium = nil
     dataPending = false
     markFailure = 0
+    landedMarks = 0
     writeError = 0
     statusBits = 0
     eomAt = -1
@@ -360,6 +366,15 @@ proc testLinuxTapeRecovery*(which: string) =
   tape.writeBlock([1'u8])
   tape.writeTapeMarks(1)
   tape.writeBlock([2'u8])
+  if which == "linuxMarkLanded":
+    markFailure = EIO
+    landedMarks = 1
+    doAssertRaises TapeFullError: tape.writeTapeMarks(2)
+    markFailure = 0
+    endAfterLastFile(tape)
+    doAssert medium.position == 5 and medium.len == 5, "the second whole file was dropped"
+    doAssert medium[2].data == @[2'u8] and medium[3].kind == tiMark and medium[4].kind == tiMark
+    return
   writeError = ENOSPC
   doAssertRaises TapeFullError: tape.writeBlock([3'u8])
   writeError = 0
