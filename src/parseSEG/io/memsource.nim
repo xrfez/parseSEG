@@ -14,10 +14,12 @@
 ## mapped does not end the program (POSIX): a read of a page past its new end
 ## gets zeros instead of `SIGBUS`, and `readable` says where the bytes still
 ## in the file end. Record reads stop there. The file's descriptor stays open
-## with the map for this. Built with `-d:parseSegNoMapGuard` there is no
-## `SIGBUS` handler (Windows: no exception handler): such a read ends the
-## program, and `cutShort` still finds a cut. Unmapped,
-## nothing is mapped from the file:
+## with the map for this. On Windows a mapped file cannot be cut, and a mapped
+## read that fails (an I/O error) does not end the program either: the whole
+## file reads as gone until it is opened again. Built with
+## `-d:parseSegNoMapGuard` there is no `SIGBUS` handler (Windows: no exception
+## handler): such a read ends the program, and `cutShort` still finds a cut.
+## Unmapped, nothing is mapped from the file:
 ## its bytes are read with `pread` (Windows: `ReadFile` at an offset) into a
 ## region laid out like the file, in few, large requests, and a read that
 ## fails (a network share gone) or meets a cut is a failed read like any
