@@ -7,8 +7,15 @@
 ## A raw FIXREC copy lost its record when the label probe omitted multiplexed formats.
 ## With the demultiplexed copy indexed without the open's vendor maps, a trace that a map's
 ## `(deadTraceEdit)` calls dead was live.
+## Seen failing with the copy's name made of the process id, the time and a counter per thread,
+## and the file then opened whether it existed or not: threads that opened two files at the same
+## instant read each other's samples. Seen failing without `O_EXCL`: the same, and a planted link
+## was followed. Without `tempPath` set before the copy is made, a failed open left it behind.
 
-import std/[assertions, os, math, options]
+import std/[assertions, atomics, os, math, options, strutils]
+when defined(posix):
+  import std/random
+  from parseSEG/private/sharedfile {.all.} as names import nil # its random state, to repeat names
 
 import parseSEG/common/[diagnostics, endians, errors]
 
@@ -204,6 +211,75 @@ proc checkTraces(s: MuxSpec, d: SegdRecordData) =
 
 proc oneSet(code: int, channels = 4, scans = 6): MuxSpec =
   initSpec(code, @[@[MuxSet(channels: channels, channelType: 1)]], @[scans])
+
+# --------------------------------------------------- opens at one instant --
+
+const
+  RaceThreads = 8
+  RaceRounds = 40
+
+type
+  OpenRace = object
+    ## Threads that open two multiplexed files, half of them each, at the same instant.
+    paths: array[2, string]
+    dir: string            ## Where the copies go.
+    arrived: Atomic[int]   ## Arrivals at a meeting point, of all threads and rounds.
+    wrong: Atomic[int]     ## Opens that gave other samples than the file's.
+    raised: Atomic[int]    ## Opens or reads that raised.
+
+  Racer = tuple[race: ptr OpenRace, id: int]
+
+proc raceSpec(which: int): MuxSpec =
+  # Four traces of eight samples both, as one channel set and as two, so the
+  # files differ in the samples of the last two traces.
+  if which == 0: oneSet(15, channels = 4, scans = 8)
+  else: initSpec(15, @[@[MuxSet(channels: 2, channelType: 1),
+    MuxSet(channels: 2, channelType: 1)]], @[8])
+
+proc repeatNames(seed: int) =
+  # The temporary names this thread draws next are those of every thread that gave `seed`.
+  when defined(posix):
+    names.nameRand = initRand(seed)
+    names.nameRandReady = true
+
+proc meet(race: ptr OpenRace, meeting: int) =
+  # Waits until every thread has come to meeting point `meeting` (from 1).
+  discard race.arrived.fetchAdd(1)
+  var spins = 0
+  while race.arrived.load < meeting * RaceThreads:
+    inc spins
+    if spins > 10_000: sleep(0) else: cpuRelax()
+
+proc holdsItsOwn(f: SeismicFile, which: int): bool =
+  result = f.len == 4
+  if result:
+    let all = f.readTraces(0..3, T = float64)
+    for i in 0..3:
+      let (cs, ch) = if which == 0: (0, i) else: (i div 2, i mod 2)
+      for j in 0..7:
+        if all[i, j] != value0015(0, cs, ch, j): result = false
+
+proc racer(r: Racer) {.thread.} =
+  let which = r.id mod 2
+  for round in 0 ..< RaceRounds:
+    var f: SeismicFile
+    repeatNames(round + 1)
+    r.race.meet(3 * round + 1)
+    try:
+      {.cast(gcsafe).}: # the record layer's methods are not known to be GC-safe
+        f = openSeismic(r.race.paths[which], opts = OpenOptions(demuxDir: r.race.dir))
+    except CatchableError:
+      discard r.race.raised.fetchAdd(1)
+    r.race.meet(3 * round + 2) # every copy is written, and none is deleted yet
+    try:
+      if f.demuxPath.len > 0 and not f.holdsItsOwn(which): discard r.race.wrong.fetchAdd(1)
+    except CatchableError:
+      discard r.race.raised.fetchAdd(1)
+    f.close()
+    r.race.meet(3 * round + 3)
+
+proc filesIn(dir: string): seq[string] =
+  for entry in walkDir(dir): result.add entry.path
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdmux")
@@ -536,6 +612,88 @@ proc main*() =
     var gf = openSeismic(tmp / "m15geo.sgd")
     doAssert gf.demuxPath.len == 0 and gf.len == 12 and not gf.index.segdRecords[0].multiplexed
     gf.close()
+
+  block opens_at_one_instant_have_a_copy_each:
+    let race = createShared(OpenRace)
+    race.dir = tmp / "race"
+    createDir(race.dir)
+    for which in 0..1:
+      race.paths[which] = tmp / ("race" & $which & ".sgd")
+      writeBytes(race.paths[which], raceSpec(which).muxRecord)
+    var threads: array[RaceThreads, Thread[Racer]]
+    for id in 0 ..< RaceThreads: createThread(threads[id], racer, (race, id))
+    joinThreads(threads)
+    let (wrong, raised) = (race.wrong.load, race.raised.load)
+    let left = filesIn(race.dir)
+    reset(race[])
+    deallocShared(race)
+    doAssert wrong == 0 and raised == 0, $wrong & " opens gave another file's samples, " &
+      $raised & " raised, of " & $(RaceThreads * RaceRounds)
+    doAssert left.len == 0, "left behind: " & $left
+
+  when defined(posix):
+    block a_planted_link_is_not_followed:
+      let dir = tmp / "planted"
+      createDir(dir)
+      let victim = tmp / "victim.txt"
+      writeFile(victim, "precious")
+      repeatNames(7)
+      var f = openSeismic(tmp / "race0.sgd", opts = OpenOptions(demuxDir: dir))
+      let name = f.demuxPath
+      f.close()
+      createSymlink(victim, name)
+      repeatNames(7) # the next copy tries the link's name first
+      f = openSeismic(tmp / "race0.sgd", opts = OpenOptions(demuxDir: dir))
+      doAssert f.demuxPath != name and f.holdsItsOwn(0), "the planted name was used"
+      f.close()
+      doAssert symlinkExists(name) and expandSymlink(name) == victim
+      doAssert readFile(victim) == "precious", "the link was followed"
+      doAssert filesIn(dir) == @[name]
+
+  block a_failed_open_leaves_no_copy:
+    let dir = tmp / "failed"
+    createDir(dir)
+    var sawCopy = false
+    let hook: Progress = proc (walked, total: int64): bool =
+      # Cancels the walk of the copy, not the first one, of the file itself.
+      try:
+        if filesIn(dir).len > 0: sawCopy = true
+      except OSError: doAssert false
+      not sawCopy
+    doAssertRaises(SegCancelledError):
+      discard openSeismic(tmp / "race0.sgd", progress = hook, opts = OpenOptions(demuxDir: dir))
+    doAssert sawCopy
+    doAssert filesIn(dir).len == 0, "left behind: " & $filesIn(dir)
+
+  block every_way_to_a_copy_leaves_none_in_the_systems_folder:
+    # The editor's refusal and a copy with geometry open the file themselves,
+    # with the system's temporary folder: here, one of the test's own.
+    const variable = when defined(windows): "TMP" else: "TMPDIR"
+    let dir = tmp / "system"
+    let before = getEnv(variable)
+    let hadOne = existsEnv(variable)
+    createDir(dir)
+    putEnv(variable, dir)
+    try:
+      block:
+        let f = openSeismic(tmp / "race0.sgd")
+        doAssert sameFile(f.demuxPath.parentDir, dir) and f.holdsItsOwn(0), f.demuxPath
+      doAssertRaises(ValueError): discard openEditor(tmp / "race0.sgd")
+      doAssert not copyWithGeometry(tmp / "race0.sgd", tmp / "race0geo.sgd",
+        initSurveyGeometry()).log.isFatal
+      doAssert not convertSegdRevision(tmp / "race0.sgd", tmp / "race0_21.sgd",
+        SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1))).isFatal
+      doAssert filesIn(dir).len == 0, "left behind: " & $filesIn(dir)
+    finally:
+      if hadOne: putEnv(variable, before) else: delEnv(variable)
+
+  block a_folder_that_takes_no_copy_is_named:
+    let dir = tmp / "no such folder"
+    var msg = ""
+    try: discard openSeismic(tmp / "race0.sgd", opts = OpenOptions(demuxDir: dir))
+    except IOError as e: msg = e.msg
+    doAssert "temporary file in the folder " & dir & ":" in msg, msg
+    doAssert not dirExists(dir)
 
   when defined(posix):
     block shrink_before_demultiplexing:

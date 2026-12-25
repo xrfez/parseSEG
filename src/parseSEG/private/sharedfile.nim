@@ -156,17 +156,15 @@ proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
     let code = if flushed: cErrno else: flushError
     raise newException(IOError, "write failed (close): " & name & ": " & $c_strerror(code))
 
-proc createTempOutput*(path: string): string {.raises: [IOError].} =
-  ## Creates a new, empty file next to `path`, named `<path>.<random>.tmp`,
-  ## and returns its name. Never opens an existing file: a name that exists
-  ## (a file, or a symlink, which is not followed) is passed over for
-  ## another. Raises `IOError` if no file can be created there, or if
-  ## `path` is a directory (the output could never be renamed to it).
-  if dirExists(path):
-    raise newException(IOError, "the output path " & path & " is a directory")
+proc tryCreateTemp(path: string, why: var string): string {.raises: [].} =
+  # Creates a new, empty file `<path>.<random>.tmp` and returns its name; ""
+  # with the reason in `why` if none can be created. Never opens an existing
+  # file: a name that exists (a file, or a symlink, which is not followed) is
+  # passed over for another.
+  result = ""
   when defined(posix):
     const hex = "0123456789abcdef"
-    var why = "no free name"
+    why = "no free name"
     # The names need not be unpredictable: exclusive creation, not the
     # name, keeps a planted file out (std/sysrand would need macOS's
     # Security framework).
@@ -187,16 +185,36 @@ proc createTempOutput*(path: string): string {.raises: [IOError].} =
       let err = errno
       why = $strerror(err)
       if err != EEXIST: break
-    raise newException(IOError, "cannot create a temporary file next to " & path & ": " & why)
   else:
     try:
       # Exclusive (CREATE_NEW), with a random part.
       let (f, name) = createTempFile(extractFilename(path) & ".", ".tmp", parentDir(path))
       close(f)
-      name
+      result = name
     except OSError as e:
-      raise newException(IOError, "cannot create a temporary file next to " & path & ": " &
-        e.msg)
+      why = e.msg
+
+proc createTempOutput*(path: string): string {.raises: [IOError].} =
+  ## Creates a new, empty file next to `path`, named `<path>.<random>.tmp`,
+  ## and returns its name. Never opens an existing file: a name that exists
+  ## (a file, or a symlink, which is not followed) is passed over for
+  ## another. Raises `IOError` if no file can be created there, or if
+  ## `path` is a directory (the output could never be renamed to it).
+  if dirExists(path):
+    raise newException(IOError, "the output path " & path & " is a directory")
+  var why = ""
+  result = tryCreateTemp(path, why)
+  if result.len == 0:
+    raise newException(IOError, "cannot create a temporary file next to " & path & ": " & why)
+
+proc createTempIn*(dir, name: string): string {.raises: [IOError].} =
+  ## `createTempOutput` for a file that is no output's and is not renamed: creates
+  ## `<name>.<random>.tmp` in the folder `dir`, whatever is called `name` there.
+  ## Raises `IOError`, which names the folder, if no file can be created in it.
+  var why = ""
+  result = tryCreateTemp(dir / name, why)
+  if result.len == 0:
+    raise newException(IOError, "cannot create a temporary file in the folder " & dir & ": " & why)
 
 template withCheckedClose*(f: File, path: string, body: untyped) =
   ## Runs `body` with the open output file and consumes its handle. On an

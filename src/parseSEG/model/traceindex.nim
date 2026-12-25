@@ -30,7 +30,7 @@
 ## a temporary demultiplexed copy (`segd/demux`) and maps and indexes that
 ## instead (`demuxPath`); the copy is deleted on `close`.
 
-import std/[algorithm, math, os, times, locks]
+import std/[algorithm, math, os, locks]
 import ../common/[errors, diagnostics, endians, seismickind, progress, tensors]
 import ../io/[records, memsource]
 import ../segy/[reader as segyreader, fields]
@@ -41,7 +41,7 @@ import ./[keys, indextypes, indexwalk]
 import ../segy/samples as segysamples, ../segd/samples as segdsamples,
   ../seg2/samples as seg2samples
 import ../private/[checks, decodeentry, progressticker, tensorrows, segykeys, indexcache,
-  mapguard, readcache]
+  mapguard, readcache, sharedfile]
 
 export memsource, diagnostics, keys, seismickind, progress, tensors, indextypes, indexwalk
 
@@ -371,28 +371,15 @@ func multiplexed(ix: TraceIndex): bool =
   for r in ix.segdRecords:
     if r.multiplexed: return true
 
-var demuxCopies {.threadvar.}: int ## Copies made by this thread, for unique names.
-
-proc newDemuxPath(dir: string): string =
-  # A file name no other copy uses: process id, time and a counter (not
-  # `std/tempfiles`, whose random source needs a framework the macOS
-  # cross-build lacks). The file is created empty.
-  let d = if dir.len > 0: dir else: getTempDir()
-  while result.len == 0 or fileExists(result):
-    inc demuxCopies
-    result = d / ("parseseg_demux_" & $getCurrentProcessId() & "_" &
-      $(epochTime() * 1e6).int64 & "_" & $demuxCopies & ".sgd")
-  writeFile(result, "")
-
 proc openDemultiplexed(f: var SeismicFile, twosComplement8015, keys: bool, dir: string,
     progress: Progress, access: FileAccess, vendors: VendorRegistry) =
   # Replaces the map and index of a multiplexed SEG-D file by those of a
   # demultiplexed copy in `dir`. The original's walk is dropped: the copy's
   # log repeats its reader diagnostics.
-  let tmp = newDemuxPath(dir)
+  let tmp = createTempIn(if dir.len > 0: dir else: getTempDir(), "parseseg_demux")
+  f.map.tempPath = tmp # deleted with the map from here on
   f.map.src.close()
   f.map.src = nil
-  f.map.tempPath = tmp # deleted with the map from here on
   var log = demultiplexSegd(f.path, tmp, twosComplement8015)
   log.report(sevWarning, dcMultiplexed, "the file holds multiplexed SEG-D, demultiplexed into " &
     "the temporary copy " & tmp & " (deleted on close); the index, range reads and keys " &
