@@ -13,9 +13,11 @@
 ## close in either (or in copyFileShared) the final flush went unreported.
 ## The CLI cases run with standard output and error on /dev/null, so a log over the size limit
 ## does not fail their prints. Removing that redirect fails the CLI cases with errno 27;
-## removing the restore fails stdioRestored; leaving a descriptor open fails the cases with
-## "left a file open"; output buffered past the restore, or lost before the redirect,
-## fails stdioRestored.
+## removing the restore fails stdioRestored, and its report still reaches the log through a
+## copy of standard error; leaving a descriptor open fails the cases with "left a file open".
+## stdioRestored checks the exit flush and the text buffered before the limit on a file, so
+## it does not depend on what standard output the runner gave: output buffered past the
+## restore, or text lost when the limit is lowered, fails it.
 
 import std/[assertions, os, strutils]
 
@@ -164,6 +166,10 @@ proc main*() =
 
   var failures: seq[string]
   when defined(posix):
+    # A copy of standard error from before any redirect: the report is put back there before
+    # it is printed, since a missing restore would leave standard error on /dev/null.
+    let keptErr = dup(2.cint)
+    doAssert keptErr >= 0
     block stdioRestored:
       var outBefore, errBefore, nullStat: Stat
       doAssert fstat(1.cint, outBefore) == 0 and fstat(2.cint, errBefore) == 0
@@ -181,15 +187,31 @@ proc main*() =
         discard
       if not sameStream(1.cint, outBefore) or not sameStream(2.cint, errBefore):
         failures.add "standard output or error was not restored"
+      # Standard output is a file here, so the limit refuses its flushes whatever the runner
+      # gave the test: the exit flush of the body's text, and text buffered before the limit.
+      let outFile = dir / "stdout.txt"
+      let fileFd = open(outFile, O_WRONLY or O_CREAT or O_TRUNC, 0o644.Mode)
+      doAssert fileFd >= 0
+      let savedFile = dup(1.cint)
+      doAssert savedFile >= 0 and dup2(fileFd, 1.cint) == 1
+      doAssert close(fileFd) == 0
+      stdout.write "written before the limit"
       var leftBuffered = false
       withFileSizeLimit(0):
-        withStdioOutsideLimit:
-          stdout.write "output of the body"
+        try:
+          withStdioOutsideLimit:
+            stdout.write "output of the body"
+        except IOError:
+          failures.add "standard output under the size limit raised: " & getCurrentExceptionMsg()
         if fflushFile(stdout) != 0:
           leftBuffered = true
-          clearFileError(stdout)
+        clearFileError(stdout)
+      doAssert dup2(savedFile, 1.cint) == 1 and close(savedFile) == 0
       if leftBuffered:
         failures.add "output of the body was still buffered after the descriptors were restored"
+      if readFile(outFile) != "written before the limit":
+        failures.add "text buffered before the limit did not reach the file: " &
+          readFile(outFile)
       var fds: array[2, cint]
       doAssert pipe(fds) == 0
       let savedOut = dup(1.cint)
@@ -282,6 +304,8 @@ proc main*() =
     ioMessage(proc () = extractUserData(src, attachment, dest)), failures,
     target = writtenInto)
 
+  when defined(posix):
+    doAssert dup2(keptErr, 2.cint) == 2 and close(keptErr) == 0
   doAssert failures.len == 0, failures.join("\n")
 
 when isMainModule: main()

@@ -8,8 +8,10 @@ when defined(posix):
     importc: "sigaction", header: "<signal.h>".}
 
   template withFileSizeLimit*(bytes: int, body: untyped) =
-    ## Makes writes over the cap fail with EFBIG and restores process state.
+    ## Makes writes over the cap fail with EFBIG and restores process state. Standard output is
+    ## flushed first, under the old cap, so text written before the call is not lost.
     block:
+      flushFile(stdout)
       var originalLimit, capped: RLimit
       doAssert getrlimit(RLIMIT_FSIZE, originalLimit) == 0
       capped = originalLimit
