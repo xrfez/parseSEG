@@ -1486,6 +1486,11 @@ SegdRecordScan = object
                              ## longest trace (-1 when the set has no trace).
   rev2Trailer*: int          ## Rev 3: blocks of a wrapped Rev 2 trailer (see the module doc), or -1.
   orphans*: int              ## Traces naming a channel set no descriptor has (the record is skipped).
+  setStartsUs*: seq[seq[float64]] ## Rev 3: the start time that the Timestamp blocks of a channel set's
+                                  ## traces state, `[scan type][set]`, in microseconds after the shot
+                                  ## (`traceStartUs`: without the first timing word and the sample skew).
+                                  ## NaN when the traces differ, when one does not say its shot, or when
+                                  ## no trace of the set has a Timestamp. Empty for Rev 1/2.
 ```
 
 What a record's headers do not say exactly (see `scanSegdRecords`).
@@ -1507,7 +1512,7 @@ proc scanSegdRecords(src: RecordSource; twosComplement8015 = false;
                      progress: Progress = nil): seq[SegdRecordScan]
 ```
 
-A headers-only pass over every record. A record's headers are written before its traces and trailer are read, but some header values depend on them: Rev 2 descriptors do not hold sample counts exactly (real data counts both end points), and a wrapped Rev 2 trailer sets the Rev 2 trailer block count. Raises `SegCancelledError` when `progress` (called about every MiB, see `Progress`) returns false.
+A headers-only pass over every record. A record's headers are written before its traces and trailer are read, but some header values depend on them: Rev 2 descriptors do not hold sample counts exactly (real data counts both end points), a wrapped Rev 2 trailer sets the Rev 2 trailer block count, and a Rev 3 channel set whose traces have Timestamp blocks leaves its start time to them. Raises `SegCancelledError` when `progress` (called about every MiB, see `Progress`) returns false.
 
 Raises: SegCancelledError, SegTruncatedError.
 
@@ -4639,6 +4644,16 @@ func traceShotTime(area: openArray[byte]; recordZero: int64): Option[int64]
 The shot time stated by a Rev 3 trace's own extensions, in microseconds in the file's time scale. Requires a Timestamp and usable Additional Source Info. Zero source time means record zero only in the trace's named source group.
 
 Raises nothing.
+
+### `traceStartUs`
+
+```nim fragment
+func traceStartUs(rec: SegdRecord; t: SegdTrace): float64
+```
+
+The start time, in microseconds after the trace's shot, that a channel set has to state for this trace: the set's own, or for a stamped Rev 3 trace whose set starts at 0 the Timestamp minus the shot, by the rule that gives `t0Ms`. The first timing word and the sample skew are not in it: they stay in the trace header. NaN when the shot or the channel set is unknown.
+
+Raises: SegTruncatedError.
 
 ### `segdStatus`
 

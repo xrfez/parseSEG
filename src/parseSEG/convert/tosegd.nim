@@ -87,7 +87,7 @@
 ## with them), 8080 for doubles or 32-bit integers mixed with floats (8058
 ## before Rev 3).
 
-import std/[math, os, strutils, times, tables]
+import std/[math, os, sequtils, strutils, times, tables]
 import ../common/[errors, diagnostics, endians, outputfile, progress, fieldlayout]
 import ../io/[records, diskio]
 import ../segd/[headers, samples, reader, writer, rev3, blocks]
@@ -125,6 +125,12 @@ type
       ## Rev 3: blocks of a wrapped Rev 2 trailer (see the module doc), or -1.
     orphans*: int
       ## Traces naming a channel set no descriptor has (the record is skipped).
+    setStartsUs*: seq[seq[float64]]
+      ## Rev 3: the start time that the Timestamp blocks of a channel set's
+      ## traces state, `[scan type][set]`, in microseconds after the shot
+      ## (`traceStartUs`: without the first timing word and the sample skew).
+      ## NaN when the traces differ, when one does not say its shot, or when
+      ## no trace of the set has a Timestamp. Empty for Rev 1/2.
 
   SkipRecordError = object of CatchableError
     ## The record cannot be represented in the target revision.
@@ -173,6 +179,7 @@ type
 const
   WrapDescription = "SEG-D REV2 TRLR " ## Trailer group holding a Rev 2 trailer.
   WrapType = 0xA0'u8
+  TimestampBlockType = 0x42'u8
 
 static:
   # `SegdTargetFormat` lists `segdSampleFormats` in order, after `tfKeep`.
@@ -744,24 +751,39 @@ proc scanSegdRecords*(src: RecordSource, twosComplement8015 = false,
   ## A headers-only pass over every record. A record's headers are written
   ## before its traces and trailer are read, but some header values depend on
   ## them: Rev 2 descriptors do not hold sample counts exactly (real data
-  ## counts both end points), and a wrapped Rev 2 trailer sets the Rev 2
-  ## trailer block count. Raises `SegCancelledError` when `progress`
+  ## counts both end points), a wrapped Rev 2 trailer sets the Rev 2 trailer
+  ## block count, and a Rev 3 channel set whose traces have Timestamp blocks
+  ## leaves its start time to them. Raises `SegCancelledError` when `progress`
   ## (called about every MiB, see `Progress`) returns false.
   var r = openSegd(src, twosComplement8015, headersOnly = true)
   var tk = initProgressTicker(progress, inputSize(src))
   while r.nextRecord():
     var rs = SegdRecordScan(rev2Trailer: -1)
+    var stamped: seq[seq[bool]] = @[] # sets with a Timestamp in some trace
     for st in r.record.scanTypes:
-      rs.setSamples.add newSeq[int](st.channelSetCount)
-      for x in rs.setSamples[^1].mitems: x = -1
+      rs.setSamples.add newSeqWith(st.channelSetCount, -1)
+      if r.record.isRev3:
+        rs.setStartsUs.add newSeqWith(st.channelSetCount, NaN)
+        stamped.add newSeq[bool](st.channelSetCount)
     var t: SegdTrace
     while r.readTrace(t):
       if not tk.tick(t.offset): raiseCancelled()
       if t.scanType >= 0 and t.channelSet >= 0:
+        if r.record.isRev3:
+          let start = r.record.traceStartUs(t)
+          if rs.setSamples[t.scanType][t.channelSet] < 0: # the set's first trace
+            rs.setStartsUs[t.scanType][t.channelSet] = start
+          elif rs.setStartsUs[t.scanType][t.channelSet] != start:
+            rs.setStartsUs[t.scanType][t.channelSet] = NaN
+          if findBlock(t.extensions, TimestampBlockType) >= 0:
+            stamped[t.scanType][t.channelSet] = true
         rs.setSamples[t.scanType][t.channelSet] =
           max(rs.setSamples[t.scanType][t.channelSet], t.numSamples)
       else:
         inc rs.orphans
+    for i, sets in stamped:
+      for j, isStamped in sets:
+        if not isStamped: rs.setStartsUs[i][j] = NaN
     if r.record.isRev3:
       let blocks = unwrapTrailer(r.record.trailerRev3)
       if blocks.isSome: rs.rev2Trailer = blocks.get.len

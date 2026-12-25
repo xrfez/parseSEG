@@ -34,6 +34,9 @@
   If the drive reports a wrong position, or its end of data stands in front of older data
   (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
   last section with what the tape should hold before writing.
+- `SegdRecordScan.setStartsUs`, from `scanSegdRecords`, gives the start time that the
+  Timestamp blocks of a SEG-D Rev 3 channel set's traces state, and `traceStartUs` one
+  trace's, without the first timing word and the sample skew.
 
 ### Changed
 

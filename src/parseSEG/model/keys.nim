@@ -184,23 +184,34 @@ func sinceUs(stamp, reference: int64, correction: float64): float64 =
   float64(stamp div 1_000_000 - reference div 1_000_000) * 1e6 +
     float64(stamp mod 1_000_000 - reference mod 1_000_000) + correction
 
+func stampTiming(t: SegdTrace, at: int,
+    intervalUs: float64): tuple[stamp: int64, correctionUs: float64] =
+  # The Timestamp block at `at` of the trace's extensions, and what the first
+  # timing word and the sample skew add to it for sample 0.
+  let header = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
+    at + SegdBlockSize - 1))
+  # The header decoder uses the unsigned Rev 1/2 layout. Rev 3 uses i16.u8.
+  var wordMs = t.header.firstTimingWord
+  if wordMs >= 32768.0: wordMs -= 65536.0
+  (header.timeZeroOfData, wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0)
+
+func stampedShot(rec: SegdRecord, t: SegdTrace, stamp: int64,
+    correctionUs: float64): Option[int64] =
+  # The shot of a stamped trace whose channel set starts at 0: the one its own
+  # header states, else the record's time zero when sample 0 is that instant.
+  result = traceShotTime(t.extensions, rec.gh3.timeZero)
+  if result.isNone and sinceUs(stamp, rec.gh3.timeZero, correctionUs) == 0.0:
+    result = some(rec.gh3.timeZero)
+
 proc noteSegdTime(rec: SegdRecord, t: SegdTrace, k: var TraceKeys) =
   var at = -1
   if rec.isRev3: at = findBlock(t.extensions, TimestampBlockType)
   if at >= 0:
-    let stamp = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
-      at + SegdBlockSize - 1)).timeZeroOfData
-    # The header decoder uses the unsigned Rev 1/2 layout. Rev 3 uses i16.u8.
-    var wordMs = t.header.firstTimingWord
-    if wordMs >= 32768.0: wordMs -= 65536.0
     let intervalUs = if k.intervalUs.isNaN: rec.baseScanIntervalUs else: k.intervalUs
-    let correction = wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0
+    let (stamp, correction) = stampTiming(t, at, intervalUs)
     if k.t0Ms == 0.0:
-      let source = traceShotTime(t.extensions, rec.gh3.timeZero)
-      if source.isSome:
-        k.t0Ms = sinceUs(stamp, source.get, correction) / 1000.0
-      elif sinceUs(stamp, rec.gh3.timeZero, correction) != 0.0:
-        k.t0Ms = NaN
+      let shot = stampedShot(rec, t, stamp, correction)
+      k.t0Ms = if shot.isSome: sinceUs(stamp, shot.get, correction) / 1000.0 else: NaN
     if rec.gh3.relativeTimeMode != 1:
       let whole = int64(round(correction))
       let corrected = clamp(stamp, low(int64) - min(whole, 0), high(int64) - max(whole, 0)) + whole
@@ -225,6 +236,23 @@ func knownSet(rec: SegdRecord, t: SegdTrace): bool =
   of slRev3: t.channelSet < s.descriptorsRev3.len
 
 const StandardDeadEdits = {1'u8, 2'u8} ## Trace edit codes that mean zeroed in every file.
+
+func traceStartUs*(rec: SegdRecord, t: SegdTrace): float64 =
+  ## The start time, in microseconds after the trace's shot, that a channel set
+  ## has to state for this trace: the set's own, or for a stamped Rev 3 trace
+  ## whose set starts at 0 the Timestamp minus the shot, by the rule that gives
+  ## `t0Ms`. The first timing word and the sample skew are not in it: they stay
+  ## in the trace header. NaN when the shot or the channel set is unknown.
+  if knownSet(rec, t):
+    result = round(rec.startTimeMs(t) * 1000.0)
+    if result == 0.0 and rec.isRev3:
+      let at = findBlock(t.extensions, TimestampBlockType)
+      if at >= 0:
+        let (stamp, correction) = stampTiming(t, at, rec.sampleIntervalUs(t))
+        let shot = stampedShot(rec, t, stamp, correction)
+        result = if shot.isSome: sinceUs(stamp, shot.get, 0.0) else: NaN
+  else:
+    result = NaN
 
 func segdStatus*(rec: SegdRecord, t: SegdTrace): TraceStatus =
   ## Auxiliary for a channel set that is not seismic (Rev 1/2 channel type
