@@ -48,6 +48,9 @@
   exclusively, so a file or symbolic link that has its name already is neither opened nor
   followed. It is named `parseseg_demux.<random>.tmp`. A folder that cannot take the copy
   is named in the `IOError`.
+- A compound system of a Location Data stanza that names its `Horizontal CRS name` is given
+  as that horizontal part (that name, no EPSG code; projected when the stanza states a
+  projection), as a P1/11 compound system is.
 
 ## 0.30.0
 

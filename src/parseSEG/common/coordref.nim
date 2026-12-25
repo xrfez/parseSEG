@@ -322,6 +322,17 @@ proc fromStanza(s: Table[string, string], parameters: bool): CoordinateReference
   result.verticalEpsg = code(v("verticaldatumcode"))
   if result.verticalDatum.len == 0: result.verticalDatum = v("verticalcrsname")
 
+proc horizontalPart(c: var CoordinateReference, name: string) =
+  # A compound stanza with `Horizontal CRS name` (SEG-Y Rev 2.0 App. D-3 and
+  # SEG-D Rev 3.0 App. D.1; Rev 1 has no such keyword) as that part, the way a
+  # P1/11 compound one is given. The stanza states no code of the part (`CRS
+  # code` is the compound's) and no type: a map projection makes it
+  # projected, without one it is unknown.
+  if c.kind == ckCompound and name.len > 0:
+    c.kind = if c.projection.known: ckProjected else: ckUnknown
+    c.name = name
+    c.epsg = 0
+
 type
   StanzaChoice = object
     # What the choice among stanzas needs, kept as each stanza is read: the
@@ -334,8 +345,10 @@ type
     verticalDatum: string
     verticalEpsg: int
 
-proc take(ch: var StanzaChoice, r: CoordinateReference) =
-  let slot = case r.kind
+proc take(ch: var StanzaChoice, r: CoordinateReference, stated: CrsKind) =
+  # `stated`: the stanza's `CRS type`, which ranks it (a compound one keeps
+  # its rank when `r` is its horizontal part).
+  let slot = case stated
     of ckProjected: 0
     of ckCompound: 1
     of ckGeographic2D: 2
@@ -351,7 +364,8 @@ proc take(ch: var StanzaChoice, r: CoordinateReference) =
     ch.haveKnown = true
     ch.firstKnown = r
 
-iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool] =
+iterator stanzas(text: string): tuple[value: CoordinateReference, stated: CrsKind,
+    afterP1: bool] =
   # Each stanza that gives a keyword, as it ends: the `keyword = value` lines
   # (`((SEG:` or other `((` header lines start a stanza; text without any is
   # one), with comments (`#`), blank lines and `&` continuations as SEG-Y
@@ -374,7 +388,7 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool]
           "ellipsoidname", "ellipsoidcode", "ellipsoidsemimajoraxis", "semimajoraxisunitname",
           "ellipsoidinverseflattening", "primemeridianname", "projectionzonename",
           "projectionname", "projectioncode", "projectionmethodname", "projectionmethodcode",
-          "verticaldatumname", "verticaldatumcode", "verticalcrsname": discard
+          "verticaldatumname", "verticaldatumcode", "verticalcrsname", "horizontalcrsname": discard
       elif k.startsWith("projectionparameter"): parameters = true
       else: wanted = false
       if wanted and k notin cur:
@@ -382,7 +396,10 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool]
         cur[k] = line.substr(eq + 1).strip
   template close() =
     if cur.len > 0:
-      yield (value: fromStanza(cur, parameters), afterP1: afterP1)
+      var value = fromStanza(cur, parameters)
+      let stated = value.kind
+      value.horizontalPart(cur.getOrDefault("horizontalcrsname"))
+      yield (value: value, stated: stated, afterP1: afterP1)
       cur.clear()
       parameters = false
   for raw in text.splitLines:
@@ -411,7 +428,7 @@ proc fromStanzas(text: string, own: var CoordinateReference): CoordinateReferenc
   # stated, the result has a vertical datum named in any stanza filled in.
   result = CoordinateReference() # the field defaults: NaN, not 0
   var ch = StanzaChoice()
-  for s in stanzas(text): ch.take s.value
+  for s in stanzas(text): ch.take(s.value, s.stated)
   var main = -1
   for slot in 0 .. 3:
     if main < 0 and ch.havePreferred[slot]: main = slot
@@ -437,7 +454,10 @@ proc parseCrsText*(text: string): CoordinateReference =
   ## defines several CRSs, the one returned is the first projected one (else
   ## the horizontal part of a compound one, else a geographic one), with its
   ## datum (or its base geographic CRS's) and projection; a vertical datum
-  ## comes from any of them. Unknown (`known` false) for text that gives
+  ## comes from any of them. A compound stanza gives its horizontal part when
+  ## it names it (`Horizontal CRS name`, SEG-Y Rev 2 and SEG-D Rev 3): that
+  ## name, no code, and projected when it states a projection, else of
+  ## unknown kind. Unknown (`known` false) for text that gives
   ## none of this. Linear in the text's length, in memory about one stanza.
   ## A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut
   ## into lines first; `crs(SeismicFile)` does so.

@@ -19,6 +19,10 @@
 ## of `add` removed, with every CRS number of a P1/11 text read, with the
 ## chosen system not put back into a full list, and with `allCrs` reading the
 ## first stanza only.
+##
+## A compound stanza: seen failing without `horizontalPart`, with it applied
+## to a stanza that is not compound or names no horizontal part, and with a
+## compound stanza ranked by its horizontal part's kind.
 
 import std/[assertions, math, monotimes, os, strutils, times]
 
@@ -557,6 +561,33 @@ proc main*() =
     for text in ["", "free text", "((SEG: Location Data ver 1.0))\n", "HC,1,3,0,x"]:
       let none = parseAllCrs(text)
       doAssert none.systems.len == 0 and none.chosen == -1, text
+
+  block compound_stanza_gives_its_horizontal_part:
+    # SEG-D Rev 3.0 App. D.1.2 (i), shortened.
+    let compound = "((SEG: Location Data ver 3.0))\nCRS type = compound\n" &
+      "CRS name = NAD27 / Texas South Central + NGVD29\nCRS code = 7407\n" &
+      "Horizontal CRS name = NAD27 / Texas South Central\nVertical CRS name = NGVD29\n" &
+      "Geodetic Datum name = North American Datum 1927\n" &
+      "Vertical Datum name = North American Vertical Datum 1929\n" &
+      "Projection name = Texas CS27 South Central zone\n"
+    let c = parseCrsText(compound)
+    doAssert c.kind == ckProjected and c.name == "NAD27 / Texas South Central" and c.epsg == 0
+    doAssert c.datum.name == "North American Datum 1927" and c.projection.known
+    doAssert c.verticalDatum == "North American Vertical Datum 1929"
+    let l = parseAllCrs(compound)
+    doAssert l.names == @["NAD27 / Texas South Central"] and l.chosen == 0
+    # No projection stated: the part's kind is not stated either.
+    let flat = parseCrsText(compound.replace("Projection name", "# Projection name"))
+    doAssert flat.kind == ckUnknown and flat.name == "NAD27 / Texas South Central"
+    # No horizontal part named (SEG-Y Rev 1 has no keyword for it), or not
+    # compound: as stated.
+    let unnamed = parseCrsText(compound.replace("Horizontal CRS name", "# name"))
+    doAssert unnamed.kind == ckCompound and unnamed.epsg == 7407
+    let plain = parseCrsText(compound.replace("= compound", "= geographic2D"))
+    doAssert plain.kind == ckGeographic2D and plain.epsg == 7407
+    # A compound stanza still ranks behind a projected one.
+    let both = compound & "((SEG: b))\n" & stanzaUtm
+    doAssert parseCrsText(both).epsg == 32631 and parseAllCrs(both).chosen == 1
 
   block damaged_text_gives_a_bounded_list:
     var stanzaText = ""
