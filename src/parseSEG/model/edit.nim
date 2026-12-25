@@ -778,6 +778,8 @@ proc openEditor*(path: string, journalPath = "", access = DefaultAccess): Header
   ## each edit is written to the file with `pwrite`, and one that cannot be
   ## (an I/O error) is refused with a diagnostic (its journal entry stays:
   ## `applyJournal` writes it later) and makes `close` raise `IOError`.
+  ## It knows no vendor maps, so `file` reads a map's dead-trace codes as live; pass a
+  ## file opened with them to `openEditor(f)`, which keeps its reading.
   let jp = journalFor(path, journalPath)
   result = HeaderEditor(file: openSeismicRw(path, access), journalPath: jp)
   result.openJournal()

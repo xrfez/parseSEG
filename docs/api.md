@@ -3434,7 +3434,7 @@ Raises: Exception, IOError.
 proc openEditor(path: string; journalPath = ""; access = DefaultAccess): HeaderEditor
 ```
 
-Maps `path` read-write, builds its trace index and opens the journal (default `path & ".edits.nif"`) for appending. Raises `IOError`/`OSError` if either cannot be opened, and `ValueError` if the journal is the file itself or the file holds multiplexed SEG-D (convert it to a demultiplexed file first; see `openSeismic`). Problems reading the file are in `file.index.log`; a file whose index has a fatal problem can still be edited where its headers were located. `access` is `OpenOptions.access`: unmapped (also `faAuto` on a network file system), each edit is written to the file with `pwrite`, and one that cannot be (an I/O error) is refused with a diagnostic (its journal entry stays: `applyJournal` writes it later) and makes `close` raise `IOError`.
+Maps `path` read-write, builds its trace index and opens the journal (default `path & ".edits.nif"`) for appending. Raises `IOError`/`OSError` if either cannot be opened, and `ValueError` if the journal is the file itself or the file holds multiplexed SEG-D (convert it to a demultiplexed file first; see `openSeismic`). Problems reading the file are in `file.index.log`; a file whose index has a fatal problem can still be edited where its headers were located. `access` is `OpenOptions.access`: unmapped (also `faAuto` on a network file system), each edit is written to the file with `pwrite`, and one that cannot be (an I/O error) is refused with a diagnostic (its journal entry stays: `applyJournal` writes it later) and makes `close` raise `IOError`. It knows no vendor maps, so `file` reads a map's dead-trace codes as live; pass a file opened with them to `openEditor(f)`, which keeps its reading.
 
 Raises:  OSError, ValueError, CatchableError, IOError, SegCancelledError, SegTruncatedError, SegFormatError.
 
@@ -8821,7 +8821,7 @@ Raises nothing.
 proc setDeadTraceEdits(r: var SegdReader; codes: set[uint8])
 ```
 
-Sets the current record's `deadTraceEdits` (after `nextRecord`, before its traces): `r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))` for a vendor map's codes. The next record starts without any.
+Sets the current record's `deadTraceEdits` (after `nextRecord`, before its traces): `r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))` for a vendor map's codes. The next record starts without any. Codes 0 to 2 are the standard's and do not belong in `codes` (0 would make every live trace dead); they are not checked.
 
 Raises nothing.
 

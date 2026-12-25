@@ -119,8 +119,14 @@ demultiplexed on the way (`demultiplexSegd` does only that).
 
 In every SEG-Y revision, a dead SEG-D trace gets trace identification code 2 (bytes 29–30).
 SEG-D trace header byte 12 marks edits 1 and 2 as dead on non-auxiliary channels.
-Edit 3 keeps the live sensor code. Auxiliary traces keep their channel codes even when zeroed.
+Edit 3 keeps the live sensor code, unless a map of `vendors` calls the code dead
+(`(deadTraceEdit)`). Auxiliary traces keep their channel codes even when zeroed.
 The dead flag does not change the samples.
+
+`vendors` changes nothing in the input or in a SEG-D output. A SEG-D to SEG-D conversion copies
+each trace's edit code, 3 included. A changed revision can take the copy out of the map's reach
+(a map with `(rev 3.0)` does not apply to a Rev 3.1 or 2.1 copy), and such a trace then reads
+live there.
 
 For a SEG-D Rev 3 first-sample Timestamp, the SEG-Y clock is the Timestamp
 minus the known delay. Writing SEG-Y from keys uses the same rule. Rev 1

@@ -20,9 +20,9 @@
 ; OUR READING: the names "DAC updated" and "DAC update failed", "orientation correction on" and "orientation
 ; correction not valid", "arithmetic corrected" and "sensor restarted" are our reading of abbreviations in the
 ; description, not wording it explains.
-; DEAD TRACES: trace edit code 3 (byte 12 of the standard trace header) counts as dead, besides 1 and 2. An
-; auxiliary trace stays auxiliary. A parseSEG that does not know the clause (deadTraceEdit), the last of this map,
-; refuses the whole map.
+; DEAD TRACES: trace edit code 3 (byte 12 of the standard trace header) counts as dead, besides
+; 1 and 2. An auxiliary trace stays auxiliary. A parseSEG that does not know the clause
+; (deadTraceEdit), the last of this map, refuses the whole map.
 ; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); what the
 ; standard's own headers already give (lines, points, coordinates, times); filters, sweep, shot number and
 ; versions; the external header.

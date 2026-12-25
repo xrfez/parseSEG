@@ -1317,9 +1317,9 @@ func vendorLayout*(reg: VendorRegistry, ctx: VendorContext): seq[LayoutEntry] =
         result = m.layout
 
 func deadTraceEditsFor*(reg: VendorRegistry, ctx: VendorContext): set[uint8] =
-  ## **Internal** (`deadTraceEdits` of a record). The `(deadTraceEdit)` codes of the most specific map with that clause that
-  ## applies to `ctx` (the one loaded first when equally specific); empty when
-  ## none does. Two maps' codes are never joined.
+  ## **Internal** (`deadTraceEdits` of a record). The `(deadTraceEdit)` codes of the most
+  ## specific map with that clause that applies to `ctx` (the one loaded first when equally
+  ## specific); empty when none does. Two maps' codes are never joined.
   result = {}
   var best = -1
   for m in reg.maps:

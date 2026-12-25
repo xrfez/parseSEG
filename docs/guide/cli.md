@@ -20,3 +20,7 @@ parseSEG vendormap scaffold shot.sgd -o vendor.nif        # map vendor header bl
 
 `parseSEG help` lists every command and option. The exit status is 0 on success, 1 when the
 command reported errors, and 2 for a usage error.
+
+`convert`, `info` and `dump` read no vendor maps for dead traces: a trace that only a map's
+`(deadTraceEdit)` calls dead is live in their results. To convert with maps, call the library
+(`ConvertOptions.vendors`, see [conversion](conversion.md)).

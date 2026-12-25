@@ -199,7 +199,8 @@ func record*(r: SegdReader): lent SegdRecord {.inline.} =
 proc setDeadTraceEdits*(r: var SegdReader, codes: set[uint8]) =
   ## Sets the current record's `deadTraceEdits` (after `nextRecord`, before its traces):
   ## `r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))` for a vendor map's codes. The
-  ## next record starts without any.
+  ## next record starts without any. Codes 0 to 2 are the standard's and do not belong in
+  ## `codes` (0 would make every live trace dead); they are not checked.
   r.record.deadTraceEdits = codes
 
 func label*(r: SegdReader): lent Option[SegdStorageUnitLabel] {.inline.} =

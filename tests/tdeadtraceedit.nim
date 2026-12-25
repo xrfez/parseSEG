@@ -70,7 +70,8 @@ proc main*() =
         doAssert f.log.count(sevError) + f.log.count(sevFatal) == 0, $f.log
         doAssert f.statuses == want, $access & ": " & $f.statuses
         f.close()
-    var m = openSeismicBytes(bytes, "memory.sgd", keys = true, opts = OpenOptions(vendors: vendors))
+    var m = openSeismicBytes(bytes, "memory.sgd", keys = true,
+      opts = OpenOptions(vendors: vendors))
     doAssert m.statuses == withMap
     m.close()
     let src = openMemorySource(bytes, "walk.sgd")
@@ -124,7 +125,8 @@ proc main*() =
   block dead_by_the_map_or_by_the_standard:
     for access in [faMapped, faUnmapped]:
       for keys in [true, false]:
-        var f = openSeismic(path, keys = keys, opts = OpenOptions(vendors: vendors, access: access))
+        var f = openSeismic(path, keys = keys,
+          opts = OpenOptions(vendors: vendors, access: access))
         # What it was read under, record by record; the same as the registry says now.
         doAssert f.index.segdRecords.mapIt(it.deadTraceEdits) == @[{3'u8}, {}]
         for rec in f.index.segdRecords: doAssert rec.deadTraceEdits == vendors.deadTraceEdits(rec)
