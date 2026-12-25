@@ -18,9 +18,10 @@
 ##
 ## Built with `-d:parseSegNoMapGuard` (`nim testNoGuard`) there is no
 ## handler: each read past a cut that nothing found yet must end a child
-## with `SIGBUS`, as in parseSEG 0.11, except the editor's, which asks the
-## size before its edit and refuses (exit 1, `IOError`), and the calls made once `cutShort`
-## found the cut must fail as documented without a fault. Seen failing
+## with `SIGBUS`, as in parseSEG 0.11, except the editor's edits (its setters,
+## the flush, undo, redo and close), which ask the size before they edit and
+## refuse (exit 1, `IOError`). The calls made once `cutShort` found the cut
+## must fail as documented without a fault. Seen failing
 ## with the `{.importc.}` resource constants declared inside `main` (they
 ## are locals, not the C constants): that build killed the child (exit
 ## 137) instead of SIGBUS. `gettid` from `<unistd.h>` is undeclared unless
@@ -1641,8 +1642,10 @@ proc main*() =
   when not guarded:
     block without_the_guard_a_read_past_a_cut_ends_the_program:
       # As in parseSEG 0.11: each of these reads, past a cut nothing found
-      # before, ends the child with `SIGBUS`. The editor is not one of them
-      # (next block): it asks the size before an edit and refuses.
+      # before, ends the child with `SIGBUS`. The editor's edits are not among
+      # them (next block): its setters, the flush, undo, redo and close ask the
+      # size before they edit and refuse. Its reads (`writeGeometry`,
+      # `current...Field`) are among them.
       for what in ["samples", "prefetch", "header", "keys", "field", "bytes", "open"]:
         let child = startProcess(getAppFilename(), args = ["past:" & what],
           options = {poStdErrToStdOut})
