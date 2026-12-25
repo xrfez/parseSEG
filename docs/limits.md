@@ -3,6 +3,8 @@
 ## What it does not do
 
 - **No C, Python or other bindings.** It is a Nim library and a command line tool.
+- **SEG P1 does not say whether its points are sources or receivers; the program is told**
+  (`addP1`'s `kind`, sources when not said). The command line's `--p1` adds sources.
 - **SEG-2 header edits require a rewrite.** The editor and `importHeaders` refuse changes
   to SEG-2 headers. Use `openSeg2Writer` to rewrite the descriptors.
 - **SEG-2 geometry write-back.** `writeGeometry`, `copyWithGeometry` and

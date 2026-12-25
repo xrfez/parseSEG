@@ -9,6 +9,8 @@
   whose `truncated` says that the list ends early.
 - `CoordinateReference.horizontalName` is the name of a compound system's horizontal part,
   where a Location Data stanza (`Horizontal CRS name`) or a P1/11 record gives it.
+- `addP1` takes `kind`: `pkReceiver` adds a SEG P1 file's points as receivers. The default,
+  `pkSource`, adds them as sources, as before.
 - Tape writes report a full or write-protected medium with `TapeFullError` and
   `TapeProtectedError`, both subtypes of `IOError`.
 - `endAfterLastFile` closes a full tape at the last file completed in the current write run.
