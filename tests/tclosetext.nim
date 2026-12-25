@@ -5,7 +5,9 @@
 ## The log and the vendor map go into the existing file: installed by rename,
 ## they replaced a symlink and changed a 0640 file to 0644. `closeChecked` is
 ## imported from the public module, which did not compile while only the
-## private one had it.
+## private one had it. The vendormap scaffold run (`cliOk`) has its prints on
+## /dev/null under the size limit: without that, its echo of the path fails with
+## errno 27 and the test exits 1 when the suite's log is over the limit.
 
 import std/[assertions, os, strutils]
 
@@ -26,6 +28,14 @@ proc writeOk(write: proc ()): bool =
     result = true
   except IOError:
     discard
+
+proc cliOk(args: varargs[string]): bool =
+  ## True when the CLI exits 0. Under the size limit its prints would fail, so they go to /dev/null.
+  when defined(posix):
+    withStdioOutsideLimit:
+      result = cli.run(@args) == 0
+  else:
+    result = cli.run(@args) == 0
 
 proc testOutput(path: string, write: WriteOutput, failures: var seq[string],
     writtenInto = false) =
@@ -65,7 +75,7 @@ proc main*() =
   bytes[TextHeaderSize + 340] = '\x07' # Unassigned binary header byte.
   writeFile(src, bytes)
   testOutput(tmp / "map.nif", proc (path: string): bool =
-    cli.run(@["vendormap", "scaffold", src, "-o", path]) == 0, failures, writtenInto = true)
+    cliOk("vendormap", "scaffold", src, "-o", path), failures, writtenInto = true)
 
   var f = openSeismic(src)
   defer: f.close()
