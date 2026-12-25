@@ -54,6 +54,10 @@
   raised to it, and an info note says once that lengths were raised.
 - SEG-D Rev 3 to Rev 2 writes a negative first timing word as 0 and says so in a warning. Its
   bits were copied into Rev 2's unsigned field, where -1 ms reads as 65535 ms.
+- On Windows, a write after the drive reported a reset or a changed tape raises `IOError` until
+  `rewind`, `spaceToEndOfData` or `proveAppendPoint` has succeeded, or the drive is opened
+  anew. `status()` and other calls could take the drive's only report, and the next block then
+  went to the beginning of the tape, over the recorded data.
 
 ## 0.31.0
 

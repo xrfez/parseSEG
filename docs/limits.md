@@ -31,6 +31,9 @@
   successfully written in the current run. At the physical end, the final mark can still fail.
   It always refuses a device derived straight from `TapeDevice`: only the built-in devices
   keep the write history it needs.
+- **A Windows drive that reported a reset or a changed tape** is not written to until `rewind`,
+  `spaceToEndOfData` or `proveAppendPoint` has succeeded, or the drive is opened anew. Until
+  then a write raises `IOError`, whichever call took the report.
 - **Appending to a tape** requires a drive that reports its position and counts each
   tape mark as one item. `findAppendPoint` checks the closing marks. `proveAppendPoint`
   checks the recorded end and append positions. A tape image is read-only.

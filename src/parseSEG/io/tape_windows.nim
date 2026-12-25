@@ -4,6 +4,12 @@
 ## in variable-block mode, block size 0). Tape marks surface as
 ## `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`.
 ## Positioning, boundary errors and position reporting are untried on a physical drive.
+##
+## A drive reports a reset or a changed tape once, to whichever call comes next, and the head
+## can then stand at the beginning of the tape. Once any call has taken that report, writes
+## raise `IOError` before anything reaches the drive. `rewind`, `spaceToEndOfData` or
+## `proveAppendPoint` ends the refusal when it succeeds, and so does opening the drive anew.
+## Reading, `spaceFiles`, `position` and `status` do not end it.
 
 when defined(windows):
   import std/winlean
@@ -62,9 +68,18 @@ type
     fileNumber: int = -1
     positionStatus: DWORD ## Win32 status code describing the most recent position.
 
+proc noteLoss(t: WindowsTape; code: DWORD) =
+  # The drive reports a loss once, so the call that takes the report has to remember it.
+  if code in LostPositionErrors: t.positionLost = true
+
+proc checkPlace(t: WindowsTape) =
+  if t.positionLost:
+    raise newException(IOError, t.name & ": " & LostPositionRefusal)
+
 proc check(t: WindowsTape; code: DWORD; what: string) =
   t.positionStatus = code
   if code != 0:
+    t.noteLoss(code)
     t.writeRun = TapeWriteRun()
     t.fileNumber = -1
     raiseOSError(OSErrorCode(code), t.name & ": " & what)
@@ -136,7 +151,9 @@ proc checkWrite(t: WindowsTape; code: DWORD; what: string; marks = 0) =
 
 method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableError].} =
   ## Writes one block. Raises `TapeFullError` on the early warning or physical overflow.
-  ## The warning can accompany a block the drive has already written.
+  ## The warning can accompany a block the drive has already written. Raises `IOError` and
+  ## writes nothing while the drive's position is lost.
+  t.checkPlace()
   var n = 0'i32
   if writeFile(t.h, if data.len > 0: addr data[0] else: nil, int32(data.len),
       addr n, nil) == 0:
@@ -160,8 +177,9 @@ proc queryPosition(t: WindowsTape; at: var int64): DWORD =
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` tape marks and reports the same media errors as `writeBlock`.
   ## The warning can accompany marks the drive has already written. Raises `OSError` if the
-  ## drive reports a reset or another tape after the marks: a further write could then
-  ## overwrite the beginning of the tape.
+  ## drive reports a reset or another tape after the marks. Raises `IOError` and writes
+  ## nothing while the drive's position is lost.
+  t.checkPlace()
   t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark", count)
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected
@@ -175,12 +193,14 @@ method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.
   t.writeRun = TapeWriteRun()
   t.check(setTapePosition(t.h, TapeRewind, 0, 0, 0, 0), "rewind")
+  t.positionLost = false
   t.fileNumber = 0
 
 method spaceToEndOfData*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Positions at recorded end of data with `SetTapePosition(TAPE_SPACE_END_OF_DATA)`.
   t.writeRun = TapeWriteRun()
   t.check(setTapePosition(t.h, TapeSpaceEndOfData, 0, 0, 0, 0), "space to end of data")
+  t.positionLost = false
   t.fileNumber = -1
   t.positionStatus = ErrorNoDataDetected
 
@@ -217,6 +237,7 @@ method position*(t: WindowsTape): int64 {.raises: [CatchableError].} =
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
   ## Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown.
+  ## Does not raise when a query reports a reset or another tape. Later writes are then refused.
   let s = getTapeStatus(t.h)
   var info = TapeGetMediaParameters()
   var size = DWORD(sizeof(info))
@@ -225,6 +246,7 @@ method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
   let positionCode = getTapePosition(t.h, TapeAbsolutePosition, addr partition, addr offsetLow,
     addr offsetHigh)
   let online = s == 0 or s == ErrorWriteProtect
+  for code in [s, mediaCode, positionCode]: t.noteLoss(code)
   if not online or mediaCode in LostPositionErrors or positionCode in LostPositionErrors:
     t.writeRun = TapeWriteRun()
     t.fileNumber = -1

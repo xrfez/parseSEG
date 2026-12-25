@@ -180,6 +180,16 @@ This includes a first file whose own closing mark raised the error: the file sta
 tape as it is, and it can be whole. If the final mark is not on the tape either, the call
 raises `TapeFullError`. Positioning and other drive errors also propagate.
 
+On Windows a drive reports a reset or a changed tape once, to whichever call comes next, and
+the head can then stand at the beginning of the tape. `status()` does not raise for it, the
+device's other calls raise `OSError`. After such a report every write raises `IOError` before anything
+reaches the drive, also through the writers and `copySection`, and `endAfterLastFile` refuses
+too. To write again, call `rewind`, `spaceToEndOfData` or `proveAppendPoint`: the refusal ends
+when the call succeeds, and the write goes where that call left the head. Opening the drive
+anew also ends it. Reading, `spaceFiles`, `position()` and another `status()` do not. To add to
+the recorded data, use `findAppendPoint` and `proveAppendPoint`: a write after `rewind` replaces
+what is on the tape.
+
 ## Copy a tape section to a file
 
 Pass a `TapeDevice` and a `RecordSink` to `copySection`. It copies blocks from the current

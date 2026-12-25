@@ -1,5 +1,9 @@
 ## Write history used to recover an interrupted write on the same tape handle.
 
+const LostPositionRefusal* = "the drive was reset or its tape changed: rewind, or prove the " &
+  "append position, before writing"
+  ## Why a write is refused after the drive reported that its position is lost.
+
 type TapeWriteRun* = object
   ## The last completed file and the writes since its mark.
   mark*: int64 = -1 ## The drive position after that mark, or -1 if unknown.

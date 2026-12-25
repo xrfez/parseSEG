@@ -2,6 +2,8 @@
 ## Removing the two named boundary statuses fails the typed-error assertions.
 ## With the count updates removed the rewind, mark and movement assertions fail.
 ## Ignoring query errors or either position word gives incorrect BOT or a stale count.
+## `scriptLoss` lets one call take a drive's report of a lost position, as a drive gives it:
+## once, with the head at the beginning of the tape and the call itself not carried out.
 
 import std/[assertions, widestrs]
 from std/posix import errno
@@ -18,6 +20,8 @@ type
   Handle = int
   DWORD = int32
   WINBOOL = int32
+  FakeCall = enum
+    fcStatus, fcMedia, fcPosition, fcMove, fcRead, fcWrite, fcMark
 
 var positionMethod, positionError, statusError, readError, writeError, markError: DWORD
 var openError, lastError: DWORD
@@ -31,6 +35,23 @@ var queryErrorAfterMark: DWORD
 var offset: int64
 var readSize: int32
 var writeSize = -1'i32
+var lossCode: DWORD   ## The lost position still to be reported, zero for none.
+var lossCall: FakeCall ## The call that takes the report.
+var callCount: array[FakeCall, int]
+
+proc scriptLoss(code: DWORD; call: FakeCall) =
+  lossCode = code
+  lossCall = call
+
+proc takeLoss(call: FakeCall): DWORD =
+  ## Counts `call` and hands it the scripted report, if it is the one to take it.
+  inc callCount[call]
+  result = 0
+  if lossCode != 0 and call == lossCall:
+    result = lossCode
+    lossCode = 0
+    lastError = result
+    if medium != nil: medium.pos = 0
 
 proc createFileW(path: WideCString; access, share: DWORD; security: pointer;
     disposition, flags: DWORD; templateFile: Handle): Handle =
@@ -43,6 +64,8 @@ proc getLastError(): DWORD = lastError
 
 proc readFile(h: Handle; buf: pointer; len: DWORD; got: ptr DWORD;
     overlapped: pointer): WINBOOL =
+  got[] = 0
+  if takeLoss(fcRead) != 0: return 0
   if medium != nil:
     var n: int
     let item = medium.readBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1), n)
@@ -57,6 +80,8 @@ proc readFile(h: Handle; buf: pointer; len: DWORD; got: ptr DWORD;
 
 proc writeFile(h: Handle; buf: pointer; len: DWORD; written: ptr DWORD;
     overlapped: pointer): WINBOOL =
+  written[] = 0
+  if takeLoss(fcWrite) != 0: return 0
   written[] = if writeSize == -1: len else: writeSize
   lastError = writeError
   errno = writeError
@@ -65,6 +90,8 @@ proc writeFile(h: Handle; buf: pointer; len: DWORD; written: ptr DWORD;
   WINBOOL(writeError == 0)
 
 proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD =
+  let loss = takeLoss(fcMark)
+  if loss != 0: return loss
   result = if marksBeforeFull > 0: 0'i32 else: markError
   if marksBeforeFull > 0: dec marksBeforeFull
   if medium != nil:
@@ -72,11 +99,17 @@ proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD =
     elif partialMarks > 0: medium.writeTapeMarks(partialMarks)
   if queryErrorAfterMark != 0: positionQueryError = queryErrorAfterMark
 
-proc getTapeStatus(h: Handle): DWORD = statusError
+proc getTapeStatus(h: Handle): DWORD =
+  result = takeLoss(fcStatus)
+  if result == 0: result = statusError
 
-proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DWORD = mediaError
+proc getTapeParameters(h: Handle; op: DWORD; size: ptr DWORD; info: pointer): DWORD =
+  result = takeLoss(fcMedia)
+  if result == 0: result = mediaError
 
 proc getTapePosition(h: Handle; kind: DWORD; partition, low, high: ptr DWORD): DWORD =
+  let loss = takeLoss(fcPosition)
+  if loss != 0: return loss
   positionType = kind
   partition[] = 7
   if medium != nil:
@@ -91,10 +124,13 @@ proc getTapePosition(h: Handle; kind: DWORD; partition, low, high: ptr DWORD): D
 proc setTapePosition(h: Handle; mode, partition, offsetLow, offsetHigh: DWORD;
     immediate: WINBOOL): DWORD =
   doAssert partition == 0 and immediate == 0
+  let loss = takeLoss(fcMove)
+  if loss != 0: return loss
   positionMethod = mode
   offset = (int64(offsetHigh) shl 32) or int64(cast[uint32](offsetLow))
   if medium != nil:
     case mode
+    of 0: medium.rewind()
     of 4:
       medium.spaceToEndOfData()
       if recoveryMotion == "windowsMovedEnd": dec medium.pos
@@ -683,3 +719,215 @@ proc testWindowsWriterRecovery*(write: proc (sink: RecordSink)) =
       for i in 0..last:
         doAssert medium[i].kind == whole[i].kind
         if whole[i].kind == tiBlock: doAssert medium[i].data == whole[i].data
+
+const LostPositionRefusal = ": the drive was reset or its tape changed: rewind, or prove the " &
+  "append position, before writing"
+
+template expectRefusal(tape: TapeDevice; what: string; body: untyped) =
+  ## `body` raises the refusal itself, not a type derived from `IOError` or a wrapper.
+  let calls = callCount
+  let items = medium.len
+  let head = medium.pos
+  try:
+    body
+    doAssert false, what & ": a write went out after a lost position"
+  except CatchableError as err:
+    doAssert err.name == "IOError" and err.msg == tape.name & LostPositionRefusal,
+      what & ": " & $err.name & ": " & err.msg
+  doAssert medium.len == items and medium.pos == head and callCount == calls,
+    what & ": the refusal reached the drive"
+
+proc expectRefusals(tape: TapeDevice; what: string) =
+  expectRefusal(tape, what & ", block"): tape.writeBlock([9'u8])
+  expectRefusal(tape, what & ", mark"): tape.writeTapeMarks(1)
+  expectRefusal(tape, what & ", recovery"): endAfterLastFile(tape)
+
+proc oneFileAndABlock(): TapeDevice =
+  ## `[1] M [2]` with the head at its end, written through the returned device.
+  medium = newMemoryTape()
+  result = openWindowsTape("Windows reset", write = true)
+  result.writeBlock([1'u8])
+  result.writeTapeMarks(1)
+  result.writeBlock([2'u8])
+
+proc testWindowsLossTaken*(which: string) =
+  ## Every call that can take the report, with each of its three codes.
+  defer: medium = nil
+  var buf: array[8, byte]
+  var n = 0
+  for code in LostPositionErrors:
+    let tape = oneFileAndABlock()
+    template expectLoss(body: untyped) =
+      try:
+        body
+        doAssert false, which & ": the lost position was not reported"
+      except OSError as err:
+        doAssert err.errorCode == code
+    var items = 3
+    case which
+    of "status", "statusMedia", "statusPosition":
+      scriptLoss(code, case which
+        of "status": fcStatus
+        of "statusMedia": fcMedia
+        else: fcPosition)
+      let s = tape.status()
+      doAssert s.fileNumber == -1 and s.online == (which != "status")
+    of "position":
+      scriptLoss(code, fcPosition)
+      expectLoss: discard tape.position()
+    of "read":
+      scriptLoss(code, fcRead)
+      expectLoss: discard tape.readBlock(buf, n)
+    of "space":
+      scriptLoss(code, fcMove)
+      expectLoss: tape.spaceFiles(-1)
+    of "rewind":
+      scriptLoss(code, fcMove)
+      expectLoss: tape.rewind()
+    of "endOfData":
+      scriptLoss(code, fcMove)
+      expectLoss: tape.spaceToEndOfData()
+    of "block":
+      scriptLoss(code, fcWrite)
+      expectLoss: tape.writeBlock([3'u8])
+    of "mark":
+      scriptLoss(code, fcMark)
+      expectLoss: tape.writeTapeMarks(1)
+    of "markQuery":
+      scriptLoss(code, fcPosition)
+      expectLoss: tape.writeTapeMarks(1)
+      items = 4
+    of "recovery":
+      writeError = ErrorEomOverflow
+      writeSize = 0
+      doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+      writeError = 0
+      writeSize = -1
+      scriptLoss(code, fcPosition)
+      expectLoss: endAfterLastFile(tape)
+    else: doAssert false, which
+    doAssert lossCode == 0 and medium.pos == 0 and medium.len == items
+    expectRefusals(tape, which)
+    doAssert medium[0].data == @[1'u8] and medium[2].data == @[2'u8]
+
+proc testWindowsLossKept*() =
+  ## Calls that do not bring the tape to a known place leave the refusal standing.
+  defer:
+    medium = nil
+    positionError = 0
+    resetAfterBack = false
+    positionQueryError = 0
+  let tape = oneFileAndABlock()
+  var buf: array[8, byte]
+  var n = 0
+  scriptLoss(ErrorBusReset, fcStatus)
+  discard tape.status()
+  doAssert tape.readBlock(buf, n) == rkData
+  expectRefusals(tape, "after a read")
+  tape.spaceFiles(1)
+  expectRefusals(tape, "after spacing")
+  doAssert tape.position() == 2
+  expectRefusals(tape, "after position")
+  doAssert tape.status().online
+  expectRefusals(tape, "after a second status")
+  medium.rewind()
+  positionError = 1117 # ERROR_IO_DEVICE
+  doAssertRaises OSError: tape.rewind()
+  expectRefusals(tape, "after a failed rewind")
+  doAssertRaises OSError: tape.spaceToEndOfData()
+  expectRefusals(tape, "after a failed jump")
+  positionError = 0
+
+  # The jump inside the proof ends the refusal. A reset behind it brings the refusal back.
+  medium = newMemoryTape(@[dataBlock([1'u8]), tapeMark(), tapeMark()])
+  let point = tape.findAppendPoint()
+  resetAfterBack = true
+  doAssertRaises IOError: tape.proveAppendPoint(point)
+  resetAfterBack = false
+  positionQueryError = 0
+  expectRefusals(tape, "after a failed proof")
+
+proc testWindowsLossEnded*(which: string) =
+  ## Each way to a known place permits a write there. A second reset refuses again.
+  defer: medium = nil
+  var tape = oneFileAndABlock()
+  tape.writeTapeMarks(2)
+  let point = tape.findAppendPoint()
+  for round in 1..2:
+    scriptLoss(ErrorBusReset, fcStatus)
+    discard tape.status()
+    doAssert medium.pos == 0
+    expectRefusals(tape, which & " " & $round)
+    if round == 1:
+      var at = 0
+      case which
+      of "rewind": tape.rewind()
+      of "endOfData":
+        tape.spaceToEndOfData()
+        at = 5
+      of "proof":
+        tape.proveAppendPoint(point)
+        at = 4
+      of "reopen":
+        tape.close()
+        tape = openWindowsTape("Windows reset", write = true)
+      else: doAssert false, which
+      tape.writeBlock([7'u8])
+      tape.writeTapeMarks(1)
+      doAssert medium.len == at + 2 and medium[at].data == @[7'u8]
+
+proc testWindowsNoLoss*() =
+  ## Without a report a write costs no further call and other failures refuse nothing.
+  defer:
+    medium = nil
+    statusError = 0
+    positionQueryError = 0
+    writeError = 0
+    writeSize = -1
+  let tape = oneFileAndABlock()
+  callCount.reset()
+  tape.writeBlock([3'u8])
+  doAssert callCount == [fcStatus: 0, fcMedia: 0, fcPosition: 0, fcMove: 0, fcRead: 0,
+    fcWrite: 1, fcMark: 0]
+  tape.writeTapeMarks(1)
+  doAssert callCount[fcMark] == 1 and callCount[fcPosition] == 1 and callCount[fcStatus] == 0
+  for code in [19'i32, 21]: # ERROR_WRITE_PROTECT and ERROR_NOT_READY
+    statusError = code
+    discard tape.status()
+    statusError = 0
+    tape.writeBlock([4'u8])
+  positionQueryError = 1 # ERROR_INVALID_FUNCTION
+  discard tape.status()
+  doAssertRaises OSError: discard tape.position()
+  tape.writeBlock([5'u8])
+  positionQueryError = 0
+  writeSize = 0
+  for (code, full) in [(ErrorEndOfMedia, true), (ErrorWriteProtect, false)]:
+    writeError = code
+    if full:
+      doAssertRaises TapeFullError: tape.writeBlock([6'u8])
+    else:
+      doAssertRaises TapeProtectedError: tape.writeBlock([6'u8])
+  writeError = 0
+  writeSize = -1
+  tape.writeBlock([6'u8])
+  doAssert medium[medium.len - 1].data == @[6'u8] and medium.pos == medium.len
+
+proc testWindowsLossInWriter*(write: proc (sink: RecordSink)) =
+  ## `write` gives the refusal unwrapped and leaves the tape as it is.
+  defer: medium = nil
+  let tape = oneFileAndABlock()
+  scriptLoss(ErrorBusReset, fcStatus)
+  discard tape.status()
+  expectRefusal(tape, "writer"): write(newDeviceSink(tape))
+
+proc testWindowsLossBetweenTraces*(open: proc (sink: RecordSink): proc (closing: bool)) =
+  ## `open` starts a file and returns what writes its next trace or closes it.
+  defer: medium = nil
+  let tape = oneFileAndABlock()
+  let next = open(newDeviceSink(tape))
+  next(closing = false)
+  scriptLoss(ErrorBusReset, fcStatus)
+  discard tape.status()
+  expectRefusal(tape, "next trace"): next(closing = false)
+  expectRefusal(tape, "closing"): next(closing = true)

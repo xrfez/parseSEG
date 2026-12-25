@@ -2568,6 +2568,8 @@ Windows tape drives through the Win32 tape API (`\\.\TAPE0`).
 
 Each `ReadFile`/`WriteFile` transfers one tape block (the drive should be in variable-block mode, block size 0). Tape marks surface as `ERROR_FILEMARK_DETECTED`, blank tape as `ERROR_NO_DATA_DETECTED`. Positioning, boundary errors and position reporting are untried on a physical drive.
 
+A drive reports a reset or a changed tape once, to whichever call comes next, and the head can then stand at the beginning of the tape. Once any call has taken that report, writes raise `IOError` before anything reaches the drive. `rewind`, `spaceToEndOfData` or `proveAppendPoint` ends the refusal when it succeeds, and so does opening the drive anew. Reading, `spaceFiles`, `position` and `status` do not end it.
+
 ### `WindowsTape`
 
 ```nim fragment
@@ -2602,7 +2604,7 @@ Raises: CatchableError.
 method writeBlock(t: WindowsTape; data: openArray[byte])
 ```
 
-Writes one block. Raises `TapeFullError` on the early warning or physical overflow. The warning can accompany a block the drive has already written.
+Writes one block. Raises `TapeFullError` on the early warning or physical overflow. The warning can accompany a block the drive has already written. Raises `IOError` and writes nothing while the drive's position is lost.
 
 Raises: CatchableError.
 
@@ -2612,7 +2614,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: WindowsTape; count: Positive)
 ```
 
-Writes `count` tape marks and reports the same media errors as `writeBlock`. The warning can accompany marks the drive has already written. Raises `OSError` if the drive reports a reset or another tape after the marks: a further write could then overwrite the beginning of the tape.
+Writes `count` tape marks and reports the same media errors as `writeBlock`. The warning can accompany marks the drive has already written. Raises `OSError` if the drive reports a reset or another tape after the marks. Raises `IOError` and writes nothing while the drive's position is lost.
 
 Raises: CatchableError.
 
@@ -2662,7 +2664,7 @@ Raises: CatchableError.
 method status(t: WindowsTape): TapeStatus
 ```
 
-Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown.
+Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown. Does not raise when a query reports a reset or another tape. Later writes are then refused.
 
 Raises: CatchableError.
 
@@ -2884,7 +2886,7 @@ Raises: CatchableError.
 proc endAfterLastFile(dev: TapeDevice)
 ```
 
-After `TapeFullError`, discards the incomplete file and writes the final mark after the last whole file of this uninterrupted write run. A file is whole when its closing mark is on the tape. If the failed write was that mark, the drive's position decides whether it is there, whatever the error said, and a file so closed is kept. Writes nothing more if two marks already stand behind that file. The drive must count blocks and marks in its position. Raises `IOError` before writing if no mark of this run has a known position, after reading, moving or closing the device, or if a block and a mark both failed and one of them can be on the tape. So the first file of a run is not ended when its own closing mark raised the error: that file stays on the tape as it is, and it can be whole. It always refuses a device derived straight from `TapeDevice`, which has no write history, whatever is on its tape. Do not close the interrupted writer first: its closing mark makes the cut file look whole, and this call then refuses. Keep the same tape loaded and hold exclusive access throughout. A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final mark is reported full and the position does not show it on the tape. On failure during recovery the head can have moved and the tape may lack its final mark.
+After `TapeFullError`, discards the incomplete file and writes the final mark after the last whole file of this uninterrupted write run. A file is whole when its closing mark is on the tape. If the failed write was that mark, the drive's position decides whether it is there, whatever the error said, and a file so closed is kept. Writes nothing more if two marks already stand behind that file. The drive must count blocks and marks in its position. Raises `IOError` before writing if no mark of this run has a known position, after reading, moving or closing the device, or if a block and a mark both failed and one of them can be on the tape. So the first file of a run is not ended when its own closing mark raised the error: that file stays on the tape as it is, and it can be whole. Raises `IOError` before writing, too, if the drive reported a reset or a changed tape and nothing has brought the head to a known place since. It always refuses a device derived straight from `TapeDevice`, which has no write history, whatever is on its tape. Do not close the interrupted writer first: its closing mark makes the cut file look whole, and this call then refuses. Keep the same tape loaded and hold exclusive access throughout. A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final mark is reported full and the position does not show it on the tape. On failure during recovery the head can have moved and the tape may lack its final mark.
 
 Raises: IOError, CatchableError, CatchableError, TapeFullError.
 

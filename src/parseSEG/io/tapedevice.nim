@@ -43,6 +43,9 @@ type
     ## history it needs.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
     writeRun: TapeWriteRun
+    positionLost: bool
+      ## The drive reported a reset or another tape, and nothing has brought the head to a known
+      ## place since. Outlives `writeRun`, which every read and move starts anew.
 
 method readBlock*(d: TapeDevice; buf: var openArray[byte]; n: var int): RecordKind {.
     base, raises: [CatchableError].} =
@@ -100,6 +103,8 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## device, or if a block and a mark both failed and one of them can be on the tape.
   ## So the first file of a run is not ended when its own closing mark raised the
   ## error: that file stays on the tape as it is, and it can be whole.
+  ## Raises `IOError` before writing, too, if the drive reported a reset or a changed tape and
+  ## nothing has brought the head to a known place since.
   ## It always refuses a device derived straight from `TapeDevice`, which has no write
   ## history, whatever is on its tape.
   ## Do not close the interrupted writer first: its closing mark makes the cut file look
@@ -108,6 +113,8 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final
   ## mark is reported full and the position does not show it on the tape. On failure during
   ## recovery the head can have moved and the tape may lack its final mark.
+  if dev.positionLost:
+    raise newException(IOError, dev.name & ": " & LostPositionRefusal)
   let run = dev.writeRun
   if run.mark <= 0 or not run.full:
     raise newException(IOError, dev.name & (if run.fullMarks > 0:
