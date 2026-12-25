@@ -5,7 +5,8 @@
 ### Added
 
 - `allCrs` gives every coordinate reference system a file states, and which of them `crs`
-  takes; `parseAllCrs` does the same for a CRS text. Both give a `CrsList`.
+  takes; `parseAllCrs` does the same for a CRS text. Both give a `CrsList`,
+  whose `truncated` says that the list ends early.
 - `CoordinateReference.horizontalName` is the name of a compound system's horizontal part,
   where a Location Data stanza (`Horizontal CRS name`) or a P1/11 record gives it.
 - Tape writes report a full or write-protected medium with `TapeFullError` and

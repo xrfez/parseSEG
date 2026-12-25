@@ -87,6 +87,11 @@ type
       ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
       ## it takes none. `crs` may add a vertical datum that another system
       ## states, which the entry here does not have.
+    truncated*: bool
+      ## The list ends early, so the texts may state systems it lacks: they
+      ## state more than `MaxCrsSystems`, or many P1/11 CRSs share the datum
+      ## of one base CRS and its copies would be larger than the text itself.
+      ## `chosen` is listed all the same: last, when it is stated after the cut.
 
 const MaxCrsSystems* = 64
   ## The most systems a `CrsList` holds, so that a damaged file cannot make
@@ -412,21 +417,22 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool]
   if pending.len > 0: addKey(pending) # the text ends in a continuation
   close()
 
-proc fromStanzas(text: string, own: var CoordinateReference): CoordinateReference =
-  # The stanza the coordinates are in: the first projected one, else the
-  # first compound, geographic or other one that names a CRS; `own` is it as
-  # stated, the result has a vertical datum named in any stanza filled in.
+proc chosen(ch: var StanzaChoice): CoordinateReference =
+  # The stanza the coordinates are in, as stated: the first projected one,
+  # else the first compound, geographic or other one that names a CRS.
   result = CoordinateReference() # the field defaults: NaN, not 0
-  var ch = StanzaChoice()
-  for s in stanzas(text): ch.take(s.value)
   var main = -1
   for slot in 0 .. 3:
     if main < 0 and ch.havePreferred[slot]: main = slot
   if main >= 0: result = move ch.preferred[main]
   elif ch.haveKnown: result = move ch.firstKnown
-  else: return
-  own = result
-  if result.verticalDatum.len == 0 and ch.verticalDatum.len > 0:
+
+proc fromStanzas(text: string): CoordinateReference =
+  # The chosen stanza, with a vertical datum named in any stanza filled in.
+  var ch = StanzaChoice()
+  for s in stanzas(text): ch.take(s.value)
+  result = ch.chosen
+  if result.known and result.verticalDatum.len == 0 and ch.verticalDatum.len > 0:
     result.verticalDatum = ch.verticalDatum
     result.verticalEpsg = ch.verticalEpsg
 
@@ -451,9 +457,7 @@ proc parseCrsText*(text: string): CoordinateReference =
   ## A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut
   ## into lines first; `crs(SeismicFile)` does so.
   if text.isP1_11: fromP1_11(text)
-  else:
-    var own = CoordinateReference()
-    fromStanzas(text, own)
+  else: fromStanzas(text)
 
 # -------------------------------------------------------------------- all --
 
@@ -479,35 +483,45 @@ func indexOf(list: CrsList, c: CoordinateReference): int =
     if same(s, c): return i
 
 proc add(list: var CrsList, c: CoordinateReference) =
-  if c.known and list.systems.len < MaxCrsSystems and list.indexOf(c) < 0:
-    list.systems.add c
+  # A list that is cut stays as it is.
+  if not list.truncated and c.known and list.indexOf(c) < 0:
+    if list.systems.len < MaxCrsSystems: list.systems.add c
+    else: list.truncated = true
 
-proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs]) =
-  # Only the first `MaxCrsSystems` CRS numbers: each may copy the datum of
-  # one base CRS, so reading every number of a hostile text could take
-  # quadratic time.
-  var read = 0
+func sharedLen(crss: OrderedTable[int, P1Crs], n: int): int =
+  # The bytes of text that `system(n)` copies from the base CRS of CRS `n`.
+  result = 0
+  if not crss[n].hasDatum:
+    let base = crss[n].base
+    if base in crss:
+      result = crss[base].datum.name.len + crss[base].datum.ellipsoid.len +
+        crss[base].datum.semiMajorAxisUnit.len + crss[base].datum.primeMeridian.len
+
+proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs], textLen: int) =
+  # Any number of CRSs may name one base CRS. The copies of its datum, also
+  # those for a system listed already, are held to the text's length: more
+  # would take memory and time quadratic in it.
+  var copied = 0
   for n in crss.keys:
-    if read < MaxCrsSystems: list.add crss.system(n)
-    inc read
+    copied += crss.sharedLen(n)
+    if copied > textLen: list.truncated = true
+    else: list.add crss.system(n)
 
 proc read(list: var CrsList, text: string): CoordinateReference =
   # Adds the systems of one text; returns the one `parseCrsText` takes of
   # it, as it is listed.
-  result = CoordinateReference()
-  let crss = readP1_11(text)
   let p1 = text.isP1_11
+  let crss = if p1: readP1_11(text) else: initOrderedTable[int, P1Crs]()
+  var ch = StanzaChoice()
   var p1Added = false
   for s in stanzas(text):
     if s.afterP1 and not p1Added:
-      list.addP1_11(crss)
+      list.addP1_11(crss, text.len)
       p1Added = true
     list.add s.value
-  if not p1Added: list.addP1_11(crss)
-  if not p1:
-    discard fromStanzas(text, result)
-  elif crss.len > 0:
-    result = crss.system(crss.mainCrs)
+    if not p1: ch.take(s.value)
+  if not p1Added: list.addP1_11(crss, text.len)
+  result = if crss.len > 0: crss.system(crss.mainCrs) else: ch.chosen
 
 proc parseAllCrs*(texts: varargs[string]): CrsList =
   ## Every coordinate reference system the CRS texts state (the stanzas and
@@ -519,7 +533,8 @@ proc parseAllCrs*(texts: varargs[string]): CrsList =
   ## stated; the parts of a P1/11 compound one are systems of the list by
   ## their own records, and where `parseCrsText` gives its horizontal part,
   ## `chosen` is that part. One that gives nothing is left out. Nothing is
-  ## looked up or corrected. Linear in the texts' length.
+  ## looked up or corrected. Linear in the texts' length, in time and in
+  ## memory: a list that would grow past that ends early (`truncated`).
   result = CrsList()
   var taken = CoordinateReference()
   for i, text in texts:
@@ -527,6 +542,7 @@ proc parseAllCrs*(texts: varargs[string]): CrsList =
     if i == 0: taken = c
   if taken.known:
     result.chosen = result.indexOf(taken)
-    if result.chosen < 0: # stated after the list was full
-      result.systems[^1] = taken
+    if result.chosen < 0: # stated after the list was cut
+      if result.systems.len == MaxCrsSystems: result.systems.setLen MaxCrsSystems - 1
+      result.systems.add taken
       result.chosen = result.systems.high

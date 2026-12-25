@@ -175,6 +175,10 @@ CrsList = object
   chosen*: int = -1 ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
                     ## it takes none. `crs` may add a vertical datum that another system
                     ## states, which the entry here does not have.
+  truncated*: bool ## The list ends early, so the texts may state systems it lacks: they
+                   ## state more than `MaxCrsSystems`, or many P1/11 CRSs share the datum
+                   ## of one base CRS and its copies would be larger than the text itself.
+                   ## `chosen` is listed all the same: last, when it is stated after the cut.
 ```
 
 The coordinate reference systems that CRS texts state (`parseAllCrs`, `allCrs(SeismicFile)`).
@@ -253,7 +257,7 @@ Raises: ValueError, KeyError.
 proc parseAllCrs(texts: varargs[string]): CrsList
 ```
 
-Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS). A compound one is listed as stated; the parts of a P1/11 compound one are systems of the list by their own records, and where `parseCrsText` gives its horizontal part, `chosen` is that part. One that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length.
+Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS). A compound one is listed as stated; the parts of a P1/11 compound one are systems of the list by their own records, and where `parseCrsText` gives its horizontal part, `chosen` is that part. One that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length, in time and in memory: a list that would grow past that ends early (`truncated`).
 
 Raises: ValueError, KeyError.
 

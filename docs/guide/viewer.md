@@ -134,6 +134,7 @@ let stated = f.allCrs
 for i, c in stated.systems:
   echo (if i == stated.chosen: "* " else: "  "), c.name, " ", c.epsg
 doAssert stated.systems.len == 1 and stated.chosen == 0
+doAssert not stated.truncated # true for a list that ends early (a damaged file)
 
 doAssert f.gathers.len == 1 and f.channelSets.len == 4 and s.crsFormat == ctStanza
 ```

@@ -16,9 +16,13 @@
 ##
 ## Every stated system (`parseAllCrs`, `allCrs`): seen failing with `same`
 ## taking NaN as unequal to NaN (the same system listed twice), with the cap
-## of `add` removed, with every CRS number of a P1/11 text read, with the
-## chosen system not put back into a full list, and with `allCrs` reading the
-## first stanza only.
+## of `add` removed, with the chosen system not put back into a full list, and
+## with `allCrs` reading the first stanza only. A list that ends early
+## (`truncated`): seen failing with the copies of a shared datum not counted
+## (647 MiB for 8 MiB of text), with systems added after the cut, with the datum
+## counted for a CRS that has its own, with `truncated` not set at the cap,
+## and with the chosen system put in the last one's place though the list has
+## room, or added to a full one.
 ##
 ## A compound system: seen failing with a stanza and a P1/11 one given as
 ## their horizontal part, with `horizontalName` not read from either, with
@@ -108,6 +112,20 @@ proc checkFile(bytes: seq[byte], path: string, want: seq[string], chosen: int) =
       if chosen >= 0: doAssert f.crs.name == want[chosen]
       else: doAssert not f.crs.known
 
+proc sharedParameters(size: int): string =
+  ## 62 compound CRSs over one projected CRS with `size` bytes of parameters.
+  result = "HC,1,4,0,CRS,1,32040,1,projected,TX SC\n"
+  for i in 2 .. 63:
+    result.add "HC,1,4,0,CRS," & $i & ",,7,compound,c" & $i & "\nHC,1,4,1,H," & $i & ",1,32040,TX\n"
+  while result.len < size: result.add "HC,1,5,2,False easting,1,8806,500000,1,metre\n"
+
+proc sharedDatum(size, count: int, kind = "1,projected"): string =
+  ## `count` CRSs over one base CRS with a datum name of `size` bytes.
+  result = "HC,1,4,0,CRS,1,4267,2,geographic 2D,base\nHC,1,4,4,Datum,1,6267," &
+    repeat('d', size) & "\n"
+  for i in 2 .. count + 1:
+    result.add "HC,1,4,0,CRS," & $i & ",," & kind & ",p" & $i & "\nHC,1,4,3,Base," & $i & ",1\n"
+
 proc main*() =
   let tmp = scratchDir("parseseg_tcrs")
 
@@ -131,6 +149,27 @@ proc main*() =
       doAssert parseAllCrs(repeat("((\n", 2_000_000)).systems.len == 0
       doAssert parseAllCrs(text).systems.len == 0
       doAssert getMaxMem() - before3 < 16 shl 20
+
+  block list_memory_is_bounded:
+    # A part or a datum that many P1/11 systems share is not copied for each:
+    # the list costs at most twice what one system of the text costs.
+    when not defined(useMalloc):
+      template check(what: string, one, all: untyped) =
+        let before = getOccupiedMem()
+        doAssert one.known
+        let single = getMaxMem() - before
+        doAssert all.systems.len > 0
+        let list = getMaxMem() - before
+        doAssert list <= 2 * single, what & ": " & $(list shr 10) & " KiB for the list, " &
+          $(single shr 10) & " KiB for one"
+      # Rising sizes: the high-water mark is of the whole process.
+      let parameters = sharedParameters(1 shl 20)
+      check("parameters", parseCrsText(parameters), parseAllCrs(parameters))
+      var f = openSeismicBytes(segyFile(2, 1, [("OGP", "P1/11", sharedParameters(2 shl 20))]), "m")
+      check("file", f.crs, f.allCrs)
+      f.close()
+      let datum = sharedDatum(8 shl 20, 62)
+      check("datum", parseCrsText(datum), parseAllCrs(datum))
 
   block p1_11_records:
     let c = parseCrsText(p111)
@@ -619,12 +658,46 @@ proc main*() =
     records.add "HC,1,4,0,CRS,201,32631,1,projected,late\n"
     let p = parseAllCrs(records)
     doAssert p.systems.len == MaxCrsSystems and p.systems[p.chosen].name == "late"
-    # Only the first `MaxCrsSystems` CRS numbers are read.
+    doAssert l.truncated and p.truncated
+    # A full list that lacks nothing is whole, and so is an empty one.
+    var full = ""
+    for i in 1 .. MaxCrsSystems: full.add "((\nCRS name = n" & $i & "\n"
+    let whole = parseAllCrs(full & "((\nCRS name = n1\n")
+    doAssert whole.systems.len == MaxCrsSystems and not whole.truncated
+    doAssert parseAllCrs(full & "((\nCRS name = x\n").truncated
+    doAssert not parseAllCrs("").truncated and not parseAllCrs(p111).truncated
+    # Copies of a shared datum end the list before they outgrow the text.
+    let shared = parseAllCrs(sharedDatum(100_000, 62))
+    doAssert shared.truncated and shared.names == @["base", "p2"] and shared.chosen == 1,
+      $shared.names
+    doAssert shared.systems[1].datum.name.len == 100_000
+    # The chosen system is listed all the same, after the others.
+    let geographic = sharedDatum(100_000, 9, "2,geographic 2D")
+    let last = parseAllCrs(geographic & "HC,1,4,0,CRS,99,32040,1,projected,last\n",
+      "HC,1,4,0,CRS,1,7,1,projected,other text\n")
+    doAssert last.truncated and last.names == @["base", "p2", "last"], $last.names
+    doAssert last.chosen == 2
+    # A list cut in a later text keeps the first one's choice.
+    let later = parseAllCrs(p111Two, sharedDatum(100_000, 9))
+    doAssert later.truncated and later.chosen == 1 and later.names ==
+      @["WGS 84", "WGS 84 / UTM zone 32N", "base", "p2"], $later.names
+    # Nothing is listed after the cut, whether of the same text or the next.
+    let after = parseAllCrs(sharedDatum(100_000, 9) & "((SEG: b))\n" & stanzaUtm, p111Two)
+    doAssert after.truncated and after.names == @["base", "p2"], $after.names
+    # A CRS with a datum of its own copies nothing.
+    var own = sharedDatum(100_000, 9)
+    for i in 2 .. 10: own.add "HC,1,4,4,Datum," & $i & ",6326,own\n"
+    doAssert parseAllCrs(own).systems.len == 10 and not parseAllCrs(own).truncated
+    # Small shared datums are copied for every system.
+    let small = parseAllCrs(sharedDatum(30, 62))
+    doAssert small.systems.len == 63 and not small.truncated
+    doAssert small.systems[62].datum.name.len == 30
+    # Every CRS number is read, not only the first `MaxCrsSystems`.
     var same = ""
     for i in 1 .. 200:
       same.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D," & (if i == 100: "other" else: "one") &
         "\n"
-    doAssert parseAllCrs(same).names == @["one"]
+    doAssert parseAllCrs(same).names == @["one", "other"]
 
   block every_system_of_a_segy_file:
     let location = "Location Data ver 1.0"
@@ -636,10 +709,13 @@ proc main*() =
       ("SEG", location, second)]), tmp / "r21.sgy",
       @["WGS 84", "WGS 84 / UTM zone 32N", "WGS 84 / UTM zone 31N", "WGS 84 geographic"], 1)
     checkFile(segyFile(2, 1, []), tmp / "none.sgy", @[], -1)
+    checkFile(segyFile(2, 1, [("OGP", "P1/11", sharedDatum(5000, 9))]), tmp / "shared.sgy",
+      @["base", "p2"], 1)
 
   block every_system_of_a_segd_file:
     for (crs, want, chosen) in [(p111Compound,
-        @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], 1), ("", @[], -1)]:
+        @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], 1),
+        (sharedDatum(5000, 9), @["base", "p2"], 1), ("", @[], -1)]:
       let path = tmp / "crs.sgd"
       var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
         units: (if crs.len > 0: cuMeters else: cuUnknown), crsText: crs, time: 1_709_273_228.0,
