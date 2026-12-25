@@ -8,7 +8,7 @@
 ## Seen failing with the zero set start check removed: the 2.5 ms subset raised
 ## "trace 1 states its own shot".
 
-import std/[assertions, os, strutils]
+import std/[assertions, options, os, strutils]
 
 import parseSEG
 import parseSEG/common/diagnostics
@@ -753,7 +753,7 @@ proc makeSubsetRec(rev3: bool, ns: int, nA = 3, nB = 2, skew = false,
     t.extensions = newSeq[byte](32)
     for i in 0 ..< 32: t.extensions[i] = byte(17 * k + i)
     if stamp and rev3:
-      t.extensions = @(SegdTimestampHeader(timeZeroOfData: 777 + k, blockType: 0x42).encoded)
+      t.extensions = @(SegdTimestampHeader(timeZeroOfData: 777, blockType: 0x42).encoded)
     var vals = newSeq[float64](ns)
     for i in 0 ..< ns: vals[i] = float64((i * (k + 2)) mod 11 - 5) * 0.125
     t.samples = newSeq[byte](dataBytes(fmt, ns))
@@ -1140,6 +1140,13 @@ proc mainNine*() =
         q.copyBytes(kk1.offset, kk1.headerBytes).toOpenArray(52, 83))
       doAssert abs(timestampToUnix(ts1.timeZeroOfData) - 1_700_000_000.0) < 1e-5
 
+proc stampAt(t: var SegdTrace, stamp: int64) =
+  t.extensions = @(SegdTimestampHeader(timeZeroOfData: stamp, blockType: 0x42).encoded)
+
+func fnv(bytes: openArray[byte]): uint32 =
+  result = 2_166_136_261'u32
+  for b in bytes: result = (result xor uint32(b)) * 16_777_619'u32
+
 proc patchedSum(kind: string): uint32 =
   ## A hash of a subset of two output records with new times: a source record whose
   ## traces do not state their own shot, set 1 starting at 0 and set 2 at 2.5 ms.
@@ -1150,6 +1157,8 @@ proc patchedSum(kind: string): uint32 =
     let late = addr d.record.scanTypes[0].descriptorsRev3[1]
     late.startTime = 2500
     late.endTime = 10500
+    if kind == "stamp": # one shot: set 2's traces start 2.5 ms after set 1's
+      for i in 3 .. 4: d.traces[i].stampAt(777 + 2500)
   else:
     for c in d.record.scanTypes[0].descriptors.mitems: c.traceHeaderExtensions = 3
     for t in d.traces.mitems:
@@ -1170,8 +1179,7 @@ proc patchedSum(kind: string): uint32 =
       (@[4], SubsetPatch(fileNumber: 20000, time: 1_433_116_799.25))]:
     w.startSubset(f, kept, patch)
     for k in kept: w.writeTrace(f, k, x, k)
-  result = 2_166_136_261'u32
-  for b in w.finishBytes(): result = (result xor uint32(b)) * 16_777_619'u32
+  result = fnv(w.finishBytes())
   f.close()
 
 proc mainTen*() =
@@ -1241,6 +1249,142 @@ proc mainTen*() =
     doAssert got.firstSampleUs.get == 1_709_274_228_252_500'i64
     doAssert got.t0Ms == 2.5
 
+const
+  Stamp = 1_474_994_765_504_000'i64 ## `makeSubsetRec`'s record time zero, GPS microseconds.
+  NewTime = 1_700_000_123.5
+
+proc stampedRecord(stamps: array[5, int64], minor = 0'u8, lateUs = 0'i32): seq[byte] =
+  ## A Rev 3 record whose traces have these Timestamps and state no shot. Traces 0..2
+  ## are in set 1, which starts at 0, traces 3..4 in set 2, which starts at `lateUs`.
+  var d = makeSubsetRec(true, 8, stamp = true)
+  d.record.revision.minor = minor
+  d.record.gh2Rev3.revisionMinor = minor
+  let late = addr d.record.scanTypes[0].descriptorsRev3[1]
+  late.startTime = lateUs
+  late.endTime += lateUs
+  for i, t in d.traces.mpairs: t.stampAt(stamps[i])
+  let mem = openMemSink("stamped")
+  discard writeSegd(mem, SegdData(records: @[d]))
+  result = mem.takeBytes()
+
+proc subsetBytes(raw: seq[byte], kept: openArray[int], patch: SubsetPatch): seq[byte] =
+  var f = openSeismicBytes(raw, "stamped")
+  defer: f.close()
+  let x = f.readTraces(0 ..< f.len, float32)
+  var w = openSeismicWriterBytes(f, "patched")
+  w.startSubset(f, kept, patch)
+  for k in kept: w.writeTrace(f, k, x, k)
+  result = w.finishBytes()
+
+proc checkRefused(raw: seq[byte], kept: openArray[int], part: string, disk = "") =
+  ## A new time for `kept` is refused at the first trace, in words that hold `part`; the
+  ## writer then writes the whole record, and its output is the source's bytes alone.
+  ## `disk`: a path stem, to read and write files instead of memory.
+  var f: SeismicFile
+  if disk.len > 0:
+    writeFile(disk & ".sgd", raw)
+    f = openSeismic(disk & ".sgd")
+  else:
+    f = openSeismicBytes(raw, "stamped")
+  defer: f.close()
+  let x = f.readTraces(0 ..< f.len, float32)
+  var w = if disk.len > 0: openSeismicWriter(disk & "_out.sgd", f)
+    else: openSeismicWriterBytes(f, "patched")
+  w.startSubset(f, kept, SubsetPatch(time: NewTime))
+  var msg = "accepted"
+  try: w.writeTrace(f, kept[0], x, kept[0])
+  except ValueError as e: msg = e.msg
+  doAssert part in msg and "SubsetPatch.time" in msg, msg
+  w.startSubset(f, [0, 1, 2, 3, 4])
+  for k in 0 .. 4: w.writeTrace(f, k, x, k)
+  if disk.len > 0:
+    doAssert not w.close().isFatal
+    doAssert readBytes(disk & "_out.sgd") == raw
+    var g = openSeismic(disk & "_out.sgd")
+    defer: g.close()
+    doAssert g.len == 5 and g.readTraces(0 ..< g.len, float32) == x
+  else:
+    doAssert w.finishBytes() == raw
+
+proc mainEleven*() =
+  ## A new record time needs kept traces whose Timestamps agree on one shot.
+  ## Seen failing before the check: the gather of three shots was accepted, and all
+  ## three traces got one Timestamp. The sums are those of the writer without the check.
+  ## Seen failing with a part of the check removed: with the new time not asked for, a copy
+  ## without one was refused; with the set start left out, "two set starts" was.
+  let tmp = scratchDir("parseseg_twritelikesegd_shots")
+  const Second = 1_000_000'i64
+  let gather = [Stamp, Stamp + Second, Stamp + 2 * Second, Stamp, Stamp]
+  for minor in [0'u8, 1]:
+    let raw = stampedRecord(gather, minor)
+    checkRefused(raw, [0, 1, 2], "trace 1 of ")
+    checkRefused(raw, [0, 1, 2], "trace 1 of ", disk = tmp / ("gather" & $minor))
+    checkRefused(raw, [0, 2, 3], "trace 2 of ")
+
+  block one_shot:
+    # Only the kept traces count: 0, 3 and 4 start together.
+    let equal = subsetBytes(stampedRecord(gather), [0, 3, 4], SubsetPatch(time: NewTime))
+    doAssert fnv(equal) == 506_660_294'u32, "equal instants: " & $fnv(equal)
+    let late = [Stamp, Stamp, Stamp, Stamp + 2500, Stamp + 2500]
+    let two = subsetBytes(stampedRecord(late, lateUs = 2500), [0, 1, 2, 3, 4],
+      SubsetPatch(time: NewTime))
+    doAssert fnv(two) == 1_961_058_702'u32, "two set starts: " & $fnv(two)
+
+  block set_start_counts:
+    # Equal Timestamps, but set 2 starts 2.5 ms later: its shot is another one.
+    checkRefused(stampedRecord([Stamp, Stamp, Stamp, Stamp, Stamp], lateUs = 2500), [0, 3],
+      "trace 3 of ")
+
+  block extreme_stamps:
+    # A difference beyond int64 is a refusal, not an overflow.
+    # Seen failing with a checked subtraction: OverflowDefect.
+    const Low = low(int64)
+    checkRefused(stampedRecord([Low, Low, Low, Low, Low], lateUs = 2500), [0, 3], "trace 3 of ")
+
+  block no_room_for_a_timestamp:
+    # Seen failing with the header length unchecked: IndexDefect.
+    var d = makeSubsetRec(true, 8)
+    for c in d.record.scanTypes[0].descriptorsRev3.mitems: c.traceHeaderExtensions = 0
+    for t in d.traces.mitems:
+      t.header.traceHeaderExtensions = 0
+      t.ext1Rev3 = none(SegdTraceHeaderExt1Rev3)
+      t.extensions = @[]
+    computeRev3Sizes(d.record, d.traces)
+    let mem = openMemSink("bare")
+    discard writeSegd(mem, SegdData(records: @[d]))
+    let bare = subsetBytes(mem.takeBytes(), [0, 1], SubsetPatch(time: NewTime))
+    doAssert fnv(bare) == 1_190_331_636'u32, "bare headers: " & $fnv(bare)
+
+  block another_file_between:
+    # Only the trace that begins the subset is checked. Seen failing with every trace
+    # checked: IndexDefect, for the second record of a file that has one.
+    let raw = stampedRecord([Stamp, Stamp, Stamp, Stamp, Stamp])
+    var one = openSeismicBytes(raw, "one record")
+    defer: one.close()
+    var twice = openSeismicWriterBytes(one, "two records")
+    let row = newSeq[float32](8)
+    for i in 0 .. 1:
+      twice.startSubset(one, [0, 1])
+      for k in 0 .. 1: twice.writeTrace(one, k, row)
+    var two = openSeismicBytes(twice.finishBytes(), "two records")
+    defer: two.close()
+    var w = openSeismicWriterBytes(two, "patched")
+    w.startSubset(two, [2, 3], SubsetPatch(time: NewTime))
+    w.writeTrace(two, 2, row)
+    var msg = ""
+    try: w.writeTrace(one, 1, row)
+    except ValueError as e: msg = e.msg
+    doAssert "is incomplete" in msg, msg
+    w.writeTrace(two, 3, row)
+    doAssert w.finishBytes().len > 0
+
+  block no_new_time:
+    let raw = stampedRecord(gather)
+    doAssert subsetBytes(raw, [0, 1, 2, 3, 4], SubsetPatch()) == raw
+    let named = subsetBytes(raw, [0, 1, 2], SubsetPatch(fileNumber: 77,
+      headers: @[headerOverride("gh1.manufacturerCode", 33)]))
+    doAssert fnv(named) == 3_241_173_391'u32, "file number and headers: " & $fnv(named)
+
 proc main*() =
   mainOne()
   mainTwo()
@@ -1252,5 +1396,6 @@ proc main*() =
   mainEight()
   mainNine()
   mainTen()
+  mainEleven()
 
 when isMainModule: main()

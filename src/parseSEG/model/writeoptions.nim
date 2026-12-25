@@ -41,6 +41,13 @@ type
       ## if the input trace states its shot time before geometry write-back.
       ## The error names the trace. No bytes of the record are written.
       ##
+      ## The other kept Rev 3 traces with a Timestamp must belong to one shot:
+      ## the Timestamp minus the channel set's start is the same for all.
+      ## Otherwise the first `writeTrace` of the subset raises `ValueError`
+      ## naming the first trace that differs, and leaves no record. An override
+      ## of `timestamp.timeZeroOfData` does not change this. The check reads
+      ## the headers of all kept traces once.
+      ##
       ## The first timing word and other block times stay as stored. Override
       ## a nonzero first timing word if sample zero should match the Timestamp.
     headers*: seq[HeaderOverride]

@@ -602,6 +602,43 @@ proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
   s.nextTrace = s.recFirst
   s.recFormat = fOut
 
+const TraceExtensionsAt = SegdTraceHeaderSize + SegdBlockSize
+  ## Where a Rev 3 trace's blocks after Trace Header Extension #1 start in its header bytes.
+
+proc statesOwnShot(rec: SegdRecord, e: TraceEntry, extensions: openArray[byte]): bool =
+  # The reader takes the trace's shot from its own headers. A set start other than
+  # zero is the delay instead: no source time is read then.
+  rec.startTimeMs(int(e.scanType), e.channelSetIndex) == 0 and
+    traceShotTime(extensions, rec.gh3.timeZero).isSome
+
+proc checkNewTime(s: var WriterState, src: SeismicFile) =
+  # Refuses a new time that would be wrong for the subset just begun. Reads the kept
+  # traces' headers into `s.hdr`, and only in Rev 3 with a new time.
+  template rec: untyped = src.index.segdRecords[s.recIndex]
+  if rec.isRev3 and not s.subPatch.time.isNaN:
+    var first = -1
+    var firstShot = 0'i64
+    for k in s.likeKept:
+      let e = src.index.entries[k]
+      if int(e.headerBytes) >= TraceExtensionsAt + SegdBlockSize:
+        s.copyTemplateHeaders(src, k, SegdTraceHeaderSize)
+        let at = findBlock(s.hdr.toOpenArray(TraceExtensionsAt, s.hdr.high), TimestampBlockType)
+        # A trace that states its own shot is refused when it is written.
+        if at >= 0 and
+            not rec.statesOwnShot(e, s.hdr.toOpenArray(TraceExtensionsAt, s.hdr.high)):
+          let b = TraceExtensionsAt + at
+          let stamp = decodeBlock[SegdTimestampHeader](
+            s.hdr.toOpenArray(b, b + SegdBlockSize - 1)).timeZeroOfData
+          let start = rec.scanTypes[int(e.scanType)].descriptorsRev3[e.channelSetIndex].startTime
+          let shot = stamp -% int64(start) # wraps: the file may hold any Timestamp
+          if first < 0:
+            first = k
+            firstShot = shot
+          elif shot != firstShot:
+            refuse("SubsetPatch.time: trace " & $k & " of " & src.path & " belongs to another " &
+              "shot than trace " & $first & " (its Timestamp minus its channel set's start " &
+              "differs): one new time does not fit both")
+
 const NoVendorMaps = VendorRegistry()
 
 proc vendorOverride(t: var SegdTrace, o: HeaderOverride, field: string,
@@ -710,11 +747,10 @@ proc writeSegd*[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
   s.copyTemplateHeaders(src, trace, SegdTraceHeaderSize)
   template rec: untyped = src.index.segdRecords[r]
   # Read only the original extensions, and only where the reader uses source time.
-  let extAt = min(s.hdr.len, SegdTraceHeaderSize + SegdBlockSize)
+  let extAt = min(s.hdr.len, TraceExtensionsAt)
   let ownShot = rec.isRev3 and not s.subPatch.time.isNaN and
     (s.subset.len > 0 or s.likeKept.len > 0) and
-    rec.startTimeMs(int(e.scanType), e.channelSetIndex) == 0 and
-    traceShotTime(s.hdr.toOpenArray(extAt, s.hdr.high), rec.gh3.timeZero).isSome
+    rec.statesOwnShot(e, s.hdr.toOpenArray(extAt, s.hdr.high))
   if keys != nil: s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
   var t = loadSegdTrace(src, trace, rec, s.hdr)
   # A finished subset record ends when a trace that starts a record comes.
@@ -732,6 +768,7 @@ proc writeSegd*[T: SampleType](s: var WriterState, src: SeismicFile, trace: int,
     s.recIndex == r
   var flip = false
   try:
+    if begun: s.checkNewTime(src)
     if s.likeKept.len > 0:
       # A subset record: its traces in the listed order, one count per channel set.
       if not sameRec:

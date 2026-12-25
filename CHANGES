@@ -16,6 +16,13 @@
   (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
   last section with what the tape should hold before writing.
 
+### Changed
+
+- `SubsetPatch.time` is refused for a SEG-D Rev 3 subset whose traces belong to different
+  shots, also when they do not state them: the first `writeTrace` raises `ValueError` naming
+  the first trace whose Timestamp minus its channel set's start differs. Before, every trace
+  got the same time and the spacing between the shots was lost.
+
 ## 0.30.0
 
 ### Added
