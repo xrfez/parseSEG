@@ -5581,7 +5581,7 @@ Raises nothing.
 proc crs(f: SeismicFile): CoordinateReference
 ```
 
-The coordinate reference system `crsText` gives, as values: the CRS, its datum and ellipsoid, the map projection and the vertical datum (`parseCrsText`). Unknown (`known` false) when the file has no CRS text or it gives none of these; nothing is looked up. Works on a closed file. A SEG-Y Rev 0/1 Location Data stanza is read by its 80-column cards too (a line ends at every 80th column), as Rev 1 writes them without line ends.
+The coordinate reference system `crsText` gives, as values: the CRS, its datum and ellipsoid, the map projection and the vertical datum (`parseCrsText`). Unknown (`known` false) when the file has no CRS text or it gives none of these; nothing is looked up. Works on a closed file. A SEG-Y Rev 0/1 Location Data stanza is read by its 80-column cards too (a line ends at every 80th column), as Rev 1 writes them without line ends. Of a SEG-Y file with several CRS stanzas only the first is read (within it a projected system comes before a compound or geographic one); `allCrs` gives the others.
 
 Raises: ValueError, KeyError.
 

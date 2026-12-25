@@ -183,6 +183,9 @@ proc crs*(f: SeismicFile): CoordinateReference =
   ## A SEG-Y Rev 0/1 Location Data stanza is read by its 80-column cards too
   ## (a line ends at every 80th column), as Rev 1 writes them without line
   ## ends.
+  ## Of a SEG-Y file with several CRS stanzas only the first is read (within
+  ## it a projected system comes before a compound or geographic one);
+  ## `allCrs` gives the others.
   if f.kind == skSegy:
     let i = f.index.segy.segyCrsStanza
     if i >= 0:
