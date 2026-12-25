@@ -10,7 +10,7 @@ import std/[monotimes, times, os, strformat]
 import parseSEG
 
 const
-  exampleDir = currentSourcePath().parentDir / ".." / "SEG Spec" / "exampleFiles"
+  exampleDir = currentSourcePath().parentDir / ".." / "exampleFiles"
   Runs = 5
 
 template best(body: untyped): float =

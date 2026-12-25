@@ -9,7 +9,7 @@ import parseSEG
 
 import ./utils/testutils
 
-const ex = currentSourcePath().parentDir / ".." / "SEG Spec" / "exampleFiles"
+const ex = exampleDir
 
 var tmp: typeof(scratchDir("parseseg_theadernif"))
 

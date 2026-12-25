@@ -10,7 +10,7 @@ import parseSEG/io/diskio
 import parseSEG/segd/[reader, writer]
 
 const
-  dir = currentSourcePath().parentDir / ".." / "SEG Spec" / "exampleFiles"
+  dir = currentSourcePath().parentDir / ".." / "exampleFiles"
   src = dir / "00000151_12900_11300.sgd"
   dst = dir / "inova_rev30_5traces.sgd"
 

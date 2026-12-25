@@ -7,9 +7,8 @@ import parseSEG/common/diagnostics
 import ../../tools/demofiles
 
 const
-  exampleDir* = currentSourcePath().parentDir.parentDir.parentDir / "SEG Spec" /
-    "exampleFiles"
-    ## The sample files (`SEG Spec/exampleFiles`). They are not in the public
+  exampleDir* = currentSourcePath().parentDir.parentDir.parentDir / "exampleFiles"
+    ## The sample files (`exampleFiles/`). They are not in the public
     ## repository (their redistribution rights are unknown): tests that need
     ## them skip when they are missing (`haveSamples`, `sampleBlock`).
   sampleNames* = ["63.sgd", "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy",

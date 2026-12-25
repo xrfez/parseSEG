@@ -561,7 +561,7 @@ proc main*() =
     # Task 13.2 (review R2-3): ids come from one table, not from the groups;
     # they must still number the groups in order of first appearance.
     for name in ["inova_rev30_5traces.sgd", "BO_3D-Inglewood_rev21_v7.sgy", "63.sgd"]:
-      let p = currentSourcePath().parentDir / ".." / "SEG Spec" / "exampleFiles" / name
+      let p = exampleDir / name
       var f = openSeismic(p, keys = true)
       for span in [0 ..< f.len, (f.len div 2) ..< f.len, 0 .. -1]:
         let groups = f.componentGroups(span)

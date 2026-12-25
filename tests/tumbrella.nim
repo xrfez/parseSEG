@@ -6,6 +6,7 @@ import std/[algorithm, assertions, os, macros]
 import parseSEG
 
 import ./utils/srcnames
+import ./utils/testutils
 
 const privateDir = block:
   # Read at compile time, so opened by the build host: in a build for Windows
@@ -97,7 +98,7 @@ proc main*() =
     doAssert not compiles(ed.writeBytes(0'i64, [1'u8], "x", Location()))
 
   block copy_bytes_is_a_bounds_checked_copy:
-    const sample = currentSourcePath().parentDir.parentDir / "SEG Spec" / "exampleFiles" / "63.sgd"
+    const sample = exampleDir / "63.sgd"
     if fileExists(sample):
       var f = openSeismic(sample)
       doAssert not compiles(f.memory) and not compiles(f.unsafeMemory)

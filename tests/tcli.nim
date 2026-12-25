@@ -13,7 +13,7 @@ import ./utils/testutils
 
 const
   root = currentSourcePath().parentDir.parentDir
-  ex = root / "SEG Spec" / "exampleFiles"
+  ex = exampleDir
   inglewood = ex / "BO_3D-Inglewood_rev21_v7.sgy"
   s63 = ex / "63.sgd"
   inova = ex / "inova_rev30_5traces.sgd"
