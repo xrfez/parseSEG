@@ -279,4 +279,24 @@ proc main*() =
     let lost = convertSegdRevision(openMemorySource(same, "in.sgd"), sink, rev(2, 1), short)
     doAssert not lost.isFatal and lost.warnings.len == 1, $lost
 
+  block within_rev3_stamped_sets_keep_zero_times:
+    # Seen to fail: `withinRev3` without its test for start and end 0 gives
+    # these sets an end of 4000.
+    let sets = [@[start(4000), start(4000)], @[start(4000), start(8000)]]
+    proc check(path: string, log: DiagLog) =
+      doAssert log.warnings.len == 0, $log
+      doAssert not log.has("set to N x dt", sevInfo), $log
+      let r = readSegd(path).records[0]
+      for d in r.record.scanTypes[0].descriptorsRev3:
+        doAssert d.numSamples == Ns and d.startTime == 0 and d.endTime == 0, $d
+      doAssert delays(path) == @[4.0, 4.0, 4.0, 8.0], $delays(path)
+    for minor in 0..1:
+      check(dst, convert(record(sets, minor = uint8(1 - minor)), rev(3, minor)))
+    # The same on a stream without a scan.
+    let sink = openMemSink("out.sgd")
+    let log = convertSegdRevision(openMemorySource(bytes(record(sets)), "in.sgd"), sink,
+      rev(3, 1))
+    writeBytes(dst, sink.takeBytes())
+    check(dst, log)
+
 when isMainModule: main()
