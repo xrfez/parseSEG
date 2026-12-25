@@ -48,6 +48,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/model/traceindex](#parsesegmodeltraceindex): Trace index: a header-only walk over a SEG-Y, SEG-D or SEG-2 file that records where every trace lives, so a viewer or a processing job can read any trace range without loading the file.
 - [parseSEG/model/tracerows](#parsesegmodeltracerows): Zero-copy views of which trace each row of a block of samples is (`TraceRows`).
 - [parseSEG/model/writefile](#parsesegmodelwritefile): Writing a processed result "like" its input: the same standard, revision, byte order and headers, with new samples.
+- [parseSEG/private/writestate](#parsesegprivatewritestate): What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and its SEG-D part.
 - [parseSEG/seg2/headers](#parsesegseg2headers): SEG-2 header model (spec note `seg2.md` §2-§4): the File Descriptor Block (`Seg2File`), the Trace Descriptor Blocks (`Seg2Trace`) and their keyword strings, with typed getters for the standard keywords.
 - [parseSEG/seg2/reader](#parsesegseg2reader): SEG-2 reader (spec note `seg2.md` §2, §3, §6): parses the File Descriptor Block, the trace pointers and every Trace Descriptor Block of a SEG-2 file held in memory, and decodes Data Blocks, with every problem logged as a diagnostic.
 - [parseSEG/seg2/samples](#parsesegseg2samples): SEG-2 sample codecs on byte buffers (spec note `seg2.md` §4.4, §5).
@@ -6470,148 +6471,6 @@ SEG-D rule: records are written whole, and each record's traces in input order. 
 
 The output goes to a temporary file next to `path`, renamed when `close` succeeds. A writer dropped without `close`, or whose `close` raises, leaves no output file; nor does one whose `writeTrace` raised `IOError` (a full disk): it is closed, and its `close` raises `ValueError`. The per-standard writers validate as usual: spec-invalid output raises `SegFormatError` (see `segy/writer`, `segd/writer`, `seg2/writer`); a value the format cannot hold raises `SegFormatError` from the encoder and writes nothing. Caller errors (a trace out of range, another standard, a closed file, a broken SEG-D record rule) raise `ValueError`.
 
-### `HeaderOverride`
-
-```nim fragment
-HeaderOverride = object
-  name*: string ## `trace.<field>` or `ext1.<field>`, with the field names of the
-                ## header types (as `HeaderEditor.setTraceField`); SEG-2:
-                ## `trace.<KEYWORD>`, a trace string. SEG-D: `vendor.<field>`, a field
-                ## of a vendor header map in the trace's extension blocks (see
-                ## `useVendorMaps`); an integer value (`fvInt`) is passed exactly.
-                ## The binary file header of a SEG-Y output (`SegyOutputOptions.binaryOverrides`,
-                ## `binaryOverrides` of the like SEG-Y writers): `binary.<field>`.
-  value*: FieldValue         ## The value as stored (SEG-Y: before its scalar).
-```
-
-A header field to change in a trace written from a template trace (`writeTrace`'s `overrides`).
-
-### `SubsetPatch`
-
-```nim fragment
-SubsetPatch = object
-  fileNumber*: int64 = -1 ## The file number, 0..16777215 (-1 keeps it). It goes into General
-                          ## Header #1 (BCD up to 9999, else `FFFF` and the extended number),
-                          ## General Header #2 and the source headers' extended numbers, each
-                          ## trace header, and, in Rev 3, the file number of the Source
-                          ## Description blocks.
-  time*: float64 = NaN ## The record's time, UTC POSIX seconds, 1950 to 2049 (NaN keeps it).
-                                          ## General Header #1 holds whole seconds (the fraction is dropped there).
-                                          ## Rev 3 General Header #3 holds the time zero to the microsecond. Each
-                                          ## kept trace's Timestamp becomes `time` plus its channel set's start.
-                                          ## For a Rev 3 set starting at zero, `writeTrace` raises `ValueError`
-                                          ## if the input trace states its shot time before geometry write-back.
-                                          ## The error names the trace. No bytes of the record are written.
-                                          ## The first timing word and other block times stay as stored. Override
-                                          ## a nonzero first timing word if sample zero should match the Timestamp.
-  headers*: seq[HeaderOverride] ## Record header fields by name, applied before `fileNumber` and `time`:
-                                ## `gh1.<field>` (not the file number or the time fields `year`, `julianDay`,
-                                ## `hour`, `minute`, `second`: use `fileNumber` and `time`) and, in Rev 2,
-                                ## `gh3.<field>`, `gh4.<field>`, ... (the source headers), with the field
-                                ## names `recordField` uses. Fields that size the file are refused.
-```
-
-What a subset record (`startSubset`) changes of its source record's identity; the defaults keep the source's.
-
-### `SegyOutputOptions`
-
-```nim fragment
-SegyOutputOptions = object
-  revision*: SegyRevision = (major: 2'u8, minor: 1'u8)
-  byteOrder*: ByteOrder = boBig ## Little-endian and pair-swapped need Rev 2.
-  format*: SegyTargetFormat = st5 ## The sample format; `stKeep` means 5 (IEEE float32).
-  textEncoding*: TextEncoding = teEbcdic
-  text*: seq[string] ## Textual header lines, cards 1-38 (longer ones are cut to the card,
-                     ## characters outside ASCII 32-126 become spaces). Empty: one card
-                     ## naming the writer. Cards 39 and 40 are the revision and
-                     ## `END TEXTUAL HEADER`. Ignored when `fullText` is set.
-  fullText*: seq[string] ## The whole textual header: up to 40 lines of up to 80 characters,
-                         ## written exactly as given and padded with spaces. No card prefix is
-                         ## added. Non-empty replaces `text`. Empty means unset.
-  fixCards*: bool = true ## With a non-empty `fullText`, true (the default) sets cards 39 and 40
-                         ## to the standard revision and end-marker strings for `revision`.
-                         ## False writes `fullText` untouched. Ignored when `fullText` is empty.
-  traceSorting*: int16 = 0   ## Binary 3229-3230: 1 as recorded, 2 CDP ensembles, 4 stack, ...
-  measurementSystem*: int16 = 0 ## Binary 3255-3256: 1 metres, 2 feet, 0 unknown.
-  binaryOverrides*: seq[HeaderOverride] ## Further binary file header fields by name, `binary.<field>` (see
-                                        ## `HeaderOverride`; e.g. `binary.jobId`, `binary.sweepLength`), applied after
-                                        ## `traceSorting` and `measurementSystem` (which they replace) and written
-                                        ## exactly. Refused (`ValueError`, before any file is created): fields that size
-                                        ## the file or that the writer sets from the data or the revision, an unknown
-                                        ## field, a value outside the field's range and a field the revision lacks.
-```
-
-A SEG-Y file not modelled on an input (`openSeismicWriter(path, opts)`). The defaults give Rev 2.1, big-endian, IEEE float32 samples and an EBCDIC textual header.
-
-### `SegdChannelType`
-
-```nim fragment
-SegdChannelType = enum
-  sctUnused = 0, sctSeismic = 16, sctEm = 17, sctTimeBreak = 32,
-  sctClockTimeBreak = 33, sctFieldTimeBreak = 34, sctUpHole = 48,
-  sctWaterBreak = 64, sctTimeCounter = 80, sctExternalData = 96,
-  sctAcousticRange = 97, sctAcousticRefMeasured = 98,
-  sctAcousticRefNominal = 99, sctOther = 112, sctSignatureUnfiltered = 128,
-  sctSignatureFiltered = 144, sctSourceSigUnfiltered = 145,
-  sctSourceSigFiltered = 146, sctSourceSigEstimated = 147,
-  sctSourceSigMeasured = 148, sctSourceBasePlate = 149, sctSourceRefSweep = 150,
-  sctSourceOther = 151, sctSourceRefPilot = 152, sctSourceMass = 153,
-  sctSourceExcitation = 154, sctSourceValve = 155, sctSourceOverload = 156,
-  sctAuxDataTrailer = 160, sctTrueRefSweep = 176, sctRadioRefSweep = 177,
-  sctRadioSimilarity = 178, sctWirelineRefSweep = 179, sctDepth = 192,
-  sctWind = 193, sctCurrent = 194, sctVoltage = 195, sctVelocity = 196,
-  sctAcceleration = 197, sctPressure = 198, sctTension = 199, sctTilt = 200,
-  sctAngle = 201, sctCalibration = 240
-```
-
-A Rev 3 channel type (channel set descriptor byte 4). The codes are those `channelType` reads (`docs/spec/segd_rev3_0_b.md` §4.12); none are invented. Seismic (0x10) and electromagnetic (0x11) read back as live or dead; every other code reads back as auxiliary. `TraceKeys` has no channel-type field, so `writeTrace` takes one (`sctSeismic` when omitted).
-
-### `SegdOutputOptions`
-
-```nim fragment
-SegdOutputOptions = object
-  revision*: SegdRevision = (major: 3'u8, minor: 0'u8) ## 3.0 or 3.1. The little-endian formats (9036, 9038, 9058, 9080) need 3.1.
-  format*: SegdSampleFormat = sd8058 ## Sample format of every trace. `sd8058` is IEEE float32, bit-exact
-                                     ## for float32 samples. Also 8036, 8038, 8048, 8080 (IEEE float64), the
-                                     ## Rev 3.1 little-endian twins, and the quantizing formats 8015, 8022,
-                                     ## 8024, 8042 and 8044.
-  sampleIntervalUs*: float64 ## Sample interval in µs, a whole number, written into every channel set.
-  numSamples*: int           ## Samples of every trace. A channel set has this one count.
-  units*: CoordinateUnits = cuMeters ## Metres or feet. With an empty `crsText`, written as a P1/11 axis
-                                     ## record, which `summary.coordinateUnits` reads. Coordinates are not
-                                     ## rescaled.
-  crsText*: string ## CRS text written in 0x55 blocks, as the reader concatenates them (a
-                   ## Location Data stanza or P1/11 records). Empty: a P1/11 fragment
-                   ## naming `units`, or none when `units` is unknown.
-  time*: float64 = NaN ## Fallback recording time, UTC POSIX seconds, for a record whose first
-                                          ## trace has no `keys.time`. NaN (the default) means not set. The writer
-                                          ## never invents a time.
-  receiverGather*: bool = false ## When true, each record is one receiver and each trace carries its own
-                                ## source (a receiver gather). When false (the default), each record is
-                                ## one source. Not inferred from the traces. The file keeps
-                                ## write order; sort by source line then source point before writing.
-```
-
-A SEG-D Rev 3 file not modelled on an input (`openSeismicWriter(path, opts)`), for traces built from `TraceKeys`.
-
-### `TraceOrientation`
-
-```nim fragment
-TraceOrientation = object
-  rotationX*, rotationY*, rotationZ*: float32
-  referenceOrientation*: float32 ## Rotation about Z so that X points to true north. 0 when unknown.
-  orientationType*: uint8 ## Spec §4.19: 0 unknown, 1 true north, 2 cable direction, 3 sensor
-                          ## housing, 4 survey, 5 magnetic north, 9 other.
-  refOrientationValid*: bool ## Byte 26: the reference orientation is valid.
-  rotationApplied*: bool     ## Byte 27: bytes 1-12 are already applied to the samples.
-  rotationNorthApplied*: bool ## Byte 28: already rotated to true north. The spec requires
-                              ## `rotationApplied` as well.
-  time*: float64 = NaN ## UTC POSIX seconds the rotation applies to. NaN (the default) writes
-                                          ## the trace's shot time.
-```
-
-Attitude of one trace, written as a SEG-D Rev 3 Orientation header (0x60, `SegdOrientation`). Rotations are radians, about X, Y and Z (X inline, Y crossline, Z positive down).
-
 ### `SeismicWriter`
 
 ```nim fragment
@@ -6933,6 +6792,152 @@ proc finishBytes(w: var SeismicWriter): seq[byte]
 `finishBytes(w, log)` without the diagnostics: they are warnings only (values that had no slot in the headers), which this drops.
 
 Raises: ValueError, CatchableError.
+
+## parseSEG/private/writestate
+
+What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and its SEG-D part. The option and override types, which `model/writefile` re-exports by name, the state of an open writer (`WriterState`) and the helpers both sides call.
+
+### `HeaderOverride`
+
+```nim fragment
+HeaderOverride = object
+  name*: string ## `trace.<field>` or `ext1.<field>`, with the field names of the
+                ## header types (as `HeaderEditor.setTraceField`); SEG-2:
+                ## `trace.<KEYWORD>`, a trace string. SEG-D: `vendor.<field>`, a field
+                ## of a vendor header map in the trace's extension blocks (see
+                ## `useVendorMaps`); an integer value (`fvInt`) is passed exactly.
+                ## The binary file header of a SEG-Y output (`SegyOutputOptions.binaryOverrides`,
+                ## `binaryOverrides` of the like SEG-Y writers): `binary.<field>`.
+  value*: FieldValue         ## The value as stored (SEG-Y: before its scalar).
+```
+
+A header field to change in a trace written from a template trace (`writeTrace`'s `overrides`).
+
+### `SubsetPatch`
+
+```nim fragment
+SubsetPatch = object
+  fileNumber*: int64 = -1 ## The file number, 0..16777215 (-1 keeps it). It goes into General
+                          ## Header #1 (BCD up to 9999, else `FFFF` and the extended number),
+                          ## General Header #2 and the source headers' extended numbers, each
+                          ## trace header, and, in Rev 3, the file number of the Source
+                          ## Description blocks.
+  time*: float64 = NaN ## The record's time, UTC POSIX seconds, 1950 to 2049 (NaN keeps it).
+                                          ## General Header #1 holds whole seconds (the fraction is dropped there).
+                                          ## Rev 3 General Header #3 holds the time zero to the microsecond. Each
+                                          ## kept trace's Timestamp becomes `time` plus its channel set's start.
+                                          ## For a Rev 3 set starting at zero, `writeTrace` raises `ValueError`
+                                          ## if the input trace states its shot time before geometry write-back.
+                                          ## The error names the trace. No bytes of the record are written.
+                                          ## The first timing word and other block times stay as stored. Override
+                                          ## a nonzero first timing word if sample zero should match the Timestamp.
+  headers*: seq[HeaderOverride] ## Record header fields by name, applied before `fileNumber` and `time`:
+                                ## `gh1.<field>` (not the file number or the time fields `year`, `julianDay`,
+                                ## `hour`, `minute`, `second`: use `fileNumber` and `time`) and, in Rev 2,
+                                ## `gh3.<field>`, `gh4.<field>`, ... (the source headers), with the field
+                                ## names `recordField` uses. Fields that size the file are refused.
+```
+
+What a subset record (`startSubset`) changes of its source record's identity; the defaults keep the source's.
+
+### `SegyOutputOptions`
+
+```nim fragment
+SegyOutputOptions = object
+  revision*: SegyRevision = (major: 2'u8, minor: 1'u8)
+  byteOrder*: ByteOrder = boBig ## Little-endian and pair-swapped need Rev 2.
+  format*: SegyTargetFormat = st5 ## The sample format; `stKeep` means 5 (IEEE float32).
+  textEncoding*: TextEncoding = teEbcdic
+  text*: seq[string] ## Textual header lines, cards 1-38 (longer ones are cut to the card,
+                     ## characters outside ASCII 32-126 become spaces). Empty: one card
+                     ## naming the writer. Cards 39 and 40 are the revision and
+                     ## `END TEXTUAL HEADER`. Ignored when `fullText` is set.
+  fullText*: seq[string] ## The whole textual header: up to 40 lines of up to 80 characters,
+                         ## written exactly as given and padded with spaces. No card prefix is
+                         ## added. Non-empty replaces `text`. Empty means unset.
+  fixCards*: bool = true ## With a non-empty `fullText`, true (the default) sets cards 39 and 40
+                         ## to the standard revision and end-marker strings for `revision`.
+                         ## False writes `fullText` untouched. Ignored when `fullText` is empty.
+  traceSorting*: int16 = 0   ## Binary 3229-3230: 1 as recorded, 2 CDP ensembles, 4 stack, ...
+  measurementSystem*: int16 = 0 ## Binary 3255-3256: 1 metres, 2 feet, 0 unknown.
+  binaryOverrides*: seq[HeaderOverride] ## Further binary file header fields by name, `binary.<field>` (see
+                                        ## `HeaderOverride`; e.g. `binary.jobId`, `binary.sweepLength`), applied after
+                                        ## `traceSorting` and `measurementSystem` (which they replace) and written
+                                        ## exactly. Refused (`ValueError`, before any file is created): fields that size
+                                        ## the file or that the writer sets from the data or the revision, an unknown
+                                        ## field, a value outside the field's range and a field the revision lacks.
+```
+
+A SEG-Y file not modelled on an input (`openSeismicWriter(path, opts)`). The defaults give Rev 2.1, big-endian, IEEE float32 samples and an EBCDIC textual header.
+
+### `SegdChannelType`
+
+```nim fragment
+SegdChannelType = enum
+  sctUnused = 0, sctSeismic = 16, sctEm = 17, sctTimeBreak = 32,
+  sctClockTimeBreak = 33, sctFieldTimeBreak = 34, sctUpHole = 48,
+  sctWaterBreak = 64, sctTimeCounter = 80, sctExternalData = 96,
+  sctAcousticRange = 97, sctAcousticRefMeasured = 98,
+  sctAcousticRefNominal = 99, sctOther = 112, sctSignatureUnfiltered = 128,
+  sctSignatureFiltered = 144, sctSourceSigUnfiltered = 145,
+  sctSourceSigFiltered = 146, sctSourceSigEstimated = 147,
+  sctSourceSigMeasured = 148, sctSourceBasePlate = 149, sctSourceRefSweep = 150,
+  sctSourceOther = 151, sctSourceRefPilot = 152, sctSourceMass = 153,
+  sctSourceExcitation = 154, sctSourceValve = 155, sctSourceOverload = 156,
+  sctAuxDataTrailer = 160, sctTrueRefSweep = 176, sctRadioRefSweep = 177,
+  sctRadioSimilarity = 178, sctWirelineRefSweep = 179, sctDepth = 192,
+  sctWind = 193, sctCurrent = 194, sctVoltage = 195, sctVelocity = 196,
+  sctAcceleration = 197, sctPressure = 198, sctTension = 199, sctTilt = 200,
+  sctAngle = 201, sctCalibration = 240
+```
+
+A Rev 3 channel type (channel set descriptor byte 4). The codes are those `channelType` reads (`docs/spec/segd_rev3_0_b.md` §4.12); none are invented. Seismic (0x10) and electromagnetic (0x11) read back as live or dead; every other code reads back as auxiliary. `TraceKeys` has no channel-type field, so `writeTrace` takes one (`sctSeismic` when omitted).
+
+### `SegdOutputOptions`
+
+```nim fragment
+SegdOutputOptions = object
+  revision*: SegdRevision = (major: 3'u8, minor: 0'u8) ## 3.0 or 3.1. The little-endian formats (9036, 9038, 9058, 9080) need 3.1.
+  format*: SegdSampleFormat = sd8058 ## Sample format of every trace. `sd8058` is IEEE float32, bit-exact
+                                     ## for float32 samples. Also 8036, 8038, 8048, 8080 (IEEE float64), the
+                                     ## Rev 3.1 little-endian twins, and the quantizing formats 8015, 8022,
+                                     ## 8024, 8042 and 8044.
+  sampleIntervalUs*: float64 ## Sample interval in µs, a whole number, written into every channel set.
+  numSamples*: int           ## Samples of every trace. A channel set has this one count.
+  units*: CoordinateUnits = cuMeters ## Metres or feet. With an empty `crsText`, written as a P1/11 axis
+                                     ## record, which `summary.coordinateUnits` reads. Coordinates are not
+                                     ## rescaled.
+  crsText*: string ## CRS text written in 0x55 blocks, as the reader concatenates them (a
+                   ## Location Data stanza or P1/11 records). Empty: a P1/11 fragment
+                   ## naming `units`, or none when `units` is unknown.
+  time*: float64 = NaN ## Fallback recording time, UTC POSIX seconds, for a record whose first
+                                          ## trace has no `keys.time`. NaN (the default) means not set. The writer
+                                          ## never invents a time.
+  receiverGather*: bool = false ## When true, each record is one receiver and each trace carries its own
+                                ## source (a receiver gather). When false (the default), each record is
+                                ## one source. Not inferred from the traces. The file keeps
+                                ## write order; sort by source line then source point before writing.
+```
+
+A SEG-D Rev 3 file not modelled on an input (`openSeismicWriter(path, opts)`), for traces built from `TraceKeys`.
+
+### `TraceOrientation`
+
+```nim fragment
+TraceOrientation = object
+  rotationX*, rotationY*, rotationZ*: float32
+  referenceOrientation*: float32 ## Rotation about Z so that X points to true north. 0 when unknown.
+  orientationType*: uint8 ## Spec §4.19: 0 unknown, 1 true north, 2 cable direction, 3 sensor
+                          ## housing, 4 survey, 5 magnetic north, 9 other.
+  refOrientationValid*: bool ## Byte 26: the reference orientation is valid.
+  rotationApplied*: bool     ## Byte 27: bytes 1-12 are already applied to the samples.
+  rotationNorthApplied*: bool ## Byte 28: already rotated to true north. The spec requires
+                              ## `rotationApplied` as well.
+  time*: float64 = NaN ## UTC POSIX seconds the rotation applies to. NaN (the default) writes
+                                          ## the trace's shot time.
+```
+
+Attitude of one trace, written as a SEG-D Rev 3 Orientation header (0x60, `SegdOrientation`). Rotations are radians, about X, Y and Z (X inline, Y crossline, Z positive down).
 
 ## parseSEG/seg2/headers
 

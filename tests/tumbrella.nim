@@ -42,7 +42,7 @@ proc main*() =
     const privateMods = ["bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess",
       "filemap", "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
       "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys", "segyrev", "segywalk",
-      "sharedfile", "tapewritestate", "tensorrows", "textlabel"]
+      "sharedfile", "tapewritestate", "tensorrows", "textlabel", "writestate"]
     doAssert sorted(privateModules()) == @privateMods,
       "update privateMods (and the hidden-name check below) for " & $privateModules()
     for path in sourceFiles():
@@ -51,8 +51,11 @@ proc main*() =
           doAssert w notin privateMods and w != "private",
             path & " re-exports a private module: " & st
     # Every name a private module exports is undeclared here. Names that a
-    # public overload shares are checked by signature instead (below).
-    const shared = ["finish", "blockStrings"]
+    # public overload shares are checked by signature instead (below), and
+    # `model/writefile` re-exports the writer's option and override types by
+    # name from `writestate`, whose fields need them.
+    const shared = ["finish", "blockStrings", "HeaderOverride", "SubsetPatch",
+      "SegyOutputOptions", "SegdChannelType", "SegdOutputOptions", "TraceOrientation"]
     macro assertPrivateHidden(mods: static openArray[string],
         skip: static openArray[string]): untyped =
       result = newStmtList()
