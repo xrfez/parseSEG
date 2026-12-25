@@ -4,8 +4,10 @@ This folder holds a small, self-contained build environment: what CI needs to ru
 on Linux, and no more. CI builds it and runs the suite in it; to use it yourself, put it where you
 need it.
 
-- `Dockerfile`: Ubuntu 24.04, gcc and clang, and Nim 2.4.0 (the version CI uses) with atlas,
-  nimble and nimpretty. The test suite needs no other system packages.
+- `Dockerfile`: Ubuntu 24.04, gcc and clang, and Nim 2.4.4 (the version CI uses) with atlas,
+  nimble and nimpretty. The image takes Nim from nim-lang.org, and from the Nim project's build
+  archive on GitHub when that does not answer or answers with another file. The test suite needs
+  no other system packages.
 - `devcontainer.json`: opens the repository in that container (VS Code, Cursor, or any editor
   that reads devcontainer files) and fetches the dependencies.
 
@@ -41,5 +43,8 @@ can write to the mounted clone. The arm64 build for Apple silicon is untested.
     nim cli                     # the command line tool: bin/parseSEG
     nim docs                    # the HTML documentation
 
-Another Nim version: `docker build --build-arg NIM_VERSION=2.4.2 ...`. Not included: zig (the
-`zig*` build tasks and `nim winCross` need it).
+Another Nim version needs more than `--build-arg NIM_VERSION=...`, because the checksums are for one
+version: also give `NIM_SHA256_LINUX_X64` (`NIM_SHA256_LINUX_ARM64` on arm64) and, for the download
+from GitHub, `NIM_NIGHTLY`. The `Dockerfile` says where to find them.
+
+Not included: zig (the `zig*` build tasks and `nim winCross` need it).

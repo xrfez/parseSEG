@@ -1,13 +1,20 @@
 ## Guard test: contrib/devcontainer, the container for people who use this repository, keeps up
-## with CI. It fails when the Dockerfile's Nim differs from a `nim-version` of ci.yml, when ci.yml
+## with CI. It fails when the Dockerfile's Nim (version, release, addresses, checksums) differs from
+## ci.yml's, when ci.yml sets Nim up with setup-nim-action, when ci.yml
 ## installs a system package the Dockerfile lacks (a line of ci.yml that ends in
 ## `# container: not needed` is left out: a job the container does not do), when a README no
 ## longer names what is there, when ci.yml no longer builds the image, or when the editor
 ## container stops fetching the locked dependencies.
 ##
-## Seen to fail, one at a time: another `NIM_VERSION` in the Dockerfile; an added
+## Held for each checksum of Nim (Linux x64, Linux arm64, Windows x64): both files name it, with the
+## same 64 hexadecimal digits, also where only one of them uses it (arm64 the Dockerfile, Windows
+## ci.yml). That it is the checksum of the file at either place, only the download itself proves.
+##
+## Seen to fail, one at a time: one digit changed in either file in `NIM_VERSION`, `NIM_NIGHTLY` or
+## any of the three checksums of Nim; one digit added to a checksum in both files; one character
+## changed in any address of Nim; a `setup-nim-action` step left in a job; an added
 ## `apt-get install` line in ci.yml (also with CRLF line endings, a package on a continuation
-## line); "Nim 2.4.0" taken out of contrib/devcontainer/README.md; "contrib/devcontainer" taken
+## line); "Nim 2.4.4" taken out of contrib/devcontainer/README.md; "contrib/devcontainer" taken
 ## out of README.md; the `docker build` line taken out of ci.yml; the `postCreateCommand`
 ## commented out in devcontainer.json.
 ## The parser checks failed with apt option and comment handling, command splitting, and the
@@ -15,7 +22,7 @@
 ## removed, or with a partial command or context match. The README checks failed with partial
 ## version or folder matches and with sentence-ending periods rejected.
 
-import std/[json, os, strutils]
+import std/[json, os, sequtils, strutils]
 
 const commandBreaks = [("&&", ";"), ("|", ";")]
 
@@ -73,6 +80,30 @@ proc names(text, name: string): bool =
       return true
     at = text.find(name, at + 1)
 
+proc setting(text, start: string): string =
+  ## What follows `start` on the first line that begins with it, without quotes; else "".
+  result = ""
+  for line in text.splitLines:
+    if line.startsWith(start):
+      result = line[start.len .. ^1].strip(chars = {' ', '\'', '"'})
+      break
+
+proc addresses(text: string): seq[string] =
+  ## The quoted addresses `text` gets an archive of Nim from, in their order.
+  result = @[]
+  for part in text.split('"'):
+    if part.startsWith("https://") and "/nim-${NIM_VERSION}" in part:
+      result.add part
+
+proc wrongSize(text: string): seq[string] =
+  ## The lines of `text` that set a `NIM_..SHA256..` value which is not 64 hexadecimal digits.
+  result = @[]
+  for line in text.splitLines:
+    let words = line.strip.multiReplace(("ARG ", ""), (": ", "=")).split('=')
+    if words[0].startsWith("NIM_") and "SHA256" in words[0] and words.len == 2:
+      if words[1].len != 64 or not words[1].allCharsInSet(HexDigits):
+        result.add line.strip
+
 proc main*() =
   ## Checks the development container and its documentation against CI.
   doAssert installed("sudo apt-get -y install libfoo-dev") == @["libfoo-dev"],
@@ -109,21 +140,33 @@ proc main*() =
   let dockerfile = unixLines(folder / "Dockerfile")
   let ci = unixLines(root / ".github" / "workflows" / "ci.yml")
 
-  var nim = ""
-  for line in dockerfile.splitLines:
-    if line.startsWith("ARG NIM_VERSION="):
-      nim = line.split('=')[1].strip
-  doAssert nim.len > 0, "the Dockerfile has no ARG NIM_VERSION"
-
-  var seen = 0
+  for text in [dockerfile, ci]:
+    doAssert text.wrongSize.len == 0, "not a SHA-256: " & text.wrongSize.join(", ")
+  for name in [
+    "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64",
+    "NIM_SHA256_WINDOWS_X64",
+  ]:
+    let
+      here = dockerfile.setting("ARG " & name & "=")
+      used = ci.setting("  " & name & ": ")
+    doAssert here.len > 0, "the Dockerfile has no ARG " & name
+    doAssert used == here, name & ": ci.yml has " & used & ", the Dockerfile " & here
+  # Windows takes its archive from the same two places, under a name of its own at each.
+  let linux = dockerfile.addresses
+  doAssert linux.len == 2, "the Dockerfile does not name two places for Nim"
+  let expected =
+    linux &
+    @[
+      linux[0].replace("-${a}.tar.xz", "_x64.zip"),
+      linux[1].replace("-${a}.tar.xz", "-windows_x64.zip"),
+    ]
+  # A second job on Linux names the same two again.
+  doAssert ci.addresses.deduplicate == expected,
+    "ci.yml gets Nim from " & $ci.addresses & ", the Dockerfile from " & $linux
   for line in ci.splitLines:
-    let code = line.split('#')[0]
-    let at = code.find("nim-version:")
-    if at >= 0:
-      let version = code[at + "nim-version:".len .. ^1].strip(chars = {' ', '\'', '"', '}'})
-      doAssert version == nim, "ci.yml uses Nim " & version & ", the Dockerfile " & nim
-      inc seen
-  doAssert seen > 0, "ci.yml names no nim-version"
+    doAssert "setup-nim-action" notin line.split('#')[0],
+      "ci.yml sets Nim up with setup-nim-action: " & line.strip
+  let nim = dockerfile.setting("ARG NIM_VERSION=")
   doAssert ci.buildsContainer, "CI does not build contrib/devcontainer"
 
   let there = dockerfile.installed
