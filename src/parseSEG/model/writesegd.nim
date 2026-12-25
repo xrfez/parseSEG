@@ -9,7 +9,7 @@ import ../io/[records, memsink]
 import ../segy/samples as segysamples
 import ../segd/[reader as segdreader, writer as segdwriter]
 import ../vendor/apply as vendorapply
-import ./[traceindex, fieldvalues, keytypes]
+import ./[traceindex, fieldvalues, keytypes, writeoptions]
 from ./summary import CoordinateUnits
 from ./keys import traceShotTime
 from ../survey/join import GeometryFields

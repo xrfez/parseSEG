@@ -111,7 +111,7 @@ import ../vendor/apply as vendorapply
 import ../seg2/[reader as seg2reader, writer as seg2writer]
 import ../convert
 import std/strutils
-import ./[traceindex, fieldvalues, keytypes, writesegd]
+import ./[traceindex, fieldvalues, keytypes, writeoptions, writesegd]
 from ./summary import CoordinateUnits
 from ./keys import traceKeys
 from ../survey/join import GeometryFields
@@ -121,7 +121,7 @@ import ../private/[tensorrows, fieldaccess, segyencode, segyrev, sharedfile, wri
 import ../version
 
 export HeaderOverride, SubsetPatch, SegyOutputOptions, SegdChannelType, SegdOutputOptions,
-  TraceOrientation
+  TraceOrientation, headerOverride, initTraceOrientation
 
 type
   NullSink {.acyclic.} = ref object of RecordSink
@@ -134,25 +134,6 @@ type
     ## `close` renames into place: a writer dropped without `close`, or whose
     ## `writeTrace` raised `IOError`, leaves no output file.
     s: WriterState
-
-func headerOverride*(name: string, value: FieldValue): HeaderOverride {.inline.} =
-  ## A `HeaderOverride` of field `name`.
-  HeaderOverride(name: name, value: value)
-
-func headerOverride*(name: string, value: SomeNumber | string): HeaderOverride {.inline.} =
-  ## A `HeaderOverride` of field `name` with a plain number or text.
-  HeaderOverride(name: name, value: toFieldValue(value))
-
-func initTraceOrientation*(rotationX, rotationY, rotationZ: float32,
-    referenceOrientation: float32 = 0, orientationType: uint8 = 0,
-    refOrientationValid = false, rotationApplied = false,
-    rotationNorthApplied = false, time = NaN): TraceOrientation {.inline.} =
-  ## An orientation to pass to `writeTrace`. `time` of NaN uses the trace's
-  ## shot time.
-  TraceOrientation(rotationX: rotationX, rotationY: rotationY, rotationZ: rotationZ,
-    referenceOrientation: referenceOrientation, orientationType: orientationType,
-    refOrientationValid: refOrientationValid, rotationApplied: rotationApplied,
-    rotationNorthApplied: rotationNorthApplied, time: time)
 
 const
   binaryDerived = [

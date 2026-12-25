@@ -48,7 +48,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/model/traceindex](#parsesegmodeltraceindex): Trace index: a header-only walk over a SEG-Y, SEG-D or SEG-2 file that records where every trace lives, so a viewer or a processing job can read any trace range without loading the file.
 - [parseSEG/model/tracerows](#parsesegmodeltracerows): Zero-copy views of which trace each row of a block of samples is (`TraceRows`).
 - [parseSEG/model/writefile](#parsesegmodelwritefile): Writing a processed result "like" its input: the same standard, revision, byte order and headers, with new samples.
-- [parseSEG/private/writestate](#parsesegprivatewritestate): What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and `model/writesegd` (SEG-D).
+- [parseSEG/model/writeoptions](#parsesegmodelwriteoptions): What a caller tells a writer (`openSeismicWriter`, `startSubset`, `writeTrace`): the options of a file not modelled on an input, the header fields to change, and a trace's channel type and orientation.
 - [parseSEG/seg2/headers](#parsesegseg2headers): SEG-2 header model (spec note `seg2.md` §2-§4): the File Descriptor Block (`Seg2File`), the Trace Descriptor Blocks (`Seg2Trace`) and their keyword strings, with typed getters for the standard keywords.
 - [parseSEG/seg2/reader](#parsesegseg2reader): SEG-2 reader (spec note `seg2.md` §2, §3, §6): parses the File Descriptor Block, the trace pointers and every Trace Descriptor Block of a SEG-2 file held in memory, and decodes Data Blocks, with every problem logged as a diagnostic.
 - [parseSEG/seg2/samples](#parsesegseg2samples): SEG-2 sample codecs on byte buffers (spec note `seg2.md` §4.4, §5).
@@ -6479,38 +6479,6 @@ SeismicWriter = object
 
 Writes traces "like" an input file; create with `openSeismicWriter`, finish with `close`. Not copyable. The output is a temporary file that `close` renames into place: a writer dropped without `close`, or whose `writeTrace` raised `IOError`, leaves no output file.
 
-### `headerOverride`
-
-```nim fragment
-func headerOverride(name: string; value: FieldValue): HeaderOverride
-```
-
-A `HeaderOverride` of field `name`.
-
-Raises nothing.
-
-### `headerOverride`
-
-```nim fragment
-func headerOverride(name: string; value: SomeNumber | string): HeaderOverride
-```
-
-A `HeaderOverride` of field `name` with a plain number or text.
-
-### `initTraceOrientation`
-
-```nim fragment
-func initTraceOrientation(rotationX, rotationY, rotationZ: float32;
-                          referenceOrientation: float32 = 0.0;
-                          orientationType: uint8 = 0;
-                          refOrientationValid = false; rotationApplied = false;
-                          rotationNorthApplied = false; time = NaN): TraceOrientation
-```
-
-An orientation to pass to `writeTrace`. `time` of NaN uses the trace's shot time.
-
-Raises nothing.
-
 ### `len`
 
 ```nim fragment
@@ -6793,9 +6761,9 @@ proc finishBytes(w: var SeismicWriter): seq[byte]
 
 Raises: ValueError, CatchableError.
 
-## parseSEG/private/writestate
+## parseSEG/model/writeoptions
 
-What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and `model/writesegd` (SEG-D). The option and override types, which `model/writefile` re-exports by name, the state of an open writer (`WriterState`) and the helpers both sides call.
+What a caller tells a writer (`openSeismicWriter`, `startSubset`, `writeTrace`): the options of a file not modelled on an input, the header fields to change, and a trace's channel type and orientation.
 
 ### `HeaderOverride`
 
@@ -6938,6 +6906,38 @@ TraceOrientation = object
 ```
 
 Attitude of one trace, written as a SEG-D Rev 3 Orientation header (0x60, `SegdOrientation`). Rotations are radians, about X, Y and Z (X inline, Y crossline, Z positive down).
+
+### `headerOverride`
+
+```nim fragment
+func headerOverride(name: string; value: FieldValue): HeaderOverride
+```
+
+A `HeaderOverride` of field `name`.
+
+Raises nothing.
+
+### `headerOverride`
+
+```nim fragment
+func headerOverride(name: string; value: SomeNumber | string): HeaderOverride
+```
+
+A `HeaderOverride` of field `name` with a plain number or text.
+
+### `initTraceOrientation`
+
+```nim fragment
+func initTraceOrientation(rotationX, rotationY, rotationZ: float32;
+                          referenceOrientation: float32 = 0.0;
+                          orientationType: uint8 = 0;
+                          refOrientationValid = false; rotationApplied = false;
+                          rotationNorthApplied = false; time = NaN): TraceOrientation
+```
+
+An orientation to pass to `writeTrace`. `time` of NaN uses the trace's shot time.
+
+Raises nothing.
 
 ## parseSEG/seg2/headers
 
