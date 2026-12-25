@@ -159,9 +159,11 @@ type
     segd*: SegdConvertOptions ## SEG-D output: revision and sample format.
     seg2*: Seg2ConvertOptions ## SEG-2 output: byte order, sample format and vendor maps.
     vendors*: VendorRegistry
-      ## SEG-D → SEG-Y: vendor maps whose `(deadTraceEdit)` codes mean a dead trace, as
-      ## `OpenOptions.vendors` reads them: trace identification code 2. Nothing else of a
-      ## map is used here.
+      ## Vendor maps whose `(deadTraceEdit)` codes mean a dead SEG-D trace, as
+      ## `OpenOptions.vendors` reads them: trace identification code 2 in SEG-Y. With
+      ## maps here, `convertFile` uses them for SEG-2 output too, in place of
+      ## `seg2.vendors`. A SEG-D output keeps each trace's edit code. Nothing else of
+      ## a map is used.
 
   LossNote = enum
     ## Kinds of information a conversion drops; each is noted once.

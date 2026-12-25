@@ -217,7 +217,8 @@ those codes mean a dead trace, in the files its `match` holds for:
   `segdStatus` reads it, so the index's keys and keys read again agree (`tsDead`).
 - An auxiliary channel stays `tsAuxiliary`, whatever its trace edit code.
 - Conversions to SEG-Y and SEG-2 take the maps in their options (`ConvertOptions.vendors`,
-  `Seg2ConvertOptions.vendors`). The output carries its own standard's code for a dead trace
+  `Seg2ConvertOptions.vendors`; `convertFile` hands `ConvertOptions.vendors` to both targets when
+  it has maps). The output carries its own standard's code for a dead trace
   and needs no map. A SEG-D to SEG-D conversion copies the code as it is.
 - An index cache holds the codes its keys were read under. It is used by an open whose maps
   give every record the same codes, and by no other.

@@ -55,7 +55,10 @@ proc convertJoined*(srcPath, dstPath: string, opts: ConvertOptions,
       loc = Location(file: srcPath))
     return
   case opts.target
-  of skSeg2: return convertToSeg2(srcPath, dstPath, opts.seg2, progress)
+  of skSeg2:
+    var o = opts.seg2
+    if opts.vendors.maps.len > 0: o.vendors = opts.vendors
+    return convertToSeg2(srcPath, dstPath, o, progress)
   of skSegd:
     case kind
     of skSegd:
@@ -119,7 +122,10 @@ proc convertFile*(srcPath, dstPath: string, opts = ConvertOptions(),
   ## `dstPath` in the standard `opts.target` names: SEG-Y (`convertSegy`,
   ## `convertSegdToSegy`, `convertSeg2ToSegy`), SEG-D (`convertSegdRevision`
   ## with `opts.segd` for SEG-D input, `convertSeg2ToSegd` for SEG-2; SEG-Y
-  ## input is refused) or SEG-2 (`convertToSeg2` with `opts.seg2`). Never
+  ## input is refused) or SEG-2 (`convertToSeg2` with `opts.seg2`). Vendor
+  ## maps in `opts.vendors` decide which SEG-D traces are dead in SEG-Y and
+  ## SEG-2 output; `opts.seg2.vendors` counts for SEG-2 only when
+  ## `opts.vendors` has no maps. Never
   ## raises: problems, including I/O failures, are in the result. The output
   ## is written to a new temporary file next to `dstPath` (`<dstPath>.<random>.tmp`,
   ## created exclusively) and renamed when complete, so a failed conversion

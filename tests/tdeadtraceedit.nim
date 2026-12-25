@@ -12,13 +12,17 @@
 ## `deadByVendorMap` was true for a trace with code 2 without its test of the code, and for an
 ## auxiliary one without its test of the status; and with the clause taken out of the shipped
 ## map code 3 was live there; it read past the file's end, or gave an answer for a file cut
-## short, without its checks of the offset and of the cut.
+## short, without its checks of the offset and of the cut. With `convertJoined` handing SEG-2
+## only `opts.seg2`, the options' maps left SEG-2 traces live; with its test of
+## `opts.vendors.maps` removed, a registry set in `seg2.vendors` alone was lost.
 
 import std/[assertions, os, options, sequtils, strutils]
 
 import parseSEG
 import parseSEG/io/[memsink, memsource]
 import parseSEG/model/indexwalk
+from parseSEG/convert import convertJoined
+from parseSEG/convert/tosegy import GeometryJoin
 
 from parseSEG/model/traceindex import mindex # a test puts a trace outside the file
 
@@ -216,5 +220,37 @@ proc main*() =
     let log = convertFile(path, q, ConvertOptions(target: skSeg2,
       seg2: Seg2ConvertOptions(vendors: vendors)))
     doAssert not log.isFatal and traceTypes(q) == withMap.wanted, $log
+
+  block every_target_takes_the_options_maps:
+    # `ConvertOptions.vendors` reaches every SEG-D input's target; SEG-2's own registry
+    # counts when the options' one has no maps.
+    let none = VendorRegistry()
+    let other = mapsOf(deadEditMap(maker = 79)) # has maps, none for these records
+    for (target, outer, own, want) in [
+        (skSegy, vendors, none, withMap), (skSegy, none, none, without),
+        (skSeg2, vendors, none, withMap), (skSeg2, none, vendors, withMap),
+        (skSeg2, vendors, other, withMap), (skSeg2, other, vendors, without),
+        (skSeg2, none, none, without),
+        (skSegd, vendors, none, without), (skSegd, none, none, without)]:
+      let q = tmp / "target.out"
+      let opts = ConvertOptions(target: target, vendors: outer,
+        seg2: Seg2ConvertOptions(vendors: own))
+      for joined in [false, true]:
+        let log =
+          if joined: convertJoined(path, q, opts, GeometryJoin())
+          else: convertFile(path, q, opts)
+        doAssert not log.isFatal, $log
+        var got: seq[bool]
+        case target
+        of skSegy:
+          for c in traceCodes(q): got.add c == 2
+        of skSeg2:
+          for t in traceTypes(q): got.add t == "DEAD"
+        else: # SEG-D keeps the edit code: read without maps, only codes 1 and 2 are dead
+          var f = openSeismic(q, keys = true)
+          for s in f.statuses: got.add s == tsDead
+          f.close()
+        doAssert got == want.mapIt(it == tsDead),
+          $target & " " & $outer.maps.len & "/" & $own.maps.len & ": " & $got
 
 when isMainModule: main()

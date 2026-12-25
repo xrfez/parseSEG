@@ -59,7 +59,8 @@ type
     format*: Seg2TargetFormat = s2tKeep ## Target sample format ("keep": exact per trace).
     vendors*: VendorRegistry
       ## Vendor maps the input is opened with (`OpenOptions.vendors`), so a SEG-D trace
-      ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD.
+      ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD. `convertFile`
+      ## takes `ConvertOptions.vendors` instead when that has maps.
 
 # ---------------------------------------------------------------- to SEG-2 --
 

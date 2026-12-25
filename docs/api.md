@@ -1294,7 +1294,7 @@ proc convertFile(srcPath, dstPath: string; opts = ConvertOptions();
                  progress: Progress = nil): DiagLog
 ```
 
-Detects whether `srcPath` is SEG-Y, SEG-D or SEG-2 and converts it to `dstPath` in the standard `opts.target` names: SEG-Y (`convertSegy`, `convertSegdToSegy`, `convertSeg2ToSegy`), SEG-D (`convertSegdRevision` with `opts.segd` for SEG-D input, `convertSeg2ToSegd` for SEG-2; SEG-Y input is refused) or SEG-2 (`convertToSeg2` with `opts.seg2`). Never raises: problems, including I/O failures, are in the result. The output is written to a new temporary file next to `dstPath` (`<dstPath>.<random>.tmp`, created exclusively) and renamed when complete, so a failed conversion leaves an existing `dstPath` untouched and no partial file. An input that another program cuts short, or a read of it that fails, while it is converted (SEG-2 input, and any input to SEG-2) gives one fatal line that says so (`dcTruncated` or `dcIo`), whatever read met it, and nothing is written. A cut or failed read met while the input is being opened fails the open instead: one fatal `dcIo` line with the open's words ("... was cut short while it was opened"), and nothing is written. For survey geometry in the output use `convertWithGeometry`.
+Detects whether `srcPath` is SEG-Y, SEG-D or SEG-2 and converts it to `dstPath` in the standard `opts.target` names: SEG-Y (`convertSegy`, `convertSegdToSegy`, `convertSeg2ToSegy`), SEG-D (`convertSegdRevision` with `opts.segd` for SEG-D input, `convertSeg2ToSegd` for SEG-2; SEG-Y input is refused) or SEG-2 (`convertToSeg2` with `opts.seg2`). Vendor maps in `opts.vendors` decide which SEG-D traces are dead in SEG-Y and SEG-2 output; `opts.seg2.vendors` counts for SEG-2 only when `opts.vendors` has no maps. Never raises: problems, including I/O failures, are in the result. The output is written to a new temporary file next to `dstPath` (`<dstPath>.<random>.tmp`, created exclusively) and renamed when complete, so a failed conversion leaves an existing `dstPath` untouched and no partial file. An input that another program cuts short, or a read of it that fails, while it is converted (SEG-2 input, and any input to SEG-2) gives one fatal line that says so (`dcTruncated` or `dcIo`), whatever read met it, and nothing is written. A cut or failed read met while the input is being opened fails the open instead: one fatal `dcIo` line with the open's words ("... was cut short while it was opened"), and nothing is written. For survey geometry in the output use `convertWithGeometry`.
 
 `progress` is called about every MiB of input with the bytes read and the input's size, and once at the end. Conversions that read the input twice (SEG-D with a format chosen from every record, SEG-2 input, SEG-D output) spread both passes over one `0 .. total` run. When it returns false the conversion stops: the result holds a fatal `dcCancelled` diagnostic and nothing is written.
 
@@ -1342,7 +1342,8 @@ Seg2ConvertOptions = object
   byteOrder*: ByteOrder = boLittle ## Little-endian (PC, the usual) or big-endian.
   format*: Seg2TargetFormat = s2tKeep ## Target sample format ("keep": exact per trace).
   vendors*: VendorRegistry ## Vendor maps the input is opened with (`OpenOptions.vendors`), so a SEG-D trace
-                           ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD.
+                           ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD. `convertFile`
+                           ## takes `ConvertOptions.vendors` instead when that has maps.
 ```
 
 Target settings of a conversion to SEG-2.
@@ -1588,9 +1589,11 @@ ConvertOptions = object
                                 ## (`segd`; from SEG-D or SEG-2 input) or SEG-2 (`seg2`; from any input).
   segd*: SegdConvertOptions  ## SEG-D output: revision and sample format.
   seg2*: Seg2ConvertOptions  ## SEG-2 output: byte order, sample format and vendor maps.
-  vendors*: VendorRegistry ## SEG-D → SEG-Y: vendor maps whose `(deadTraceEdit)` codes mean a dead trace, as
-                           ## `OpenOptions.vendors` reads them: trace identification code 2. Nothing else of a
-                           ## map is used here.
+  vendors*: VendorRegistry ## Vendor maps whose `(deadTraceEdit)` codes mean a dead SEG-D trace, as
+                           ## `OpenOptions.vendors` reads them: trace identification code 2 in SEG-Y. With
+                           ## maps here, `convertFile` uses them for SEG-2 output too, in place of
+                           ## `seg2.vendors`. A SEG-D output keeps each trace's edit code. Nothing else of
+                           ## a map is used.
 ```
 
 Target settings. The defaults give SEG-Y Rev 2.1, big-endian, EBCDIC text, a lossless sample format and recorded (not descaled) values.
