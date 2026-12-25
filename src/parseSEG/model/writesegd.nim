@@ -84,6 +84,8 @@ proc setRev2ExtLength(rec: var SegdRecord, ms, recNo: int, path: string) =
   rec.gh2 = some(g2)
 
 proc setRev2RecordLength(rec: var SegdRecord, ms, recNo: int, path: string) =
+  # `lengthenRev2Record` (`convert/tosegd.nim`) has the same rule for a record
+  # that is too short: change both together.
   if ms < 0:
     refuse(segdRec(recNo, path) & ": a record length of " & $ms & " ms is negative")
   if rec.gh1.recordLength == BcdAllF:

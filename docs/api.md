@@ -1431,7 +1431,7 @@ Rev 3 to Rev 2: the inverse mapping, plus:
 
 - Trace header blocks after THE#1 (positions, source, time stamp, vendor) are dropped and listed once by type: a Rev 2 extension means something by its position, a Rev 3 block by its type byte, so a reader would take one for something else. THE#1's receiver station and sensor type are written to the Rev 2 extension #1; its Rev 3 fields (reshoot, group, depth index, extended trace number, sensor moving, physical unit) are dropped.
 
-- A trace's start that only its Timestamp states (the channel set starts at 0) becomes the set's start time, rounded to 2 ms, and the end follows (start + samples × interval), when every trace of the set states the same and a header scan says so. A trace that does not keep its start (or loses part of it to the rounding) is counted in one warning per reason.
+- A trace's start that only its Timestamp states (the channel set starts at 0) becomes the set's start time, rounded to 2 ms, and the end follows (start + samples × interval), when every trace of the set states the same and a header scan says so. A trace that does not keep its start (or loses part of it to the rounding) is counted in one warning per reason. The record is then at least as long as the longest end written: GH#1's length takes it when it can say it, else GH#2's.
 
 - CSD fields Rev 2 has no place for (numSamples, filter phase and delay, physical unit, description) are dropped; MP = log2(DSM) in 1/1024 steps; times in 2 ms units, filters in whole Hz (notch tenths) are rounded.
 

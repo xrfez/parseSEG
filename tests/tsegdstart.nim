@@ -260,6 +260,52 @@ proc main*() =
     let c = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
     doAssert c.startTime == 0 and c.endTime == 0, $c
 
+  block the_record_is_as_long_as_the_written_end:
+    # Seen to fail: without the raise in `toRev2` each record keeps the Rev 3
+    # length (4 ms, 0 in extended recording mode, GH#1's 102.4 ms).
+    proc lengths(d: SegdRecordData, minor: int): (int, uint32) =
+      let log = convert(d, rev(2, minor))
+      doAssert log.warnings.len == 0, $log
+      let r = readSegd(dst).records[0].record
+      (r.gh1.recordLength, r.gh2.get.extRecordLength)
+    const last = 131_070_000 - Ns * DtUs
+    for minor in 0..1:
+      let inSet = record([@[start(0)]], setStartUs = 4000, setEndUs = 8000)
+      var long = inSet
+      long.record.gh2Rev3.extRecordLength = 8000
+      var stamped = record([@[start(4000)]])
+      doAssert lengths(long, minor) == (BcdAllF, 8'u32)
+      doAssert lengths(stamped, minor) == (BcdAllF, 8'u32), "start from the Timestamp"
+      doAssert lengths(record([@[start(last)]]), minor) == (BcdAllF, 131_070'u32)
+      var extended = record([@[start(4000)]])
+      extended.record.gh1.recordLength = 0
+      extended.record.gh2Rev3.extRecordLength = 0
+      extended.record.gh3.extendedRecordingMode = 1
+      doAssert lengths(extended, minor) == (BcdAllF, 8'u32), "extended recording mode"
+      # GH#1 holds the length in 102.4 ms units: long enough, it stays; too
+      # short, it takes the end if it can say it exactly, else GH#2 does.
+      stamped.record.gh1.recordLength = 1
+      stamped.record.gh2Rev3.extRecordLength = 0
+      doAssert lengths(stamped, minor) == (1, 0'u32)
+      # 512 ms is 5 units; 204 ms no whole number; 102_400 ms more than 999.
+      for (startUs, want) in [(508_000'i64, (5, 0'u32)), (200_000'i64, (BcdAllF, 204'u32)),
+          (102_396_000'i64, (BcdAllF, 102_400'u32))]:
+        var short = record([@[start(startUs)]])
+        short.record.gh1.recordLength = 1
+        short.record.gh2Rev3.extRecordLength = 0
+        doAssert lengths(short, minor) == want, $startUs
+      # GH#2 holds it already: GH#1 stays `FFF`, though it could say 512 ms.
+      doAssert lengths(record([@[start(508_000)]]), minor) == (BcdAllF, 512'u32)
+      # The longest end counts, also when another set's is the stamped one.
+      let two = record([@[start(8000)], @[start(4000)]])
+      doAssert lengths(two, minor) == (BcdAllF, 12'u32)
+    # Nothing written into a set: the length stays.
+    doAssert lengths(record([@[start(0)]], setStartUs = 4000, setEndUs = 8000), 1) ==
+      (BcdAllF, 4'u32)
+    let lost = convert(record([@[start(4000), start(8000)]]))
+    doAssert lost.warnings.len == 1, $lost
+    doAssert readSegd(dst).records[0].record.gh2.get.extRecordLength == 4
+
   block a_stream_without_a_scan_says_it:
     let b = bytes(record([@[start(4000), start(4000), start(0)]]))
     var sink = openMemSink("out.sgd")
