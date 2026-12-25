@@ -165,6 +165,7 @@ type
     rnGh3Dropped          ## Rev 2 target: General Header #3.
     rnRecordSetDropped    ## Rev 2.0 target: the record set (line sequence) number.
     rnRecordLengthRounded ## Rev 2 target: record lengths rounded to whole ms.
+    rnRecordLengthRaised  ## Rev 2 target: record lengths raised to the end of a stamped set.
     rnCrsNotConverted     ## 3.1 to 3.0: the CRS text is not converted.
     rnCountsFromTimes     ## Rev 3 target without a scan: sample counts from the CSD times.
     rnUndefinedChannelType ## Rev 3 target: undefined Rev 2 channel types.
@@ -620,12 +621,15 @@ proc unwrapTrailer(b: openArray[byte]): Option[seq[SegdTrailerBlock]] =
     blocks.add decodeBlock[SegdTrailerBlock](b.toOpenArray(32 * i, 32 * i + 31))
   some(blocks)
 
-func lengthenRev2Record(g1: var SegdGeneralHeader1, g2: var SegdGeneralHeader2, ms: int) =
-  ## A record shorter than `ms` gets that length: in GH#1 when it holds the
-  ## length and can say this one exactly, else in GH#2. The rule of
-  ## `setRev2RecordLength` (`model/writefile.nim`, which imports this module's
-  ## dispatcher): change both together.
-  if not (recordLengthMs(g1, g2) >= float64(ms)): # also a GH#1 field that is no BCD
+func lengthenRev2Record(g1: var SegdGeneralHeader1, g2: var SegdGeneralHeader2,
+    ms: int): bool =
+  ## A record shorter than `ms` gets that length, also one of 0 (not stated):
+  ## in GH#1 when it holds the length and can say this one exactly, else in
+  ## GH#2. Whether it was raised. The rule of `setRev2RecordLength`
+  ## (`model/writefile.nim`, which imports this module's dispatcher): change
+  ## both together.
+  result = not (recordLengthMs(g1, g2) >= float64(ms)) # also a GH#1 field that is no BCD
+  if result:
     let tenths = ms * 10 div 1024 # of 1.024 s
     if g1.recordLength != BcdAllF and ms * 10 mod 1024 == 0 and tenths <= 999:
       g1.recordLength = tenths
@@ -695,14 +699,19 @@ proc toRev2(c: var Conv, rec: SegdRecord, fOut: SegdSampleFormat, minor: uint8,
     var s2 = SegdScanType(layout: slRev2, skew: st.skew)
     for j, d in st.descriptorsRev3:
       let timed = d.startingAt(scan.statedStartUs(i, j))
-      if timed.startTime != d.startTime or timed.endTime != d.endTime: fromStamps = true
-      let d2 = c.csdToRev2(timed, bsiUs, min(d.traceHeaderExtensions, 1))
-      longestMs = max(longestMs, int(d2.endTime) * 2)
-      s2.descriptors.add d2
+      if timed.startTime != d.startTime or timed.endTime != d.endTime:
+        # The end of its data in whole ms, before `csdToRev2` rounds it to 2 ms.
+        fromStamps = true
+        longestMs = max(longestMs, int(round(float64(timed.endTime) / 1000)))
+      s2.descriptors.add c.csdToRev2(timed, bsiUs, min(d.traceHeaderExtensions, 1))
     result.scanTypes.add s2
   # A Rev 3 record with its starts in Timestamps ends its sets at 0, so its
-  # length can be short of the end written here.
-  if fromStamps: lengthenRev2Record(g1, g2, longestMs)
+  # length can be short of the data of a set that gets its start here.
+  if fromStamps:
+    if lengthenRev2Record(g1, g2, longestMs):
+      c.note(rnRecordLengthRaised, "record lengths are raised to the end of the data " &
+        "(start plus samples times interval) of a channel set that takes its start from " &
+        "Timestamps")
   # The trailer is read after the traces: the scan says whether it unwraps.
   g2.generalTrailerBlocks = uint16(max(0, scan.rev2Trailer))
   result.gh1 = g1

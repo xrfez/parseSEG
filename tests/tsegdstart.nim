@@ -313,6 +313,98 @@ proc main*() =
     doAssert lost.warnings.len == 1, $lost
     doAssert readSegd(dst).records[0].record.gh2.get.extRecordLength == 4
 
+  block a_stamped_start_gives_the_file_of_a_start_in_the_set:
+    # The rule: a record into whose set a start is written is at least as long
+    # as the end of the data (start plus samples times interval, in whole ms).
+    # So the whole Rev 2 file is the one that the same data gives with the start
+    # stated in its channel set; that source has no Timestamp and states no
+    # shot, blocks Rev 2 has no place for.
+    # Seen to fail: with the length taken from the set's end after its rounding
+    # to 2 ms, every odd end gave a record 1 ms longer than in-set data (3
+    # samples of 1 ms from 0: 4 ms against 3). Counting the end of a set that
+    # states its own start gave 26 ms against 9 in `beside`. Without the note,
+    # or with the note for every stamped record, the count of notes is wrong.
+    const Raised = "record lengths are raised to the end of the data"
+    let unstamped = Start(stamped: false, stated: false)
+    proc raisedNotes(log: DiagLog): int =
+      for d in log.items:
+        if d.severity == sevInfo and Raised in d.msg: inc result
+    proc converted(d: SegdRecordData, minor: int): (seq[byte], int) =
+      # The Rev 2 file by path (left in `dst`) and how often its log says that
+      # lengths were raised; a stream with a scan gives both alike.
+      let log = convert(d, rev(2, minor))
+      result = (readBytes(dst), log.raisedNotes)
+      let b = bytes(d)
+      let sink = openMemSink("out.sgd")
+      let onStream = convertSegdRevision(openMemorySource(b, "in.sgd"), sink, rev(2, minor),
+        scanSegdRecords(openMemorySource(b, "in.sgd")))
+      doAssert sink.takeBytes() == result[0], "a stream with a scan"
+      doAssert onStream.raisedNotes == result[1], $onStream
+    proc lengths(path: string): (int, uint32) =
+      let r = readSegd(path).records[0].record
+      (r.gh1.recordLength, r.gh2.get.extRecordLength)
+    var equal = 0
+    for minor in 0..1:
+      for startUs in [0, 1000, 2500, 3000, 4000]:
+        for ns in [3, 4, 5, 3001]:
+          let endUs = startUs + ns * DtUs
+          let endMs = int(round(endUs / 1000))
+          # The sources state the end of the data, or twice it; or the stamped
+          # one states what its samples take, short of an end that starts late.
+          for (stampedUs, inSetUs) in [(endUs, endUs), (2 * endUs, 2 * endUs),
+              (ns * DtUs, endUs)]:
+            let what = $startUs & " µs, " & $ns & " samples, a length of " & $stampedUs &
+              " µs, Rev 2." & $minor
+            var stamped = record([@[start(startUs)]], ns = ns)
+            stamped.record.gh2Rev3.extRecordLength = uint32(stampedUs)
+            var inSet = record([@[unstamped]], setStartUs = int32(startUs),
+              setEndUs = int32(endUs), ns = ns)
+            inSet.record.gh2Rev3.extRecordLength = uint32(inSetUs)
+            let statedMs = int(round(stampedUs / 1000))
+            let (want, unsaid) = converted(inSet, minor)
+            let (got, said) = converted(stamped, minor)
+            doAssert got == want, "not the file of a start in the set: " & what
+            doAssert lengths(dst) == (BcdAllF, uint32(max(endMs, statedMs))), what
+            doAssert unsaid == 0 and said == ord(endMs > statedMs), "the note: " & what
+            inc equal
+    doAssert equal == 120
+
+    # Not the in-set file, on purpose: a length that is not stated (0), or a
+    # GH#1 length short of the data, is raised for the set that gets its start
+    # written, which else would end after its record. A set that states its
+    # own start keeps the length its source states, as it did before.
+    const EndUs = 200_000 + 5 * DtUs # an odd end, past GH#1's 102.4 ms
+    for minor in 0..1:
+      for gh1 in [BcdAllF, 0, 1]:
+        var stamped = record([@[start(200_000)]], ns = 5)
+        var inSet = record([@[unstamped]], setStartUs = 200_000, setEndUs = EndUs, ns = 5)
+        for d in [addr stamped, addr inSet]:
+          d.record.gh1.recordLength = gh1
+          d.record.gh2Rev3.extRecordLength = 0
+        doAssert converted(stamped, minor)[1] == 1, $gh1
+        doAssert lengths(dst) == (BcdAllF, uint32(EndUs div 1000)), $gh1
+        doAssert converted(inSet, minor)[1] == 0, $gh1
+        doAssert lengths(dst) == (gh1, 0'u32), $gh1
+
+    # A set that states its own start does not lengthen the record, also
+    # beside a stamped one: its source left the record short of it.
+    proc beside(second: Start, startUs, endUs: int32): SegdRecordData =
+      result = record([@[unstamped], @[second]], ns = 5)
+      result.record.scanTypes[0].descriptorsRev3[0].startTime = 20_000
+      result.record.scanTypes[0].descriptorsRev3[0].endTime = 25_000
+      result.record.scanTypes[0].descriptorsRev3[1].startTime = startUs
+      result.record.scanTypes[0].descriptorsRev3[1].endTime = endUs
+      result.record.gh2Rev3.extRecordLength = 9000
+    for minor in 0..1:
+      let want = converted(beside(unstamped, 4000, 9000), minor)
+      doAssert converted(beside(start(4000), 0, 0), minor) == want,
+        "a set that states its start lengthens the record"
+
+    # Said once a conversion, however many records are raised.
+    writeBytes(src, bytes(record([@[start(4000)]]), record([@[start(8000)]])))
+    let log = convertSegdRevision(src, dst, rev(2, 1))
+    doAssert log.warnings.len == 0 and log.raisedNotes == 1, $log
+
   block a_negative_timing_word_is_said:
     # Seen to fail: without the test in `traceToRev2` the header keeps the
     # signed word, 65535 ms for -1 in Rev 2's unsigned field, and nothing is said.
