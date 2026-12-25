@@ -146,7 +146,9 @@ Both derive from `IOError` and propagate through the writers and `copySection`.
 A drive may report the warning after transferring the block.
 
 If a write raises `TapeFullError`, call `endAfterLastFile(tape)` before moving or reading
-from the drive. It keeps every file whose closing mark is on the tape, discards the
+from the drive. Do not close the interrupted writer first, not even in a `finally`: `close`
+puts a mark behind the cut file, which then reads as a whole one, and recovery refuses.
+`endAfterLastFile` keeps every file whose closing mark is on the tape, discards the
 incomplete file after the last of them and adds the final mark. The drive can report a full
 tape for a closing mark it has written. The drive's position then shows that the mark is
 there, and the file is kept. The same tape must stay mounted with exclusive access.

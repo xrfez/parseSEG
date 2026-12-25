@@ -38,7 +38,9 @@ type
   TapeDevice* = ref object of RootObj
     ## Base type of tape drives. A custom drive derives from it and overrides
     ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`,
-    ## `spaceFiles`, `position`, `status` and `close`.
+    ## `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a
+    ## device derived straight from this type: only the built-in devices keep the write
+    ## history it needs.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
     writeRun: TapeWriteRun
 
@@ -98,6 +100,10 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## device, or if a block and a mark both failed and one of them can be on the tape.
   ## So the first file of a run is not ended when its own closing mark raised the
   ## error: that file stays on the tape as it is, and it can be whole.
+  ## It always refuses a device derived straight from `TapeDevice`, which has no write
+  ## history, whatever is on its tape.
+  ## Do not close the interrupted writer first: its closing mark makes the cut file look
+  ## whole, and this call then refuses.
   ## Keep the same tape loaded and hold exclusive access throughout.
   ## A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final
   ## mark is reported full and the position does not show it on the tape. On failure during
