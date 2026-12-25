@@ -18,7 +18,8 @@
 ##
 ## Built with `-d:parseSegNoMapGuard` (`nim testNoGuard`) there is no
 ## handler: each read past a cut that nothing found yet must end a child
-## with `SIGBUS`, as in parseSEG 0.11, and the calls made once `cutShort`
+## with `SIGBUS`, as in parseSEG 0.11, except the editor's, which asks the
+## size before its edit and refuses (exit 1, `IOError`), and the calls made once `cutShort`
 ## found the cut must fail as documented without a fault. Seen failing
 ## with the `{.importc.}` resource constants declared inside `main` (they
 ## are locals, not the C constants): that build killed the child (exit
@@ -1640,8 +1641,9 @@ proc main*() =
   when not guarded:
     block without_the_guard_a_read_past_a_cut_ends_the_program:
       # As in parseSEG 0.11: each of these reads, past a cut nothing found
-      # before, ends the child with `SIGBUS`.
-      for what in ["samples", "prefetch", "header", "keys", "field", "bytes", "editor", "open"]:
+      # before, ends the child with `SIGBUS`. The editor is not one of them
+      # (next block): it asks the size before an edit and refuses.
+      for what in ["samples", "prefetch", "header", "keys", "field", "bytes", "open"]:
         let child = startProcess(getAppFilename(), args = ["past:" & what],
           options = {poStdErrToStdOut})
         let output = child.outputStream.readAll()
@@ -1649,6 +1651,21 @@ proc main*() =
         child.close()
         doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
           what & ": " & $code & ": " & output
+
+    block without_the_guard_the_editor_refuses_a_cut_file:
+      # Without the guard the editor's size check (`stopped`, model/edit.nim)
+      # still finds the cut before any edit reads past it: no `SIGBUS`; the
+      # refusal is raised by `close` as `IOError`, and the program exits 1.
+      # Seen failing with the editor's `stopped` check removed from
+      # `editBlock`: the child ends with `SIGBUS`, not exit 1.
+      let child = startProcess(getAppFilename(), args = ["past:editor"],
+        options = {poStdErrToStdOut})
+      let output = child.outputStream.readAll()
+      let code = child.waitForExit()
+      child.close()
+      doAssert code == 1 and "survived" notin output and "SIGBUS" notin output and
+        "the file was cut short by another program while editing; open the file again" in output,
+        $code & ": " & output
 
   block a_fault_outside_parseSEG_still_ends_the_process:
     # The handler only takes faults in parseSEG's maps; any other goes to the
