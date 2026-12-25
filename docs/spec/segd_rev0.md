@@ -7,7 +7,7 @@ marker of that file (printed page "N of 36").
 Digital Tape Formats (D. A. Cavers, chairman; members from Gulf, TI, Chevron, Litton, Input/Output, GUS,
 Texaco) [p.1]. The text's own header line [p.1] says it was "converted from: Barry, K. M., Cavers, D. A.
 and Kneale, C. W., 1975, … Geophysics, 40, no. 02, 344-352", and the footnote says "© 1975". **Both are
-wrong**: that is the SEG-Y Rev 0 paper (same header as `SEG-Y Rev 0.txt`), and this document cites that
+wrong**: that is the SEG-Y Rev 0 paper (same header as the SEG-Y Rev 0 text), and this document cites that
 paper itself as "Barry et al, 1975" [p.1, p.13]. Internal evidence dates it to **1979 or later**: it cites
 ANSI X3.54-1976 and Dampney et al. 1978 [p.13], and the manufacturer list refers to "the latest edition of
 the Geophysical Directory (1979)" [p.26]. (Outside knowledge, not in the text: SEG-D was published in

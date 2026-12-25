@@ -1,7 +1,7 @@
 # SEG-D Rev 3.1 (October 2015): delta on Rev 3.0
 
-Source: `SEG-D Rev 3.1, October 2015` (`seg_d_rev3_1-oct2015`). `[p.N]` = `=== PAGE N ===` marker of the **3.1** text.
-`[3.0 p.N]` cites `seg_d_rev3_0-sep2014.txt`. Base notes: `segd_rev3_0_a.md` ("3.0-A") and `segd_rev3_0_b.md`
+Source: `SEG-D Rev 3.1, October 2015`. `[p.N]` = `=== PAGE N ===` marker of the **3.1** text.
+`[3.0 p.N]` cites `SEG-D Rev 3.0, September 2014`. Base notes: `segd_rev3_0_a.md` ("3.0-A") and `segd_rev3_0_b.md`
 ("3.0-B"). Anything not listed here is byte-identical to Rev 3.0.
 
 Method: both texts were normalised (page markers, running footers and TOC dot-leader lines dropped, whitespace

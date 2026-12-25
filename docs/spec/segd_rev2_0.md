@@ -5,7 +5,7 @@ Source: `SEG Field Tape Standards Committee Proposal for SEG-D, Rev 2_`. All `[p
 `segd_rev2_1.md`.
 
 Cross-check method: besides a full read, a word-level diff (whitespace-normalized, page markers removed) of
-this text against the SEG-D Rev 2.1 text (`seg_d_rev2.1_`) was run. Outside the passages listed in §8, the two
+this text against the SEG-D Rev 2.1 text was run. Outside the passages listed in §8, the two
 texts are **word-identical** (all header bit tables, parameter descriptions, sample formats, MP rules, code
 tables). §8 is therefore exhaustive for textual differences.
 

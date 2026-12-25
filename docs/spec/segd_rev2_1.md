@@ -1,6 +1,6 @@
 # SEG-D Rev 2.1 (January 2006) — implementation spec note
 
-Source: `SEG-D Rev 2.1` (`seg_d_rev2.1_`). All `[p.N]` are `=== PAGE N ===` markers.
+Source: `SEG-D Rev 2.1`. All `[p.N]` are `=== PAGE N ===` markers.
 
 ## 1. Scope
 

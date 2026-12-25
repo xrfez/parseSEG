@@ -1,7 +1,7 @@
 # SEG-Y rev 2.1 (October 2023) — spec note (delta on rev 1)
 
 Sources:
-- Main: `SEG-Y Rev 2.1, October 2023` (`seg_y_rev2_1-oct2023`). `[p.N]` = `=== PAGE N ===` marker (PDF page index;
+- Main: `SEG-Y Rev 2.1, October 2023`. `[p.N]` = `=== PAGE N ===` marker (PDF page index;
   printed page = N−3 for the body).
 - Clarification: `SEG-Y Rev 2.1 clarification, 1 May 2025` (SEG TSC).
   Cited as `[clar p.N]`. **Overrides the main document where they conflict** (Extended Textual Header only).
@@ -168,7 +168,7 @@ Coverage: 3201-3212 (12) + 3213-3260 (24×2 = 48) + 3261-3272 (12) + 3273-3288 (
 > **AMBIGUITY:** [p.13] "0216" / "0116" = 0x02 / 0x01 (subscript glued).
 
 > **AMBIGUITY:** [p.4, p.13] Rev 2.0 defined 3507-3510 as a single 4-byte "maximum number of additional trace
-> headers" (SEG-Yrev2Release.txt Table 2). Rev 2.1 shrinks it to 3507-3508 and inserts survey type at
+> headers" (the SEG-Y Rev 2.0 text, Table 2). Rev 2.1 shrinks it to 3507-3508 and inserts survey type at
 > 3509-3510 [p.4 "Binary header bytes 3507-10 changed"]. A big-endian rev 2.0 file with 1 extra header stores
 > `00 00 00 01`, which a 2.1 layout reads as maxAddl = 0, surveyType = 1. **Branch on 3501-3502** (§6.6).
 > Trace Ext1 157-158 [p.30] still says "Binary File Header bytes 3507–3510" (stale 2.0 text); read as 3507-3508.
