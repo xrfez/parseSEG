@@ -48,7 +48,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/model/traceindex](#parsesegmodeltraceindex): Trace index: a header-only walk over a SEG-Y, SEG-D or SEG-2 file that records where every trace lives, so a viewer or a processing job can read any trace range without loading the file.
 - [parseSEG/model/tracerows](#parsesegmodeltracerows): Zero-copy views of which trace each row of a block of samples is (`TraceRows`).
 - [parseSEG/model/writefile](#parsesegmodelwritefile): Writing a processed result "like" its input: the same standard, revision, byte order and headers, with new samples.
-- [parseSEG/private/writestate](#parsesegprivatewritestate): What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and its SEG-D part.
+- [parseSEG/private/writestate](#parsesegprivatewritestate): What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and `model/writesegd` (SEG-D).
 - [parseSEG/seg2/headers](#parsesegseg2headers): SEG-2 header model (spec note `seg2.md` §2-§4): the File Descriptor Block (`Seg2File`), the Trace Descriptor Blocks (`Seg2Trace`) and their keyword strings, with typed getters for the standard keywords.
 - [parseSEG/seg2/reader](#parsesegseg2reader): SEG-2 reader (spec note `seg2.md` §2, §3, §6): parses the File Descriptor Block, the trace pointers and every Trace Descriptor Block of a SEG-2 file held in memory, and decodes Data Blocks, with every problem logged as a diagnostic.
 - [parseSEG/seg2/samples](#parsesegseg2samples): SEG-2 sample codecs on byte buffers (spec note `seg2.md` §4.4, §5).
@@ -6609,7 +6609,7 @@ proc openSeismicWriter(path: string; opts: SegdOutputOptions): SeismicWriter
 
 A writer of a new SEG-D Rev 3 file at `path`, for traces built from `TraceKeys` (`writeTrace(w, keys, samples)`), grouped into records by `keys.record`. The sample interval, sample count and sample format come from `opts`; a record is buffered until the next record number or `close`, then written whole. Raises `ValueError` for a revision other than 3.0 or 3.1, a format that revision lacks, a sample interval that is not a whole number of microseconds from 1 to 2^32-1, a sample count below 1, a window (count times the interval) longer than 2^32-1 µs, format 8015 with a count that is not a multiple of 4, coordinate units other than metres, feet or unknown, or a `time` that is set but not a finite UTC time in 1950-2049; `IOError` when the output cannot be created.
 
-Raises: ValueError, Exception, IOError, CatchableError.
+Raises: ValueError, IOError, CatchableError.
 
 ### `openSeismicWriterBytes`
 
@@ -6619,7 +6619,7 @@ proc openSeismicWriterBytes(opts: SegdOutputOptions; name = "memory"): SeismicWr
 
 `openSeismicWriter(path, opts)` that collects the new SEG-D Rev 3 file in memory instead of a file: `finishBytes` returns its bytes, byte for byte what the file writer writes, and nothing touches the disk. `name` is the display name in diagnostics and `path`. The same checks and refusals as the file writer (`ValueError`, `SegFormatError`), except those about the output file.
 
-Raises: ValueError, Exception, IOError, CatchableError.
+Raises: ValueError, IOError, CatchableError.
 
 ### `startSubset`
 
@@ -6795,7 +6795,7 @@ Raises: ValueError, CatchableError.
 
 ## parseSEG/private/writestate
 
-What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and its SEG-D part. The option and override types, which `model/writefile` re-exports by name, the state of an open writer (`WriterState`) and the helpers both sides call.
+What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y, SEG-2, the public calls) and `model/writesegd` (SEG-D). The option and override types, which `model/writefile` re-exports by name, the state of an open writer (`WriterState`) and the helpers both sides call.
 
 ### `HeaderOverride`
 

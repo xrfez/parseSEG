@@ -1,7 +1,7 @@
 ## What the parts of the "like" writer share: `model/writefile` (opening, SEG-Y,
-## SEG-2, the public calls) and its SEG-D part. The option and override types,
-## which `model/writefile` re-exports by name, the state of an open writer
-## (`WriterState`) and the helpers both sides call.
+## SEG-2, the public calls) and `model/writesegd` (SEG-D). The option and
+## override types, which `model/writefile` re-exports by name, the state of an
+## open writer (`WriterState`) and the helpers both sides call.
 
 import std/[options, os, sets, strutils]
 import ../common/[diagnostics, endians, seismickind]
