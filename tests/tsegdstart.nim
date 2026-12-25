@@ -132,6 +132,13 @@ proc main*() =
       setStartUs = 6000, setEndUs = 10_000)), "in.sgd"))
     doAssert stated[0].setStartsUs == @[@[6000.0]], "a start the set states wins"
 
+    # A Rev 2 scan states no starts. Seen to fail: without the `isRev3` test
+    # where the scan adds a scan type's starts, it holds one row.
+    let rev2 = openMemSink("out.sgd")
+    discard convertSegdRevision(openMemorySource(bytes(record([@[start(4000)]])), "in.sgd"),
+      rev2, rev(2, 1))
+    doAssert scanSegdRecords(openMemorySource(rev2.takeBytes(), "rev2.sgd"))[0].setStartsUs.len == 0
+
   block one_trace_start:
     var d = record([@[start(4000)]])
     doAssert d.record.traceStartUs(d.traces[0]) == 4000

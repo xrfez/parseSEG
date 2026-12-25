@@ -93,6 +93,7 @@ var r3 = openSeismic("record_rev3.sgd")
 doAssert r3.summary.revision.major == 3
 # A Rev 3 file's channel set end is start + samples x interval (TE = TF + NS x SR),
 # and its record length follows: a Rev 2 header one sample short is corrected.
+# Between Rev 3 revisions, a set whose start and end are both 0 keeps them.
 
 # Any standard to SEG-2, and SEG-2 back to SEG-D.
 log = convertFile("shot.sgd", "shot.sg2",
@@ -111,7 +112,9 @@ its position, so a kept block would be read as something else.
 
 A Rev 3 trace may state its start in a Timestamp block instead of its channel set. When every
 trace of a set starts the same time after its shot, that becomes the set's start time in Rev 2
-(2 ms units, up to 131 s). Otherwise the set keeps its 0, and one warning per reason says how
+(2 ms units, up to 131 s), and the record is at least as long as its sets. The first timing word
+and the sample skew stay in the trace header and are not in the set's start, so the Rev 2 file's
+`t0Ms` is smaller by them. Otherwise the set keeps its 0, and one warning per reason says how
 many traces do not keep their start: they differ within the set, do not state their shot, start
 before it, start or end too late for Rev 2, or are rounded to 2 ms. A stream converted without
 `scanSegdRecords` cannot know the start in time and says that too; `convertSegdRevision` with

@@ -25,7 +25,7 @@
 ## | GH#2 (0x02) | ext file number, ext channel sets, ext extended/external counts (widened), record length (FFF: ms to µs, raised to the longest channel set end, N x dt; GH#1's own length stays), record set number = 2.1 line sequence number, revision 3.0 |
 ## | GH#3 (0x03) | time zero from GH#1's date and time (whole seconds, UTC to GPS); sizes computed |
 ## | Source Description | each GH#N: line, point, index, set number; Vibrator (0x15, with phase control, vibrator type and phase angle) when any of those is set, else Other (0x1F) |
-## | CSD (96 bytes) | scan type, channel set (resolved), channel type (nibble n to n·0x10; 0xC to 0xA0), start time (µs), end time = start + samples × interval (Rev 3: TE = TF + NS × SR, so a source one sample short is corrected), samples = the traces' (else (end − start) / interval), DSM = 2^MP, channels, interval (µs), array forming, J, EFH, stack, streamer, filters (Hz; notches from tenths) |
+## | CSD (96 bytes) | scan type, channel set (resolved), channel type (nibble n to n·0x10; 0xC to 0xA0), start time (µs), end time = start + samples × interval (Rev 3: TE = TF + NS × SR, so a source one sample short is corrected; within Rev 3 a set whose start and end are both 0 keeps them), samples = the traces' (else (end − start) / interval), DSM = 2^MP, channels, interval (µs), array forming, J, EFH, stack, streamer, filters (Hz; notches from tenths) |
 ## | Demux header | the same, with one extension (THE#1) |
 ## | THE#1 (0x40) | receiver line, point, index, extended line/point, sensor type; samples |
 ## | Extended, external, skew | the same bytes |
@@ -54,6 +54,8 @@
 ##   (start + samples × interval), when every trace of the set states the same
 ##   and a header scan says so. A trace that does not keep its start (or loses
 ##   part of it to the rounding) is counted in one warning per reason. The
+##   first timing word and the sample skew stay in the trace header and are
+##   not in the set's start, so the Rev 2 file's `t0Ms` is smaller by them. The
 ##   record is then at least as long as the longest end written: GH#1's
 ##   length takes it when it can say it, else GH#2's.
 ## - CSD fields Rev 2 has no place for (numSamples, filter phase and delay,
@@ -963,8 +965,9 @@ proc convertSegdRevision*(src: RecordSource, sink: RecordSink,
     progress: Progress = nil): DiagLog =
   ## Converts the SEG-D stream at `src` to revision `opts.revision` on
   ## `sink` (see the module doc). Sample bytes are copied unchanged unless
-  ## the record's format changes. `scan`, from `scanSegdRecords` over the
-  ## same data (`convertSegdRevision(path, ...)` makes one), gives Rev 1/2 to
+  ## the record's format changes. `scan`, from `scanSegdRecords`, must be of
+  ## the same data: one of other data writes wrong starts.
+  ## (`convertSegdRevision(path, ...)` makes its own.) It gives Rev 1/2 to
   ## Rev 3 each channel set's exact sample count and Rev 3 to Rev 2 the
   ## unwrapped trailer size and the start times that Timestamps state. Without
   ## it the descriptors' times decide, traces that differ are adjusted and
