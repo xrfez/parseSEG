@@ -131,6 +131,13 @@ func cardLines(text: string, start: int): string =
       result.add '\n'
     result.add c
 
+proc parsedText(file: SegyFile, s: Stanza): string =
+  # The text of a CRS stanza as it is parsed: a Rev 0/1 Location Data stanza
+  # is cut into its cards, which it may have without line ends.
+  result = file.extended.stanzaText(s)
+  if file.revision.major < 2 and not s.name.toLowerAscii.startsWith("p1/11"):
+    result = cardLines(result, s.dataStart)
+
 proc segdCrs(ix: TraceIndex, text: var string): CrsTextFormat =
   # The first Rev 3 record with 0x55 blocks in its general header.
   for rec in ix.segdRecords:
@@ -176,12 +183,25 @@ proc crs*(f: SeismicFile): CoordinateReference =
   ## A SEG-Y Rev 0/1 Location Data stanza is read by its 80-column cards too
   ## (a line ends at every 80th column), as Rev 1 writes them without line
   ## ends.
-  if f.kind == skSegy and f.index.segy.revision.major < 2:
+  if f.kind == skSegy:
     let i = f.index.segy.segyCrsStanza
-    if i >= 0 and not f.index.segy.extended.stanzas[i].name.toLowerAscii.startsWith("p1/11"):
-      let s = f.index.segy.extended.stanzas[i]
-      return parseCrsText(cardLines(f.index.segy.extended.stanzaText(s), s.dataStart))
+    if i >= 0:
+      return parseCrsText(f.index.segy.parsedText(f.index.segy.extended.stanzas[i]))
   parseCrsText(f.crsText)
+
+proc allCrs*(f: SeismicFile): CrsList =
+  ## Every coordinate reference system the file states, in the order stated,
+  ## and which of them `crs` takes (`parseAllCrs`): SEG-Y, those of every
+  ## P1/11 and Location Data stanza of the extended textual header; SEG-D,
+  ## those of the text `crsText` gives. Empty for a file that states none.
+  ## Works on a closed file.
+  if f.kind == skSegy:
+    var texts: seq[string]
+    for s in f.index.segy.extended.stanzas:
+      if isCrsStanza(s): texts.add f.index.segy.parsedText(s)
+    parseAllCrs(texts)
+  else:
+    parseAllCrs(f.crsText)
 
 # ---------------------------------------------------------------- summary --
 

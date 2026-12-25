@@ -4,6 +4,8 @@
 
 ### Added
 
+- `allCrs` gives every coordinate reference system a file states, and which of them `crs`
+  takes; `parseAllCrs` does the same for a CRS text. Both give a `CrsList`.
 - Tape writes report a full or write-protected medium with `TapeFullError` and
   `TapeProtectedError`, both subtypes of `IOError`.
 - `endAfterLastFile` closes a full tape at the last file completed in the current write run.

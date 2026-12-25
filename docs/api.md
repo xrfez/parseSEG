@@ -83,7 +83,7 @@ For tasks and examples start at [index.md](index.md).
 
 ## parseSEG/common/coordref
 
-The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum. Read from what the file gives: a SEG-Y Rev 1/2 or SEG-D Rev 3 Location Data stanza or OGP P1/11 header records (`parseCrsText`, and `crs(SeismicFile)` in `model/summary`), or SPS header records (`crs(SpsFile)` in `survey/sps`). Nothing is looked up: an EPSG code is the code the file gives, a name the name as written, and whatever the file does not give is unknown (an empty name, code 0, NaN). Nothing is guessed either: a value that does not read as its field's format is unknown, not read some other way.
+The coordinate reference system a file names, as structured values: the CRS, its geodetic datum and ellipsoid, the map projection and the vertical datum. Read from what the file gives: a SEG-Y Rev 1/2 or SEG-D Rev 3 Location Data stanza or OGP P1/11 header records (`parseCrsText`, and `crs(SeismicFile)` in `model/summary`), or SPS header records (`crs(SpsFile)` in `survey/sps`). `parseAllCrs` and `allCrs` give every system a text or file states, not only one. Nothing is looked up: an EPSG code is the code the file gives, a name the name as written, and whatever the file does not give is unknown (an empty name, code 0, NaN). Nothing is guessed either: a value that does not read as its field's format is unknown, not read some other way.
 
 ```
 let c = parseCrsText("CRS type = projected\nCRS name = WGS 84 / UTM zone 31N\n" &
@@ -163,6 +163,27 @@ CoordinateReference = object
 
 What a file says its coordinates are referenced to. A field the file does not give is unknown: "" for text, 0 for codes, NaN for numbers.
 
+### `CrsList`
+
+```nim fragment
+CrsList = object
+  systems*: seq[CoordinateReference] ## In the order stated, each once: two that differ in any field are
+                                     ## both listed. At most `MaxCrsSystems`.
+  chosen*: int = -1 ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
+                    ## it takes none. `crs` may add a vertical datum that another system
+                    ## states, which the entry here does not have.
+```
+
+The coordinate reference systems that CRS texts state (`parseAllCrs`, `allCrs(SeismicFile)`).
+
+### `MaxCrsSystems`
+
+```nim fragment
+MaxCrsSystems = 64
+```
+
+The most systems a `CrsList` holds, so that a damaged file cannot make it large: the first ones stated, the last place going to the chosen one when it is stated later.
+
 ### `known`
 
 ```nim fragment
@@ -220,6 +241,16 @@ proc parseCrsText(text: string): CoordinateReference
 ```
 
 The coordinate reference system that a CRS text gives (`crsText` of a `SeismicFile`): OGP P1/11 header records (`HC,1,3,0` ... `HC,1,5,2`, told by lines starting `HC,`) or SEG Location Data stanzas (`keyword = value` lines, with or without their `((SEG: ...))` header lines; comments, `&` continuations; a keyword's first value). When the text defines several CRSs, the one returned is the first projected one (else the horizontal part of a compound one, else a geographic one), with its datum (or its base geographic CRS's) and projection; a vertical datum comes from any of them. Unknown (`known` false) for text that gives none of this. Linear in the text's length, in memory about one stanza. A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut into lines first; `crs(SeismicFile)` does so.
+
+Raises: ValueError, KeyError.
+
+### `parseAllCrs`
+
+```nim fragment
+proc parseAllCrs(texts: varargs[string]): CrsList
+```
+
+Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS, a compound one as its horizontal part with its vertical datum); one that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length.
 
 Raises: ValueError, KeyError.
 
@@ -5551,6 +5582,16 @@ proc crs(f: SeismicFile): CoordinateReference
 ```
 
 The coordinate reference system `crsText` gives, as values: the CRS, its datum and ellipsoid, the map projection and the vertical datum (`parseCrsText`). Unknown (`known` false) when the file has no CRS text or it gives none of these; nothing is looked up. Works on a closed file. A SEG-Y Rev 0/1 Location Data stanza is read by its 80-column cards too (a line ends at every 80th column), as Rev 1 writes them without line ends.
+
+Raises: ValueError, KeyError.
+
+### `allCrs`
+
+```nim fragment
+proc allCrs(f: SeismicFile): CrsList
+```
+
+Every coordinate reference system the file states, in the order stated, and which of them `crs` takes (`parseAllCrs`): SEG-Y, those of every P1/11 and Location Data stanza of the extended textual header; SEG-D, those of the text `crsText` gives. Empty for a file that states none. Works on a closed file.
 
 Raises: ValueError, KeyError.
 

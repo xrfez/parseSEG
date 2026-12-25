@@ -13,6 +13,12 @@
 ## of text), `known` blind to parameters, "geographic" taken as 2D and any
 ## H18 as projected, Rev 1 card images read as one line, and an invented
 ## `Projection parameter n = name, value, ...` syntax.
+##
+## Every stated system (`parseAllCrs`, `allCrs`): seen failing with `same`
+## taking NaN as unequal to NaN (the same system listed twice), with the cap
+## of `add` removed, with every CRS number of a P1/11 text read, with the
+## chosen system not put back into a full list, and with `allCrs` reading the
+## first stanza only.
 
 import std/[assertions, math, monotimes, os, strutils, times]
 
@@ -55,7 +61,51 @@ proc hrec(code, description, data: string): string =
   result.putCol(5, description)
   result.add data
 
+const
+  stanzaUtm = "CRS type = projected\nCRS name = WGS 84 / UTM zone 31N\nCRS code = 32631\n"
+  stanzaGrid = "CRS type = engineering\nCRS name = bin grid\n"
+  p111Geo = "HC,1,4,0,CRS,1,4326,2,geographic 2D,WGS 84\n"
+  p111Two = p111Geo & "HC,1,4,0,CRS,2,32632,1,projected,WGS 84 / UTM zone 32N\n"
+  p111Compound = "HC,1,4,0,CRS,1,,7,compound,UTM 31N + MSL\n" &
+    "HC,1,4,0,CRS,2,32631,1,projected,WGS 84 / UTM zone 31N\n" &
+    "HC,1,4,0,CRS,3,5714,5,vertical,MSL height\n" &
+    "HC,1,4,1,Horizontal,1,2,32631\nHC,1,4,2,Vertical,1,3,5714\n" &
+    "HC,1,4,7,Vertical Datum,3,5100,Mean Sea Level\n"
+
+proc cards(text: string): string =
+  ## The lines as 80-column card images without line ends (SEG-Y Rev 1).
+  result = ""
+  for line in text.splitLines:
+    if line.len > 0: result.add line.alignLeft(80)
+
+proc names(list: CrsList): seq[string] =
+  result = @[]
+  for c in list.systems: result.add c.name
+
+proc segyFile(major, minor: int, stanzas: openArray[(string, string, string)]): seq[byte] =
+  var w = openSeismicWriterBytes(SegyOutputOptions(
+    revision: SegyRevision(major: uint8(major), minor: uint8(minor))))
+  for (company, name, text) in stanzas: w.addTextStanza(company, name, text)
+  var k = initTraceKeys()
+  k.intervalUs = 1000
+  w.writeTrace(k, @[1'f32, 2])
+  w.finishBytes()
+
+proc checkFile(bytes: seq[byte], path: string, want: seq[string], chosen: int) =
+  writeFile(path, bytes)
+  for memory in [false, true]:
+    var f = if memory: openSeismicBytes(bytes, "m") else: openSeismic(path)
+    for closed in [false, true]:
+      if closed: f.close()
+      let list = f.allCrs
+      doAssert list.names == want, $list.names
+      doAssert list.chosen == chosen, $list.chosen
+      if chosen >= 0: doAssert f.crs.name == want[chosen]
+      else: doAssert not f.crs.known
+
 proc main*() =
+  let tmp = scratchDir("parseseg_tcrs")
+
   block stanza_memory_is_bounded:
     # First in the file, so the allocator's high-water mark is still low. Each
     # stanza becomes a value as it closes: 2 MiB of one-keyword stanzas (as a
@@ -72,6 +122,10 @@ proc main*() =
       let before2 = getMaxMem()
       doAssert not parseCrsText(repeat("((\nk=v\n", (2 shl 20) div 7)).known
       doAssert getMaxMem() - before2 < 16 shl 20
+      let before3 = getMaxMem()
+      doAssert parseAllCrs(repeat("((\n", 2_000_000)).systems.len == 0
+      doAssert parseAllCrs(text).systems.len == 0
+      doAssert getMaxMem() - before3 < 16 shl 20
 
   block p1_11_records:
     let c = parseCrsText(p111)
@@ -460,4 +514,97 @@ proc main*() =
 
   echo "tcrs: ok"
 
-when isMainModule: main()
+
+  block every_system_of_a_text:
+    let geoFirst = "((SEG: a))\nCRS type = geographic2D\nCRS name = WGS 84\n" &
+      "((SEG: b))\n" & stanzaUtm & "((SEG: c))\n" & stanzaGrid
+    let l = parseAllCrs(geoFirst)
+    doAssert l.names == @["WGS 84", "WGS 84 / UTM zone 31N", "bin grid"], $l.names
+    doAssert l.chosen == 1 and l.systems[1].epsg == 32631
+    doAssert parseCrsText(geoFirst).name == l.systems[l.chosen].name
+    # The same system twice is listed once (its NaN numbers included); one
+    # field apart, twice.
+    let twice = parseAllCrs("((SEG: a))\n" & stanzaUtm & "((SEG: b))\n" & stanzaUtm)
+    doAssert twice.systems.len == 1 and twice.chosen == 0
+    let apart = parseAllCrs("((SEG: a))\n" & stanzaUtm & "((SEG: b))\n" & stanzaUtm &
+      "Ellipsoid name = WGS 84\n")
+    doAssert apart.systems.len == 2 and apart.chosen == 0
+    # A vertical datum of another stanza is added to `crs`, not to the entry.
+    let v = parseAllCrs("((SEG: a))\n" & stanzaUtm &
+      "((SEG: b))\nCRS type = vertical\nVertical Datum name = MSL\n")
+    doAssert v.systems.len == 2 and v.chosen == 0 and v.systems[0].verticalDatum == ""
+    # P1/11: every CRS record; a compound one as its horizontal part.
+    let c = parseAllCrs(p111Compound)
+    doAssert c.systems.len == 3 and c.chosen == 1
+    doAssert c.systems[0].kind == ckProjected and c.systems[0].epsg == 32631 and
+      c.systems[0].verticalDatum == "Mean Sea Level" and c.systems[0].verticalEpsg == 5100
+    doAssert c.systems[1].epsg == 32631 and c.systems[1].verticalDatum == ""
+    doAssert c.systems[2].kind == ckVertical and c.systems[2].epsg == 5714
+    # A compound one that `parseCrsText` takes is the chosen one.
+    let g = parseAllCrs(p111Compound.replace("1,projected", "2,geographic 2D"))
+    doAssert g.systems.len == 3 and g.chosen == 0, $g.chosen
+    # A compound one without its parts is listed as it is.
+    let lone = parseAllCrs("HC,1,4,0,CRS,1,,7,compound,no parts\nHC,1,4,1,H,1,8,x\n" &
+      "HC,1,4,2,V,1,9,x\n")
+    doAssert lone.names == @["no parts"] and lone.systems[0].kind == ckCompound
+    let flat = parseAllCrs(p111Compound.replace("Vertical,1,3,", "Vertical,1,9,"))
+    doAssert flat.systems[0].kind == ckProjected and flat.systems[0].verticalDatum == ""
+    # Stanzas before and after P1/11 records keep their places.
+    let mixed = parseAllCrs("((SEG: a))\n" & stanzaGrid & "((OGP:P1/11))\n" & p111Geo &
+      "((SEG: b))\n" & stanzaUtm)
+    doAssert mixed.names == @["bin grid", "WGS 84", "WGS 84 / UTM zone 31N"], $mixed.names
+    doAssert mixed.chosen == 1 # P1/11 records, as `parseCrsText` takes them
+    for text in ["", "free text", "((SEG: Location Data ver 1.0))\n", "HC,1,3,0,x"]:
+      let none = parseAllCrs(text)
+      doAssert none.systems.len == 0 and none.chosen == -1, text
+
+  block damaged_text_gives_a_bounded_list:
+    var stanzaText = ""
+    for i in 0 ..< 200: stanzaText.add "((\nCRS name = n" & $i & "\n"
+    stanzaText.add "((\n" & stanzaUtm
+    let l = parseAllCrs(stanzaText)
+    doAssert l.systems.len == MaxCrsSystems and l.chosen == MaxCrsSystems - 1
+    doAssert l.systems[0].name == "n0" and l.systems[l.chosen].epsg == 32631
+    var records = ""
+    for i in 1 .. 200: records.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D,n" & $i & "\n"
+    records.add "HC,1,4,0,CRS,201,32631,1,projected,late\n"
+    let p = parseAllCrs(records)
+    doAssert p.systems.len == MaxCrsSystems and p.systems[p.chosen].name == "late"
+    # Only the first `MaxCrsSystems` CRS numbers are read.
+    var same = ""
+    for i in 1 .. 200:
+      same.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D," & (if i == 100: "other" else: "one") &
+        "\n"
+    doAssert parseAllCrs(same).names == @["one"]
+
+  block every_system_of_a_segy_file:
+    let location = "Location Data ver 1.0"
+    let second = "CRS type = geographic2D\nCRS name = WGS 84 geographic\n"
+    let want = @["WGS 84 / UTM zone 31N", "WGS 84", "WGS 84 geographic"]
+    checkFile(segyFile(1, 0, [("SEG", location, cards(stanzaUtm)),
+      ("OGP", "P1/11", p111Geo), ("SEG", location, cards(second))]), tmp / "r1.sgy", want, 0)
+    checkFile(segyFile(2, 1, [("OGP", "P1/11", p111Two), ("SEG", location, stanzaUtm),
+      ("SEG", location, second)]), tmp / "r21.sgy",
+      @["WGS 84", "WGS 84 / UTM zone 32N", "WGS 84 / UTM zone 31N", "WGS 84 geographic"], 1)
+    checkFile(segyFile(2, 1, []), tmp / "none.sgy", @[], -1)
+
+  block every_system_of_a_segd_file:
+    for (crs, want, chosen) in [(p111Compound,
+        @["WGS 84 / UTM zone 31N", "WGS 84 / UTM zone 31N", "MSL height"], 1), ("", @[], -1)]:
+      let path = tmp / "crs.sgd"
+      var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
+        units: (if crs.len > 0: cuMeters else: cuUnknown), crsText: crs, time: 1_709_273_228.0,
+        revision: SegdRevision(major: 3, minor: 1)))
+      var k = initTraceKeys()
+      k.record = 1
+      k.channel = 1
+      k.intervalUs = 1000
+      w.writeTrace(k, @[1'f32, 2])
+      discard w.close()
+      var f = openSeismic(path)
+      doAssert $f.summary.revision == "3.1"
+      f.close()
+      checkFile(cast[seq[byte]](readFile(path)), tmp / "copy.sgd", want, chosen)
+
+when isMainModule:
+  main()

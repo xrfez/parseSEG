@@ -3,7 +3,8 @@
 ## vertical datum. Read from what the file gives: a SEG-Y Rev 1/2 or SEG-D
 ## Rev 3 Location Data stanza or OGP P1/11 header records (`parseCrsText`,
 ## and `crs(SeismicFile)` in `model/summary`), or SPS header records
-## (`crs(SpsFile)` in `survey/sps`). Nothing is looked up: an EPSG code is
+## (`crs(SpsFile)` in `survey/sps`). `parseAllCrs` and `allCrs` give every
+## system a text or file states, not only one. Nothing is looked up: an EPSG code is
 ## the code the file gives, a name the name as written, and whatever the file
 ## does not give is unknown (an empty name, code 0, NaN). Nothing is guessed
 ## either: a value that does not read as its field's format is unknown, not
@@ -71,6 +72,22 @@ type
     projection*: MapProjection
     verticalDatum*: string   ## `Mean Sea Level`; SPS: H17 as written.
     verticalEpsg*: int       ## EPSG vertical datum code; 0 when not given.
+
+  CrsList* = object
+    ## The coordinate reference systems that CRS texts state (`parseAllCrs`,
+    ## `allCrs(SeismicFile)`).
+    systems*: seq[CoordinateReference]
+      ## In the order stated, each once: two that differ in any field are
+      ## both listed. At most `MaxCrsSystems`.
+    chosen*: int = -1
+      ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
+      ## it takes none. `crs` may add a vertical datum that another system
+      ## states, which the entry here does not have.
+
+const MaxCrsSystems* = 64
+  ## The most systems a `CrsList` holds, so that a damaged file cannot make
+  ## it large: the first ones stated, the last place going to the chosen one
+  ## when it is stated later.
 
 func known*(d: GeodeticDatum): bool =
   ## The file gives anything of the datum: a name, a code, an ellipsoid, its
@@ -167,12 +184,9 @@ type
     verticalDatum: string
     verticalEpsg: int
 
-proc fromP1_11(text: string): CoordinateReference =
-  # The HC,1,3 / 4 / 5 records: each CRS by its number; the one the
-  # coordinates are in is the first projected CRS (else the horizontal part
-  # of the first compound one, else the first geographic one, else the
-  # first); a vertical CRS gives the vertical datum.
-  result = CoordinateReference() # the field defaults: NaN, not 0
+proc readP1_11(text: string): OrderedTable[int, P1Crs] =
+  # The HC,1,3 / 4 / 5 records: each CRS by its number, in the order first
+  # named.
   var crss = initOrderedTable[int, P1Crs]()
   template at(n: int): var P1Crs =
     crss.mgetOrPut(n, P1Crs())
@@ -221,23 +235,47 @@ proc fromP1_11(text: string): CoordinateReference =
       at(n).projection.parameters.add CrsParameter(name: field(4).strip(chars = {'.', ' '}),
         epsg: code(field(6)), value: number(field(7)), unit: field(9))
     else: discard
-  if crss.len == 0: return
+  crss
+
+func mainCrs(crss: OrderedTable[int, P1Crs]): int =
+  # The CRS the coordinates are in: the first projected one, else the first
+  # compound, geographic or other one (-1: none).
   var main = -1
   for want in [ckProjected, ckCompound, ckGeographic2D, ckGeographic3D]:
     for n, c in crss:
-      if main < 0 and c.kind == want:
-        main = if want == ckCompound and c.horizontal in crss: c.horizontal else: n
+      if main < 0 and c.kind == want: main = n
   if main < 0:
     for n, c in crss:
       if main < 0 and c.kind notin {ckVertical, ckEngineering}: main = n
   if main < 0:
     for n in crss.keys:
       if main < 0: main = n
-  let m = crss[main]
+  main
+
+func system(crss: OrderedTable[int, P1Crs], n: int): CoordinateReference =
+  # CRS `n` as a value: a compound one as its horizontal part, with the
+  # vertical datum of its vertical part; the datum of a projected one that
+  # names none is its base geographic CRS's.
+  let c = crss[n]
+  let h = if c.kind == ckCompound and c.horizontal in crss: c.horizontal else: n
+  let m = crss[h]
   result = CoordinateReference(kind: m.kind, name: m.name, epsg: m.epsg,
-    datum: m.datum, projection: m.projection)
+    datum: m.datum, projection: m.projection, verticalDatum: m.verticalDatum,
+    verticalEpsg: m.verticalEpsg)
   if not m.hasDatum and m.base in crss:
     result.datum = crss[m.base].datum
+  if h != n and c.vertical in crss:
+    result.verticalDatum = crss[c.vertical].verticalDatum
+    result.verticalEpsg = crss[c.vertical].verticalEpsg
+
+proc fromP1_11(text: string): CoordinateReference =
+  # The system of `mainCrs`; a vertical CRS gives the vertical datum.
+  result = CoordinateReference() # the field defaults: NaN, not 0
+  let crss = readP1_11(text)
+  if crss.len == 0: return
+  result = crss.system(crss.mainCrs)
+  result.verticalDatum = ""
+  result.verticalEpsg = 0
   for n, c in crss:
     if result.verticalDatum.len == 0 and result.verticalEpsg == 0 and
         (c.verticalDatum.len > 0 or c.verticalEpsg > 0):
@@ -313,18 +351,15 @@ proc take(ch: var StanzaChoice, r: CoordinateReference) =
     ch.haveKnown = true
     ch.firstKnown = r
 
-proc fromStanzas(text: string): CoordinateReference =
-  # The stanza the coordinates are in: the first projected one, else the
-  # first compound, geographic or other one that names a CRS; a vertical
-  # datum named in any stanza fills in a missing one. The `keyword = value`
-  # lines of each stanza (`((SEG:` or other `((` header lines start one;
-  # text without any is one stanza), with comments (`#`), blank lines and
-  # `&` continuations as SEG-Y Rev 1 §6.1 says; the first value of a
-  # keyword wins. Each stanza becomes a value as it ends, so memory stays
-  # that of one stanza however many the text holds, and a continuation is
-  # appended, not copied, so time stays linear in the text.
-  result = CoordinateReference() # the field defaults: NaN, not 0
-  var ch = StanzaChoice()
+iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool] =
+  # Each stanza that gives a keyword, as it ends: the `keyword = value` lines
+  # (`((SEG:` or other `((` header lines start a stanza; text without any is
+  # one), with comments (`#`), blank lines and `&` continuations as SEG-Y
+  # Rev 1 §6.1 says; the first value of a keyword wins. Only one stanza is
+  # held at a time however many the text holds, and a continuation is
+  # appended, not copied, so time stays linear in the text. `afterP1`: a
+  # P1/11 record (which is no stanza line) stands before the stanza.
+  var seenP1, afterP1 = false
   var cur = initTable[string, string]()
   var pending = ""
   var parameters = false
@@ -342,10 +377,12 @@ proc fromStanzas(text: string): CoordinateReference =
           "verticaldatumname", "verticaldatumcode", "verticalcrsname": discard
       elif k.startsWith("projectionparameter"): parameters = true
       else: wanted = false
-      if wanted and k notin cur: cur[k] = line.substr(eq + 1).strip
+      if wanted and k notin cur:
+        if cur.len == 0: afterP1 = seenP1
+        cur[k] = line.substr(eq + 1).strip
   template close() =
     if cur.len > 0:
-      ch.take fromStanza(cur, parameters)
+      yield (value: fromStanza(cur, parameters), afterP1: afterP1)
       cur.clear()
       parameters = false
   for raw in text.splitLines:
@@ -357,6 +394,9 @@ proc fromStanzas(text: string): CoordinateReference =
     if line.startsWith("(("):
       close()
       continue
+    if line.startsWith("HC,1,"):
+      seenP1 = true
+      continue
     if line.endsWith("&"):
       line.setLen line.len - 1
       pending = move line
@@ -364,15 +404,29 @@ proc fromStanzas(text: string): CoordinateReference =
     addKey(line)
   if pending.len > 0: addKey(pending) # the text ends in a continuation
   close()
+
+proc fromStanzas(text: string, own: var CoordinateReference): CoordinateReference =
+  # The stanza the coordinates are in: the first projected one, else the
+  # first compound, geographic or other one that names a CRS; `own` is it as
+  # stated, the result has a vertical datum named in any stanza filled in.
+  result = CoordinateReference() # the field defaults: NaN, not 0
+  var ch = StanzaChoice()
+  for s in stanzas(text): ch.take s.value
   var main = -1
   for slot in 0 .. 3:
     if main < 0 and ch.havePreferred[slot]: main = slot
   if main >= 0: result = move ch.preferred[main]
   elif ch.haveKnown: result = move ch.firstKnown
   else: return
+  own = result
   if result.verticalDatum.len == 0 and ch.verticalDatum.len > 0:
     result.verticalDatum = ch.verticalDatum
     result.verticalEpsg = ch.verticalEpsg
+
+func isP1_11(text: string): bool =
+  result = false
+  for line in text.splitLines:
+    if line.strip.startsWith("HC,1,"): return true
 
 proc parseCrsText*(text: string): CoordinateReference =
   ## The coordinate reference system that a CRS text gives (`crsText` of a
@@ -387,6 +441,81 @@ proc parseCrsText*(text: string): CoordinateReference =
   ## none of this. Linear in the text's length, in memory about one stanza.
   ## A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut
   ## into lines first; `crs(SeismicFile)` does so.
-  for line in text.splitLines:
-    if line.strip.startsWith("HC,1,"): return fromP1_11(text)
-  fromStanzas(text)
+  if text.isP1_11: fromP1_11(text)
+  else:
+    var own = CoordinateReference()
+    fromStanzas(text, own)
+
+# -------------------------------------------------------------------- all --
+
+func same[T](a, b: T): bool =
+  # Equal in every field, where NaN (a number not given) equals NaN.
+  when T is float64:
+    a == b or (a.isNaN and b.isNaN)
+  elif T is object:
+    result = true
+    for x, y in fields(a, b):
+      if not same(x, y): return false
+  elif T is seq:
+    result = a.len == b.len
+    if result:
+      for i in 0 ..< a.len:
+        if not same(a[i], b[i]): return false
+  else:
+    a == b
+
+func indexOf(list: CrsList, c: CoordinateReference): int =
+  result = -1
+  for i, s in list.systems:
+    if same(s, c): return i
+
+proc add(list: var CrsList, c: CoordinateReference) =
+  if c.known and list.systems.len < MaxCrsSystems and list.indexOf(c) < 0:
+    list.systems.add c
+
+proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs]) =
+  # Only the first `MaxCrsSystems` CRS numbers: a compound one copies its
+  # horizontal part, so reading every number of a hostile text could take
+  # quadratic time.
+  var read = 0
+  for n in crss.keys:
+    if read < MaxCrsSystems: list.add crss.system(n)
+    inc read
+
+proc read(list: var CrsList, text: string): CoordinateReference =
+  # Adds the systems of one text; returns the one `parseCrsText` takes of
+  # it, as it is listed.
+  result = CoordinateReference()
+  let crss = readP1_11(text)
+  let p1 = text.isP1_11
+  var p1Added = false
+  for s in stanzas(text):
+    if s.afterP1 and not p1Added:
+      list.addP1_11(crss)
+      p1Added = true
+    list.add s.value
+  if not p1Added: list.addP1_11(crss)
+  if not p1:
+    discard fromStanzas(text, result)
+  elif crss.len > 0:
+    result = crss.system(crss.mainCrs)
+
+proc parseAllCrs*(texts: varargs[string]): CrsList =
+  ## Every coordinate reference system the CRS texts state (the stanzas and
+  ## P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText`
+  ## gives one of them. `chosen` is the one it takes of the first text. A
+  ## system a text states twice with the same values is listed once. Each
+  ## entry holds only what its own stanza or P1/11 records give (a projected
+  ## P1/11 CRS with the datum of its base CRS, a compound one as its
+  ## horizontal part with its vertical datum); one that gives nothing is left
+  ## out. Nothing is looked up or corrected. Linear in the texts' length.
+  result = CrsList()
+  var taken = CoordinateReference()
+  for i, text in texts:
+    let c = result.read(text)
+    if i == 0: taken = c
+  if taken.known:
+    result.chosen = result.indexOf(taken)
+    if result.chosen < 0: # stated after the list was full
+      result.systems[^1] = taken
+      result.chosen = result.systems.high

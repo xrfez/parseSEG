@@ -128,6 +128,11 @@ if s.crsFormat != ctNone:
 let crs = f.crs
 doAssert crs.kind == ckProjected and crs.epsg == 32632 and crs.name == "WGS 84 / UTM zone 32N"
 doAssert not crs.datum.known and not crs.projection.known # not given in this file
+# A file may state more than one system: all of them, and which one `crs` takes.
+let stated = f.allCrs
+for i, c in stated.systems:
+  echo (if i == stated.chosen: "* " else: "  "), c.name, " ", c.epsg
+doAssert stated.systems.len == 1 and stated.chosen == 0
 
 doAssert f.gathers.len == 1 and f.channelSets.len == 4 and s.crsFormat == ctStanza
 ```
