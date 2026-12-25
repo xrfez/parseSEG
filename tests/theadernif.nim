@@ -199,7 +199,12 @@ proc main*() =
       # at the document as `dcIo`, the drop blamed on a journal sync. Not in
       # the unmapped build: the read cache holds this small file from the
       # open on, so no read meets the cut (tunmapped covers unmapped stops).
-      for dry in (when defined(parseSegUnmapped): newSeq[bool]() else: @[true, false]):
+      # Not in the build without the guard either: both modes read past the
+      # cut before anything asks the size (the dry run's header field, the
+      # real import's `current` field), and that read ends the program there
+      # (docs/guide/viewer.md).
+      for dry in (when defined(parseSegUnmapped) or defined(parseSegNoMapGuard):
+          newSeq[bool]() else: @[true, false]):
         let p = tmp / "cut.sgy"
         copyFile(demoDir() / "survey.sgy", p)
         if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
