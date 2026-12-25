@@ -41,7 +41,8 @@ What the options choose (`ConvertOptions`):
 | `applyDescale` | false | SEG-D → SEG-Y: write millivolts instead of recorded values |
 | `stationHeader` | true | SEG-D → SEG-Y Rev 2: line and point in a `PSEGD001` header, described by a Layout stanza |
 | `segd` | Rev 3.0, keep format | SEG-D output: `SegdConvertOptions(revision, format)` |
-| `seg2` | little-endian, keep format | SEG-2 output: `Seg2ConvertOptions(byteOrder, format)` |
+| `seg2` | little-endian, keep format | SEG-2 output: `Seg2ConvertOptions(byteOrder, format, vendors)` |
+| `vendors` | none | SEG-D → SEG-Y: vendor maps; a trace whose trace edit code a map's `(deadTraceEdit)` names is written as dead (trace code 2). SEG-2 output has its own, `seg2.vendors` (`TRACE_TYPE DEAD`) |
 
 Losses are reported, never silent: each kind of information the target cannot hold is one
 info diagnostic; a sample value that does not fit the target format (NaN and the infinities

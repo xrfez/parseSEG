@@ -12,6 +12,10 @@
 ##   the index as a `binstore` snapshot (entries and keys as single blocks),
 ##   the snapshot's length and checksum (2 x uint64, native order).
 ##
+## The snapshot holds what the keys depend on beside the file: each SEG-D
+## record's `deadTraceEdits`, which `traceindex` compares with the open's
+## vendor maps before it uses the index.
+##
 ## One field per header line; a cache is valid when its header is the one
 ## the file would get now. `schema` changes with any stored type, `library`
 ## with every release, `version` with the layout or the results of the walk.

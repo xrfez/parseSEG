@@ -105,6 +105,7 @@ import ../segy/[reader as segyreader, writer as segywriter, textheader, binheade
 import ../segd/[reader as segdreader]
 import ../seg2/[reader as seg2reader]
 import ../model/[traceindex, keys, headerfields]
+import ../vendor/apply
 import ../survey/join
 import ./[tosegd, toseg2]
 import ../version
@@ -156,7 +157,11 @@ type
       ## `convertFile`'s output standard: SEG-Y (the fields above), SEG-D
       ## (`segd`; from SEG-D or SEG-2 input) or SEG-2 (`seg2`; from any input).
     segd*: SegdConvertOptions ## SEG-D output: revision and sample format.
-    seg2*: Seg2ConvertOptions ## SEG-2 output: byte order and sample format.
+    seg2*: Seg2ConvertOptions ## SEG-2 output: byte order, sample format and vendor maps.
+    vendors*: VendorRegistry
+      ## SEG-D → SEG-Y: vendor maps whose `(deadTraceEdit)` codes mean a dead trace, as
+      ## `OpenOptions.vendors` reads them: trace identification code 2. Nothing else of a
+      ## map is used here.
 
   LossNote = enum
     ## Kinds of information a conversion drops; each is noted once.
@@ -676,6 +681,7 @@ proc convertSegdToSegyJoined*(src: RecordSource, sink: RecordSink, opts: Convert
     return
   var tk = initProgressTicker(progress, inputSize(src))
   while r.nextRecord():
+    r.setDeadTraceEdits(opts.vendors.deadTraceEdits(r.record))
     c.noteRecord(r.record)
     var t: SegdTrace
     var inRecord = 0

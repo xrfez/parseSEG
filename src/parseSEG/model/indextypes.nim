@@ -37,7 +37,10 @@ type
       ## Vendor maps whose `(layout)` entries go over a SEG-Y file's own layout
       ## when the map applies to it (`vendorLayout`): the keys and `fieldValue` then
       ## read the bytes and divisors the map names. An index cache is not used when a
-      ## map has a layout (the keys it holds were read without it).
+      ## map has a layout (the keys it holds were read without it). The trace edit codes
+      ## of a map's `(deadTraceEdit)` count as dead in the SEG-D records it applies to
+      ## (`SegdRecord.deadTraceEdits`, `TraceKeys.status`); a cache holds the codes its keys
+      ## were read under and is used only under the same ones.
     access*: FileAccess = DefaultAccess
       ## How the file's bytes are reached. `faAuto` (the default) reads
       ## network files unmapped. On Windows it also reads USB and

@@ -1159,6 +1159,10 @@ and `fields`. What a viewer should expect from maps that find blocks by content:
   `openSeismic(path, keys = true, opts = OpenOptions(vendors: reg))`. Pass it on every open
   of a file (also the one that reads the index cache: it is not used for a file such a map
   applies to), so the keys, the map and the joins all see the true numbers.
+- A map's `(deadTraceEdit 3)` says that trace edit code 3 means a dead trace in the SEG-D files
+  the map applies to. Opened with the registry, such a trace has the status `tsDead`, as one
+  with the standard's codes 1 and 2 has. An index cache is used only when it was saved under the
+  same codes, so save it again after a map arrives or goes.
 - To show a field in every trace's row, sort by it or put it in a file name, ask for it by
   name instead of decoding every area of every trace: `reg.vendorFieldNames(ctx)` lists the
   fields the maps in force can decode (`name`, `kind`, `unit`, `hasLabels`, `level`;

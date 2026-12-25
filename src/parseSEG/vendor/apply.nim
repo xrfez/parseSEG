@@ -38,6 +38,19 @@ func vendorContext*(f: SegyFile): VendorContext =
     revision: VendorRevision(major: int(f.revision.major), minor: int(f.revision.minor)),
     manufacturer: -1, serial: -1, text: f.text.text, byteOrder: f.byteOrder)
 
+func deadTraceEdits*(reg: VendorRegistry, rec: SegdRecord): set[uint8] =
+  ## The trace edit codes that the maps of `reg` call dead in the SEG-D record `rec`,
+  ## besides 1 and 2 (`(deadTraceEdit)`). A file opened with `OpenOptions.vendors` holds
+  ## them in each record's `deadTraceEdits`: where that differs from this answer, the file
+  ## was read under other maps, and only opening it again brings its keys up to date.
+  result = {}
+  var has, blocks = false
+  for m in reg.maps:
+    if m.deadTraceEdits != {}:
+      has = true
+      if m.match.blocks.len > 0: blocks = true
+  if has: result = reg.deadTraceEdits(vendorContext(rec, blocks))
+
 proc addDecoded(blocks: var seq[VendorBlock], reg: VendorRegistry, ctx: VendorContext,
     area: VendorArea, bytes: openArray[byte], log: var DiagLog, loc: Location) =
   # Decodes one area and keeps the block, if anything applies.

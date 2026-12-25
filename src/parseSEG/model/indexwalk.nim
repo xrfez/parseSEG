@@ -196,10 +196,11 @@ proc indexSegy(src: RecordSource, keys: bool, verify: VerifyMode,
   result.log = r.takeLog()
 
 proc indexSegd(src: RecordSource, twosComplement8015, keys: bool,
-    tk: var ProgressTicker): TraceIndex =
+    tk: var ProgressTicker, vendors: VendorRegistry): TraceIndex =
   var r = openSegd(src, twosComplement8015, headersOnly = true)
   result = TraceIndex(kind: skSegd, contiguous: not src.hasRecordBoundaries)
   while r.nextRecord():
+    r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))
     let ri = uint32(result.segdRecords.len)
     var t: SegdTrace
     while r.readTrace(t):
@@ -326,7 +327,8 @@ proc buildIndex*(src: RecordSource, kind: SeismicKind, twosComplement8015 = fals
   ## the default walks every trace.
   ##
   ## `vendors`: maps whose `(layout)` applies to a SEG-Y file go over its
-  ## layout (`OpenOptions.vendors`).
+  ## layout, and the `(deadTraceEdit)` codes of those that apply to a SEG-D
+  ## record go into its `deadTraceEdits` (`OpenOptions.vendors`).
   ##
   ## A `MemFileSource` that another program cuts short during the walk gives
   ## the index of what the walk saw (zeros past the cut): ask `src.cutShort`
@@ -334,7 +336,7 @@ proc buildIndex*(src: RecordSource, kind: SeismicKind, twosComplement8015 = fals
   var tk = initProgressTicker(progress, if src of MemFileSource: MemFileSource(src).size else: -1)
   result = case kind
     of skSegy: indexSegy(src, keys, verify, tk, vendors)
-    of skSegd: indexSegd(src, twosComplement8015, keys, tk)
+    of skSegd: indexSegd(src, twosComplement8015, keys, tk, vendors)
     of skSeg2:
       if not (src of MemFileSource):
         raise newException(ValueError, "SEG-2 is indexed from a memory-mapped file " &

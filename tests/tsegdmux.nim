@@ -5,18 +5,22 @@
 ## which writes the bytes the spec describes (`segd_rev0.md` §2.3, §3.6, §5).
 ## Header keys seen failing when `headerKeysInto` copied the changed stored keys.
 ## A raw FIXREC copy lost its record when the label probe omitted multiplexed formats.
+## With the demultiplexed copy indexed without the open's vendor maps, a trace that a map's
+## `(deadTraceEdit)` calls dead was live.
 
 import std/[assertions, os, math, options]
 
 import parseSEG/common/[diagnostics, endians, errors]
 
-import parseSEG/io/[records, tapeimage]
+import parseSEG/io/[records, tapeimage, memsink]
 
 import parseSEG/segd/[reader, writer, headers, samples, mux, demux]
 
 import parseSEG/convert/tosegd
 
 import parseSEG/model/[traceindex, edit]
+
+import parseSEG/vendor/maps
 
 import parseSEG/survey/writeback
 
@@ -546,6 +550,32 @@ proc main*() =
           except IOError: doAssert false
         true
       doAssertRaises(IOError): discard openSeismic(path, progress = hook)
+
+  block dead_trace_edit_codes_reach_the_demultiplexed_copy:
+    # A multiplexed record's traces have no trace edit code (0). The file holds a
+    # demultiplexed record too, whose traces say 3.
+    let mux = oneSet(42, channels = 3, scans = 9).muxRecord
+    writeBytes(tmp / "one.sgd", mux)
+    let one = readSegd(tmp / "one.sgd").records[0]
+    let sink = openMemSink("plain")
+    var w = openSegdWriter(sink)
+    w.writeRecordHeaders(demultiplexedRecord(one.record))
+    for t in one.traces:
+      var x = t
+      x.header.traceEdit = 3
+      w.writeTrace(x)
+    w.endRecord()
+    w.close()
+    let p = tmp / "mixed.sgd"
+    writeBytes(p, mux & sink.takeBytes())
+    var reg: VendorRegistry
+    reg.addMap loadVendorMap("(vendormap \"m\" (match (manufacturer 9)) (deadTraceEdit 3))")
+    for (vendors, last) in [(reg, tsDead), (VendorRegistry(), tsLive)]:
+      var f = openSeismic(p, keys = true, opts = OpenOptions(vendors: vendors))
+      doAssert f.demuxPath.len > 0 and f.len == 6, $f.log
+      for i in 0 ..< f.len:
+        doAssert f.traceKeys(i).status == (if i < 3: tsLive else: last), "trace " & $i
+      f.close()
 
   block demultiplexed_copies_are_not_cached:
     # 14.3e: the index belongs to a temporary copy, so there is no cache.

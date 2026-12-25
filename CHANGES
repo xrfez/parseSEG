@@ -9,7 +9,12 @@
 - `endAfterLastFile` closes a full tape at the last file completed in the current write run.
 - A vendor map may say which SEG-D trace edit codes mean a dead trace, besides 1 and 2:
   `(deadTraceEdit 3)` beside its `(match)`, codes 3 to 255. parseSEG before this release
-  refuses a map with this clause.
+  refuses a map with this clause. A SEG-D file opened with the map (`OpenOptions.vendors`)
+  gives such traces the status `tsDead`, except on an auxiliary channel.
+- `ConvertOptions.vendors` and `Seg2ConvertOptions.vendors`: the maps a conversion of a SEG-D
+  file reads it under, so those traces are dead in the SEG-Y or SEG-2 file too.
+- An index cache holds the codes its keys were read under and is not used under others. Caches
+  saved before are not used: the file is indexed again.
 - Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
   images through the `TapeDevice` interface.
 - `findAppendPoint` returns the recorded end and append positions, plus the last nonempty

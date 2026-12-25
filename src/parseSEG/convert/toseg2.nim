@@ -15,7 +15,7 @@
 ## | `SOURCE_` / RECEIVER_LOCATION | `TraceKeys` x y (z when known) |
 ## | RECEIVER | component 11 HYDROPHONE, 12 VERTICAL_GEOPHONE, 13 `SH_`, 14 SV_HORIZONTAL_GEOPHONE |
 ## | SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
-## | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (trace edit 1-2: DEAD), uphole UPHOLE, other channel types TEST_DATA |
+## | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (dead by the trace edit code, `segdStatus`: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 ## | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 ## | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
 ## | file: ACQUISITION_DATE / _TIME | trace 0's clock |
@@ -41,6 +41,7 @@ import ../segy/[reader as segyreader, samples as segysamples]
 import ../segd/[reader as segdreader, headers as segdheaders, samples as segdsamples, blocks]
 import ../seg2/[reader as seg2reader, writer as seg2writer]
 import ../model/[traceindex, headerfields, keytypes]
+import ../vendor/maps
 import ../private/[progressticker, seg2conv]
 from ../private/segyencode import clockTime
 from ../private/mapguard import StopCause
@@ -56,6 +57,9 @@ type
     ## Target settings of a conversion to SEG-2.
     byteOrder*: ByteOrder = boLittle ## Little-endian (PC, the usual) or big-endian.
     format*: Seg2TargetFormat = s2tKeep ## Target sample format ("keep": exact per trace).
+    vendors*: VendorRegistry
+      ## Vendor maps the input is opened with (`OpenOptions.vendors`), so a SEG-D trace
+      ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD.
 
 # ---------------------------------------------------------------- to SEG-2 --
 
@@ -265,8 +269,7 @@ proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
     else:
       put("DELAY", k.t0Ms / 1000)
     var tt = f.traceTypeOf(i, NaN)
-    let edit = f.findTraceField(i, "trace.traceEdit")
-    if tt == "SEISMIC_DATA" and edit.isSome and edit.get.toFloat in [1.0, 2.0]: tt = "DEAD"
+    if k.status == tsDead: tt = "DEAD" # never an auxiliary trace: `segdStatus` asks that first
     t["TRACE_TYPE"] = tt
     if e.channelSetIndex >= 0:
       # SEG-D's descale gives the mV at the system inputs (one shot);
@@ -367,7 +370,8 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
   var f: SeismicFile
   try:
-    f = openSeismic(srcPath, keys = true, progress = progressPhase(progress, 0, 2))
+    f = openSeismic(srcPath, keys = true, progress = progressPhase(progress, 0, 2),
+      opts = OpenOptions(vendors: opts.vendors))
   except SegCancelledError:
     result.reportCancelled(dstPath)
     return

@@ -211,6 +211,16 @@ those codes mean a dead trace, in the files its `match` holds for:
 - The clause stands beside `(match)` and needs no target.
 - Of the maps that apply, the most specific one with the clause counts (`deadTraceEdits`; the
   one loaded first when two are equally specific). Codes of two maps are not joined.
+- It applies where the file is opened: `OpenOptions.vendors` (`openSeismic`,
+  `openSeismicBytes`) and `buildIndex(..., vendors)`. The registry is asked once for each
+  SEG-D record; its answer stays in the record (`SegdRecord.deadTraceEdits`), where
+  `segdStatus` reads it, so the index's keys and keys read again agree (`tsDead`).
+- An auxiliary channel stays `tsAuxiliary`, whatever its trace edit code.
+- Conversions to SEG-Y and SEG-2 take the maps in their options (`ConvertOptions.vendors`,
+  `Seg2ConvertOptions.vendors`). The output carries its own standard's code for a dead trace
+  and needs no map. A SEG-D to SEG-D conversion copies the code as it is.
+- An index cache holds the codes its keys were read under. It is used by an open whose maps
+  give every record the same codes, and by no other.
 
 ## File format sketch (NIF, `.nif27` header)
 ```

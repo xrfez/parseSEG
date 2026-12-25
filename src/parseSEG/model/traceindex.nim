@@ -385,7 +385,7 @@ proc newDemuxPath(dir: string): string =
   writeFile(result, "")
 
 proc openDemultiplexed(f: var SeismicFile, twosComplement8015, keys: bool, dir: string,
-    progress: Progress, access: FileAccess) =
+    progress: Progress, access: FileAccess, vendors: VendorRegistry) =
   # Replaces the map and index of a multiplexed SEG-D file by those of a
   # demultiplexed copy in `dir`. The original's walk is dropped: the copy's
   # log repeats its reader diagnostics.
@@ -399,7 +399,7 @@ proc openDemultiplexed(f: var SeismicFile, twosComplement8015, keys: bool, dir: 
     "use the copy", 0, Location(file: f.path))
   f.map.src = openMemFileSource(tmp, access = access) # where `dir` lies, for `faAuto`
   f.demuxPath = tmp
-  f.idx = buildIndex(f.map.src, skSegd, twosComplement8015, keys, progress)
+  f.idx = buildIndex(f.map.src, skSegd, twosComplement8015, keys, progress, vendors = vendors)
   f.map.src.endWalk()
   log.add f.idx.log
   f.idx.log = log
@@ -410,6 +410,12 @@ proc loadIndex(f: var SeismicFile, cache: string, keys: bool, verify: VerifyMode
 proc resolveLayout(f: var SeismicFile) =
   # The SEG-Y layout plan of the index just made (see `gr`).
   if f.idx.kind == skSegy and f.idx.detected: f.gr = initGeometryReader(f.idx.segy)
+
+func sameDeadTraceEdits(ix: TraceIndex, vendors: VendorRegistry): bool =
+  # Every record's keys were read under the codes `vendors` gives it now.
+  result = true
+  for rec in ix.segdRecords:
+    if rec.deadTraceEdits != vendors.deadTraceEdits(rec): return false
 
 proc requireWholeOpen(f: SeismicFile) =
   # The end of an open: a file cut short while it was walked (the walk read
@@ -460,6 +466,9 @@ proc openSource(src: MemFileSource, path: string, twosComplement8015, keys, writ
       # A map's layout applies: the cached keys were read without it.
       why = "a vendor map has a layout for this file, which the cached keys were read without"
       f.idx = TraceIndex()
+    if why.len == 0 and not f.idx.sameDeadTraceEdits(vendors):
+      why = "its keys were read under other vendor map codes for dead traces (deadTraceEdit)"
+      f.idx = TraceIndex()
     if why.len == 0 and forced != skUnknown and f.idx.kind != forced:
       # The cache was saved from another reading of the file than the one
       # the caller names (`OpenOptions.kind`).
@@ -492,7 +501,7 @@ proc openSource(src: MemFileSource, path: string, twosComplement8015, keys, writ
           "edited in place; convert it to a demultiplexed file first (`parseseg convert " &
           "--to=segd`, `convertSegdRevision`) and edit that")
       f.requireWholeOpen()
-      f.openDemultiplexed(twosComplement8015, keys, demuxDir, progress, access)
+      f.openDemultiplexed(twosComplement8015, keys, demuxDir, progress, access, vendors)
   else:
     f.idx.contiguous = true
     f.idx.log.report(sevFatal, dcUnsupportedFormat,
@@ -566,8 +575,11 @@ proc openSeismic*(path: string, keys = false, progress: Progress = nil,
   ## `twosComplement8015` also reads SEG-2 format-3 mantissas as two's
   ## complement.
   ##
-  ## `vendors`: the `(layout)` entries of the most specific map that applies
-  ## to a SEG-Y file go over its layout (`vendorLayout`).
+  ## `vendors`: the trace edit codes of the most specific map with a
+  ## `(deadTraceEdit)` that applies to a SEG-D record mean dead there, besides 1
+  ## and 2 (`TraceKeys.status`), and the `(layout)` entries of the most
+  ## specific map that applies to a SEG-Y file go over its layout
+  ## (`vendorLayout`).
   openMapped(path, opts.twosComplement8015, keys, false, opts.demuxDir, progress, opts.cache,
     opts.verify, opts.kind, opts.access, opts.vendors)
 

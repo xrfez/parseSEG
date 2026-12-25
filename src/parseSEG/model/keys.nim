@@ -41,7 +41,7 @@
 ## 117-118 and Extension 1's, where the reader reads it; SEG-D from the
 ## trace's channel set (start time, interval, channel type), its own source
 ## info for a Rev 3 Timestamp with zero set start, and its trace edit code
-## (`segdStatus`); SEG-2 from DELAY, SAMPLE_INTERVAL and
+## (`segdStatus`, with the codes a vendor map adds); SEG-2 from DELAY, SAMPLE_INTERVAL and
 ## TRACE_TYPE. `inline` and `crossline` are SEG-Y only (the layout's `iline`
 ## and `xline`).
 ##
@@ -224,16 +224,19 @@ func knownSet(rec: SegdRecord, t: SegdTrace): bool =
   of slRev2: t.channelSet < s.descriptors.len
   of slRev3: t.channelSet < s.descriptorsRev3.len
 
+const StandardDeadEdits = {1'u8, 2'u8} ## Trace edit codes that mean zeroed in every file.
+
 func segdStatus*(rec: SegdRecord, t: SegdTrace): TraceStatus =
   ## Auxiliary for a channel set that is not seismic (Rev 1/2 channel type
   ## 1, Rev 3 0x10 seismic and 0x11 electromagnetic), also when zeroed; else
-  ## dead for trace edit codes 1 and 2 (header byte 12: zeroed), unknown for
-  ## an unknown channel set, else live.
+  ## dead for trace edit codes 1 and 2 (header byte 12: zeroed) and for those a
+  ## vendor map adds (`rec.deadTraceEdits`), unknown for an unknown channel
+  ## set, else live.
   let known = knownSet(rec, t)
   if known:
     let ct = rec.channelType(t.scanType, t.channelSet)
     if not (if rec.isRev3: ct in [0x10, 0x11] else: ct == 1): return tsAuxiliary
-  if t.header.traceEdit in {1'u8, 2'u8}: tsDead
+  if t.header.traceEdit in StandardDeadEdits or t.header.traceEdit in rec.deadTraceEdits: tsDead
   elif known: tsLive
   else: tsUnknown
 

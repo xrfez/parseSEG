@@ -10,8 +10,8 @@ type
     ## What a trace holds (`TraceKeys.status`).
     tsUnknown   ## The headers do not say (SEG-Y trace code 0, -1 or an optional code).
     tsLive      ## Seismic data.
-    tsDead      ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2,
-                ## SEG-2 `TRACE_TYPE DEAD`).
+    tsDead      ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2
+                ## and the codes of a vendor map's `(deadTraceEdit)`, SEG-2 `TRACE_TYPE DEAD`).
     tsAuxiliary ## Not seismic data: SEG-Y time break, uphole, sweep, timing, water break,
                 ## gun signature, vibrator and velocity/depth pair codes; SEG-D channel types
                 ## other than seismic (and EM); SEG-2 `TEST_DATA` and `UPHOLE`.

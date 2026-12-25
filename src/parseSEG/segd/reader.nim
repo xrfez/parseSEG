@@ -100,6 +100,10 @@ type
     traceCount*: int           ## Traces announced by the channel set descriptors.
     incomplete*: bool
       ## A header area or the trailer was too large to hold and was skipped.
+    deadTraceEdits*: set[uint8]
+      ## Trace edit codes that say a trace of this record is dead, besides the standard's
+      ## 1 and 2: from the vendor map the record was read under, not from its bytes. Empty
+      ## without one.
     case layout*: SegdLayout   ## Which header fields below the record has.
     of slRev2:
       gh2*: Option[SegdGeneralHeader2] ## None for Rev 0 records.
@@ -191,6 +195,12 @@ func isRev3*(rec: SegdRecord): bool {.inline.} =
 func record*(r: SegdReader): lent SegdRecord {.inline.} =
   ## The current record (after `nextRecord`).
   r.record
+
+proc setDeadTraceEdits*(r: var SegdReader, codes: set[uint8]) =
+  ## Sets the current record's `deadTraceEdits` (after `nextRecord`, before its traces):
+  ## `r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))` for a vendor map's codes. The
+  ## next record starts without any.
+  r.record.deadTraceEdits = codes
 
 func label*(r: SegdReader): lent Option[SegdStorageUnitLabel] {.inline.} =
   ## The storage unit label, if the stream starts with one.

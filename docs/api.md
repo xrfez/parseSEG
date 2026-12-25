@@ -1315,7 +1315,7 @@ Conversion to SEG-2. `convertFile` (`convert.nim`) dispatches here for `target =
 | `SOURCE_` / RECEIVER_LOCATION | `TraceKeys` x y (z when known) |
 | RECEIVER | component 11 HYDROPHONE, 12 VERTICAL_GEOPHONE, 13 `SH_`, 14 SV_HORIZONTAL_GEOPHONE |
 | SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
-| TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (trace edit 1-2: DEAD), uphole UPHOLE, other channel types TEST_DATA |
+| TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (dead by the trace edit code, `segdStatus`: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
 | file: ACQUISITION_DATE / _TIME | trace 0's clock |
@@ -1341,6 +1341,8 @@ The SEG-2 sample format `convertToSeg2` writes: "keep" (per trace, one that hold
 Seg2ConvertOptions = object
   byteOrder*: ByteOrder = boLittle ## Little-endian (PC, the usual) or big-endian.
   format*: Seg2TargetFormat = s2tKeep ## Target sample format ("keep": exact per trace).
+  vendors*: VendorRegistry ## Vendor maps the input is opened with (`OpenOptions.vendors`), so a SEG-D trace
+                           ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD.
 ```
 
 Target settings of a conversion to SEG-2.
@@ -1585,7 +1587,10 @@ ConvertOptions = object
   target*: SeismicKind = skSegy ## `convertFile`'s output standard: SEG-Y (the fields above), SEG-D
                                 ## (`segd`; from SEG-D or SEG-2 input) or SEG-2 (`seg2`; from any input).
   segd*: SegdConvertOptions  ## SEG-D output: revision and sample format.
-  seg2*: Seg2ConvertOptions  ## SEG-2 output: byte order and sample format.
+  seg2*: Seg2ConvertOptions  ## SEG-2 output: byte order, sample format and vendor maps.
+  vendors*: VendorRegistry ## SEG-D → SEG-Y: vendor maps whose `(deadTraceEdit)` codes mean a dead trace, as
+                           ## `OpenOptions.vendors` reads them: trace identification code 2. Nothing else of a
+                           ## map is used here.
 ```
 
 Target settings. The defaults give SEG-Y Rev 2.1, big-endian, EBCDIC text, a lossless sample format and recorded (not descaled) values.
@@ -4291,7 +4296,10 @@ OpenOptions = object
   vendors*: VendorRegistry ## Vendor maps whose `(layout)` entries go over a SEG-Y file's own layout
                            ## when the map applies to it (`vendorLayout`): the keys and `fieldValue` then
                            ## read the bytes and divisors the map names. An index cache is not used when a
-                           ## map has a layout (the keys it holds were read without it).
+                           ## map has a layout (the keys it holds were read without it). The trace edit codes
+                           ## of a map's `(deadTraceEdit)` count as dead in the SEG-D records it applies to
+                           ## (`SegdRecord.deadTraceEdits`, `TraceKeys.status`); a cache holds the codes its keys
+                           ## were read under and is used only under the same ones.
   access*: FileAccess = faAuto ## How the file's bytes are reached. `faAuto` (the default) reads
                                ## network files unmapped. On Windows it also reads USB and
                                ## hot-pluggable disks and volumes it cannot query unmapped (see
@@ -4532,7 +4540,7 @@ The entries of a multiplexed SEG-D record point at its scans (its traces have no
 
 `verify = vfSampled` indexes a fixed-length SEG-Y file on a `MemFileSource` from its size, as `openSeismic` does by default (see there), and with `keys` reads the keys from every mapped trace header; the default walks every trace.
 
-`vendors`: maps whose `(layout)` applies to a SEG-Y file go over its layout (`OpenOptions.vendors`).
+`vendors`: maps whose `(layout)` applies to a SEG-Y file go over its layout, and the `(deadTraceEdit)` codes of those that apply to a SEG-D record go into its `deadTraceEdits` (`OpenOptions.vendors`).
 
 A `MemFileSource` that another program cuts short during the walk gives the index of what the walk saw (zeros past the cut): ask `src.cutShort` afterwards, as `openSeismic` does (it raises `IOError` then).
 
@@ -4554,7 +4562,7 @@ Where the values come from:
 
 - SEG-2: the trace strings (see `traceKeys(Seg2File, Seg2Trace)`).
 
-Timing and status (`t0Ms`, `intervalUs`, `traceCode`, `status`): SEG-Y from the delay, time scalar, interval and trace identification code fields (`segyStatus`), the delay and the code where the layout has them (a Layout stanza may move them; one that keeps something else in their bytes leaves `t0Ms` NaN and the code 0), the interval always at bytes 117-118 and Extension 1's, where the reader reads it; SEG-D from the trace's channel set (start time, interval, channel type), its own source info for a Rev 3 Timestamp with zero set start, and its trace edit code (`segdStatus`); SEG-2 from DELAY, SAMPLE_INTERVAL and TRACE_TYPE. `inline` and `crossline` are SEG-Y only (the layout's `iline` and `xline`).
+Timing and status (`t0Ms`, `intervalUs`, `traceCode`, `status`): SEG-Y from the delay, time scalar, interval and trace identification code fields (`segyStatus`), the delay and the code where the layout has them (a Layout stanza may move them; one that keeps something else in their bytes leaves `t0Ms` NaN and the code 0), the interval always at bytes 117-118 and Extension 1's, where the reader reads it; SEG-D from the trace's channel set (start time, interval, channel type), its own source info for a Rev 3 Timestamp with zero set start, and its trace edit code (`segdStatus`, with the codes a vendor map adds); SEG-2 from DELAY, SAMPLE_INTERVAL and TRACE_TYPE. `inline` and `crossline` are SEG-Y only (the layout's `iline` and `xline`).
 
 The trace time (`time`, UTC POSIX seconds):
 
@@ -4594,7 +4602,7 @@ Raises nothing.
 func segdStatus(rec: SegdRecord; t: SegdTrace): TraceStatus
 ```
 
-Auxiliary for a channel set that is not seismic (Rev 1/2 channel type 1, Rev 3 0x10 seismic and 0x11 electromagnetic), also when zeroed; else dead for trace edit codes 1 and 2 (header byte 12: zeroed), unknown for an unknown channel set, else live.
+Auxiliary for a channel set that is not seismic (Rev 1/2 channel type 1, Rev 3 0x10 seismic and 0x11 electromagnetic), also when zeroed; else dead for trace edit codes 1 and 2 (header byte 12: zeroed) and for those a vendor map adds (`rec.deadTraceEdits`), unknown for an unknown channel set, else live.
 
 Raises nothing.
 
@@ -4747,8 +4755,8 @@ The per-trace geometry keys (`TraceKeys`) and their helpers, apart from the code
 TraceStatus = enum
   tsUnknown,                ## The headers do not say (SEG-Y trace code 0, -1 or an optional code).
   tsLive,                   ## Seismic data.
-  tsDead, ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2,
-           ## SEG-2 `TRACE_TYPE DEAD`).
+  tsDead, ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2
+           ## and the codes of a vendor map's `(deadTraceEdit)`, SEG-2 `TRACE_TYPE DEAD`).
   tsAuxiliary ## Not seismic data: SEG-Y time break, uphole, sweep, timing, water break,
               ## gun signature, vibrator and velocity/depth pair codes; SEG-D channel types
               ## other than seismic (and EM); SEG-2 `TEST_DATA` and `UPHOLE`.
@@ -5655,7 +5663,7 @@ A SEG-D file with multiplexed records is demultiplexed once into a temporary cop
 
 `twosComplement8015` also reads SEG-2 format-3 mantissas as two's complement.
 
-`vendors`: the `(layout)` entries of the most specific map that applies to a SEG-Y file go over its layout (`vendorLayout`).
+`vendors`: the trace edit codes of the most specific map with a `(deadTraceEdit)` that applies to a SEG-D record mean dead there, besides 1 and 2 (`TraceKeys.status`), and the `(layout)` entries of the most specific map that applies to a SEG-Y file go over its layout (`vendorLayout`).
 
 Raises: CatchableError, OSError, IOError, SegCancelledError, SegTruncatedError, ValueError, SegFormatError.
 
@@ -8673,6 +8681,9 @@ SegdRecord = object
                      ## reader gives its traces demultiplexed (see the module docs).
   traceCount*: int           ## Traces announced by the channel set descriptors.
   incomplete*: bool          ## A header area or the trailer was too large to hold and was skipped.
+  deadTraceEdits*: set[uint8] ## Trace edit codes that say a trace of this record is dead, besides the standard's
+                              ## 1 and 2: from the vendor map the record was read under, not from its bytes. Empty
+                              ## without one.
   case layout*: SegdLayout   ## Which header fields below the record has.
   of slRev2:
     gh2*: Option[SegdGeneralHeader2] ## None for Rev 0 records.
@@ -8778,6 +8789,16 @@ func record(r: SegdReader): lent SegdRecord
 ```
 
 The current record (after `nextRecord`).
+
+Raises nothing.
+
+### `setDeadTraceEdits`
+
+```nim fragment
+proc setDeadTraceEdits(r: var SegdReader; codes: set[uint8])
+```
+
+Sets the current record's `deadTraceEdits` (after `nextRecord`, before its traces): `r.setDeadTraceEdits(vendors.deadTraceEdits(r.record))` for a vendor map's codes. The next record starts without any.
 
 Raises nothing.
 
@@ -14348,6 +14369,16 @@ func vendorContext(f: SegyFile): VendorContext
 ```
 
 Matching facts of a SEG-Y file: revision, textual header, byte order.
+
+Raises nothing.
+
+### `deadTraceEdits`
+
+```nim fragment
+func deadTraceEdits(reg: VendorRegistry; rec: SegdRecord): set[uint8]
+```
+
+The trace edit codes that the maps of `reg` call dead in the SEG-D record `rec`, besides 1 and 2 (`(deadTraceEdit)`). A file opened with `OpenOptions.vendors` holds them in each record's `deadTraceEdits`: where that differs from this answer, the file was read under other maps, and only opening it again brings its keys up to date.
 
 Raises nothing.
 

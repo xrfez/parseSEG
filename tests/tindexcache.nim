@@ -8,6 +8,8 @@
 ## flipped byte, not a cache) is never used: the file is indexed again
 ## with an info diagnostic. Demultiplexed copies are not cached (tsegdmux).
 ## The cache version assertion fails when FIXREC walks keep the previous version.
+## Seen failing with the comparison of the records' `deadTraceEdits` removed: a cache made
+## without a vendor map's `(deadTraceEdit)` gave its live traces to an open with the map.
 
 import std/[assertions, os, strutils, times]
 
@@ -17,7 +19,7 @@ from parseSEG/model/traceindex import mindex # the tests corrupt the index
 
 import parseSEG/common/binstore
 
-import ./utils/testutils
+import ./utils/[deadtraces, testutils]
 
 var tmp: typeof(scratchDir("parseseg_tindexcache"))
 
@@ -244,6 +246,33 @@ proc main*() =
     rebuiltBecause(p, cache, "another version")
     writeFile(cache, s.replace("(library ", "(library \"0\" "))
     rebuiltBecause(p, cache, "another version")
+
+  block dead_trace_edit_codes_of_the_cached_keys:
+    let p = tmp / "deadedits.sgd"
+    writeBytes(p, deadEditFile())
+    let none = VendorRegistry()
+    let three = mapsOf(deadEditMap(3))
+    let nine = mapsOf(deadEditMap(9))
+    # Another map that comes to the same codes for this file.
+    let alike = mapsOf(deadEditMap(4, maker = 79), "(match (manufacturer 77)) (deadTraceEdit 3)")
+    let second = mapsOf(deadEditMap(3, maker = 78)) # differs in the second record only
+    for (saved, name) in [(none, "none"), (three, "three"), (nine, "nine")]:
+      let cache = p & "." & name & ".pidx"
+      var f = openSeismic(p, keys = true, opts = OpenOptions(vendors: saved))
+      f.saveIndex(cache)
+      f.close()
+      for (reg, now) in [(none, "none"), (three, "three"), (nine, "nine"), (alike, "three"),
+          (second, "second")]:
+        for keys in [true, false]:
+          var g = openSeismic(p, keys = keys, opts = OpenOptions(vendors: reg, cache: cache))
+          let what = "saved under " & name & ", opened under " & now
+          doAssert g.fromCache == (name == now), what & ": " & $g.log
+          if name != now: doAssert g.log.has(dcIndexCache, "deadTraceEdit"), $g.log
+          var h = openSeismic(p, keys = true, opts = OpenOptions(vendors: reg))
+          for i in 0 ..< g.len:
+            doAssert g.traceKeys([i])[0].status == h.traceKeys(i).status, what
+          h.close()
+          g.close()
 
   block damaged_caches:
     let (p, cache) = fresh("damage.sgy")
