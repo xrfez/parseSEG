@@ -112,14 +112,17 @@ its position, so a kept block would be read as something else.
 
 A Rev 3 trace may state its start in a Timestamp block instead of its channel set. When every
 trace of a set starts the same time after its shot, that becomes the set's start time in Rev 2
-(2 ms units, up to 131 s), and the record is at least as long as its sets. The first timing word
-and the sample skew stay in the trace header and are not in the set's start, so the Rev 2 file's
-`t0Ms` is smaller by them. Otherwise the set keeps its 0, and one warning per reason says how
-many traces do not keep their start: they differ within the set, do not state their shot, start
-before it, start or end too late for Rev 2, or are rounded to 2 ms. A stream converted without
-`scanSegdRecords` cannot know the start in time and says that too; `convertSegdRevision` with
-paths and `convertFile` scan the headers themselves. A negative first timing word, which Rev 2's
-unsigned field cannot hold, is written as 0, and a warning says in how many traces.
+(2 ms units, up to 131 s), and the record is at least as long as the end of the data of that set
+(start plus samples times interval, in whole ms): a shorter record length is raised to it, a
+length of 0 (not stated) too, and an info note says once that lengths were raised. The set's own
+end, rounded to 2 ms, can lie 1 ms past it, as for a set that states its start. The first timing
+word and the sample skew stay in the trace header and are not in the set's start, so the Rev 2
+file's `t0Ms` is smaller by them. Otherwise the set keeps its 0, and one warning per reason says
+how many traces do not keep their start: they differ within the set, do not state their shot,
+start before it, start or end too late for Rev 2, or are rounded to 2 ms. A stream converted
+without `scanSegdRecords` cannot know the start in time and says that too; `convertSegdRevision`
+with paths and `convertFile` scan the headers themselves. A negative first timing word, which Rev
+2's unsigned field cannot hold, is written as 0, and a warning says in how many traces.
 
 SEG-D Rev 2.0 and 2.1 have no place for SEG-2's source and receiver coordinates: they
 are dropped, and the log says so.

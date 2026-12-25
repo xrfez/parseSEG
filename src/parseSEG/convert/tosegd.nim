@@ -56,8 +56,10 @@
 ##   part of it to the rounding) is counted in one warning per reason. The
 ##   first timing word and the sample skew stay in the trace header and are
 ##   not in the set's start, so the Rev 2 file's `t0Ms` is smaller by them. The
-##   record is then at least as long as the longest end written: GH#1's
-##   length takes it when it can say it, else GH#2's.
+##   record is then at least as long as the end of the data of such a set
+##   (start plus samples times interval, in whole ms, before the set's end is
+##   rounded): a shorter length, also one of 0, is raised and that is noted
+##   once. GH#1's length takes it when it can say it, else GH#2's.
 ## - CSD fields Rev 2 has no place for (numSamples, filter phase and delay,
 ##   physical unit, description) are dropped; MP = log2(DSM) in 1/1024 steps;
 ##   times in 2 ms units, filters in whole Hz (notch tenths) are rounded.

@@ -267,7 +267,8 @@ proc main*() =
     let c = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
     doAssert c.startTime == 0 and c.endTime == 0, $c
 
-  block the_record_is_as_long_as_the_written_end:
+  block the_record_is_as_long_as_the_end_of_the_data:
+    # The end of the data is start plus samples times interval.
     # Seen to fail: without the raise in `toRev2` each record keeps the Rev 3
     # length (4 ms, 0 in extended recording mode, GH#1's 102.4 ms).
     proc lengths(d: SegdRecordData, minor: int): (int, uint32) =
@@ -303,7 +304,7 @@ proc main*() =
         doAssert lengths(short, minor) == want, $startUs
       # GH#2 holds it already: GH#1 stays `FFF`, though it could say 512 ms.
       doAssert lengths(record([@[start(508_000)]]), minor) == (BcdAllF, 512'u32)
-      # The longest end counts, also when another set's is the stamped one.
+      # The longest end of the data counts, whichever stamped set has it.
       let two = record([@[start(8000)], @[start(4000)]])
       doAssert lengths(two, minor) == (BcdAllF, 12'u32)
     # Nothing written into a set: the length stays.
