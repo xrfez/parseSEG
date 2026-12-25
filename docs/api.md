@@ -173,8 +173,11 @@ CrsList = object
   systems*: seq[CoordinateReference] ## In the order stated, each once: two that differ in any field are
                                      ## both listed. At most `MaxCrsSystems`.
   chosen*: int = -1 ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
-                    ## it takes none. `crs` may add a vertical datum that another system
-                    ## states, which the entry here does not have.
+                    ## it takes none, or takes a P1/11 CRS that states nothing itself, where
+                    ## `crs` may still know the vertical datum of another one. The vertical
+                    ## datum of `crs` may differ from the entry's: of P1/11 records `crs`
+                    ## has the first one stated, of stanzas the entry's own, else the first
+                    ## one stated.
   truncated*: bool ## The list ends early, so the texts may state systems it lacks: they
                    ## state more than `MaxCrsSystems`, or many P1/11 CRSs share the datum
                    ## of one base CRS and its copies would be larger than the text itself.
@@ -257,7 +260,7 @@ Raises: ValueError, KeyError.
 proc parseAllCrs(texts: varargs[string]): CrsList
 ```
 
-Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS). A compound one is listed as stated; the parts of a P1/11 compound one are systems of the list by their own records, and where `parseCrsText` gives its horizontal part, `chosen` is that part. One that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length, in time and in memory: a list that would grow past that ends early (`truncated`).
+Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated, at most `MaxCrsSystems`: a full list may lack some (`truncated`). `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS). A compound one is listed as stated; the parts of a P1/11 compound one are systems of the list by their own records, and where `parseCrsText` gives its horizontal part, `chosen` is that part. One that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length, in time and in memory: a list that would grow past that ends early (`truncated`).
 
 Raises: ValueError, KeyError.
 
@@ -5598,7 +5601,7 @@ Raises: ValueError, KeyError.
 proc allCrs(f: SeismicFile): CrsList
 ```
 
-Every coordinate reference system the file states, in the order stated, and which of them `crs` takes (`parseAllCrs`): SEG-Y, those of every P1/11 and Location Data stanza of the extended textual header; SEG-D, those of the text `crsText` gives. Empty for a file that states none. Works on a closed file.
+Every coordinate reference system the file states, in the order stated, and which of them `crs` takes (`parseAllCrs`). At most `MaxCrsSystems`: a full list may lack some (`truncated`). SEG-Y, those of every P1/11 and Location Data stanza of the extended textual header; SEG-D, those of the text `crsText` gives. The list is empty for a file that states none. Works on a closed file.
 
 Raises: ValueError, KeyError.
 

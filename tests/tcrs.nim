@@ -577,6 +577,14 @@ proc main*() =
     let v = parseAllCrs("((SEG: a))\n" & stanzaUtm &
       "((SEG: b))\nCRS type = vertical\nVertical Datum name = MSL\n")
     doAssert v.systems.len == 2 and v.chosen == 0 and v.systems[0].verticalDatum == ""
+    # Of P1/11 records `crs` has the first vertical datum stated, which may be
+    # another than the chosen entry's, or all that `crs` knows.
+    let vertical = "HC,1,4,7,V,8,1111,FIRST\nHC,1,4,0,CRS,2,32631,1,projected,UTM\n" &
+      "HC,1,4,7,V,2,5102,SECOND\n"
+    doAssert parseCrsText(vertical).verticalDatum == "FIRST"
+    doAssert parseAllCrs(vertical).systems[parseAllCrs(vertical).chosen].verticalDatum == "SECOND"
+    let nothing = "HC,1,3,0,c,1\nHC,1,4,7,VD,3,5102,NGVD\n"
+    doAssert parseCrsText(nothing).verticalDatum == "NGVD" and parseAllCrs(nothing).chosen == -1
     # P1/11: every CRS record; a compound one as stated, its parts by their
     # own records only. The chosen one is the part `parseCrsText` gives.
     let c = parseAllCrs(p111Compound)

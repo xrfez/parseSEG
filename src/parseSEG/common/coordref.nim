@@ -85,8 +85,11 @@ type
       ## both listed. At most `MaxCrsSystems`.
     chosen*: int = -1
       ## Index in `systems` of the one `parseCrsText` (`crs`) takes; -1 when
-      ## it takes none. `crs` may add a vertical datum that another system
-      ## states, which the entry here does not have.
+      ## it takes none, or takes a P1/11 CRS that states nothing itself, where
+      ## `crs` may still know the vertical datum of another one. The vertical
+      ## datum of `crs` may differ from the entry's: of P1/11 records `crs`
+      ## has the first one stated, of stanzas the entry's own, else the first
+      ## one stated.
     truncated*: bool
       ## The list ends early, so the texts may state systems it lacks: they
       ## state more than `MaxCrsSystems`, or many P1/11 CRSs share the datum
@@ -525,7 +528,8 @@ proc read(list: var CrsList, text: string): CoordinateReference =
 
 proc parseAllCrs*(texts: varargs[string]): CrsList =
   ## Every coordinate reference system the CRS texts state (the stanzas and
-  ## P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText`
+  ## P1/11 records `parseCrsText` reads), in the order stated, at most
+  ## `MaxCrsSystems`: a full list may lack some (`truncated`). `parseCrsText`
   ## gives one of them. `chosen` is the one it takes of the first text. A
   ## system a text states twice with the same values is listed once. Each
   ## entry holds only what its own stanza or P1/11 records give (a projected

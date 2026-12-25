@@ -194,9 +194,10 @@ proc crs*(f: SeismicFile): CoordinateReference =
 
 proc allCrs*(f: SeismicFile): CrsList =
   ## Every coordinate reference system the file states, in the order stated,
-  ## and which of them `crs` takes (`parseAllCrs`): SEG-Y, those of every
+  ## and which of them `crs` takes (`parseAllCrs`). At most `MaxCrsSystems`:
+  ## a full list may lack some (`truncated`). SEG-Y, those of every
   ## P1/11 and Location Data stanza of the extended textual header; SEG-D,
-  ## those of the text `crsText` gives. Empty for a file that states none.
+  ## those of the text `crsText` gives. The list is empty for a file that states none.
   ## Works on a closed file.
   if f.kind == skSegy:
     var texts: seq[string]
