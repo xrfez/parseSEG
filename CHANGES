@@ -22,6 +22,9 @@
   shots, also when they do not state them: the first `writeTrace` raises `ValueError` naming
   the first trace whose Timestamp minus its channel set's start differs. Before, every trace
   got the same time and the spacing between the shots was lost.
+- `SubsetPatch.time` is refused for a SEG-D Rev 3 record in relative time (General Header
+  #3, byte 30 = 1): the first `writeTrace` raises `ValueError` naming the record. Before, an
+  absolute time was written into a record still marked relative.
 
 ## 0.30.0
 

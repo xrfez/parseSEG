@@ -48,6 +48,10 @@ type
       ## of `timestamp.timeZeroOfData` does not change this. The check reads
       ## the headers of all kept traces once.
       ##
+      ## A Rev 3 record in relative time (General Header #3, `relativeTimeMode`
+      ## 1) takes no new time: the first `writeTrace` of the subset raises
+      ## `ValueError` naming the record, and leaves no record.
+      ##
       ## The first timing word and other block times stay as stored. Override
       ## a nonzero first timing word if sample zero should match the Timestamp.
     headers*: seq[HeaderOverride]

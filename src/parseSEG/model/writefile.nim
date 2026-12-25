@@ -904,8 +904,9 @@ proc startSubset*(w: var SeismicWriter, src: SeismicFile, traces: openArray[int]
   ## fields (`SubsetPatch`). In Rev 3 a new time sets each Timestamp to that
   ## time plus the channel set's start. `writeTrace` refuses a new record
   ## time when a kept trace in a set starting at zero states its own shot in
-  ## the input headers, or when the kept traces' Timestamps belong to
-  ## different shots (`SubsetPatch.time`). The override
+  ## the input headers, when the kept traces' Timestamps belong to different
+  ## shots, or when the Rev 3 record is in relative time
+  ## (`SubsetPatch.time`). The override
   ## `timestamp.timeZeroOfData` (GPS microseconds, as stored) of a `writeTrace`
   ## sets the trace's Timestamp when the trace has one, after the patch, and
   ## leaves its source time. A missing Timestamp or a zero override raises

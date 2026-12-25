@@ -298,8 +298,9 @@ Options and rules:
   traces with Timestamps must belong to one shot: if the Timestamp minus the channel
   set's start differs between two of them, the subset's first `writeTrace` raises
   `ValueError` naming the first trace that differs, and the next `startSubset` can
-  follow at once. To move a gather of several shots, write it from its keys with the
-  new times.
+  follow at once. A Rev 3 record in relative time (`relativeTimeMode` 1) is refused a new
+  time in the same way, naming the record. To move a gather of several shots, write it
+  from its keys with the new times.
 - **Which traces.** SEG-Y and SEG-2 traces can be written in any order and any subset (a
   declared Rev 2 trace count becomes the number written). SEG-D records are written
   whole, each record's traces in input order: a record ends when a trace of another record

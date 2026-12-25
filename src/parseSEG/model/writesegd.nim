@@ -616,6 +616,9 @@ proc checkNewTime(s: var WriterState, src: SeismicFile) =
   # traces' headers into `s.hdr`, and only in Rev 3 with a new time.
   template rec: untyped = src.index.segdRecords[s.recIndex]
   if rec.isRev3 and not s.subPatch.time.isNaN:
+    if rec.gh3.relativeTimeMode == 1:
+      refuse("SubsetPatch.time: " & segdRec(s.recIndex, src.path) & " is in relative time " &
+        "(General Header #3, byte 30) and takes no absolute time")
     var first = -1
     var firstShot = 0'i64
     for k in s.likeKept:

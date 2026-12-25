@@ -1253,12 +1253,17 @@ const
   Stamp = 1_474_994_765_504_000'i64 ## `makeSubsetRec`'s record time zero, GPS microseconds.
   NewTime = 1_700_000_123.5
 
-proc stampedRecord(stamps: array[5, int64], minor = 0'u8, lateUs = 0'i32): seq[byte] =
+proc stampedRecord(stamps: array[5, int64], minor = 0'u8, lateUs = 0'i32,
+    relative = false): seq[byte] =
   ## A Rev 3 record whose traces have these Timestamps and state no shot. Traces 0..2
   ## are in set 1, which starts at 0, traces 3..4 in set 2, which starts at `lateUs`.
+  ## `relative`: the record is in relative time, with time zero 0.
   var d = makeSubsetRec(true, 8, stamp = true)
   d.record.revision.minor = minor
   d.record.gh2Rev3.revisionMinor = minor
+  if relative:
+    d.record.gh3.relativeTimeMode = 1
+    d.record.gh3.timeZero = 0
   let late = addr d.record.scanTypes[0].descriptorsRev3[1]
   late.startTime = lateUs
   late.endTime += lateUs
@@ -1385,6 +1390,33 @@ proc mainEleven*() =
       headers: @[headerOverride("gh1.manufacturerCode", 33)]))
     doAssert fnv(named) == 3_241_173_391'u32, "file number and headers: " & $fnv(named)
 
+proc mainTwelve*() =
+  ## A record in relative time takes no new time, with or without Timestamps.
+  ## Seen failing before the check: the time was written into time zero, and the
+  ## record still said its times are relative.
+  let tmp = scratchDir("parseseg_twritelikesegd_relative")
+  const Part = "SEG-D record 0 of "
+  let stamps = [500'i64, 500, 500, 500, 500]
+  for minor in [0'u8, 1]:
+    let raw = stampedRecord(stamps, minor, relative = true)
+    checkRefused(raw, [0, 1, 2], Part)
+    checkRefused(raw, [4], Part, disk = tmp / ("relative" & $minor))
+
+  block no_timestamps:
+    var d = makeSubsetRec(true, 8)
+    d.record.gh3.relativeTimeMode = 1
+    d.record.gh3.timeZero = 0
+    let mem = openMemSink("plain")
+    discard writeSegd(mem, SegdData(records: @[d]))
+    checkRefused(mem.takeBytes(), [1], Part)
+
+  block no_new_time:
+    let raw = stampedRecord(stamps, relative = true)
+    doAssert subsetBytes(raw, [0, 1, 2, 3, 4], SubsetPatch()) == raw
+    let named = subsetBytes(raw, [0, 1, 2], SubsetPatch(fileNumber: 77,
+      headers: @[headerOverride("gh1.manufacturerCode", 33)]))
+    doAssert fnv(named) == 1_406_744_722'u32, "file number and headers: " & $fnv(named)
+
 proc main*() =
   mainOne()
   mainTwo()
@@ -1397,5 +1429,6 @@ proc main*() =
   mainNine()
   mainTen()
   mainEleven()
+  mainTwelve()
 
 when isMainModule: main()
