@@ -5663,7 +5663,7 @@ A SEG-D file with multiplexed records is demultiplexed once into a temporary cop
 
 `twosComplement8015` also reads SEG-2 format-3 mantissas as two's complement.
 
-`vendors`: the trace edit codes of the most specific map with a `(deadTraceEdit)` that applies to a SEG-D record mean dead there, besides 1 and 2 (`TraceKeys.status`), and the `(layout)` entries of the most specific map that applies to a SEG-Y file go over its layout (`vendorLayout`).
+`vendors`: the trace edit codes of the most specific map with a `(deadTraceEdit)` that applies to a SEG-D record mean dead there, besides 1 and 2 (`TraceKeys.status`; `deadByVendorMap` tells which of the two it is), and the `(layout)` entries of the most specific map that applies to a SEG-Y file go over its layout (`vendorLayout`).
 
 Raises: CatchableError, OSError, IOError, SegCancelledError, SegTruncatedError, ValueError, SegFormatError.
 
@@ -5985,6 +5985,16 @@ proc traceOrientation(f: SeismicFile; trace: int): Option[SegdOrientation]
 ```
 
 The SEG-D Rev 3 Orientation header (0x60) of trace `trace`; none when the trace has no such block, including SEG-Y, SEG-2 and SEG-D before Rev 3. Taken from the trace header extensions, wherever in them another writer placed it: a scan of those 32-byte blocks, cheap enough to call for every trace of a record. The first block wins. A second block is not reported: indexing does not walk a trace's header extensions, and a query does not write the log. A 0x60 in the general header is not used here: the spec does not say that block applies to traces without their own ("A block (e.g. Position 50-52, Additional Source Info 20, Aux Channel Ref 21) applies to the preceding Source Description block"), so it is `recordOrientation`. Raises `ValueError` for a trace out of range, a closed file, or headers that lie outside the file, and `SegTruncatedError` for a file cut short while open (`cutShort`).
+
+Raises: ValueError, SegTruncatedError, IOError.
+
+### `deadByVendorMap`
+
+```nim fragment
+proc deadByVendorMap(f: SeismicFile; trace: int): bool
+```
+
+Whether trace `trace` is dead only because a vendor map says so: its trace edit code is one of its record's `deadTraceEdits` (`OpenOptions.vendors`) and its channel is not auxiliary. False for a live trace, for one that is dead by the standard's codes 1 and 2, and for SEG-Y and SEG-2. Reads the trace's header, so it needs no `keys = true` and costs a call per trace shown, not per trace of the file. Raises `ValueError` for a trace out of range, a closed file, or headers that lie outside the file, and `SegTruncatedError` for a file cut short while open (`cutShort`).
 
 Raises: ValueError, SegTruncatedError, IOError.
 

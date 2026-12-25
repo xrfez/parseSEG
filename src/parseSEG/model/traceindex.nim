@@ -577,7 +577,8 @@ proc openSeismic*(path: string, keys = false, progress: Progress = nil,
   ##
   ## `vendors`: the trace edit codes of the most specific map with a
   ## `(deadTraceEdit)` that applies to a SEG-D record mean dead there, besides 1
-  ## and 2 (`TraceKeys.status`), and the `(layout)` entries of the most
+  ## and 2 (`TraceKeys.status`; `deadByVendorMap` tells which of the two it
+  ## is), and the `(layout)` entries of the most
   ## specific map that applies to a SEG-Y file go over its layout
   ## (`vendorLayout`).
   openMapped(path, opts.twosComplement8015, keys, false, opts.demuxDir, progress, opts.cache,
@@ -1358,6 +1359,32 @@ proc traceOrientation*(f: SeismicFile, trace: int): Option[SegdOrientation] =
     let a = int(start)
     result = firstOrientation(mem.toOpenArray(a, a + int(ext) - 1))
   f.requireUncut()
+
+proc deadByVendorMap*(f: SeismicFile, trace: int): bool =
+  ## Whether trace `trace` is dead only because a vendor map says so: its trace
+  ## edit code is one of its record's `deadTraceEdits` (`OpenOptions.vendors`)
+  ## and its channel is not auxiliary. False for a live trace, for one that is
+  ## dead by the standard's codes 1 and 2, and for SEG-Y and SEG-2. Reads the
+  ## trace's header, so it needs no `keys = true` and costs a call per trace
+  ## shown, not per trace of the file. Raises `ValueError` for a trace out of
+  ## range, a closed file, or headers that lie outside the file, and
+  ## `SegTruncatedError` for a file cut short while open (`cutShort`).
+  result = false
+  f.requireTrace(trace)
+  f.requireOpen()
+  if f.idx.kind == skSegd:
+    let e = f.idx.entries[trace]
+    template rec: untyped = f.idx.segdRecords[e.record]
+    if e.offset < 0 or e.offset + SegdTraceHeaderSize > f.mappedSize: raiseOutside(trace)
+    f.requireUncutFirst()
+    var t = SegdTrace(layout: rec.layout, scanType: int(e.scanType),
+      channelSet: e.channelSetIndex)
+    f.withHeld(e.offset, e.offset + SegdTraceHeaderSize):
+      let a = int(e.offset)
+      t.header = decodeBlock[SegdTraceHeader](
+        f.unsafeMemory.toOpenArray(a, a + SegdTraceHeaderSize - 1))
+    f.requireUncut()
+    result = t.header.traceEdit in rec.deadTraceEdits and segdStatus(rec, t) == tsDead
 
 proc recordOrientation*(f: SeismicFile, record: int): Option[SegdOrientation] =
   ## The first Orientation header (0x60) in SEG-D record `record`'s general

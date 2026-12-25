@@ -11,6 +11,10 @@
   `(deadTraceEdit 3)` beside its `(match)`, codes 3 to 255. parseSEG before this release
   refuses a map with this clause. A SEG-D file opened with the map (`OpenOptions.vendors`)
   gives such traces the status `tsDead`, except on an auxiliary channel.
+- `deadByVendorMap(f, trace)` says whether a trace is dead by a vendor map only.
+  `SegdRecord.deadTraceEdits` holds the codes an open file's record was read under, and
+  `deadTraceEdits(registry, record)` those a registry gives it now.
+- `mfr50-rev3.nif` says that trace edit code 3 means a dead trace.
 - `ConvertOptions.vendors` and `Seg2ConvertOptions.vendors`: the maps a conversion of a SEG-D
   file reads it under, so those traces are dead in the SEG-Y or SEG-2 file too.
 - An index cache holds the codes its keys were read under and is not used under others. Caches

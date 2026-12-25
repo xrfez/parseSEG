@@ -8,13 +8,22 @@
 ## not asking the registry, or asking it for the first record only, a record had the wrong
 ## codes; with `convertSegdToSegy` not asking it the SEG-Y trace code was 1; with
 ## `convertToSeg2` opening its input without the maps TRACE_TYPE was SEISMIC_DATA; with
-## `vendorContext` always built without the record's blocks a `(hasBlock)` map did not apply.
+## `vendorContext` always built without the record's blocks a `(hasBlock)` map did not apply;
+## `deadByVendorMap` was true for a trace with code 2 without its test of the code, and for an
+## auxiliary one without its test of the status; and with the clause taken out of the shipped
+## map code 3 was live there; it read past the file's end, or gave an answer for a file cut
+## short, without its checks of the offset and of the cut.
 
-import std/[assertions, os, options, sequtils]
+import std/[assertions, os, options, sequtils, strutils]
 
 import parseSEG
 import parseSEG/io/[memsink, memsource]
 import parseSEG/model/indexwalk
+
+from parseSEG/model/traceindex import mindex # a test puts a trace outside the file
+
+when defined(posix):
+  from std/posix import truncate
 
 import ./utils/[deadtraces, testutils]
 
@@ -107,6 +116,55 @@ proc main*() =
     doAssert again.mapIt(it.status) == withMap
     f.close()
 
+  block dead_by_the_map_or_by_the_standard:
+    for access in [faMapped, faUnmapped]:
+      for keys in [true, false]:
+        var f = openSeismic(path, keys = keys, opts = OpenOptions(vendors: vendors, access: access))
+        # What it was read under, record by record; the same as the registry says now.
+        doAssert f.index.segdRecords.mapIt(it.deadTraceEdits) == @[{3'u8}, {}]
+        for rec in f.index.segdRecords: doAssert rec.deadTraceEdits == vendors.deadTraceEdits(rec)
+        doAssert f.index.segdRecords[0].deadTraceEdits !=
+          mapsOf(deadEditMap(4)).deadTraceEdits(f.index.segdRecords[0])
+        # Trace 5 alone: 1 has the code on an auxiliary channel, 3 and 4 have the
+        # standard's codes, 7 and 11 are in the record the map does not apply to.
+        for i in 0 ..< f.len: doAssert f.deadByVendorMap(i) == (i == 5), "trace " & $i
+        doAssertRaises ValueError: discard f.deadByVendorMap(f.len)
+        doAssertRaises ValueError: discard f.deadByVendorMap(-1)
+        f.close()
+        try:
+          discard f.deadByVendorMap(5)
+          doAssert false, "a closed file gave an answer"
+        except ValueError as e: doAssert "closed" in e.msg, e.msg
+    var plain = openSeismic(path)
+    for i in 0 ..< plain.len: doAssert not plain.deadByVendorMap(i)
+    plain.close()
+
+  block dead_by_the_map_asked_of_a_bad_file:
+    var f = openSeismic(path, opts = OpenOptions(vendors: vendors))
+    f.mindex.entries[5].offset = getFileSize(path) - 3
+    doAssertRaises ValueError: discard f.deadByVendorMap(5)
+    f.close()
+    when defined(posix):
+      let p = tmp / "cut.sgd"
+      copyFile(path, p)
+      var g = openSeismic(p, opts = OpenOptions(vendors: vendors, access: faMapped))
+      doAssert truncate(p.cstring, 0) == 0
+      doAssertRaises SegTruncatedError: discard g.deadByVendorMap(5)
+      g.close()
+
+  block the_shipped_map_of_code_50:
+    # Its clause holds for the Rev 3.0 files of that manufacturer code and no others.
+    var reg: VendorRegistry
+    var log: DiagLog
+    reg.loadVendorMaps([vendorSearchPath()[0]], log)
+    doAssert log.len == 0, $log
+    for (maker, revision, codes) in [(50, SegdRevision(major: 3), {3'u8}),
+        (50, SegdRevision(major: 3, minor: 1), {}), (50, SegdRevision(major: 2, minor: 1), {}),
+        (77, SegdRevision(major: 3), {})]:
+      var rec = SegdRecord(layout: slRev3, revision: revision)
+      rec.gh1.manufacturerCode = maker
+      doAssert reg.deadTraceEdits(rec) == codes, $maker & " Rev " & $revision
+
   block an_edited_header_follows:
     let p = tmp / "edited.sgd"
     copyFile(path, p)
@@ -139,7 +197,9 @@ proc main*() =
     discard w.close()
     f.close()
     var g = openSeismic(q, keys = true) # needs no map any more
-    for i in 0 ..< g.len: doAssert (g.traceKeys(i).status == tsDead) == (withMap[i] == tsDead)
+    for i in 0 ..< g.len:
+      doAssert (g.traceKeys(i).status == tsDead) == (withMap[i] == tsDead)
+      doAssert not g.deadByVendorMap(i)
     g.close()
 
   block seg2_files_made_from_it:

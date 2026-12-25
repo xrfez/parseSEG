@@ -221,6 +221,9 @@ those codes mean a dead trace, in the files its `match` holds for:
   and needs no map. A SEG-D to SEG-D conversion copies the code as it is.
 - An index cache holds the codes its keys were read under. It is used by an open whose maps
   give every record the same codes, and by no other.
+- `deadByVendorMap(f, trace)` tells a trace that is dead by a map from one that is dead by the
+  standard's codes. `deadTraceEdits(registry, record)` gives the codes a registry has for a
+  record: where they differ from the record's own, the file was read under other maps.
 
 ## File format sketch (NIF, `.nif27` header)
 ```

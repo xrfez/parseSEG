@@ -68,6 +68,7 @@ export traceindex.SeismicFile, traceindex.openSeismic, traceindex.close, tracein
   traceindex.headerKeysInto,
   traceindex.startTimeMs, traceindex.startTimeMsInto, traceindex.recordTimeZeroUs,
   traceindex.traceOrientation,
+  traceindex.deadByVendorMap,
   traceindex.recordOrientation,
   traceindex.unitSerial,
   traceindex.recordSensorSerial,

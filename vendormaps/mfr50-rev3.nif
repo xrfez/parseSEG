@@ -20,6 +20,9 @@
 ; OUR READING: the names "DAC updated" and "DAC update failed", "orientation correction on" and "orientation
 ; correction not valid", "arithmetic corrected" and "sensor restarted" are our reading of abbreviations in the
 ; description, not wording it explains.
+; DEAD TRACES: trace edit code 3 (byte 12 of the standard trace header) counts as dead, besides 1 and 2. An
+; auxiliary trace stays auxiliary. A parseSEG that does not know the clause (deadTraceEdit), the last of this map,
+; refuses the whole map.
 ; LEFT OUT: the source to receiver distance (0xB0 bytes 6-9: it follows from the two positions); what the
 ; standard's own headers already give (lines, points, coordinates, times); filters, sweep, shot number and
 ; versions; the external header.
@@ -82,4 +85,5 @@
     ; microseconds since 1980-01-06, without leap seconds (README, "The first sample time")
     (field firstSampleTime (at 14) (enc i64) (byteOrder little) (sentinel 0) (unit "us GPS"))
     (field gpsTimeOrigin (at 22) (enc u8) (when (field firstSampleTime) (range 1 9223372036854775807))
-      (enum (0 "GPS") (1 "system clock")))))
+      (enum (0 "GPS") (1 "system clock"))))
+  (deadTraceEdit 3))

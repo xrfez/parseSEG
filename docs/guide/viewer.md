@@ -1163,6 +1163,29 @@ and `fields`. What a viewer should expect from maps that find blocks by content:
   the map applies to. Opened with the registry, such a trace has the status `tsDead`, as one
   with the standard's codes 1 and 2 has. An index cache is used only when it was saved under the
   same codes, so save it again after a map arrives or goes.
+- To say why a trace is dead, ask `f.deadByVendorMap(i)`: true when only the map says so. An open
+  file keeps the reading it was opened with. When the maps change, compare each record's
+  `deadTraceEdits` with what the new registry says, and open the file again where they differ:
+
+```nim
+import parseSEG
+
+var log: DiagLog
+var reg: VendorRegistry
+reg.loadVendorMaps(vendorSearchPath(), log)
+var f = openSeismic("shot.sgd", keys = true, opts = OpenOptions(vendors: reg))
+for i in 0 ..< f.len:
+  if f.traceKeys(i).status == tsDead:
+    echo "trace ", i, if f.deadByVendorMap(i): ": dead (by the vendor map)" else: ": dead"
+
+proc readUnderOtherMaps(f: SeismicFile, reg: VendorRegistry): bool =
+  # The maps in force now give some record other codes than it was read under.
+  for rec in f.index.segdRecords:
+    if rec.deadTraceEdits != reg.deadTraceEdits(rec): return true
+
+doAssert not f.readUnderOtherMaps(reg)
+f.close()
+```
 - To show a field in every trace's row, sort by it or put it in a file name, ask for it by
   name instead of decoding every area of every trace: `reg.vendorFieldNames(ctx)` lists the
   fields the maps in force can decode (`name`, `kind`, `unit`, `hasLabels`, `level`;
