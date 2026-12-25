@@ -115,7 +115,8 @@ trace of a set starts the same time after its shot, that becomes the set's start
 many traces do not keep their start: they differ within the set, do not state their shot, start
 before it, start or end too late for Rev 2, or are rounded to 2 ms. A stream converted without
 `scanSegdRecords` cannot know the start in time and says that too; `convertSegdRevision` with
-paths and `convertFile` scan the headers themselves.
+paths and `convertFile` scan the headers themselves. A negative first timing word, which Rev 2's
+unsigned field cannot hold, is written as 0, and a warning says in how many traces.
 
 SEG-D Rev 2.0 and 2.1 have no place for SEG-2's source and receiver coordinates: they
 are dropped, and the log says so.

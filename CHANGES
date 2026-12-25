@@ -64,6 +64,8 @@
   or do not state their shot, a warning says how many traces do not keep it. It was dropped
   with the Timestamp block, and the traces read as starting at 0. The record length is
   raised to the longest channel set end where the new start needs it.
+- SEG-D Rev 3 to Rev 2 writes a negative first timing word as 0 and says so in a warning. Its
+  bits were copied into Rev 2's unsigned field, where -1 ms reads as 65535 ms.
 
 ## 0.30.0
 

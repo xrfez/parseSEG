@@ -1437,6 +1437,8 @@ Rev 3 to Rev 2: the inverse mapping, plus:
 
 - A trailer this module wrapped is unwrapped (a lossless round trip); any other Rev 3 trailer is dropped.
 
+- A negative first timing word (signed in Rev 3, unsigned in Rev 2) is written as 0, with one warning giving the number of traces.
+
 - Not representable (the record is skipped): more than 9999 channels in a set, a negative start time, a sample interval that is not the base scan interval / 2^k (k = 0..9), more than 99 skew blocks, more than 65535 extended or external blocks.
 
 **SEG-2 to SEG-D** (`convertSeg2ToSegd`): one Rev 3 record (Rev 3.0 or 3.1 written directly; Rev 2.x through a Rev 3.0 temporary file and `convertSegdRevision`, whose notes apply). Traces sharing a sample interval, sample count, delay, trace type, stack, descaling factor and filters form a channel set; traces are written set by set (an info note says when that changes their order).

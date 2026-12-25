@@ -61,6 +61,8 @@
 ##   times in 2 ms units, filters in whole Hz (notch tenths) are rounded.
 ## - A trailer this module wrapped is unwrapped (a lossless round trip);
 ##   any other Rev 3 trailer is dropped.
+## - A negative first timing word (signed in Rev 3, unsigned in Rev 2) is
+##   written as 0, with one warning giving the number of traces.
 ## - Not representable (the record is skipped): more than 9999 channels in a
 ##   set, a negative start time, a sample interval that is not the base scan
 ##   interval / 2^k (k = 0..9), more than 99 skew blocks, more than 65535
@@ -191,6 +193,7 @@ type
     zeroed: int
     adjusted: int
     lostStarts: array[LostStart, int] # traces
+    negativeWords: int # traces with a negative first timing word, for Rev 2
     srcSize: int64 # bytes of the input file; -1 unknown (a stream)
     records, written: int # records read; records whose headers were written
     tk: ProgressTicker
@@ -199,6 +202,8 @@ const
   WrapDescription = "SEG-D REV2 TRLR " ## Trailer group holding a Rev 2 trailer.
   WrapType = 0xA0'u8
   TimestampBlockType = 0x42'u8
+  Rev3NegativeWord = 32768.0
+    ## A first timing word from here on, decoded unsigned, is negative in Rev 3 (i16.u8).
   Rev2TimeUnitUs = 2000.0 ## Unit of a Rev 2 channel set's start and end times.
   Rev2MaxTime = 65535.0 ## Their largest value, in units.
 
@@ -708,6 +713,9 @@ proc traceToRev2(c: var Conv, t: SegdTrace, fIn, fOut: SegdSampleFormat, the: ui
     SegdTrace =
   result = SegdTrace(layout: slRev2, header: t.header, numSamples: t.numSamples,
     scanType: t.scanType, channelSet: t.channelSet, index: t.index)
+  if t.header.firstTimingWord >= Rev3NegativeWord:
+    result.header.firstTimingWord = 0
+    inc c.negativeWords
   if t.header.traceNumber == BcdAllF:
     let n = if t.ext1Rev3.isSome: int64(t.ext1Rev3.get.extTraceNumber) else: 0
     if n <= 9999:
@@ -1010,6 +1018,10 @@ proc convertStream(src: RecordSource, sink: RecordSink, opts: SegdConvertOptions
     if n > 0:
       c.log.report(sevWarning, dcValidation, $n & " traces do not keep the start time that " &
         "their Timestamp states: " & $why, loc = c.loc)
+  if c.negativeWords > 0:
+    c.log.report(sevWarning, dcValidation, $c.negativeWords & " traces have a negative " &
+      "first timing word, which Rev 2's unsigned field cannot hold; it is written as 0",
+      loc = c.loc)
   if c.zeroed > 0:
     c.log.report(sevError, dcValidation, $c.zeroed & " traces hold values the target " &
       "format cannot represent and were written as zeros", loc = c.loc)

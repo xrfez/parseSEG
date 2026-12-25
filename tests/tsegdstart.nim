@@ -306,6 +306,18 @@ proc main*() =
     doAssert lost.warnings.len == 1, $lost
     doAssert readSegd(dst).records[0].record.gh2.get.extRecordLength == 4
 
+  block a_negative_timing_word_is_said:
+    # Seen to fail: without the test in `traceToRev2` the header keeps the
+    # signed word, 65535 ms for -1 in Rev 2's unsigned field, and nothing is said.
+    let log = convert(record([@[Start(stampUs: 4000, word: 65535.0),
+      Start(stampUs: 4000, word: 65534.5), Start(stampUs: 4000, word: 1.0)]]))
+    let w = log.warnings
+    doAssert w.len == 1 and w[0].startsWith("2 traces have a negative first timing word"), $log
+    let r = readSegd(dst).records[0]
+    doAssert r.traces[0].header.firstTimingWord == 0
+    doAssert r.traces[1].header.firstTimingWord == 0
+    doAssert r.traces[2].header.firstTimingWord == 1
+
   block a_stream_without_a_scan_says_it:
     let b = bytes(record([@[start(4000), start(4000), start(0)]]))
     var sink = openMemSink("out.sgd")
