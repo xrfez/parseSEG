@@ -197,6 +197,21 @@ vendor layout is never cached.
 - A value stored times a divisor is read only: `applySurvey` and `writeGeometry` give such a
   name no slot (reported in the log) rather than write a whole number where a multiple belongs.
 
+## Dead traces: the trace edit codes of a manufacturer
+The trace edit code of a SEG-D trace header (byte 12) is 0 for a live trace, 1 or 2 for a
+zeroed one, and 3 or more for what the recording system means by it. A map may say which of
+those codes mean a dead trace, in the files its `match` holds for:
+```
+(vendormap "acme-dead" (version 1)
+  (match (format segd) (rev 3.0) (manufacturer 99))
+  (deadTraceEdit 3))
+```
+- `(deadTraceEdit N ...)`: one or more codes from 3 to 255. 0, 1, 2 and anything above 255
+  are refused with their line, by the loader and by `parseSEG vendormap check`.
+- The clause stands beside `(match)` and needs no target.
+- Of the maps that apply, the most specific one with the clause counts (`deadTraceEdits`; the
+  one loaded first when two are equally specific). Codes of two maps are not joined.
+
 ## File format sketch (NIF, `.nif27` header)
 ```
 (.nif27)

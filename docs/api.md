@@ -14565,6 +14565,8 @@ Vendor maps: declarative NIF descriptions of vendor-specific header areas, loade
 
 - `(layout (entry name (at N) (type int4) (divisor D)) ...)`: SEG-Y trace header entries that go over the file's layout when the map applies (`vendorLayout`, `OpenOptions.vendors`); `divisor`: the stored number is D times the value. A map with a layout needs no target.
 
+- `(deadTraceEdit N ...)`: SEG-D trace edit codes (trace header byte 12) from 3 to 255 that say, in the files the map applies to, that a trace is dead, besides the standard's 1 and 2 (`deadTraceEdits`). A map with this clause needs no target.
+
 - In the map's `(match ...)`: `(hasBlock <area> (match ...))` requires such a block in `extendedHeader`, `externalHeader` or `generalHeader`; each counts one in the specificity.
 
 Loading compiles each map into flat field plans, so decoding is a loop over precomputed offsets. Nothing here is fatal: malformed maps and fields that do not fit the data become diagnostics, and raw bytes are always kept by the format readers.
@@ -14781,6 +14783,8 @@ VendorMap = object
   targets*: seq[VendorTarget] ## Where the data is and how to decode it.
   layout*: seq[LayoutEntry] ## The map's `(layout ...)`: SEG-Y trace header entries that go over the file's own
                             ## layout (`vendorLayout`), so the keys and `fieldValue` read them.
+  deadTraceEdits*: set[uint8] ## The map's `(deadTraceEdit ...)`: SEG-D trace edit codes that mean a dead trace,
+                              ## besides 1 and 2; empty without the clause.
 ```
 
 A loaded vendor map.
@@ -14997,6 +15001,16 @@ func vendorLayout(reg: VendorRegistry; ctx: VendorContext): seq[LayoutEntry]
 ```
 
 The `(layout)` entries of the most specific map with a layout that applies to `ctx` (the one loaded first when equally specific); empty when none does. `openSeismic` merges them over a SEG-Y file's layout (`OpenOptions.vendors`).
+
+Raises nothing.
+
+### `deadTraceEdits`
+
+```nim fragment
+func deadTraceEdits(reg: VendorRegistry; ctx: VendorContext): set[uint8]
+```
+
+The `(deadTraceEdit)` codes of the most specific map with that clause that applies to `ctx` (the one loaded first when equally specific); empty when none does. Two maps' codes are never joined.
 
 Raises nothing.
 

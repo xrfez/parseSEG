@@ -287,6 +287,14 @@ proc main*() =
 
   # --------------------------------------------------- 7.1b: vendor maps --
 
+  block vendormap_check_names_the_line_of_a_bad_dead_trace_edit:
+    let m = tmp / "dead.nif"
+    for bad in ["0", "1", "2", "256"]:
+      writeFile(m, "(.nif27)\n(vendormap \"d\"\n  (deadTraceEdit " & bad & "))\n")
+      doAssert "not loaded: line 3: (deadTraceEdit)" in fails(1, "vendormap", "check", m)
+    writeFile(m, "(.nif27)\n(vendormap \"d\"\n  (deadTraceEdit 3))\n")
+    doAssert ", ok" in ok("vendormap", "check", m)
+
   sampleBlock vendormaps:
     let example = root / "tests" / "vendormaps" / "example.nif"
     doAssert "acme-extended version 1, 3 targets, ok" in ok("vendormap", "check", example)

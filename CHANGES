@@ -7,6 +7,9 @@
 - Tape writes report a full or write-protected medium with `TapeFullError` and
   `TapeProtectedError`, both subtypes of `IOError`.
 - `endAfterLastFile` closes a full tape at the last file completed in the current write run.
+- A vendor map may say which SEG-D trace edit codes mean a dead trace, besides 1 and 2:
+  `(deadTraceEdit 3)` beside its `(match)`, codes 3 to 255. parseSEG before this release
+  refuses a map with this clause.
 - Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
   images through the `TapeDevice` interface.
 - `findAppendPoint` returns the recorded end and append positions, plus the last nonempty

@@ -47,6 +47,10 @@
 ##   header entries that go over the file's layout when the map applies
 ##   (`vendorLayout`, `OpenOptions.vendors`); `divisor`: the stored number is D
 ##   times the value. A map with a layout needs no target.
+## - `(deadTraceEdit N ...)`: SEG-D trace edit codes (trace header byte 12) from 3 to 255
+##   that say, in the files the map applies to, that a trace is dead, besides the
+##   standard's 1 and 2 (`deadTraceEdits`). A map with this clause
+##   needs no target.
 ## - In the map's `(match ...)`: `(hasBlock <area> (match ...))` requires such a
 ##   block in `extendedHeader`, `externalHeader` or `generalHeader`; each counts
 ##   one in the specificity.
@@ -203,6 +207,9 @@ type
     layout*: seq[LayoutEntry]
       ## The map's `(layout ...)`: SEG-Y trace header entries that go over the file's own
       ## layout (`vendorLayout`), so the keys and `fieldValue` read them.
+    deadTraceEdits*: set[uint8]
+      ## The map's `(deadTraceEdit ...)`: SEG-D trace edit codes that mean a dead trace,
+      ## besides 1 and 2; empty without the clause.
 
   VendorContext* = object
     ## Facts about a file that maps are matched against.
@@ -293,6 +300,7 @@ const
   MaxMapBytes = 1 shl 20 ## Larger map files are refused.
   MaxDepth = 64          ## Deeper nesting is refused.
   MaxOffset = 1_000_000  ## Bound for offsets, lengths, counts and strides.
+  FirstVendorEdit = 3    ## Lowest trace edit code a map may call dead (0-2 are the standard's).
 
 type
   NKind = enum nkTree, nkInt, nkFloat, nkIdent, nkStr
@@ -424,14 +432,19 @@ func child(n: NNode, tag: string): int =
   for i, k in n.kids:
     if k.kind == nkTree and k.tag == tag: return i
 
+proc atomInt(a: NNode): Option[int64] =
+  # The integer an atom holds (a string "0xB0" counts too).
+  var x = a
+  if a.kind in {nkStr, nkIdent}:
+    var p: NNode
+    if parseNumber(a.s, a.line, p): x = p
+  if x.kind == nkInt: some(x.i) else: none(int64)
+
 proc intAtoms(n: NNode): seq[int64] =
-  ## The integers among a tree's atoms (a string "0xB0" counts too).
+  ## The integers among a tree's atoms.
   for a in n.atoms:
-    var x = a
-    if a.kind in {nkStr, nkIdent}:
-      var p: NNode
-      if parseNumber(a.s, a.line, p) and p.kind == nkInt: x = p
-    if x.kind == nkInt: result.add x.i
+    let v = a.atomInt
+    if v.isSome: result.add v.get
 
 proc intAtom(n: NNode, i = 0): int64 =
   ## The i-th integer of a tree's atoms.
@@ -740,6 +753,18 @@ proc compileLayoutEntry(n: NNode): LayoutEntry =
   if result.bytePos + result.kind.size - 1 > 240:
     mapError("layout entry " & result.name & " does not fit a 240-byte header", n.line)
 
+proc compileDeadTraceEdit(n: NNode): set[uint8] =
+  # (deadTraceEdit 3 ...): the codes, each refused with its own line.
+  result = {}
+  if n.kids.len == 0: mapError("(deadTraceEdit) needs a trace edit code", n.line)
+  for k in n.kids:
+    let code = k.atomInt
+    if code.isNone: mapError("(deadTraceEdit) holds trace edit codes only", k.line)
+    if code.get notin FirstVendorEdit .. int64(high(uint8)):
+      mapError("(deadTraceEdit) codes must be " & $FirstVendorEdit & ".." & $high(uint8) &
+        ", not " & $code.get & " (the standard says what 0, 1 and 2 mean)", k.line)
+    result.incl uint8(code.get)
+
 proc compileGroup(t: var VendorTarget, n: NNode, inherited: seq[VendorCondition],
     total: var int) =
   # `(group (when ...)... (field ...)... (group ...))`: the conditions apply to every field.
@@ -850,9 +875,10 @@ proc loadVendorMap*(nif: string, source = ""): VendorMap =
       for e in k.trees:
         if e.tag != "entry": mapError("unknown (layout) attribute (" & e.tag & ")", e.line)
         result.layout.add compileLayoutEntry(e)
+    of "deadTraceEdit": result.deadTraceEdits.incl compileDeadTraceEdit(k)
     else: mapError("unknown vendormap attribute (" & k.tag & ")", k.line)
-  if result.targets.len == 0 and result.layout.len == 0:
-    mapError("vendor map " & result.name & " has no target or layout")
+  if result.targets.len == 0 and result.layout.len == 0 and result.deadTraceEdits == {}:
+    mapError("vendor map " & result.name & " has no target or layout, and no deadTraceEdit")
 
 func contradicts(a, b: seq[VendorBytesMatch]): bool =
   # True when some byte is required to have two values.
@@ -1289,6 +1315,19 @@ func vendorLayout*(reg: VendorRegistry, ctx: VendorContext): seq[LayoutEntry] =
       if sp > best:
         best = sp
         result = m.layout
+
+func deadTraceEdits*(reg: VendorRegistry, ctx: VendorContext): set[uint8] =
+  ## The `(deadTraceEdit)` codes of the most specific map with that clause that
+  ## applies to `ctx` (the one loaded first when equally specific); empty when
+  ## none does. Two maps' codes are never joined.
+  result = {}
+  var best = -1
+  for m in reg.maps:
+    if m.deadTraceEdits != {}:
+      let sp = specificity(m.match, ctx)
+      if sp > best:
+        best = sp
+        result = m.deadTraceEdits
 
 func applies*(m: VendorMap, ctx: VendorContext): bool =
   ## True when every clause of the map's `match` holds for `ctx`.

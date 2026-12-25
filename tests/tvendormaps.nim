@@ -1,4 +1,8 @@
 ## Vendor maps: loader, validator, matcher, decoding, code decoders (task 4.5).
+## Seen failing for `(deadTraceEdit)`: codes 0 to 2 were taken with the lower bound at 0,
+## 256 with the upper bound gone, an empty clause and `(deadTraceEdit 3 x)` without their
+## checks, a map of the clause alone was refused as one with nothing in it, and the least
+## specific map won with the comparison of the specificities turned round.
 
 import std/[assertions, os, math, strutils]
 
@@ -184,6 +188,48 @@ proc main*() =
     r.loadVendorMaps([dir], l)
     doAssert r.maps.len == 1 and r.maps[0].name == "o"
     doAssert l.count(sevWarning) == 1 and l.count(sevInfo) == 1 # bad.nif skipped; overlap noted
+
+  block dead_trace_edit_codes_are_read:
+    let m = loadVendorMap("""(.nif27)
+  (vendormap "d" (match (format segd) (manufacturer 77))
+    (deadTraceEdit 3 0x10 "0x11")
+    (deadTraceEdit 255))""") # nothing else in it
+    doAssert m.deadTraceEdits == {3'u8, 0x10, 0x11, 255} and m.targets.len == 0
+    doAssert m.checkVendorMap.len == 0
+    doAssert loadVendorMap("(vendormap \"a\" (target (kind block)))").deadTraceEdits == {}
+
+  block dead_trace_edit_codes_refused_with_their_line:
+    const outside = "must be 3..255, not "
+    for (clause, why) in [("0", outside & "0"), ("1", outside & "1"), ("2", outside & "2"),
+        ("256", outside & "256"), ("-3", outside & "-3"), ("3\n 2", outside & "2"),
+        ("", "needs a trace edit code"), ("3 x", "trace edit codes only"),
+        ("3 (4)", "trace edit codes only"), ("3.5", "trace edit codes only")]:
+      try:
+        discard loadVendorMap("(.nif27)\n(vendormap \"a\"\n (deadTraceEdit " & clause & "))")
+        doAssert false, "accepted: " & clause
+      except ValueError as e:
+        # the line of the code itself: one further when the clause goes over two lines
+        let line = if '\n' in clause: "line 4: " else: "line 3: "
+        doAssert e.msg.startsWith(line) and why in e.msg, clause & ": " & e.msg
+
+  block dead_trace_edit_of_the_most_specific_map:
+    proc regOf(maps: varargs[string]): VendorRegistry =
+      for i, body in maps:
+        result.addMap loadVendorMap("(vendormap \"m" & $i & "\" " & body & ")")
+    const
+      general = "(match (format segd)) (deadTraceEdit 3)"
+      special = "(match (format segd) (manufacturer 99)) (deadTraceEdit 4)"
+      other = "(match (format segd) (manufacturer 98)) (deadTraceEdit 5)"
+      without = "(match (format segd) (rev 2.1) (manufacturer 99)) (target (kind block))"
+    let ctx = ctxAcme()
+    doAssert regOf(general, special).deadTraceEdits(ctx) == {4'u8}
+    doAssert regOf(special, general).deadTraceEdits(ctx) == {4'u8}
+    # A more specific map without the clause says nothing about it.
+    doAssert regOf(without, general).deadTraceEdits(ctx) == {3'u8}
+    doAssert regOf(other).deadTraceEdits(ctx) == {} and regOf().deadTraceEdits(ctx) == {}
+    # Equally specific: the one loaded first, not both.
+    doAssert regOf(general, "(match (format segd)) (deadTraceEdit 6)").deadTraceEdits(ctx) ==
+      {3'u8}
 
   sampleBlock applied_to_63_sgd:
     # Geo Space (manufacturer 9) extended header: 3 blocks, kept raw by the
