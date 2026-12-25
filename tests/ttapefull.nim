@@ -208,7 +208,7 @@ proc main*() =
     for name in ["linuxOpen", "linuxData", "linuxMarks"]:
       run(name): testLinuxTapeWriteErrors(name)
     for name in ["linuxRecovery", "linuxRecoveryFull", "linuxMarkLanded", "linuxFinalLanded",
-        "linuxUnknownMark"]:
+        "linuxUnknownMark", "linuxOneOfTwoLanded"]:
       run(name): testLinuxTapeRecovery(name)
   when not defined(windows):
     for name in ["windowsOpen", "windowsData", "windowsMarks"]:

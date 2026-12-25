@@ -2,6 +2,10 @@
 ## Removing the errno, status, or direction checks misclassifies a failed skip.
 ## Accepting only `TapeEndError` at position zero refuses a one-section tape whose file
 ## number the driver does not know.
+##
+## Of two marks of which one landed, st 6.12 reports `EIO` and clears its end-of-medium flag:
+## "linuxOneOfTwoLanded". "linuxMarkLanded" and "linuxFinalLanded" are defensive: they pair a
+## landed mark with an `EIO` that has the flag, which that driver does not do.
 
 import std/[assertions, strutils]
 import parseSEG/io/[tapedevice, tapeappend, records]
@@ -22,6 +26,7 @@ var
   dataPending: bool
   markFailure: cint
   landedMarks: int ## Marks that reach the tape although the call fails.
+  flagCleared: bool ## The failed mark call leaves the end-of-medium flag unset.
 
 proc tapeOpen(path: cstring; flags: cint): cint =
   openFlags = flags
@@ -72,7 +77,7 @@ proc motion(op: cshort; count: int): cint =
       if landedMarks > 0:
         medium.writeTapeMarks(landedMarks)
         dataPending = false
-      statusBits = GmtEot
+      statusBits = if flagCleared: 0 else: GmtEot
       result = markFailure
     else:
       medium.writeTapeMarks(count)
@@ -351,6 +356,8 @@ proc testLinuxTapeWriteErrors*(which: string) =
 proc testLinuxTapeRecovery*(which: string) =
   ## A warning permits a trailer after backing up. An unwriteable trailer propagates.
   ## Two marks in one call of which the first landed still close the second file.
+  ## The same without the end-of-medium flag is an I/O error that forgets the write history:
+  ## taking every `EIO` for a full tape, or keeping the history, lets recovery write.
   ## A final mark that landed ends the tape: trusting its error alone raises for it.
   ## A mark whose position query fails is written: letting that error out fails the write.
   medium = newMemoryTape()
@@ -360,6 +367,7 @@ proc testLinuxTapeRecovery*(which: string) =
     dataPending = false
     markFailure = 0
     landedMarks = 0
+    flagCleared = false
     writeError = 0
     statusBits = 0
     eomAt = -1
@@ -379,6 +387,29 @@ proc testLinuxTapeRecovery*(which: string) =
     endAfterLastFile(tape)
     doAssert medium.position == 5 and medium.len == 5, "the second whole file was dropped"
     doAssert medium[2].data == @[2'u8] and medium[3].kind == tiMark and medium[4].kind == tiMark
+    return
+  if which == "linuxOneOfTwoLanded":
+    markFailure = EIO
+    landedMarks = 1
+    flagCleared = true
+    try:
+      tape.writeTapeMarks(2)
+      doAssert false, "two marks of which one landed were accepted"
+    except OSError as err:
+      doAssert err.errorCode == EIO
+    markFailure = 0
+    # A block that fails afterwards must not bring the forgotten history back.
+    for blockFailed in [false, true]:
+      if blockFailed:
+        writeError = ENOSPC
+        doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+        writeError = 0
+      try:
+        endAfterLastFile(tape)
+        doAssert false, "recovery accepted a write run that ended in an I/O error"
+      except IOError as err:
+        doAssert err.msg == "Linux recovery: no completed tape file to recover after a full write"
+      doAssert medium.position == 4 and medium.len == 4 and medium[3].kind == tiMark
     return
   writeError = ENOSPC
   doAssertRaises TapeFullError: tape.writeBlock([3'u8])
