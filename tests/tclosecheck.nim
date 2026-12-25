@@ -11,6 +11,11 @@
 ## A header import into a copy and extractUserData that installed their output
 ## by rename replaced a symlink and changed a 0640 file to 0644; with plain
 ## close in either (or in copyFileShared) the final flush went unreported.
+## The CLI cases run with standard output and error on /dev/null, so a log over the size limit
+## does not fail their prints. Removing that redirect fails the CLI cases with errno 27;
+## removing the restore fails stdioRestored; leaving a descriptor open fails the cases with
+## "left a file open"; output buffered past the restore, or lost before the redirect,
+## fails stdioRestored.
 
 import std/[assertions, os, strutils]
 
@@ -35,6 +40,15 @@ when defined(posix):
     for fd in 0.cint..<64.cint:
       if fcntl(fd, F_GETFD) != -1: inc result
 
+  # std/syncio's flushFile ignores the error unless nimPreviewCheckedFlush is set.
+  proc fflushFile(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
+  proc clearFileError(f: File) {.importc: "clearerr", header: "<stdio.h>".}
+
+  proc sameStream(fd: cint, before: Stat): bool =
+    var now: Stat
+    doAssert fstat(fd, now) == 0
+    result = now.st_dev == before.st_dev and now.st_ino == before.st_ino
+
 proc ioMessage(log: DiagLog): string =
   doAssert log.count(sevFatal) <= 1, "more than one fatal diagnostic for one failed output"
   for entry in log:
@@ -52,7 +66,12 @@ proc ioMessage(write: proc ()): string =
     result = e.msg
 
 proc cliMessage(args: varargs[string]): string =
-  let status = cli.run(@args)
+  var status = 0
+  when defined(posix):
+    withStdioOutsideLimit:
+      status = cli.run(@args)
+  else:
+    status = cli.run(@args)
   doAssert status in [0, 1], "unexpected CLI exit status " & $status
   result = if status == 1: "failed" else: ""
 
@@ -144,6 +163,47 @@ proc main*() =
   defer: f.close()
 
   var failures: seq[string]
+  when defined(posix):
+    block stdioRestored:
+      var outBefore, errBefore, nullStat: Stat
+      doAssert fstat(1.cint, outBefore) == 0 and fstat(2.cint, errBefore) == 0
+      doAssert stat("/dev/null", nullStat) == 0
+      var outOnNull, errOnNull: bool
+      withStdioOutsideLimit:
+        outOnNull = sameStream(1.cint, nullStat)
+        errOnNull = sameStream(2.cint, nullStat)
+      if not (outOnNull and errOnNull):
+        failures.add "standard output or error was not on /dev/null during the body"
+      try:
+        withStdioOutsideLimit:
+          raise newException(IOError, "raised inside the body")
+      except IOError:
+        discard
+      if not sameStream(1.cint, outBefore) or not sameStream(2.cint, errBefore):
+        failures.add "standard output or error was not restored"
+      var leftBuffered = false
+      withFileSizeLimit(0):
+        withStdioOutsideLimit:
+          stdout.write "output of the body"
+        if fflushFile(stdout) != 0:
+          leftBuffered = true
+          clearFileError(stdout)
+      if leftBuffered:
+        failures.add "output of the body was still buffered after the descriptors were restored"
+      var fds: array[2, cint]
+      doAssert pipe(fds) == 0
+      let savedOut = dup(1.cint)
+      doAssert savedOut >= 0 and dup2(fds[1], 1.cint) == 1
+      doAssert close(fds[1]) == 0
+      stdout.write "written before the redirect"
+      withStdioOutsideLimit:
+        discard
+      doAssert dup2(savedOut, 1.cint) == 1 and close(savedOut) == 0
+      var got = newString(64)
+      let count = read(fds[0], addr got[0], got.len)
+      doAssert close(fds[0]) == 0
+      if count != "written before the redirect".len:
+        failures.add "output written before the redirect did not reach standard output"
   checkOutput(dir, "headers.nif", proc (dest: string): string =
     ioMessage(proc () = exportHeaders(f, dest)), failures)
   checkOutput(dir, "headers-cli.nif", proc (dest: string): string =
