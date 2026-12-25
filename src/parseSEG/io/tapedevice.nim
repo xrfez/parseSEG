@@ -105,6 +105,10 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## error: that file stays on the tape as it is, and it can be whole.
   ## Raises `IOError` before writing, too, if the drive reported a reset or a changed tape and
   ## nothing has brought the head to a known place since.
+  ## On Linux a `TapeFullError` at a mark can belong to the block before it. The mark is then
+  ## not on the tape and the file it was to close is discarded, even if all its blocks are
+  ## there. A block lost at the physical end of the tape raises `OSError` on Linux, not
+  ## `TapeFullError`, and this call then refuses.
   ## It always refuses a device derived straight from `TapeDevice`, which has no write
   ## history, whatever is on its tape.
   ## Do not close the interrupted writer first: its closing mark makes the cut file look

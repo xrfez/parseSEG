@@ -180,6 +180,11 @@ This includes a first file whose own closing mark raised the error: the file sta
 tape as it is, and it can be whole. If the final mark is not on the tape either, the call
 raises `TapeFullError`. Positioning and other drive errors also propagate.
 
+On Linux a `TapeFullError` at a mark can belong to the block before it. The mark is then not on
+the tape, and `endAfterLastFile` ends the tape before that file, even if all its blocks are
+there. A block lost at the physical end of the tape raises `OSError` on Linux, not
+`TapeFullError`, and `endAfterLastFile` then refuses.
+
 On Windows a drive reports a reset or a changed tape once, to whichever call comes next, and
 the head can then stand at the beginning of the tape. `status()` does not raise for it, the
 device's other calls raise `OSError`. After such a report every write raises `IOError` before anything

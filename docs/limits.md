@@ -29,6 +29,9 @@
   A full-tape error can occur at the drive's early warning, while there is room for closing marks.
   `endAfterLastFile` requires a drive that counts blocks and marks in its position and a mark
   successfully written in the current run. At the physical end, the final mark can still fail.
+  On Linux a full-tape error at a mark can belong to the block before it: the mark is then not
+  on the tape, and `endAfterLastFile` ends the tape before that file. A block lost at the
+  physical end raises `OSError` on Linux, and `endAfterLastFile` then refuses.
   It always refuses a device derived straight from `TapeDevice`: only the built-in devices
   keep the write history it needs.
 - **A Windows drive that reported a reset or a changed tape** is not written to until `rewind`,
