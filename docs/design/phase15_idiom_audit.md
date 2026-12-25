@@ -299,8 +299,7 @@ custom `=destroy` does not run its fields' destructors). Declaration order is ri
 ### F3. Copied helpers across test files  [do] S, none
 - **Evidence:** `proc readBytes` is defined in 12 test files, `writeBytes` in 6, `has(log,
   text, sev)` in 6, `fresh`/`convert`/`toDisk`/`toBytes`/`rewrite` 3-4 times each, and 31
-  files declare `const exampleDir = currentSourcePath().parentDir / ".." / "SEG Spec" /
-  "exampleFiles"`.
+  files declare their own `exampleDir` constant, a path to the sample folder.
 - **Change:** `tests/testutils.nim` (no `t` prefix, so `tester.nim` does not run it) with
   `exampleDir`, a `scratchDir(name)` that removes and creates the temp dir (several files
   create theirs without clearing a previous run's first; check each when moving it),

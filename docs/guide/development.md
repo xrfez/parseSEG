@@ -24,7 +24,7 @@ interposition, or it runs itself again) has one `# test-separate: <reason>` line
 is compiled alone. `PARSESEG_TEST_SEPARATE=1 nim test` compiles every file alone.
 
 The real-world sample files are not distributed. Tests that need them are skipped when
-`SEG Spec/exampleFiles/` is absent; everything else, the examples in the documentation and
+`exampleFiles/` is absent; everything else, the examples in the documentation and
 CI included, runs on files that `tools/demofiles.nim` generates.
 
 ## Documentation

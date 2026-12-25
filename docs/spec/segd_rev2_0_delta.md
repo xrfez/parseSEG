@@ -1,12 +1,12 @@
 # SEG-D Rev 2.0: delta on `segd_rev2_1.md`, verified against a real file
 
 > **SUPERSEDED by `segd_rev2_0.md`** (distilled from the real 2.0 PDF; see its §9). This file is
-> kept for its §4 byte-by-byte walk of `63.sgd`, which stays valid.
+> kept for its §4 byte-by-byte walk of the Rev 2.0 field file of 2024, which stays valid.
 
 ## 1. Scope
 - No standalone Rev 2.0 PDF is available. Rev 2.0 is reconstructed as **Rev 2.1 minus the
   changes listed in "Changes introduced in Rev 2.1"** (2.1 text p.5; 3.0 text §2.1, p.10).
-- It is **verified byte-for-byte** against `SEG Spec/exampleFiles/63.sgd` (Geo Space, 2024), see §4.
+- It is **verified byte-for-byte** against a Rev 2.0 field file of 2024 (Geo Space), see §4.
 - All layouts, code tables and sample formats are the same as in `segd_rev2_1.md` unless
   listed below.
 
@@ -34,11 +34,11 @@ Everything else is identical, including all of the following:
   otherwise the file starts at GH1. (This resolves 2.1 note open question 1 for disk.)
 - **The block order is confirmed** (2.1 AMBIGUITY "Figure 1 missing"): GH1, GH2, GH3..GH(1+n),
   then per scan type its CSDs and SK skew blocks, then EC extended blocks, then EX external
-  blocks, then traces, then GT trailer blocks. In `63.sgd` the bytes tile exactly with this order.
-- `recordLength` nibbles `FFF` → GH2 bytes 15-17 is in **milliseconds** (2000 in `63.sgd`,
+  blocks, then traces, then GT trailer blocks. In the Rev 2.0 field file of 2024 the bytes tile exactly with this order.
+- `recordLength` nibbles `FFF` → GH2 bytes 15-17 is in **milliseconds** (2000 in the Rev 2.0 field file of 2024,
   which matches 1000 samples × 2 ms).
 
-## 4. Verification walk of `63.sgd` (4340 bytes)
+## 4. Verification walk of the Rev 2.0 field file of 2024 (4340 bytes)
 
 | Offset | Block | Decoded values |
 |---|---|---|

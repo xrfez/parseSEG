@@ -1,6 +1,6 @@
 # SEG-2 (Pullan 1990, version 1) — spec note
 
-Source: `SEG Spec/text/seg_2.txt` (Pullan, S. E., 1990, "Recommended standard for
+Source: `SEG-2` (Pullan, S. E., 1990, "Recommended standard for
 seismic (/radar) data files in the personal computer environment", Geophysics 55,
 1260-1271). `[p.N]` = `=== PAGE N ===` marker (PDF page index = printed "N of 20").
 
@@ -429,7 +429,7 @@ type
 2. Format 3 exponent nibble order, sign convention and scale (§5.1): confirm on a real file;
    expose a two's-complement switch?
 3. Writer default: sort strings alphabetically (spec) vs. preserve input order (round-trip).
-4. Accept revisions other than 1? (No later SEG-2 revision exists in `SEG Spec/text/`.)
+4. Accept revisions other than 1? (No later SEG-2 revision is among the sources.)
 5. Per-trace formats / sample intervals in one file: how to expose in the tensor API (resample
    or reject mixed intervals?).
 6. Should `TRACE_TYPE DEAD` / `TEST_DATA` map to SEG-Y trace ID codes 2/… on conversion, and

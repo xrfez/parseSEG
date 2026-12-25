@@ -1,8 +1,8 @@
 # SPS (Shell Processing Support format), Rev 1.0 (1993) and Rev 2.1 (2006): spec note
 
 Sources (page markers `=== PAGE N ===`):
-- **1.0**: `SEG Spec/text/SEG SPS Format for Land 3D Surveys.txt` ("as adopted by the SEG in 1993"). Cited `[1.0 p.N]`.
-- **2.1**: `SEG Spec/text/seg_sps_rev2.1.txt` ("Rev 2.1", aligned with SEG-D Rev 2.1, Jan 2006). Cited `[2.1 p.N]`.
+- **1.0**: `SEG SPS Format for Land 3D Surveys` ("as adopted by the SEG in 1993"). Cited `[1.0 p.N]`.
+- **2.1**: `SEG SPS Rev 2.1` (`seg_sps_rev2.1`) ("Rev 2.1", aligned with SEG-D Rev 2.1, Jan 2006). Cited `[2.1 p.N]`.
 
 There was never an SPS Rev 2.0. 2.1 was numbered to match SEG-D 2.1 [2.1 p.3].
 

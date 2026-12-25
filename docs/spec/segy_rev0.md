@@ -1,6 +1,6 @@
 # SEG-Y Rev 0 (1975): delta on `segy_rev1.md`
 
-Source: `SEG Spec/text/SEG-Y Rev 0.txt`, which is Barry, K. M., Cavers, D. A. and Kneale, C. W., 1975,
+Source: `SEG-Y Rev 0`, which is Barry, K. M., Cavers, D. A. and Kneale, C. W., 1975,
 "Recommended standards for digital tape formats", *Geophysics* 40(2), 344-352 (the citation is printed
 on [p.1]; manuscript received 7 Oct 1974). `[p.N]` = `=== PAGE N ===` marker of that file (printed
 page "N of 10").
@@ -310,7 +310,7 @@ byte 1 = 0x00, byte 2 = G, bytes 3-4 = `i16(round(x × 2^G))`.
 | Binary 3503-3506 | same: 0 or vendor data, never meaningful |
 | Text card 39 | no `SEG Y REV1` (may hold anything or blanks) |
 | Text encoding | EBCDIC (byte 0 = 0xC3 `C`). An ASCII text header implies a post-1975 writer, regardless of 3501 |
-| Format code | 1-4 (a 5 or 8 means a post-Rev 1 writer that left 3501 at 0, e.g. `Sweep0.sgy`, see `segy_rev1.md` Resolutions) |
+| Format code | 1-4 (a 5 or 8 means a post-Rev 1 writer that left 3501 at 0, e.g. a Rev 0 field file, see `segy_rev1.md` Resolutions) |
 
 Rule: rev bytes = 0 ⇒ Rev 0 rules. Rev bytes ∉ {defined revisions} ⇒ Rev 0 rules (they are vendor data).
 A defined revision value (`01 00`, `02 00`, `02 01`) in a file that is really Rev 0 is undetectable from
@@ -395,7 +395,7 @@ written back byte-identically. The gaps are edge cases of real Rev 0 data.
    marker, and vendor values skew the plausibility score. Low risk; fix by scoring only 3201-3260 when the
    revision bytes are 0/undefined, and by honouring the marker only when the revision is 2.x.
 6. **No Rev 0 strictness diagnostics** (`binheader.nim:173-185, 187-221`). Formats 5 and 8 in a Rev 0
-   file pass silently (correct for real data such as `Sweep0.sgy`, but worth a `sevInfo`); an ASCII text
+   file pass silently (correct for real data such as a Rev 0 field file, but worth a `sevInfo`); an ASCII text
    header in a "Rev 0" file is not reported. Low.
 7. **Rev 0 writer defaults** (`writer.nim`, `textheader.nim:107-115`). Writing a *new* Rev 0 file does not
    enforce EBCDIC text, zero 3261-3600, zero 181-240, or format ∈ 1-4. Pass-through is fine. Low.

@@ -1,6 +1,6 @@
 # SEG-D Rev 0 (original SEG-D, c. 1980): full note + delta vs Rev 2.0
 
-Source: `SEG Spec/text/Digital field tape format standards - SEG-D.txt`. `[p.N]` = `=== PAGE N ===`
+Source: `Digital field tape format standards - SEG-D`. `[p.N]` = `=== PAGE N ===`
 marker of that file (printed page "N of 36").
 
 **Citation.** The title is "Digital field tape format standards — SEG-D", by the SEG Subcommittee on

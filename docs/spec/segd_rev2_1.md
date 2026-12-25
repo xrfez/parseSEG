@@ -1,6 +1,6 @@
 # SEG-D Rev 2.1 (January 2006) — implementation spec note
 
-Source: `SEG Spec/text/seg_d_rev2.1_.txt`. All `[p.N]` are `=== PAGE N ===` markers.
+Source: `SEG-D Rev 2.1` (`seg_d_rev2.1_`). All `[p.N]` are `=== PAGE N ===` markers.
 
 ## 1. Scope
 
@@ -731,7 +731,7 @@ Skew block count (App. E example) [p.62]:
 10. Polarity codes 0x9-0xF and other undefined code points: pass through as raw values.
 
 ## Resolutions (added in the review, task 1.5)
-- AMBIGUITY "Figure 1 missing" / block order: **confirmed** on the real Rev 2.0 file `63.sgd`
+- AMBIGUITY "Figure 1 missing" / block order: **confirmed** on the real Rev 2.0 field file of 2024
   (`segd_rev2_0_delta.md` §4). There's no need to render the image-only pages 14-17.
 - Open question 1 (disk label): disk files in practice have **no** label. Auto-detect `SD\d.\d` at bytes 5-9.
 - Open question 7: the extended copies (CSD 27-28, trace 16-20) are filled even when the BCD fields

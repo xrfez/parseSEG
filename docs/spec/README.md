@@ -1,23 +1,23 @@
 # Spec notes index
 
-Implementation sessions read **these notes, never the PDFs**. Raw text for targeted greps is in
-`SEG Spec/text/`. Format rules for the notes are in `CONVENTIONS.md`. Each note ends with a
+Implementation sessions read **these notes, never the PDFs**. Raw page-marked text of each standard is
+kept outside the repository, for targeted greps. Format rules for the notes are in `CONVENTIONS.md`. Each note ends with a
 **Resolutions** section that overrides the AMBIGUITY items above it. `*_verified.md` and
 the verification sections (facts checked against real files) override everything.
 
 | Note | Standard | Status |
 |---|---|---|
-| `segy_rev1.md` | SEG-Y Rev 1.0 (also covers Rev 0) | verified on `Sweep0.sgy` (Rev 0, LE) |
-| `segy_rev2_1.md` | SEG-Y Rev 2.1, delta on Rev 1 | verified: the Inglewood walk tiles all 1,982,000 bytes |
+| `segy_rev1.md` | SEG-Y Rev 1.0 (also covers Rev 0) | verified on a Rev 0 field file (LE) |
+| `segy_rev2_1.md` | SEG-Y Rev 2.1, delta on Rev 1 | verified: the walk of a Rev 2.1 3D field file tiles all 1,982,000 bytes |
 | `segd_rev2_1.md` | SEG-D Rev 2.1 | layout verified via 2.0 sample |
-| `segd_rev2_0.md` | **SEG-D Rev 2.0** (owner's primary format), with the full diff vs 2.1 in §8 | from the 2.0 PDF; word-diffed against 2.1; checked against `63.sgd` |
-| `segd_rev2_0_delta.md` | superseded; keep for its `63.sgd` walk (§4) | verified byte-for-byte |
+| `segd_rev2_0.md` | **SEG-D Rev 2.0** (owner's primary format), with the full diff vs 2.1 in §8 | from the 2.0 PDF; word-diffed against 2.1; checked against a Rev 2.0 field file of 2024 |
+| `segd_rev2_0_delta.md` | superseded; keep for its walk of a Rev 2.0 field file of 2024 (§4) | verified byte-for-byte |
 | `segd_rev3_0_a.md` | SEG-D 3.0: structure, label, TOC, layouts, sample formats, 3.0-vs-2.1 changes | sizes verified |
 | `segd_rev3_0_b.md` | SEG-D 3.0: field semantics, code tables, appendices | partly verified |
 | `segd_rev3_0_verified.md` | SEG-D 3.0 facts from the real 65 MB sample | ground truth |
 | `segd_rev3_1_delta.md` | SEG-D 3.1, delta on 3.0 (little-endian 90xx formats, P1/11 CRS text), with a gap analysis | from the text; no 3.1 sample |
 | `segy_rev2_0_delta.md` | SEG-Y 2.0 vs 2.1 (bytes 3507-3510; stanzas), with a gap analysis | from the text |
-| `segy_rev0.md` | SEG-Y Rev 0 (1975), delta on Rev 1, with a gap analysis | from the 1975 text; `Sweep0.sgy` is a Rev 0 file |
+| `segy_rev0.md` | SEG-Y Rev 0 (1975), delta on Rev 1, with a gap analysis | from the 1975 text; a Rev 0 field file checks it too |
 | `segd_rev0.md` | the original SEG-D (Rev 0, c. 1980): full layout incl. multiplexed scans, delta on 2.0, gap analysis | from the text |
 | `seg2.md` | SEG-2 (1990), PC seismic/radar files | from the text; figures missing, see AMBIGUITY items |
 | `sps.md` | SPS survey files, Rev 1.0 (1993) and 2.1 (2006) | columns checked by field adjacency in the examples |

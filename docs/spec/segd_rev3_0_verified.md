@@ -1,6 +1,6 @@
 # SEG-D Rev 3.0: facts verified against a real file
 
-Source: `SEG Spec/exampleFiles/00000151_12900_11300.sgd` (65,057,624 bytes; INOVA, mfr code 50;
+Source: a Rev 3.0 field file (65,057,624 bytes; INOVA, mfr code 50;
 recorded 2026 day 275; **not in git**, local only). Walk script logic: §6.4 of
 `segd_rev3_0_a.md`. These facts **override** any conflicting note text.
 

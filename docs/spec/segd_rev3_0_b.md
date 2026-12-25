@@ -2,7 +2,7 @@
 
 ## 1. Scope
 
-- Source: `SEG Spec/text/seg_d_rev3_0-sep2014.txt` (SEG-D Rev 3.0, September 2014).
+- Source: SEG-D Rev 3.0, September 2014.
 - Covered: pages **87–188**. That is §8.0 Header Block Parameters (§8.1–§8.26), Appendix A (manufacturer codes),
   B (glossary, format-relevant terms only), C (API/Energistics organization codes), D (CRS stanza syntax),
   E (examples and calculations: only the normative/derivable rules are kept), and F (Energistics UoM codes; the snapshot

@@ -1,6 +1,6 @@
 # SEG-Y Rev 2.0 (January 2017): delta against Rev 2.1
 
-Source: `SEG Spec/text/SEG-Yrev2Release.txt`. `[p.N]` = `=== PAGE N ===` marker of the **2.0** text (152 pages).
+Source: `SEG-Y rev 2 Release` (the SEG-Y Rev 2.0 text). `[p.N]` = `=== PAGE N ===` marker of the **2.0** text (152 pages).
 `[2.1 p.N]` cites `seg_y_rev2_1-oct2023.txt`, and `[clar p.N]` cites `seg-y_rev2-1_clarification_2025-05-01.txt`.
 Base note: `segy_rev2_1.md` ("2.1 note"). This note tells a reader how to treat a file whose bytes 3501-3502 are `02 00`.
 Anything not listed here is the same in 2.0 and 2.1.

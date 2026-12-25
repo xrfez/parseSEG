@@ -1,9 +1,9 @@
 # SEG-Y rev 2.1 (October 2023) — spec note (delta on rev 1)
 
 Sources:
-- Main: `SEG Spec/text/seg_y_rev2_1-oct2023.txt`. `[p.N]` = `=== PAGE N ===` marker (PDF page index;
+- Main: `SEG-Y Rev 2.1, October 2023` (`seg_y_rev2_1-oct2023`). `[p.N]` = `=== PAGE N ===` marker (PDF page index;
   printed page = N−3 for the body).
-- Clarification: `SEG Spec/text/seg-y_rev2-1_clarification_2025-05-01.txt` (SEG TSC, 1 May 2025).
+- Clarification: `SEG-Y Rev 2.1 clarification, 1 May 2025` (SEG TSC).
   Cited as `[clar p.N]`. **Overrides the main document where they conflict** (Extended Textual Header only).
 - Base: `docs/spec/segy_rev1.md` ("rev 1 note"). Anything not restated here is unchanged from the rev 1 note
   (§-numbers like "rev1 §3.3" refer to that file).
@@ -852,7 +852,7 @@ Decoding key = (dataformat, datalabel, dataversion, creator) [p.70].
 - When fixed flag = 1, trace ns/dt fields are "ignored": readers must not trust them over the binary header.
 - C39 revision card is not reliable in practice (§9).
 
-## 9. Verification against BO_3D-Inglewood_rev21_v7.sgy
+## 9. Verification against a Rev 2.1 3D field file
 
 Script: `/tmp/claude-1000/-workspaces-parseSEGD/0f989fde-af2f-44e5-87d5-7f31b9acb82b/scratchpad/walk_segy21.py`
 (walks the file with §3.2, §3.3, §3.4, §6.1-6.5 rules). File size 1,982,000 bytes. **Tiling: exact** — every

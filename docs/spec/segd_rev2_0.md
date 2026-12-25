@@ -1,11 +1,11 @@
 # SEG-D Rev 2.0 (December 1996, manufacturers' list revised Jan 2006) — implementation spec note
 
-Source: `SEG Spec/text/SEG Field Tape Standards Committee Proposal for SEG-D, Rev 2_.txt`. All `[p.N]` are
+Source: `SEG Field Tape Standards Committee Proposal for SEG-D, Rev 2_`. All `[p.N]` are
 `=== PAGE N ===` markers **of that file** (printed page = N − 2). They do **not** match the `[p.N]` of
 `segd_rev2_1.md`.
 
 Cross-check method: besides a full read, a word-level diff (whitespace-normalized, page markers removed) of
-this text against `SEG Spec/text/seg_d_rev2.1_.txt` was run. Outside the passages listed in §8, the two
+this text against the SEG-D Rev 2.1 text (`seg_d_rev2.1_`) was run. Outside the passages listed in §8, the two
 texts are **word-identical** (all header bit tables, parameter descriptions, sample formats, MP rules, code
 tables). §8 is therefore exhaustive for textual differences.
 
@@ -66,8 +66,8 @@ Shot record (byte stream, demultiplexed only):
 ```
 
 > **AMBIGUITY [p.13-16]:** Figure 1 is image-only. The order above is from the §5.0 listing [p.20], §5.4-5.6
-> [p.23-24] ("trailer … following the seismic data") and is **confirmed byte-exactly** on the real Rev 2.0 file
-> `63.sgd` (§9). Trace order is not stated; identify each trace by its own header (file/ST/CS/trace numbers).
+> [p.23-24] ("trailer … following the seismic data") and is **confirmed byte-exactly** on the real Rev 2.0 field file of 2024
+> (§9). Trace order is not stated; identify each trace by its own header (file/ST/CS/trace numbers).
 
 Rules:
 - Rev 2 records are **demultiplexed only**; "Rev 2 does not support multiplexed data" [p.4 #2, p.11].
@@ -670,7 +670,7 @@ App. E (now extracted) [p.63-64]:
   "Example 6") and E.7 (MP) are referenced [p.42, p.46-47, p.9] but **not present** in this document.
 
 > **AMBIGUITY [p.23, p.47, p.63]:** samples per trace without a trace header extension is **not defined** anywhere
-> in 2.0 (App. E has no such example). The real file `63.sgd` has NBS = 1000 = (2000 − 0)/2 ms exactly, i.e.
+> in 2.0 (App. E has no such example). The real Rev 2.0 field file of 2024 has NBS = 1000 = (2000 − 0)/2 ms exactly, i.e.
 > `(TE−TF)/SI` with **no +1**. Rule: NBS when THE ≥ 1, else `(TE−TF)/SI`; validate against the next trace header.
 
 ### 6.3 Validation
@@ -815,7 +815,7 @@ Corrections/additions to the 2.1 note found while checking (same text in both re
 
 ## 9. Check of `segd_rev2_0_delta.md`
 
-Ground truth: the 2.0 text above, plus a fresh hex dump of `SEG Spec/exampleFiles/63.sgd` (first 400 B).
+Ground truth: the 2.0 text above, plus a fresh hex dump of a Rev 2.0 field file of 2024 (first 400 B).
 
 | Delta claim | Verdict | Evidence |
 |---|---|---|
@@ -828,7 +828,7 @@ Ground truth: the 2.0 text above, plus a fresh hex dump of `SEG Spec/exampleFile
 | App. A/C are older lists | **confirmed**: A ends at 46; C is the API list (not Energistics) | p.53-59 |
 | "Everything else identical" (GH1, GH#N, CSD, trace header, THE#1, trailer, EC/EX, formats, demux only) | **confirmed** by word-level diff; minor non-layout differences in §8 (#5 revision encoding semantic, App. D/E/F) | §8 |
 | Disk files carry no label | **consistent**: 2.0 requires the label on *tapes* only [p.5, p.11]; disk not addressed. Real file starts at GH1 | file offset 0 = `00 63 80 58` |
-| Block order GH1, GH2, GH3.., CSD/skew, EC, EX, traces, GT | **consistent** with p.20-24 listing; Figure 1 image-only; tiling of `63.sgd` (4340 B) confirmed | §2.1 |
+| Block order GH1, GH2, GH3.., CSD/skew, EC, EX, traces, GT | **consistent** with p.20-24 listing; Figure 1 image-only; tiling of the Rev 2.0 field file of 2024 (4340 B) confirmed | §2.1 |
 | `recordLength` `FFF` ⇒ GH2 15-17 in ms (2000) | **confirmed** | p.41, p.43; file GH1 26-27 `8F FF`, GH2 15-17 `00 07 D0` |
 | Walk values (GH1, GH2, GH3, CSD, trace, THE#1, 1000 × f32, EOF at 4340) | **re-verified** byte-by-byte for GH1-CSD, trace header and THE#1 | hex dump |
 | "GH1 bytes 20-22, 24L and 25 are 0, as the spec requires" | **partly contradicted**: only 20-22 are "Record as zero"; 24L and 25 are "X Not used" in the text (bit table shows `O`) | p.33, p.41 |
@@ -843,7 +843,7 @@ Ground truth: the 2.0 text above, plus a fresh hex dump of `SEG Spec/exampleFile
 ## 10. Open questions
 
 1. Samples per trace when THE = 0: not defined in 2.0 (App. E has no rule). Use `(TE−TF)/SI` (consistent with
-   `63.sgd`); revisit if a THE = 0 file disagrees.
+   the Rev 2.0 field file of 2024); revisit if a THE = 0 file disagrees.
 2. 8015 negatives: spec = one's complement; common practice may be two's. Default one's, reader option. No test file.
 3. FIXREC on disk: is the label its own 128-B block or padded to `maxBlockSize`? Alignment origin unspecified.
 4. Trace order across multiple scan types is not stated: identify traces from their own headers.

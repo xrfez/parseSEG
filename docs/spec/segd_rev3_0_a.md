@@ -1,6 +1,6 @@
 # SEG-D Rev 3.0 (Sep 2014), part A: structure, overview, data formats, header tables
 
-Source: `SEG Spec/text/seg_d_rev3_0-sep2014.txt`. All `[p.N]` refer to `=== PAGE N ===` markers.
+Source: `SEG-D Rev 3.0, September 2014` (`seg_d_rev3_0-sep2014`). All `[p.N]` refer to `=== PAGE N ===` markers.
 
 ## 1. Scope
 
