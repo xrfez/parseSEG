@@ -129,6 +129,7 @@ let crs = f.crs
 doAssert crs.kind == ckProjected and crs.epsg == 32632 and crs.name == "WGS 84 / UTM zone 32N"
 doAssert not crs.datum.known and not crs.projection.known # not given in this file
 # A file may state more than one system: all of them, and which one `crs` takes.
+# A compound system is listed as stated, with its horizontal part's name in `horizontalName`.
 let stated = f.allCrs
 for i, c in stated.systems:
   echo (if i == stated.chosen: "* " else: "  "), c.name, " ", c.epsg

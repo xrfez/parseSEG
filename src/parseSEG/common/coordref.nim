@@ -68,6 +68,10 @@ type
     kind*: CrsKind
     name*: string            ## The CRS name (`WGS 84 / UTM zone 31N`).
     epsg*: int               ## The EPSG CRS code (32631); 0 when not given.
+    horizontalName*: string
+      ## The name of a compound CRS's horizontal part, where the system's own
+      ## text gives it: a stanza's `Horizontal CRS name` (SEG-Y Rev 2, SEG-D
+      ## Rev 3), the name in a P1/11 `HC,1,4,1` record; "" when not given.
     datum*: GeodeticDatum
     projection*: MapProjection
     verticalDatum*: string   ## `Mean Sea Level`; SPS: H17 as written.
@@ -102,7 +106,8 @@ func known*(p: MapProjection): bool =
     p.methodEpsg > 0 or p.parameters.len > 0
 
 func known*(c: CoordinateReference): bool =
-  ## The file gives anything of its coordinate reference system.
+  ## The file gives anything of its coordinate reference system. The name of
+  ## a horizontal part alone (`horizontalName`) does not count.
   c.kind != ckUnknown or c.name.len > 0 or c.epsg > 0 or c.datum.known or
     c.projection.known or c.verticalDatum.len > 0 or c.verticalEpsg > 0
 
@@ -180,7 +185,8 @@ type
     hasDatum: bool
     projection: MapProjection
     base: int                 # base geographic CRS number (projected CRSs)
-    horizontal, vertical: int # components (compound CRSs)
+    horizontal: int           # number of the horizontal part (compound CRSs)
+    horizontalName: string    # its name, as the compound CRS's record gives it
     verticalDatum: string
     verticalEpsg: int
 
@@ -207,8 +213,10 @@ proc readP1_11(text: string): OrderedTable[int, P1Crs] =
       at(n).kind = kindOf(field(7))
       if at(n).kind == ckUnknown: at(n).kind = kindOf(field(8))
       if field(9).len > 0: at(n).name = field(9)
-    of "4,1": at(n).horizontal = code(field(6))
-    of "4,2": at(n).vertical = code(field(6))
+    of "4,1":
+      at(n).horizontal = code(field(6))
+      at(n).horizontalName = field(8)
+    of "4,2": discard at(n) # the vertical part: the record still names CRS `n`
     of "4,3": at(n).base = code(field(6))
     of "4,4":
       at(n).hasDatum = true
@@ -238,12 +246,15 @@ proc readP1_11(text: string): OrderedTable[int, P1Crs] =
   crss
 
 func mainCrs(crss: OrderedTable[int, P1Crs]): int =
-  # The CRS the coordinates are in: the first projected one, else the first
-  # compound, geographic or other one (-1: none).
+  # The CRS the coordinates are in: the first projected one, else the
+  # horizontal part of the first compound one (the compound one itself when
+  # that part has no records), else the first geographic or other one (-1:
+  # none).
   var main = -1
   for want in [ckProjected, ckCompound, ckGeographic2D, ckGeographic3D]:
     for n, c in crss:
-      if main < 0 and c.kind == want: main = n
+      if main < 0 and c.kind == want:
+        main = if want == ckCompound and c.horizontal in crss: c.horizontal else: n
   if main < 0:
     for n, c in crss:
       if main < 0 and c.kind notin {ckVertical, ckEngineering}: main = n
@@ -253,20 +264,14 @@ func mainCrs(crss: OrderedTable[int, P1Crs]): int =
   main
 
 func system(crss: OrderedTable[int, P1Crs], n: int): CoordinateReference =
-  # CRS `n` as a value: a compound one as its horizontal part, with the
-  # vertical datum of its vertical part; the datum of a projected one that
-  # names none is its base geographic CRS's.
+  # CRS `n` as its own records state it; the datum of one that names none is
+  # its base geographic CRS's.
   let c = crss[n]
-  let h = if c.kind == ckCompound and c.horizontal in crss: c.horizontal else: n
-  let m = crss[h]
-  result = CoordinateReference(kind: m.kind, name: m.name, epsg: m.epsg,
-    datum: m.datum, projection: m.projection, verticalDatum: m.verticalDatum,
-    verticalEpsg: m.verticalEpsg)
-  if not m.hasDatum and m.base in crss:
-    result.datum = crss[m.base].datum
-  if h != n and c.vertical in crss:
-    result.verticalDatum = crss[c.vertical].verticalDatum
-    result.verticalEpsg = crss[c.vertical].verticalEpsg
+  result = CoordinateReference(kind: c.kind, name: c.name, epsg: c.epsg,
+    horizontalName: c.horizontalName, datum: c.datum, projection: c.projection,
+    verticalDatum: c.verticalDatum, verticalEpsg: c.verticalEpsg)
+  if not c.hasDatum and c.base in crss:
+    result.datum = crss[c.base].datum
 
 proc fromP1_11(text: string): CoordinateReference =
   # The system of `mainCrs`; a vertical CRS gives the vertical datum.
@@ -298,6 +303,8 @@ proc fromStanza(s: Table[string, string], parameters: bool): CoordinateReference
   result.kind = kindOf(v("crstype"))
   result.name = v("crsname")
   result.epsg = code(v("crscode"))
+  # SEG-Y Rev 2.0 App. D-3, SEG-D Rev 3.0 App. D.1; Rev 1 has no such keyword.
+  result.horizontalName = v("horizontalcrsname")
   result.datum = GeodeticDatum(name: v("geodeticdatumname"), epsg: code(v("geodeticdatumcode")),
     ellipsoid: v("ellipsoidname"), ellipsoidEpsg: code(v("ellipsoidcode")),
     semiMajorAxis: number(v("ellipsoidsemimajoraxis")),
@@ -322,17 +329,6 @@ proc fromStanza(s: Table[string, string], parameters: bool): CoordinateReference
   result.verticalEpsg = code(v("verticaldatumcode"))
   if result.verticalDatum.len == 0: result.verticalDatum = v("verticalcrsname")
 
-proc horizontalPart(c: var CoordinateReference, name: string) =
-  # A compound stanza with `Horizontal CRS name` (SEG-Y Rev 2.0 App. D-3 and
-  # SEG-D Rev 3.0 App. D.1; Rev 1 has no such keyword) as that part, the way a
-  # P1/11 compound one is given. The stanza states no code of the part (`CRS
-  # code` is the compound's) and no type: a map projection makes it
-  # projected, without one it is unknown.
-  if c.kind == ckCompound and name.len > 0:
-    c.kind = if c.projection.known: ckProjected else: ckUnknown
-    c.name = name
-    c.epsg = 0
-
 type
   StanzaChoice = object
     # What the choice among stanzas needs, kept as each stanza is read: the
@@ -345,10 +341,8 @@ type
     verticalDatum: string
     verticalEpsg: int
 
-proc take(ch: var StanzaChoice, r: CoordinateReference, stated: CrsKind) =
-  # `stated`: the stanza's `CRS type`, which ranks it (a compound one keeps
-  # its rank when `r` is its horizontal part).
-  let slot = case stated
+proc take(ch: var StanzaChoice, r: CoordinateReference) =
+  let slot = case r.kind
     of ckProjected: 0
     of ckCompound: 1
     of ckGeographic2D: 2
@@ -364,8 +358,7 @@ proc take(ch: var StanzaChoice, r: CoordinateReference, stated: CrsKind) =
     ch.haveKnown = true
     ch.firstKnown = r
 
-iterator stanzas(text: string): tuple[value: CoordinateReference, stated: CrsKind,
-    afterP1: bool] =
+iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool] =
   # Each stanza that gives a keyword, as it ends: the `keyword = value` lines
   # (`((SEG:` or other `((` header lines start a stanza; text without any is
   # one), with comments (`#`), blank lines and `&` continuations as SEG-Y
@@ -396,10 +389,7 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, stated: CrsKin
         cur[k] = line.substr(eq + 1).strip
   template close() =
     if cur.len > 0:
-      var value = fromStanza(cur, parameters)
-      let stated = value.kind
-      value.horizontalPart(cur.getOrDefault("horizontalcrsname"))
-      yield (value: value, stated: stated, afterP1: afterP1)
+      yield (value: fromStanza(cur, parameters), afterP1: afterP1)
       cur.clear()
       parameters = false
   for raw in text.splitLines:
@@ -428,7 +418,7 @@ proc fromStanzas(text: string, own: var CoordinateReference): CoordinateReferenc
   # stated, the result has a vertical datum named in any stanza filled in.
   result = CoordinateReference() # the field defaults: NaN, not 0
   var ch = StanzaChoice()
-  for s in stanzas(text): ch.take(s.value, s.stated)
+  for s in stanzas(text): ch.take(s.value)
   var main = -1
   for slot in 0 .. 3:
     if main < 0 and ch.havePreferred[slot]: main = slot
@@ -454,10 +444,9 @@ proc parseCrsText*(text: string): CoordinateReference =
   ## defines several CRSs, the one returned is the first projected one (else
   ## the horizontal part of a compound one, else a geographic one), with its
   ## datum (or its base geographic CRS's) and projection; a vertical datum
-  ## comes from any of them. A compound stanza gives its horizontal part when
-  ## it names it (`Horizontal CRS name`, SEG-Y Rev 2 and SEG-D Rev 3): that
-  ## name, no code, and projected when it states a projection, else of
-  ## unknown kind. Unknown (`known` false) for text that gives
+  ## comes from any of them. A compound CRS is itself returned where its
+  ## horizontal part has no P1/11 records of its own, and from a stanza, with
+  ## the part's name in `horizontalName`. Unknown (`known` false) for text that gives
   ## none of this. Linear in the text's length, in memory about one stanza.
   ## A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut
   ## into lines first; `crs(SeismicFile)` does so.
@@ -494,8 +483,8 @@ proc add(list: var CrsList, c: CoordinateReference) =
     list.systems.add c
 
 proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs]) =
-  # Only the first `MaxCrsSystems` CRS numbers: a compound one copies its
-  # horizontal part, so reading every number of a hostile text could take
+  # Only the first `MaxCrsSystems` CRS numbers: each may copy the datum of
+  # one base CRS, so reading every number of a hostile text could take
   # quadratic time.
   var read = 0
   for n in crss.keys:
@@ -526,9 +515,11 @@ proc parseAllCrs*(texts: varargs[string]): CrsList =
   ## gives one of them. `chosen` is the one it takes of the first text. A
   ## system a text states twice with the same values is listed once. Each
   ## entry holds only what its own stanza or P1/11 records give (a projected
-  ## P1/11 CRS with the datum of its base CRS, a compound one as its
-  ## horizontal part with its vertical datum); one that gives nothing is left
-  ## out. Nothing is looked up or corrected. Linear in the texts' length.
+  ## P1/11 CRS with the datum of its base CRS). A compound one is listed as
+  ## stated; the parts of a P1/11 compound one are systems of the list by
+  ## their own records, and where `parseCrsText` gives its horizontal part,
+  ## `chosen` is that part. One that gives nothing is left out. Nothing is
+  ## looked up or corrected. Linear in the texts' length.
   result = CrsList()
   var taken = CoordinateReference()
   for i, text in texts:

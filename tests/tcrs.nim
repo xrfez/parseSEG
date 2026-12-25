@@ -20,9 +20,10 @@
 ## chosen system not put back into a full list, and with `allCrs` reading the
 ## first stanza only.
 ##
-## A compound stanza: seen failing without `horizontalPart`, with it applied
-## to a stanza that is not compound or names no horizontal part, and with a
-## compound stanza ranked by its horizontal part's kind.
+## A compound system: seen failing with a stanza and a P1/11 one given as
+## their horizontal part, with `horizontalName` not read from either, with
+## `mainCrs` taking the compound P1/11 CRS instead of its horizontal part, and
+## with `known` counting `horizontalName`.
 
 import std/[assertions, math, monotimes, os, strutils, times]
 
@@ -70,7 +71,7 @@ const
   stanzaGrid = "CRS type = engineering\nCRS name = bin grid\n"
   p111Geo = "HC,1,4,0,CRS,1,4326,2,geographic 2D,WGS 84\n"
   p111Two = p111Geo & "HC,1,4,0,CRS,2,32632,1,projected,WGS 84 / UTM zone 32N\n"
-  p111Compound = "HC,1,4,0,CRS,1,,7,compound,UTM 31N + MSL\n" &
+  p111Compound = "HC,1,4,0,CRS,1,7407,7,compound,UTM 31N + MSL\n" &
     "HC,1,4,0,CRS,2,32631,1,projected,WGS 84 / UTM zone 31N\n" &
     "HC,1,4,0,CRS,3,5714,5,vertical,MSL height\n" &
     "HC,1,4,1,Horizontal,1,2,32631\nHC,1,4,2,Vertical,1,3,5714\n" &
@@ -537,22 +538,32 @@ proc main*() =
     let v = parseAllCrs("((SEG: a))\n" & stanzaUtm &
       "((SEG: b))\nCRS type = vertical\nVertical Datum name = MSL\n")
     doAssert v.systems.len == 2 and v.chosen == 0 and v.systems[0].verticalDatum == ""
-    # P1/11: every CRS record; a compound one as its horizontal part.
+    # P1/11: every CRS record; a compound one as stated, its parts by their
+    # own records only. The chosen one is the part `parseCrsText` gives.
     let c = parseAllCrs(p111Compound)
-    doAssert c.systems.len == 3 and c.chosen == 1
-    doAssert c.systems[0].kind == ckProjected and c.systems[0].epsg == 32631 and
-      c.systems[0].verticalDatum == "Mean Sea Level" and c.systems[0].verticalEpsg == 5100
+    doAssert c.names == @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], $c.names
+    doAssert c.systems[0].kind == ckCompound and c.systems[0].epsg == 7407
+    doAssert c.systems[0].verticalDatum == "" and c.systems[0].horizontalName == ""
     doAssert c.systems[1].epsg == 32631 and c.systems[1].verticalDatum == ""
     doAssert c.systems[2].kind == ckVertical and c.systems[2].epsg == 5714
-    # A compound one that `parseCrsText` takes is the chosen one.
-    let g = parseAllCrs(p111Compound.replace("1,projected", "2,geographic 2D"))
-    doAssert g.systems.len == 3 and g.chosen == 0, $g.chosen
-    # A compound one without its parts is listed as it is.
-    let lone = parseAllCrs("HC,1,4,0,CRS,1,,7,compound,no parts\nHC,1,4,1,H,1,8,x\n" &
-      "HC,1,4,2,V,1,9,x\n")
+    doAssert c.chosen == 1 and parseCrsText(p111Compound).epsg == 32631
+    # Also where the horizontal part is taken because the compound one names it.
+    let geographic = p111Compound.replace("1,projected", "2,geographic 2D")
+    let g = parseAllCrs(geographic)
+    doAssert g.systems.len == 3 and g.chosen == 1, $g.chosen
+    doAssert parseCrsText(geographic).kind == ckGeographic2D
+    # A compound one that names its horizontal part, which has no records.
+    let loneText = "HC,1,4,0,CRS,1,,7,compound,no parts\nHC,1,4,1,H,1,8,32631,UTM 31N\n" &
+      "HC,1,4,2,V,1,9,x\n"
+    let lone = parseAllCrs(loneText)
     doAssert lone.names == @["no parts"] and lone.systems[0].kind == ckCompound
-    let flat = parseAllCrs(p111Compound.replace("Vertical,1,3,", "Vertical,1,9,"))
-    doAssert flat.systems[0].kind == ckProjected and flat.systems[0].verticalDatum == ""
+    doAssert lone.chosen == 0 and lone.systems[0].horizontalName == "UTM 31N"
+    doAssert parseCrsText(loneText).horizontalName == "UTM 31N"
+    doAssert parseAllCrs(p111).systems[0].horizontalName == "WGS 84 / UTM zone 31N"
+    doAssert parseCrsText(p111).horizontalName == ""
+    # A record of the vertical part names its CRS too: CRS 1 stays the first.
+    doAssert parseCrsText("HC,1,4,2,V,1,3,5714\nHC,1,3,0,CRS,2,7,second\n" &
+      "HC,1,3,0,CRS,1,6,first\n").name == "first"
     # Stanzas before and after P1/11 records keep their places.
     let mixed = parseAllCrs("((SEG: a))\n" & stanzaGrid & "((OGP:P1/11))\n" & p111Geo &
       "((SEG: b))\n" & stanzaUtm)
@@ -562,7 +573,7 @@ proc main*() =
       let none = parseAllCrs(text)
       doAssert none.systems.len == 0 and none.chosen == -1, text
 
-  block compound_stanza_gives_its_horizontal_part:
+  block compound_stanza_is_given_as_stated:
     # SEG-D Rev 3.0 App. D.1.2 (i), shortened.
     let compound = "((SEG: Location Data ver 3.0))\nCRS type = compound\n" &
       "CRS name = NAD27 / Texas South Central + NGVD29\nCRS code = 7407\n" &
@@ -570,24 +581,31 @@ proc main*() =
       "Geodetic Datum name = North American Datum 1927\n" &
       "Vertical Datum name = North American Vertical Datum 1929\n" &
       "Projection name = Texas CS27 South Central zone\n"
-    let c = parseCrsText(compound)
-    doAssert c.kind == ckProjected and c.name == "NAD27 / Texas South Central" and c.epsg == 0
-    doAssert c.datum.name == "North American Datum 1927" and c.projection.known
-    doAssert c.verticalDatum == "North American Vertical Datum 1929"
+    proc check(c: CoordinateReference) =
+      doAssert c.kind == ckCompound and c.epsg == 7407, $c.kind & " " & $c.epsg
+      doAssert c.name == "NAD27 / Texas South Central + NGVD29", c.name
+      doAssert c.horizontalName == "NAD27 / Texas South Central", c.horizontalName
+      doAssert c.datum.name == "North American Datum 1927" and c.projection.known
+      doAssert c.verticalDatum == "North American Vertical Datum 1929"
+    check(parseCrsText(compound))
     let l = parseAllCrs(compound)
-    doAssert l.names == @["NAD27 / Texas South Central"] and l.chosen == 0
-    # No projection stated: the part's kind is not stated either.
-    let flat = parseCrsText(compound.replace("Projection name", "# Projection name"))
-    doAssert flat.kind == ckUnknown and flat.name == "NAD27 / Texas South Central"
-    # No horizontal part named (SEG-Y Rev 1 has no keyword for it), or not
-    # compound: as stated.
+    doAssert l.systems.len == 1 and l.chosen == 0
+    check(l.systems[0])
+    var f = openSeismicBytes(segyFile(2, 1, [("SEG", "Location Data ver 2.0", compound)]), "c")
+    check(f.crs)
+    doAssert f.allCrs.systems.len == 1 and f.allCrs.chosen == 0
+    check(f.allCrs.systems[0])
+    f.close()
+    # SEG-Y Rev 1 has no keyword for the horizontal part.
     let unnamed = parseCrsText(compound.replace("Horizontal CRS name", "# name"))
-    doAssert unnamed.kind == ckCompound and unnamed.epsg == 7407
-    let plain = parseCrsText(compound.replace("= compound", "= geographic2D"))
-    doAssert plain.kind == ckGeographic2D and plain.epsg == 7407
-    # A compound stanza still ranks behind a projected one.
+    doAssert unnamed.kind == ckCompound and unnamed.horizontalName == ""
+    # A compound stanza ranks behind a projected one.
     let both = compound & "((SEG: b))\n" & stanzaUtm
     doAssert parseCrsText(both).epsg == 32631 and parseAllCrs(both).chosen == 1
+    # The name of a part alone is no system: it takes no other one's place.
+    let part = "((SEG: a))\nHorizontal CRS name = x\n"
+    doAssert not parseCrsText(part).known and parseAllCrs(part).systems.len == 0
+    doAssert parseCrsText(part & "((SEG: b))\nCRS name = local\n").name == "local"
 
   block damaged_text_gives_a_bounded_list:
     var stanzaText = ""
@@ -621,7 +639,7 @@ proc main*() =
 
   block every_system_of_a_segd_file:
     for (crs, want, chosen) in [(p111Compound,
-        @["WGS 84 / UTM zone 31N", "WGS 84 / UTM zone 31N", "MSL height"], 1), ("", @[], -1)]:
+        @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], 1), ("", @[], -1)]:
       let path = tmp / "crs.sgd"
       var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
         units: (if crs.len > 0: cuMeters else: cuUnknown), crsText: crs, time: 1_709_273_228.0,

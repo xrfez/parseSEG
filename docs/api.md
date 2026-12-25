@@ -155,6 +155,9 @@ CoordinateReference = object
   kind*: CrsKind
   name*: string              ## The CRS name (`WGS 84 / UTM zone 31N`).
   epsg*: int                 ## The EPSG CRS code (32631); 0 when not given.
+  horizontalName*: string ## The name of a compound CRS's horizontal part, where the system's own
+                          ## text gives it: a stanza's `Horizontal CRS name` (SEG-Y Rev 2, SEG-D
+                          ## Rev 3), the name in a P1/11 `HC,1,4,1` record; "" when not given.
   datum*: GeodeticDatum
   projection*: MapProjection
   verticalDatum*: string     ## `Mean Sea Level`; SPS: H17 as written.
@@ -210,7 +213,7 @@ Raises nothing.
 func known(c: CoordinateReference): bool
 ```
 
-The file gives anything of its coordinate reference system.
+The file gives anything of its coordinate reference system. The name of a horizontal part alone (`horizontalName`) does not count.
 
 Raises nothing.
 
@@ -240,7 +243,7 @@ Raises nothing.
 proc parseCrsText(text: string): CoordinateReference
 ```
 
-The coordinate reference system that a CRS text gives (`crsText` of a `SeismicFile`): OGP P1/11 header records (`HC,1,3,0` ... `HC,1,5,2`, told by lines starting `HC,`) or SEG Location Data stanzas (`keyword = value` lines, with or without their `((SEG: ...))` header lines; comments, `&` continuations; a keyword's first value). When the text defines several CRSs, the one returned is the first projected one (else the horizontal part of a compound one, else a geographic one), with its datum (or its base geographic CRS's) and projection; a vertical datum comes from any of them. A compound stanza gives its horizontal part when it names it (`Horizontal CRS name`, SEG-Y Rev 2 and SEG-D Rev 3): that name, no code, and projected when it states a projection, else of unknown kind. Unknown (`known` false) for text that gives none of this. Linear in the text's length, in memory about one stanza. A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut into lines first; `crs(SeismicFile)` does so.
+The coordinate reference system that a CRS text gives (`crsText` of a `SeismicFile`): OGP P1/11 header records (`HC,1,3,0` ... `HC,1,5,2`, told by lines starting `HC,`) or SEG Location Data stanzas (`keyword = value` lines, with or without their `((SEG: ...))` header lines; comments, `&` continuations; a keyword's first value). When the text defines several CRSs, the one returned is the first projected one (else the horizontal part of a compound one, else a geographic one), with its datum (or its base geographic CRS's) and projection; a vertical datum comes from any of them. A compound CRS is itself returned where its horizontal part has no P1/11 records of its own, and from a stanza, with the part's name in `horizontalName`. Unknown (`known` false) for text that gives none of this. Linear in the text's length, in memory about one stanza. A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut into lines first; `crs(SeismicFile)` does so.
 
 Raises: ValueError, KeyError.
 
@@ -250,7 +253,7 @@ Raises: ValueError, KeyError.
 proc parseAllCrs(texts: varargs[string]): CrsList
 ```
 
-Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS, a compound one as its horizontal part with its vertical datum); one that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length.
+Every coordinate reference system the CRS texts state (the stanzas and P1/11 records `parseCrsText` reads), in the order stated: `parseCrsText` gives one of them. `chosen` is the one it takes of the first text. A system a text states twice with the same values is listed once. Each entry holds only what its own stanza or P1/11 records give (a projected P1/11 CRS with the datum of its base CRS). A compound one is listed as stated; the parts of a P1/11 compound one are systems of the list by their own records, and where `parseCrsText` gives its horizontal part, `chosen` is that part. One that gives nothing is left out. Nothing is looked up or corrected. Linear in the texts' length.
 
 Raises: ValueError, KeyError.
 
