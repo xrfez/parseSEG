@@ -1252,6 +1252,7 @@ proc mainTen*() =
 const
   Stamp = 1_474_994_765_504_000'i64 ## `makeSubsetRec`'s record time zero, GPS microseconds.
   NewTime = 1_700_000_123.5
+  NewStamp = 1_384_035_341_500_000'i64 ## An instant a caller gives a trace itself.
 
 proc stampedRecord(stamps: array[5, int64], minor = 0'u8, lateUs = 0'i32,
     relative = false): seq[byte] =
@@ -1272,19 +1273,31 @@ proc stampedRecord(stamps: array[5, int64], minor = 0'u8, lateUs = 0'i32,
   discard writeSegd(mem, SegdData(records: @[d]))
   result = mem.takeBytes()
 
-proc subsetBytes(raw: seq[byte], kept: openArray[int], patch: SubsetPatch): seq[byte] =
+func stampOverride(instant: int64): seq[HeaderOverride] =
+  ## What a program that cuts traces out of a continuous record sets for each of them.
+  @[headerOverride("timestamp.timeZeroOfData", instant),
+    headerOverride("trace.firstTimingWord", 0), headerOverride("trace.sampleSkew", 0)]
+
+proc subsetBytes(raw: seq[byte], kept: openArray[int], patch: SubsetPatch,
+    own: openArray[int] = []): seq[byte] =
+  ## A subset's bytes; the traces in `own` have their Timestamps overridden.
   var f = openSeismicBytes(raw, "stamped")
   defer: f.close()
   let x = f.readTraces(0 ..< f.len, float32)
   var w = openSeismicWriterBytes(f, "patched")
   w.startSubset(f, kept, patch)
-  for k in kept: w.writeTrace(f, k, x, k)
+  for k in kept:
+    let overrides = if k in own: stampOverride(NewStamp + 250 * (k + 1)) else: @[]
+    w.writeTrace(f, k, x, k, overrides = overrides)
   result = w.finishBytes()
 
-proc checkRefused(raw: seq[byte], kept: openArray[int], part: string, disk = "") =
-  ## A new time for `kept` is refused at the first trace, in words that hold `part`; the
-  ## writer then writes the whole record, and its output is the source's bytes alone.
+proc checkRefused(raw: seq[byte], kept: openArray[int], at: int, parts: openArray[string],
+    own: openArray[int] = [], disk = "", keys = false) =
+  ## A new time for `kept` is refused at trace `at`, and not before, in words that hold
+  ## `parts`; the traces in `own` have their Timestamps overridden. The writer then writes
+  ## the whole record, and its output is the source's bytes alone.
   ## `disk`: a path stem, to read and write files instead of memory.
+  ## `keys`: the traces are written with keys that set nothing.
   var f: SeismicFile
   if disk.len > 0:
     writeFile(disk & ".sgd", raw)
@@ -1296,10 +1309,24 @@ proc checkRefused(raw: seq[byte], kept: openArray[int], part: string, disk = "")
   var w = if disk.len > 0: openSeismicWriter(disk & "_out.sgd", f)
     else: openSeismicWriterBytes(f, "patched")
   w.startSubset(f, kept, SubsetPatch(time: NewTime))
+  var refusedAt = -1
   var msg = "accepted"
-  try: w.writeTrace(f, kept[0], x, kept[0])
-  except ValueError as e: msg = e.msg
-  doAssert part in msg and "SubsetPatch.time" in msg, msg
+  for k in kept:
+    if refusedAt < 0:
+      let overrides = if k in own: stampOverride(NewStamp + 250 * (k + 1)) else: @[]
+      try:
+        if keys:
+          w.writeTrace(f, k, x, k, initTraceKeys(), overrides = overrides)
+        else:
+          w.writeTrace(f, k, x, k, overrides = overrides)
+      except ValueError as e:
+        refusedAt = k
+        msg = e.msg
+  doAssert refusedAt == at, "refused at " & $refusedAt & ": " & msg
+  for part in parts: doAssert part in msg, msg
+  doAssert "SubsetPatch.time" in msg, msg
+  # A refused first trace leaves no record; a later one leaves those before it.
+  if at != kept[0]: w.abandonRecord()
   w.startSubset(f, [0, 1, 2, 3, 4])
   for k in 0 .. 4: w.writeTrace(f, k, x, k)
   if disk.len > 0:
@@ -1312,19 +1339,98 @@ proc checkRefused(raw: seq[byte], kept: openArray[int], part: string, disk = "")
     doAssert w.finishBytes() == raw
 
 proc mainEleven*() =
-  ## A new record time needs kept traces whose Timestamps agree on one shot.
+  ## A new record time needs kept traces of one shot, but for those whose Timestamp the
+  ## same `writeTrace` overrides. The sums are those of the writer without the check.
   ## Seen failing before the check: the gather of three shots was accepted, and all
-  ## three traces got one Timestamp. The sums are those of the writer without the check.
+  ## three traces got one Timestamp. Seen failing with every kept trace compared when the
+  ## subset starts: "segments" was refused though each trace had its override.
   ## Seen failing with a part of the check removed: with the new time not asked for, a copy
-  ## without one was refused; with the set start left out, "two set starts" was.
+  ## without one was refused; with the set start left out, "two set starts" was; with
+  ## overridden traces compared or taken as the first, "segments" and "one_left" were.
   let tmp = scratchDir("parseseg_twritelikesegd_shots")
   const Second = 1_000_000'i64
   let gather = [Stamp, Stamp + Second, Stamp + 2 * Second, Stamp, Stamp]
   for minor in [0'u8, 1]:
     let raw = stampedRecord(gather, minor)
-    checkRefused(raw, [0, 1, 2], "trace 1 of ")
-    checkRefused(raw, [0, 1, 2], "trace 1 of ", disk = tmp / ("gather" & $minor))
-    checkRefused(raw, [0, 2, 3], "trace 2 of ")
+    let parts = ["trace 1 of ", "trace 0 ", " 1000000 microseconds"]
+    checkRefused(raw, [0, 1, 2], 1, parts)
+    checkRefused(raw, [0, 1, 2], 1, parts, keys = true)
+    checkRefused(raw, [0, 1, 2], 1, parts, disk = tmp / ("gather" & $minor))
+    checkRefused(raw, [2, 3], 3, ["trace 3 of ", "trace 2 ", " -2000000 microseconds"])
+
+  # Traces cut from three segments of a continuous record that start 10 s apart.
+  let segments = [Stamp, Stamp + 10 * Second, Stamp + 20 * Second, Stamp, Stamp]
+  block segments_overridden:
+    for minor in [0'u8, 1]:
+      let got = subsetBytes(stampedRecord(segments, minor), [0, 1, 2],
+        SubsetPatch(time: NewTime), own = [0, 1, 2])
+      let sum = if minor == 0: 934_690_603'u32 else: 4_284_968_004'u32
+      doAssert fnv(got) == sum, "segments, minor " & $minor & ": " & $fnv(got)
+
+  block one_left:
+    # One trace without its override has nothing to be compared with.
+    for (own, sum) in [([1, 2], 2_946_303_144'u32), ([0, 2], 3_253_375_522'u32),
+        ([0, 1], 3_682_365_209'u32)]:
+      let got = subsetBytes(stampedRecord(segments), [0, 1, 2], SubsetPatch(time: NewTime), own)
+      doAssert fnv(got) == sum, "own " & $own & ": " & $fnv(got)
+
+  block two_left:
+    let raw = stampedRecord(segments)
+    checkRefused(raw, [0, 1, 2], 2, ["trace 2 of ", "trace 1 ", " 10000000 micro"], own = [0])
+    checkRefused(raw, [0, 1, 2], 2, ["trace 2 of ", "trace 0 ", " 20000000 micro"], own = [1])
+    checkRefused(raw, [0, 1, 2], 1, ["trace 1 of ", "trace 0 ", " 10000000 micro"], own = [2])
+    checkRefused(raw, [0, 1, 2], 2, ["trace 2 of ", "trace 1 "], own = [0], keys = true)
+    let falling = stampedRecord([Stamp, Stamp + Second, Stamp, Stamp, Stamp])
+    checkRefused(falling, [0, 1, 2], 2, ["trace 2 of ", "trace 1 ", " -1000000 micro"], own = [0])
+    # One microsecond is a difference.
+    checkRefused(stampedRecord([Stamp, Stamp + 1, Stamp, Stamp, Stamp]), [0, 1], 1,
+      ["trace 1 of ", " 1 microseconds"])
+
+  block written_again:
+    # A trace refused for its shot is written again with its override. A trace refused for
+    # another reason is not the first one: seen failing with it kept, trace 2 was refused.
+    var f = openSeismicBytes(stampedRecord(segments), "stamped")
+    defer: f.close()
+    let row = newSeq[float32](8)
+    var w = openSeismicWriterBytes(f, "patched")
+    w.startSubset(f, [0, 1, 2], SubsetPatch(time: NewTime))
+    w.writeTrace(f, 0, row)
+    doAssertRaises(ValueError): w.writeTrace(f, 1, row)
+    w.writeTrace(f, 1, row, stampOverride(NewStamp))
+    w.writeTrace(f, 2, row, stampOverride(NewStamp))
+    w.startSubset(f, [0, 1, 2], SubsetPatch(time: NewTime))
+    w.writeTrace(f, 0, row, stampOverride(NewStamp))
+    doAssertRaises(ValueError): w.writeTrace(f, 1, row, [headerOverride("trace.nope", 1)])
+    w.writeTrace(f, 1, row, stampOverride(NewStamp))
+    w.writeTrace(f, 2, row)
+    # Each record has a first trace of its own: seen failing with the last record's kept.
+    w.startSubset(f, [1], SubsetPatch(time: NewTime))
+    w.writeTrace(f, 1, row)
+    var g = openSeismicBytes(w.finishBytes(), "patched")
+    defer: g.close()
+    doAssert g.len == 7
+
+  block no_timestamp_between:
+    # A trace without a Timestamp is not compared.
+    var d = makeSubsetRec(true, 8, stamp = true)
+    for i, t in d.traces.mpairs:
+      if i in [0, 2]:
+        t.extensions = @(SegdAdditionalSourceInfo(time: Stamp + i,
+          blockType: 0x20).encoded)
+      else: t.stampAt(Stamp)
+    let mem = openMemSink("mixed")
+    discard writeSegd(mem, SegdData(records: @[d]))
+    let mixed = subsetBytes(mem.takeBytes(), [0, 1, 2, 3], SubsetPatch(time: NewTime))
+    doAssert fnv(mixed) == 2_100_001_932'u32, "mixed: " & $fnv(mixed)
+
+  block rev2_lookalikes:
+    # Rev 2 extension bytes that only look like Timestamps say nothing of a shot.
+    var d = makeSubsetRec(false, 8)
+    for i, t in d.traces.mpairs: t.stampAt(Stamp + i * Second)
+    let mem = openMemSink("rev2")
+    discard writeSegd(mem, SegdData(records: @[d]))
+    let old = subsetBytes(mem.takeBytes(), [0, 1, 2], SubsetPatch(time: NewTime))
+    doAssert fnv(old) == 1_954_830_902'u32, "rev 2: " & $fnv(old)
 
   block one_shot:
     # Only the kept traces count: 0, 3 and 4 start together.
@@ -1337,17 +1443,18 @@ proc mainEleven*() =
 
   block set_start_counts:
     # Equal Timestamps, but set 2 starts 2.5 ms later: its shot is another one.
-    checkRefused(stampedRecord([Stamp, Stamp, Stamp, Stamp, Stamp], lateUs = 2500), [0, 3],
-      "trace 3 of ")
+    checkRefused(stampedRecord([Stamp, Stamp, Stamp, Stamp, Stamp], lateUs = 2500), [0, 3], 3,
+      ["trace 3 of ", " -2500 microseconds"])
 
   block extreme_stamps:
     # A difference beyond int64 is a refusal, not an overflow.
     # Seen failing with a checked subtraction: OverflowDefect.
     const Low = low(int64)
-    checkRefused(stampedRecord([Low, Low, Low, Low, Low], lateUs = 2500), [0, 3], "trace 3 of ")
+    checkRefused(stampedRecord([Low, Low, Low, Low, Low], lateUs = 2500), [0, 3], 3,
+      ["trace 3 of ", " -2500 microseconds"])
 
   block no_room_for_a_timestamp:
-    # Seen failing with the header length unchecked: IndexDefect.
+    # Headers that end before the block area have no Timestamp to compare.
     var d = makeSubsetRec(true, 8)
     for c in d.record.scanTypes[0].descriptorsRev3.mitems: c.traceHeaderExtensions = 0
     for t in d.traces.mitems:
@@ -1361,8 +1468,8 @@ proc mainEleven*() =
     doAssert fnv(bare) == 1_190_331_636'u32, "bare headers: " & $fnv(bare)
 
   block another_file_between:
-    # Only the trace that begins the subset is checked. Seen failing with every trace
-    # checked: IndexDefect, for the second record of a file that has one.
+    # The relative time check is for the trace that begins the subset. Seen failing with
+    # it made for every trace: IndexDefect, for the second record of a file that has one.
     let raw = stampedRecord([Stamp, Stamp, Stamp, Stamp, Stamp])
     var one = openSeismicBytes(raw, "one record")
     defer: one.close()
@@ -1399,8 +1506,9 @@ proc mainTwelve*() =
   let stamps = [500'i64, 500, 500, 500, 500]
   for minor in [0'u8, 1]:
     let raw = stampedRecord(stamps, minor, relative = true)
-    checkRefused(raw, [0, 1, 2], Part)
-    checkRefused(raw, [4], Part, disk = tmp / ("relative" & $minor))
+    checkRefused(raw, [0, 1, 2], 0, [Part])
+    checkRefused(raw, [0, 1, 2], 0, [Part], own = [0, 1, 2])
+    checkRefused(raw, [4], 4, [Part], disk = tmp / ("relative" & $minor))
 
   block no_timestamps:
     var d = makeSubsetRec(true, 8)
@@ -1408,7 +1516,7 @@ proc mainTwelve*() =
     d.record.gh3.timeZero = 0
     let mem = openMemSink("plain")
     discard writeSegd(mem, SegdData(records: @[d]))
-    checkRefused(mem.takeBytes(), [1], Part)
+    checkRefused(mem.takeBytes(), [1], 1, [Part])
 
   block no_new_time:
     let raw = stampedRecord(stamps, relative = true)

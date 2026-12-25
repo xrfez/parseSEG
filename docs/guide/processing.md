@@ -295,12 +295,14 @@ Options and rules:
   Timestamp and states its shot time in its own source info, `writeTrace`
   raises `ValueError` naming the trace before any of the record is written.
   Use `abandonRecord` to drop a record with traces already buffered. The other kept
-  traces with Timestamps must belong to one shot: if the Timestamp minus the channel
-  set's start differs between two of them, the subset's first `writeTrace` raises
-  `ValueError` naming the first trace that differs, and the next `startSubset` can
-  follow at once. A Rev 3 record in relative time (`relativeTimeMode` 1) is refused a new
-  time in the same way, naming the record. To move a gather of several shots, write it
-  from its keys with the new times.
+  traces with Timestamps must belong to one shot: each `writeTrace` compares the input
+  Timestamp minus the channel set's start with that of the record's first such trace,
+  and raises `ValueError` naming both traces and the difference in microseconds.
+  A trace whose `writeTrace` overrides `timestamp.timeZeroOfData` is not compared: do
+  this for every trace to give traces cut from several segments one record time.
+  A Rev 3 record in relative time (`relativeTimeMode` 1) is refused a new time at the
+  subset's first `writeTrace`, naming the record. To move a gather of several shots,
+  write it from its keys with the new times.
 - **Which traces.** SEG-Y and SEG-2 traces can be written in any order and any subset (a
   declared Rev 2 trace count becomes the number written). SEG-D records are written
   whole, each record's traces in input order: a record ends when a trace of another record

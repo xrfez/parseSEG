@@ -66,6 +66,11 @@ type
     srcN*: int        ## The source count of its first kept trace.
     chans*: seq[int]  ## The source channel (its place in the set) of each kept trace.
 
+  KeptShot* = object
+    ## The shot of a subset's trace, as its Timestamp gives it.
+    trace*: int ## The source trace.
+    us*: int64  ## The input Timestamp minus the channel set's start, microseconds.
+
   PendingStanza* = object
     ## A stanza `addStanza` took, until the first trace writes the headers.
     company*, name*, contentType*: string
@@ -138,6 +143,8 @@ type
     likeSets*: seq[SubsetSet]  ## Its channel sets with a kept trace.
     likeSetOf*: seq[int]       ## For each kept trace, its index in `likeSets`.
     likePos*: int              ## Kept traces written.
+    likeShot*: Option[KeptShot] ## With a new time: of the first of them whose Timestamp the
+                               ## caller did not override; the others must agree with it.
     # SEG-2
     seg2*: Seg2Writer
     seg2Format*: Option[Seg2SampleFormat] ## none: each trace's own.

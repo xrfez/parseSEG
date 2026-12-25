@@ -6600,7 +6600,7 @@ Starts a SEG-D output record made of some of the traces of one record of `src`, 
 
 The record keeps the source record's headers (the extended header too) and each kept trace its own header and extension bytes, except what the subset changes: each channel set's channel count (0 for a set with no kept trace, which keeps its descriptor); in Rev 2 the skew bytes, which are rebuilt from the kept channels (each keeps its own byte) with as many skew blocks as the longest scan type needs; the new sample count and, for a set without Timestamps, its corresponding end time; the record length (the longest trace length or end time over the sets that have traces, recomputed when a count changes or a set empties); the trace header sample counts of traces written with a new count; and, in Rev 3, the General Header #3 sizes. The traces of one channel set share one count; sets may differ. Otherwise the SEG-D rules of `writeTrace` hold.
 
-`patch` gives the record its own identity: file number, time and header fields (`SubsetPatch`). In Rev 3 a new time sets each Timestamp to that time plus the channel set's start. `writeTrace` refuses a new record time when a kept trace in a set starting at zero states its own shot in the input headers, when the kept traces' Timestamps belong to different shots, or when the Rev 3 record is in relative time (`SubsetPatch.time`). The override `timestamp.timeZeroOfData` (GPS microseconds, as stored) of a `writeTrace` sets the trace's Timestamp when the trace has one, after the patch, and leaves its source time. A missing Timestamp or a zero override raises `ValueError`, as does a value that does not fit or an unknown field name.
+`patch` gives the record its own identity: file number, time and header fields (`SubsetPatch`). In Rev 3 a new time sets each Timestamp to that time plus the channel set's start. `writeTrace` refuses a new record time when a kept trace in a set starting at zero states its own shot in the input headers, when the Timestamps of kept traces written without the override below belong to different shots, or when the Rev 3 record is in relative time (`SubsetPatch.time`). The override `timestamp.timeZeroOfData` (GPS microseconds, as stored) of a `writeTrace` sets the trace's Timestamp when the trace has one, after the patch, and leaves its source time. A missing Timestamp or a zero override raises `ValueError`, as does a value that does not fit or an unknown field name.
 
 Nothing of a record is written before it ends. A first trace that `writeTrace` refuses leaves no record: the caller starts another with `startSubset`. A later trace that is refused leaves the record as it was, to be written again; `abandonRecord` drops the record instead.
 
@@ -6797,12 +6797,14 @@ SubsetPatch = object
                                           ## For a Rev 3 set starting at zero, `writeTrace` raises `ValueError`
                                           ## if the input trace states its shot time before geometry write-back.
                                           ## The error names the trace. No bytes of the record are written.
-                                          ## The other kept Rev 3 traces with a Timestamp must belong to one shot:
-                                          ## the Timestamp minus the channel set's start is the same for all.
-                                          ## Otherwise the first `writeTrace` of the subset raises `ValueError`
-                                          ## naming the first trace that differs, and leaves no record. An override
-                                          ## of `timestamp.timeZeroOfData` does not change this. The check reads
-                                          ## the headers of all kept traces once.
+                                          ## Rev 3 traces that keep the Timestamp made from `time` must belong to
+                                          ## one shot: `writeTrace` compares each input Timestamp, minus its channel
+                                          ## set's start, with that of the first such trace of the record, and
+                                          ## raises `ValueError` naming both traces and the difference in
+                                          ## microseconds. No bytes of the record are written. To give traces of
+                                          ## several segments one record time, override `timestamp.timeZeroOfData`
+                                          ## in the `writeTrace` of each: such a trace is not compared, nor is one
+                                          ## without a Timestamp.
                                           ## A Rev 3 record in relative time (General Header #3, `relativeTimeMode`
                                           ## 1) takes no new time: the first `writeTrace` of the subset raises
                                           ## `ValueError` naming the record, and leaves no record.

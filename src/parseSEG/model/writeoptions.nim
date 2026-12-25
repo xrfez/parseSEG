@@ -41,12 +41,14 @@ type
       ## if the input trace states its shot time before geometry write-back.
       ## The error names the trace. No bytes of the record are written.
       ##
-      ## The other kept Rev 3 traces with a Timestamp must belong to one shot:
-      ## the Timestamp minus the channel set's start is the same for all.
-      ## Otherwise the first `writeTrace` of the subset raises `ValueError`
-      ## naming the first trace that differs, and leaves no record. An override
-      ## of `timestamp.timeZeroOfData` does not change this. The check reads
-      ## the headers of all kept traces once.
+      ## Rev 3 traces that keep the Timestamp made from `time` must belong to
+      ## one shot: `writeTrace` compares each input Timestamp, minus its channel
+      ## set's start, with that of the first such trace of the record, and
+      ## raises `ValueError` naming both traces and the difference in
+      ## microseconds. No bytes of the record are written. To give traces of
+      ## several segments one record time, override `timestamp.timeZeroOfData`
+      ## in the `writeTrace` of each: such a trace is not compared, nor is one
+      ## without a Timestamp.
       ##
       ## A Rev 3 record in relative time (General Header #3, `relativeTimeMode`
       ## 1) takes no new time: the first `writeTrace` of the subset raises

@@ -19,9 +19,11 @@
 ### Changed
 
 - `SubsetPatch.time` is refused for a SEG-D Rev 3 subset whose traces belong to different
-  shots, also when they do not state them: the first `writeTrace` raises `ValueError` naming
-  the first trace whose Timestamp minus its channel set's start differs. Before, every trace
-  got the same time and the spacing between the shots was lost.
+  shots, also when they do not state them: `writeTrace` raises `ValueError` for a trace whose
+  Timestamp minus its channel set's start differs from that of the record's first, naming
+  both. Before, every trace got the same time and the spacing between the shots was lost.
+  Traces whose `writeTrace` overrides `timestamp.timeZeroOfData` are not compared: use it to
+  give traces of several segments one record time.
 - `SubsetPatch.time` is refused for a SEG-D Rev 3 record in relative time (General Header
   #3, byte 30 = 1): the first `writeTrace` raises `ValueError` naming the record. Before, an
   absolute time was written into a record still marked relative.
