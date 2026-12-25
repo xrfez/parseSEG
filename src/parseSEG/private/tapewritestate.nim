@@ -24,11 +24,7 @@ proc refuseMarks*(run: var TapeWriteRun; count: int) =
   run.full = true
   run.fullMarks += count
 
-proc acceptMark*(run: var TapeWriteRun; dev: auto) =
-  ## Remember the drive's actual position without making a successful write fail.
-  mixin position
-  run = TapeWriteRun()
-  try:
-    run.mark = dev.position()
-  except CatchableError:
-    discard
+proc acceptMark*(run: var TapeWriteRun; position: int64) =
+  ## A successful mark at the end of a file. `position` is the drive's own position after
+  ## it, -1 if the drive cannot tell.
+  run = TapeWriteRun(mark: position)

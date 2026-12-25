@@ -153,8 +153,8 @@ there, and the file is kept. The same tape must stay mounted with exclusive acce
 
 Recovery refuses before writing if no mark written in the current run has a known position.
 This includes a first file whose own closing mark raised the error: the file stays on the
-tape as it is, and it can be whole. If the final mark does not fit, the call raises
-`TapeFullError`. Positioning and other drive errors also propagate.
+tape as it is, and it can be whole. If the final mark is not on the tape either, the call
+raises `TapeFullError`. Positioning and other drive errors also propagate.
 
 ## Copy a tape section to a file
 

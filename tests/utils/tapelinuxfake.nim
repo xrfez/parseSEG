@@ -351,6 +351,8 @@ proc testLinuxTapeWriteErrors*(which: string) =
 proc testLinuxTapeRecovery*(which: string) =
   ## A warning permits a trailer after backing up. An unwriteable trailer propagates.
   ## Two marks in one call of which the first landed still close the second file.
+  ## A final mark that landed ends the tape: trusting its error alone raises for it.
+  ## A mark whose position query fails is written: letting that error out fails the write.
   medium = newMemoryTape()
   let tape: TapeDevice = openLinuxTape("Linux recovery", write = true)
   defer:
@@ -363,8 +365,11 @@ proc testLinuxTapeRecovery*(which: string) =
     eomAt = -1
     fileNumber = 0
     blockNumber = 0
+    positionFails = false
   tape.writeBlock([1'u8])
+  positionFails = which == "linuxUnknownMark"
   tape.writeTapeMarks(1)
+  positionFails = false
   tape.writeBlock([2'u8])
   if which == "linuxMarkLanded":
     markFailure = EIO
@@ -378,7 +383,19 @@ proc testLinuxTapeRecovery*(which: string) =
   writeError = ENOSPC
   doAssertRaises TapeFullError: tape.writeBlock([3'u8])
   writeError = 0
-  if which == "linuxRecoveryFull":
+  if which == "linuxUnknownMark":
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery used a mark without a known position"
+    except IOError as err:
+      doAssert err.msg == "Linux recovery: no completed tape file to recover after a full write"
+    doAssert medium.position == 3 and medium.len == 3 and medium[2].data == @[2'u8]
+  elif which == "linuxFinalLanded":
+    markFailure = EIO
+    landedMarks = 1
+    endAfterLastFile(tape)
+    doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark
+  elif which == "linuxRecoveryFull":
     markFailure = EIO
     doAssertRaises TapeFullError: endAfterLastFile(tape)
     doAssert medium.position == 2 and medium.len == 3 and medium[2].data == @[2'u8]

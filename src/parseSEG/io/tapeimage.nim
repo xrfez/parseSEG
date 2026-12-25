@@ -200,12 +200,12 @@ method readBlock*(t: ImageTape; buf: var openArray[byte]; n: var int): RecordKin
   result = t.advance(buf, n, reading = true)
 
 method writeBlock*(t: ImageTape; data: openArray[byte]) {.raises: [CatchableError].} =
-  ## Raises `IOError` because the image is write protected.
-  raise newException(IOError, t.name & ": tape image is write protected")
+  ## Raises `TapeProtectedError`: an image is read-only.
+  raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
 method writeTapeMarks*(t: ImageTape; count: Positive) {.raises: [CatchableError].} =
-  ## Raises `IOError` because the image is write protected.
-  raise newException(IOError, t.name & ": tape image is write protected")
+  ## Raises `TapeProtectedError`: an image is read-only.
+  raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
 method rewind*(t: ImageTape) {.raises: [CatchableError].} =
   ## Moves to the beginning of tape.

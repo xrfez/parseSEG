@@ -166,7 +166,10 @@ method writeTapeMarks*(t: LinuxTape; count: Positive) {.raises: [CatchableError]
   if ioctl(t.fd, MTIOCTOP, addr m) < 0:
     let err = errno
     t.failWrite(if err == EIO and t.reports(GmtEot): ENOSPC else: err, "MTWEOF", count)
-  t.writeRun.acceptMark(TapeDevice(t))
+  let at =
+    try: t.position()
+    except CatchableError: -1'i64 # The marks are written all the same.
+  t.writeRun.acceptMark(at)
 
 method rewind*(t: LinuxTape) {.raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.

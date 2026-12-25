@@ -148,7 +148,7 @@ proc main*() =
         if writeMark: image.writeTapeMarks(1)
         else: image.writeBlock([0'u8])
         doAssert false, "image write must raise"
-      except IOError as e:
+      except TapeProtectedError as e: # A plain `IOError` here ends the test.
         doAssert path in e.msg and "write protected" in e.msg, e.msg
     compareStatus(image, memory, "after refused writes")
     doAssert readFile(path) == original

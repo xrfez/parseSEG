@@ -99,9 +99,9 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## So the first file of a run is not ended when its own closing mark raised the
   ## error: that file stays on the tape as it is, and it can be whole.
   ## Keep the same tape loaded and hold exclusive access throughout.
-  ## A positioning or drive failure propagates unchanged. If the final mark
-  ## does not fit, raises `TapeFullError`. On failure during recovery the head
-  ## can have moved and the tape may lack its final mark.
+  ## A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final
+  ## mark is reported full and the position does not show it on the tape. On failure during
+  ## recovery the head can have moved and the tape may lack its final mark.
   let run = dev.writeRun
   if run.mark <= 0 or not run.full:
     raise newException(IOError, dev.name & (if run.fullMarks > 0:
@@ -137,7 +137,16 @@ proc endAfterLastFile*(dev: TapeDevice) =
       raise newException(IOError, dev.name & ": the head missed the position after the last mark")
   # With no block between them, the mark at `run.mark` and a landed one are the two closing marks.
   if landedMarks == 0 or (landedMarks == 1 and run.blocks > 0):
-    dev.writeTapeMarks(1)
+    let ending = if landedMarks > 0: at else: run.mark
+    try:
+      dev.writeTapeMarks(1)
+    except TapeFullError as err:
+      # The warning can accompany a mark that is on the tape: the position decides here too.
+      let now =
+        try: dev.position()
+        except CatchableError: ending
+      if now != ending + 1: raise err
+      dev.writeRun = TapeWriteRun()
 
 # ------------------------------------------------------ record adapters --
 

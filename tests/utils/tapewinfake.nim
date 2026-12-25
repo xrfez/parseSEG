@@ -26,6 +26,8 @@ var medium {.threadvar.}: MemoryTape
 var resetAfterBack: bool
 var recoveryMotion: string
 var partialMarks: int
+var marksBeforeFull = -1 ## Good marks before the scripted `markError`. -1: `markError` holds.
+var queryErrorAfterMark: DWORD
 var offset: int64
 var readSize: int32
 var writeSize = -1'i32
@@ -63,10 +65,12 @@ proc writeFile(h: Handle; buf: pointer; len: DWORD; written: ptr DWORD;
   WINBOOL(writeError == 0)
 
 proc writeTapemark(h: Handle; kind, count: DWORD; immediate: WINBOOL): DWORD =
+  result = if marksBeforeFull > 0: 0'i32 else: markError
+  if marksBeforeFull > 0: dec marksBeforeFull
   if medium != nil:
-    if markError == 0: medium.writeTapeMarks(count)
+    if result == 0: medium.writeTapeMarks(count)
     elif partialMarks > 0: medium.writeTapeMarks(partialMarks)
-  markError
+  if queryErrorAfterMark != 0: positionQueryError = queryErrorAfterMark
 
 proc getTapeStatus(h: Handle): DWORD = statusError
 
@@ -562,3 +566,120 @@ proc testWindowsMixedRecovery*(which: string) =
         tape.writeBlock([2'u8])
   else:
     doAssert false, which
+
+proc testWindowsFinalMark*(which: string) =
+  ## The final mark itself is reported full. Trusting the error raises for a tape that is
+  ## ended. Trusting the call without the position accepts a tape with no final mark.
+  medium = newMemoryTape()
+  let tape: TapeDevice = openWindowsTape("Windows final", write = true)
+  defer:
+    medium = nil
+    markError = 0
+    partialMarks = 0
+    writeError = 0
+    queryErrorAfterMark = 0
+    positionQueryError = 0
+  tape.writeBlock([1'u8])
+  tape.writeTapeMarks(1)
+  if which == "windowsFinalBehindLanded":
+    tape.writeBlock([2'u8])
+    markError = ErrorEndOfMedia
+    partialMarks = 1
+    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+  else:
+    writeError = ErrorEndOfMedia
+    doAssertRaises TapeFullError: tape.writeBlock([2'u8])
+    writeError = 0
+  markError = ErrorEndOfMedia
+  partialMarks = 1
+  case which
+  of "windowsFinalLanded", "windowsFinalBehindLanded":
+    endAfterLastFile(tape)
+    let ended = if which == "windowsFinalLanded": 3 else: 5
+    doAssert medium.len == ended and medium.position == ended
+    doAssert medium[ended - 1].kind == tiMark and medium[ended - 2].kind == tiMark
+    markError = 0
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "a second call accepted an ended tape"
+    except IOError as err:
+      doAssert err.msg == "Windows final: no completed tape file to recover after a full write"
+    doAssert medium.len == ended, "a second call wrote to an ended tape"
+  of "windowsFinalMissing":
+    markError = ErrorEomOverflow
+    partialMarks = 0
+    doAssertRaises TapeFullError: endAfterLastFile(tape)
+    doAssert medium.position == 2, "the head stands where the final mark did not fit"
+  of "windowsFinalUnproved":
+    queryErrorAfterMark = 1117 # ERROR_IO_DEVICE
+    doAssertRaises TapeFullError: endAfterLastFile(tape)
+  else:
+    doAssert false, which
+
+proc testWindowsMarkQuery*(which: string) =
+  ## The position query after a good mark. Using `position` there forgets the file number of
+  ## a drive without a logical position. Ignoring a reset lets the next write start at BOT.
+  let tape: TapeDevice = openWindowsTape("Windows query", write = true)
+  defer: positionQueryError = 0
+  tape.rewind()
+  tape.writeBlock([1'u8])
+  if which == "windowsNoLogicalPosition":
+    positionQueryError = 1 # ERROR_INVALID_FUNCTION
+    tape.writeTapeMarks(1)
+    doAssert tape.status.fileNumber == 1 and tape.status.atTapeMark,
+      "a drive without a logical position still counts marks"
+  else:
+    for code in LostPositionErrors:
+      positionQueryError = code
+      try:
+        tape.writeTapeMarks(1)
+        doAssert false, "a lost position went unreported"
+      except OSError as err:
+        doAssert err.errorCode == code
+      positionQueryError = 0
+      doAssert tape.status.fileNumber == -1 and not tape.status.atTapeMark
+      tape.rewind()
+
+proc testWindowsWriterRecovery*(write: proc (sink: RecordSink)) =
+  ## Lets every mark that `write` puts on the tape get a full error, once with the mark on the
+  ## tape and once without. Forgetting that the failed write was a mark drops the file closed
+  ## by a landed one.
+  defer:
+    medium = nil
+    markError = 0
+    partialMarks = 0
+    marksBeforeFull = -1
+  let whole = newMemoryTape()
+  medium = whole
+  let reference = newDeviceSink(openWindowsTape("Windows reference", write = true))
+  reference.writeRecord([1'u8])
+  reference.writeTapeMark()
+  write(reference)
+  var marks: seq[int] = @[]
+  for i in 2 ..< whole.len:
+    if whole[i].kind == tiMark: marks.add i
+  doAssert marks.len > 0
+  for n, failed in marks:
+    for landed in [true, false]:
+      medium = newMemoryTape()
+      let tape = openWindowsTape("Windows writer", write = true)
+      let sink = newDeviceSink(tape)
+      sink.writeRecord([1'u8])
+      sink.writeTapeMark()
+      markError = if landed: ErrorEndOfMedia else: ErrorEomOverflow
+      partialMarks = int(landed)
+      marksBeforeFull = n
+      doAssertRaises TapeFullError: write(sink)
+      doAssert medium.len == failed + int(landed)
+      markError = 0
+      partialMarks = 0
+      marksBeforeFull = -1
+      endAfterLastFile(tape)
+      # The items up to the last mark on the tape stay. One mark more ends the tape.
+      let last = if landed: failed elif n > 0: marks[n - 1] else: 1
+      let ended = if landed and whole[last - 1].kind == tiMark: last + 1 else: last + 2
+      doAssert medium.len == ended and medium.position == ended, "a whole file was dropped"
+      doAssert medium[ended - 1].kind == tiMark and medium[ended - 2].kind == tiMark
+      for i in 0..last:
+        doAssert medium[i].kind == whole[i].kind
+        if whole[i].kind == tiBlock: doAssert medium[i].data == whole[i].data

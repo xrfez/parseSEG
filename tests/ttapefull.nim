@@ -11,7 +11,8 @@ when defined(linux):
   from ./utils/tapelinuxfake import testLinuxTapeWriteErrors, testLinuxTapeRecovery
 when not defined(windows):
   from ./utils/tapewinfake import testWindowsTapeWriteErrors, testWindowsTapeRecovery,
-    testWindowsBoundaryRecovery, testWindowsMarkRecovery, testWindowsMixedRecovery
+    testWindowsBoundaryRecovery, testWindowsMarkRecovery, testWindowsMixedRecovery,
+    testWindowsFinalMark, testWindowsMarkQuery, testWindowsWriterRecovery
 
 proc main*() =
   let which = getEnv("PARSESEG_TAPE_CASE")
@@ -124,7 +125,11 @@ proc main*() =
     tape.writeBlock([1'u8])
     tape.writeTapeMarks(1)
     tape.writeBlock([2'u8])
-    doAssertRaises IOError: endAfterLastFile(tape)
+    try:
+      endAfterLastFile(tape)
+      doAssert false, "recovery accepted a run without a full write"
+    except IOError as err:
+      doAssert err.msg == "memory: no completed tape file to recover after a full write"
     doAssert tape.len == 3 and tape[2].data == @[2'u8]
     doAssertRaises TapeFullError: tape.writeBlock([3'u8, 4])
     tape.writeBlock([3'u8])
@@ -202,7 +207,8 @@ proc main*() =
   when defined(linux):
     for name in ["linuxOpen", "linuxData", "linuxMarks"]:
       run(name): testLinuxTapeWriteErrors(name)
-    for name in ["linuxRecovery", "linuxRecoveryFull", "linuxMarkLanded"]:
+    for name in ["linuxRecovery", "linuxRecoveryFull", "linuxMarkLanded", "linuxFinalLanded",
+        "linuxUnknownMark"]:
       run(name): testLinuxTapeRecovery(name)
   when not defined(windows):
     for name in ["windowsOpen", "windowsData", "windowsMarks"]:
@@ -216,6 +222,33 @@ proc main*() =
     for name in ["windowsRetriedMark", "windowsNothingLanded", "windowsUnreadablePosition",
         "windowsBlockThenMark", "windowsMarkThenBlock"]:
       run(name): testWindowsMixedRecovery(name)
+    for name in ["windowsFinalLanded", "windowsFinalBehindLanded", "windowsFinalMissing",
+        "windowsFinalUnproved"]:
+      run(name): testWindowsFinalMark(name)
+    for name in ["windowsNoLogicalPosition", "windowsLostPosition"]:
+      run(name): testWindowsMarkQuery(name)
+    run("windowsWriters"):
+      let scratch = currentSourcePath().parentDir.parentDir / ".scratch"
+      createDir(scratch)
+      let tmp = createTempDir("tapewriters-", "", scratch)
+      defer: removeDir(tmp)
+      let segdPath = tmp / "record.sgd"
+      let segyPath = tmp / "survey.sgy"
+      writeRecordSegd(segdPath)
+      writeSurveySegy(segyPath)
+      let segd = readSegd(segdPath)
+      let segy = readSegy(segyPath)
+      testWindowsWriterRecovery(proc (sink: RecordSink) = discard writeSegd(sink, segd))
+      testWindowsWriterRecovery(proc (sink: RecordSink) =
+        var writer = openSegyWriter(sink, segy.file, initSegyWriteOptions(segy.file))
+        writer.writeTrace(segy.traces[0])
+        writer.close())
+      testWindowsWriterRecovery(proc (sink: RecordSink) = discard copySegd(segdPath, sink))
+      testWindowsWriterRecovery(proc (sink: RecordSink) = discard copySegy(segyPath, sink))
+      testWindowsWriterRecovery(proc (sink: RecordSink) =
+        let source = newMemoryTape(@[dataBlock([2'u8]), dataBlock([3'u8, 4]), tapeMark()])
+        discard copySection(source, sink, maxBlockSize = 4)
+        sink.writeTapeMark())
 
 when isMainModule:
   main()

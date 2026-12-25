@@ -150,13 +150,26 @@ method writeBlock*(t: WindowsTape; data: openArray[byte]) {.raises: [CatchableEr
   t.positionStatus = 0
   t.writeRun.acceptBlock()
 
+proc queryPosition(t: WindowsTape; at: var int64): DWORD =
+  ## Sets `at` to the logical position on success. Leaves the tracked state alone.
+  var partition, low, high: DWORD
+  result = getTapePosition(t.h, TapeLogicalPosition, addr partition, addr low, addr high)
+  if result == 0:
+    at = (int64(high) shl 32) or int64(cast[uint32](low))
+
 method writeTapeMarks*(t: WindowsTape; count: Positive) {.raises: [CatchableError].} =
   ## Writes `count` tape marks and reports the same media errors as `writeBlock`.
-  ## The warning can accompany marks the drive has already written.
+  ## The warning can accompany marks the drive has already written. Raises `OSError` if the
+  ## drive reports a reset or another tape after the marks: a further write could then
+  ## overwrite the beginning of the tape.
   t.checkWrite(writeTapemark(t.h, TapeFilemarks, DWORD(count), 0), "WriteTapemark", count)
   t.moveFileNumber(count)
   t.positionStatus = ErrorFilemarkDetected
-  t.writeRun.acceptMark(TapeDevice(t))
+  # A drive without a logical position still counts marks, so another failure is ignored.
+  var at = -1'i64
+  let code = t.queryPosition(at)
+  if code in LostPositionErrors: t.check(code, "GetTapePosition after WriteTapemark")
+  t.writeRun.acceptMark(at)
 
 method rewind*(t: WindowsTape) {.raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.
@@ -196,12 +209,11 @@ method spaceFiles*(t: WindowsTape; count: int) {.raises: [CatchableError].} =
 method position*(t: WindowsTape): int64 {.raises: [CatchableError].} =
   ## Queries the logical position. A failed query forgets the file number and raises
   ## `OSError`. A position outside the signed 64-bit range raises `IOError`.
-  var partition, low, high: DWORD
-  let code = getTapePosition(t.h, TapeLogicalPosition, addr partition, addr low, addr high)
+  result = 0
+  let code = t.queryPosition(result)
   if code != 0: t.check(code, "GetTapePosition")
-  if high < 0:
+  if result < 0:
     raise newException(IOError, t.name & ": the logical tape position exceeds int64")
-  result = (int64(high) shl 32) or int64(cast[uint32](low))
 
 method status*(t: WindowsTape): TapeStatus {.raises: [CatchableError].} =
   ## Queries absolute tape position for BOT and returns the tracked file number, or -1 if unknown.

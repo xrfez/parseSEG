@@ -2553,7 +2553,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: WindowsTape; count: Positive)
 ```
 
-Writes `count` tape marks and reports the same media errors as `writeBlock`. The warning can accompany marks the drive has already written.
+Writes `count` tape marks and reports the same media errors as `writeBlock`. The warning can accompany marks the drive has already written. Raises `OSError` if the drive reports a reset or another tape after the marks: a further write could then overwrite the beginning of the tape.
 
 Raises: CatchableError.
 
@@ -2825,9 +2825,9 @@ Raises: CatchableError.
 proc endAfterLastFile(dev: TapeDevice)
 ```
 
-After `TapeFullError`, discards the incomplete file and writes the final mark after the last whole file of this uninterrupted write run. A file is whole when its closing mark is on the tape. If the failed write was that mark, the drive's position decides whether it is there, whatever the error said, and a file so closed is kept. Writes nothing more if two marks already stand behind that file. The drive must count blocks and marks in its position. Raises `IOError` before writing if no mark of this run has a known position, after reading, moving or closing the device, or if a block and a mark both failed and one of them can be on the tape. So the first file of a run is not ended when its own closing mark raised the error: that file stays on the tape as it is, and it can be whole. Keep the same tape loaded and hold exclusive access throughout. A positioning or drive failure propagates unchanged. If the final mark does not fit, raises `TapeFullError`. On failure during recovery the head can have moved and the tape may lack its final mark.
+After `TapeFullError`, discards the incomplete file and writes the final mark after the last whole file of this uninterrupted write run. A file is whole when its closing mark is on the tape. If the failed write was that mark, the drive's position decides whether it is there, whatever the error said, and a file so closed is kept. Writes nothing more if two marks already stand behind that file. The drive must count blocks and marks in its position. Raises `IOError` before writing if no mark of this run has a known position, after reading, moving or closing the device, or if a block and a mark both failed and one of them can be on the tape. So the first file of a run is not ended when its own closing mark raised the error: that file stays on the tape as it is, and it can be whole. Keep the same tape loaded and hold exclusive access throughout. A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final mark is reported full and the position does not show it on the tape. On failure during recovery the head can have moved and the tape may lack its final mark.
 
-Raises: IOError, CatchableError.
+Raises: IOError, CatchableError, CatchableError, TapeFullError.
 
 ### `DeviceSource`
 
@@ -3196,7 +3196,7 @@ Raises: CatchableError.
 method writeBlock(t: ImageTape; data: openArray[byte])
 ```
 
-Raises `IOError` because the image is write protected.
+Raises `TapeProtectedError`: an image is read-only.
 
 Raises: CatchableError.
 
@@ -3206,7 +3206,7 @@ Raises: CatchableError.
 method writeTapeMarks(t: ImageTape; count: Positive)
 ```
 
-Raises `IOError` because the image is write protected.
+Raises `TapeProtectedError`: an image is read-only.
 
 Raises: CatchableError.
 
