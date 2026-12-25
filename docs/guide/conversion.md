@@ -109,6 +109,14 @@ includes every trace header block after extension #1 (positions, per-trace sourc
 stamp, the maker's own blocks), listed once by type: a Rev 2 extension means something by
 its position, so a kept block would be read as something else.
 
+A Rev 3 trace may state its start in a Timestamp block instead of its channel set. When every
+trace of a set starts the same time after its shot, that becomes the set's start time in Rev 2
+(2 ms units, up to 131 s). Otherwise the set keeps its 0, and one warning per reason says how
+many traces do not keep their start: they differ within the set, do not state their shot, start
+before it, start or end too late for Rev 2, or are rounded to 2 ms. A stream converted without
+`scanSegdRecords` cannot know the start in time and says that too; `convertSegdRevision` with
+paths and `convertFile` scan the headers themselves.
+
 SEG-D Rev 2.0 and 2.1 have no place for SEG-2's source and receiver coordinates: they
 are dropped, and the log says so.
 

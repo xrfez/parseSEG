@@ -49,6 +49,11 @@
 ##   written to the Rev 2 extension #1; its Rev 3 fields (reshoot, group,
 ##   depth index, extended trace number, sensor moving, physical unit) are
 ##   dropped.
+## - A trace's start that only its Timestamp states (the channel set starts
+##   at 0) becomes the set's start time, rounded to 2 ms, and the end follows
+##   (start + samples × interval), when every trace of the set states the same
+##   and a header scan says so. A trace that does not keep its start (or loses
+##   part of it to the rounding) is counted in one warning per reason.
 ## - CSD fields Rev 2 has no place for (numSamples, filter phase and delay,
 ##   physical unit, description) are dropped; MP = log2(DSM) in 1/1024 steps;
 ##   times in 2 ms units, filters in whole Hz (notch tenths) are rounded.
@@ -162,6 +167,17 @@ type
     rnLengthsCorrected    ## Rev 3 target: channel set ends / record length set to N x dt.
     rnRev0StackArray      ## Rev 0 source: vertical stack and array forming set to 1.
 
+  LostStart = enum
+    ## Why a Rev 2 channel set does not state the start that a trace's
+    ## Timestamp gives; each reason is one warning with its number of traces.
+    lsUnknown = "it is not known, as they do not state the time of their shot"
+    lsNegative = "it lies before their shot, and Rev 2 has no negative start time"
+    lsBeyond = "it or their end is past 131 s, Rev 2's limit"
+    lsRounded = "it is rounded to Rev 2's 2 ms units"
+    lsNotScanned = "a stream converted without a header scan writes the channel sets first"
+    lsDiffers = "the traces of their channel set do not all start alike, and Rev 2 has one " &
+      "start time per set"
+
   Conv = object
     log: DiagLog
     seen: set[RevisionNote]
@@ -172,6 +188,7 @@ type
     inexact: int
     zeroed: int
     adjusted: int
+    lostStarts: array[LostStart, int] # traces
     srcSize: int64 # bytes of the input file; -1 unknown (a stream)
     records, written: int # records read; records whose headers were written
     tk: ProgressTicker
@@ -180,6 +197,8 @@ const
   WrapDescription = "SEG-D REV2 TRLR " ## Trailer group holding a Rev 2 trailer.
   WrapType = 0xA0'u8
   TimestampBlockType = 0x42'u8
+  Rev2TimeUnitUs = 2000.0 ## Unit of a Rev 2 channel set's start and end times.
+  Rev2MaxTime = 65535.0 ## Their largest value, in units.
 
 static:
   # `SegdTargetFormat` lists `segdSampleFormats` in order, after `tfKeep`.
@@ -509,11 +528,11 @@ proc csdToRev2(c: var Conv, d: SegdChannelSetDescriptorRev3, bsiUs: float64,
   else:
     result.channelSetNumber = BcdAllF
     result.extChannelSetNumber = d.channelSetNumber
-  let st = float64(d.startTime) / 2000
-  let en = float64(d.endTime) / 2000
+  let st = float64(d.startTime) / Rev2TimeUnitUs
+  let en = float64(d.endTime) / Rev2TimeUnitUs
   if st != round(st) or en != round(en):
     c.note(rnTimesRounded, "start and end times are rounded to Rev 2's 2 ms units")
-  if round(st) > 65535 or round(en) > 65535:
+  if round(st) > Rev2MaxTime or round(en) > Rev2MaxTime:
     skipRecord("channel set " & $d.channelSetNumber & " ends after 131 s, Rev 2's limit")
   result.startTime = uint16(round(st))
   result.endTime = uint16(round(en))
@@ -534,6 +553,47 @@ proc csdToRev2(c: var Conv, d: SegdChannelSetDescriptorRev3, bsiUs: float64,
       d.descriptionText.len > 0:
     c.note(rnCsdFieldsDropped, "channel set fields Rev 2 lacks (filter phase and delay, " &
       "physical unit, description) are dropped")
+
+func setEndUs(d: SegdChannelSetDescriptorRev3, startUs: float64): float64 =
+  # TE = TF + NS x SR
+  startUs + float64(d.numSamples) * float64(d.samplingInterval)
+
+func rev2Holds(d: SegdChannelSetDescriptorRev3, startUs: float64): bool =
+  ## Whether Rev 2 has room for the set's times when it starts at `startUs`
+  ## (false for NaN).
+  startUs >= 0 and round(d.setEndUs(startUs) / Rev2TimeUnitUs) <= Rev2MaxTime
+
+func startingAt(d: SegdChannelSetDescriptorRev3, startUs: float64): SegdChannelSetDescriptorRev3 =
+  ## `d` with the start time its traces' Timestamps state, and the end that
+  ## follows; `d` as it is when it states its own or Rev 2 cannot hold them.
+  result = d
+  if d.startTime == 0 and d.rev2Holds(startUs):
+    result.startTime = int32(startUs)
+    result.endTime = int32(d.setEndUs(startUs))
+
+func statedStartUs(scan: SegdRecordScan, scanType, channelSet: int): float64 =
+  # NaN without a scan.
+  result = NaN
+  if scanType < scan.setStartsUs.len:
+    if channelSet < scan.setStartsUs[scanType].len:
+      result = scan.setStartsUs[scanType][channelSet]
+
+proc countLostStart(c: var Conv, rec: SegdRecord, t: SegdTrace,
+    written: SegdChannelSetDescriptor, scanned: bool) =
+  ## Counts a trace of Rev 3 `rec` whose Timestamp states another start than
+  ## its Rev 2 channel set `written`.
+  template d: untyped = rec.scanTypes[t.scanType].descriptorsRev3[t.channelSet]
+  if d.startTime == 0: # else the set states it, stamped or not
+    let startUs = rec.traceStartUs(t)
+    if startUs != float64(written.startTime) * Rev2TimeUnitUs: # also when NaN
+      let why =
+        if startUs.isNaN: lsUnknown
+        elif startUs < 0: lsNegative
+        elif not d.rev2Holds(startUs): lsBeyond
+        elif round(startUs / Rev2TimeUnitUs) == float64(written.startTime): lsRounded
+        elif not scanned: lsNotScanned
+        else: lsDiffers
+      inc c.lostStarts[why]
 
 proc unwrapTrailer(b: openArray[byte]): Option[seq[SegdTrailerBlock]] =
   ## The Rev 2 trailer blocks of a trailer `wrapTrailer` made; none for any
@@ -607,10 +667,11 @@ proc toRev2(c: var Conv, rec: SegdRecord, fOut: SegdSampleFormat, minor: uint8,
     if b16 != round(b16) or b16 < 1 or b16 > 254:
       skipRecord("a base scan interval of " & $bsiUs & " µs is not a whole 1/16 ms (Rev 2)")
     g1.baseScanInterval16 = uint8(b16)
-  for st in rec.scanTypes:
+  for i, st in rec.scanTypes:
     var s2 = SegdScanType(layout: slRev2, skew: st.skew)
-    for d in st.descriptorsRev3:
-      s2.descriptors.add c.csdToRev2(d, bsiUs, min(d.traceHeaderExtensions, 1))
+    for j, d in st.descriptorsRev3:
+      s2.descriptors.add c.csdToRev2(d.startingAt(scan.statedStartUs(i, j)), bsiUs,
+        min(d.traceHeaderExtensions, 1))
     result.scanTypes.add s2
   # The trailer is read after the traces: the scan says whether it unwraps.
   g2.generalTrailerBlocks = uint16(max(0, scan.rev2Trailer))
@@ -841,6 +902,8 @@ proc convertRecord(c: var Conv, r: var SegdReader, w: var SegdWriter, scan: Segd
       let ns = int(outSet.descriptorsRev3[t.channelSet].numSamples)
       w.writeTrace(c.traceToRev3(t, fIn, fOut, ns))
     else:
+      c.countLostStart(rec, t, outSet.descriptors[t.channelSet],
+        scanned = scan.setStartsUs.len > 0)
       let the = outSet.descriptors[t.channelSet].traceHeaderExtensions
       w.writeTrace(c.traceToRev2(t, fIn, fOut, the))
   # The trailer is read after the traces.
@@ -872,8 +935,9 @@ proc convertSegdRevision*(src: RecordSource, sink: RecordSink,
   ## the record's format changes. `scan`, from `scanSegdRecords` over the
   ## same data (`convertSegdRevision(path, ...)` makes one), gives Rev 1/2 to
   ## Rev 3 each channel set's exact sample count and Rev 3 to Rev 2 the
-  ## unwrapped trailer size. Without it the descriptors' times decide, traces
-  ## that differ are adjusted (with a warning), and Rev 3 trailers are
+  ## unwrapped trailer size and the start times that Timestamps state. Without
+  ## it the descriptors' times decide, traces that differ are adjusted and
+  ## stated starts are lost (each with a warning), and Rev 3 trailers are
   ## dropped. The reader's, the writer's and the conversion's diagnostics are
   ## all in the result; a fatal one means the output is incomplete.
   ## `progress` is called about every MiB of input (see `Progress`); when it
@@ -919,6 +983,10 @@ proc convertStream(src: RecordSource, sink: RecordSink, opts: SegdConvertOptions
   if c.adjusted > 0:
     c.log.report(sevWarning, dcValidation, $c.adjusted & " traces were cut or zero-padded " &
       "to their channel set's sample count (Rev 3 requires one count per set)", loc = c.loc)
+  for why, n in c.lostStarts:
+    if n > 0:
+      c.log.report(sevWarning, dcValidation, $n & " traces do not keep the start time that " &
+        "their Timestamp states: " & $why, loc = c.loc)
   if c.zeroed > 0:
     c.log.report(sevError, dcValidation, $c.zeroed & " traces hold values the target " &
       "format cannot represent and were written as zeros", loc = c.loc)

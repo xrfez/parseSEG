@@ -59,6 +59,10 @@
 - A compound system of a Location Data stanza that names its `Horizontal CRS name` is given
   as that horizontal part (that name, no EPSG code; projected when the stanza states a
   projection), as a P1/11 compound system is.
+- SEG-D Rev 3 to Rev 2 keeps the start that only the Timestamps of a channel set's traces
+  state: it becomes the set's start time. Where Rev 2 cannot hold it, or the traces differ
+  or do not state their shot, a warning says how many traces do not keep it. It was dropped
+  with the Timestamp block, and the traces read as starting at 0.
 
 ## 0.30.0
 

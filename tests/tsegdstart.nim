@@ -28,7 +28,7 @@ type Start = object
   skew: uint8
 
 proc record(sets: openArray[seq[Start]], setStartUs = 0'i32, setEndUs = 0'i32,
-    ns = Ns, minor = 0'u8): SegdRecordData =
+    ns = Ns, dtUs = DtUs, minor = 0'u8): SegdRecordData =
   ## A Rev 3 record with one channel set per entry of `sets`.
   var r = SegdRecord(layout: slRev3, format: some(sd8058),
     revision: SegdRevision(major: 3, minor: minor))
@@ -37,7 +37,7 @@ proc record(sets: openArray[seq[Start]], setStartUs = 0'i32, setEndUs = 0'i32,
     baseScanInterval16: 16, recordType: 8, recordLength: BcdAllF, scanTypesPerRecord: 1,
     channelSetsPerScanType: sets.len)
   r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 5, revisionMajor: 3,
-    revisionMinor: minor, extRecordLength: uint32(DtUs * ns), blockType: 2)
+    revisionMinor: minor, extRecordLength: uint32(dtUs * ns), blockType: 2)
   r.gh3 = SegdGeneralHeader3(timeZero: ShotUs, blockType: 3)
   var st = SegdScanType(layout: slRev3)
   let vals = newSeq[float32](ns)
@@ -45,7 +45,7 @@ proc record(sets: openArray[seq[Start]], setStartUs = 0'i32, setEndUs = 0'i32,
     st.descriptorsRev3.add SegdChannelSetDescriptorRev3(scanTypeNumber: 1,
       channelSetNumber: uint16(i + 1), channelType: 0x10, startTime: setStartUs,
       endTime: setEndUs, numSamples: uint32(ns), descaleMultiplier: 1.0,
-      channelsInSet: uint32(traces.len), samplingInterval: DtUs, arrayForming: 1,
+      channelsInSet: uint32(traces.len), samplingInterval: uint32(dtUs), arrayForming: 1,
       verticalStack: 1, traceHeaderExtensions: 3, blockType1: 0x30, blockType2: 0x31,
       blockType3: 0x32)
     for s in traces:
@@ -81,6 +81,29 @@ proc bytes(records: varargs[SegdRecordData]): seq[byte] =
   doAssert log.count(sevError) + log.count(sevFatal) == 0, $log
   sink.takeBytes()
 
+proc rev(major, minor: int): SegdConvertOptions =
+  SegdConvertOptions(revision: SegdRevision(major: uint8(major), minor: uint8(minor)))
+
+proc warnings(log: DiagLog): seq[string] =
+  for d in log.items:
+    if d.severity > sevInfo: result.add d.msg
+
+proc oneWarning(log: DiagLog, count: int, reason: string) =
+  # One line for the reason, with the count, what is lost, and why.
+  let w = log.warnings
+  doAssert w.len == 1, $log
+  doAssert w[0].startsWith($count & " traces do not keep the start time that their Timestamp"),
+    w[0]
+  doAssert reason in w[0], w[0]
+  doAssert log.count(sevWarning) == 1, $log
+  doAssert log.has("type 0x42 (timestamp) have no Rev 2 place", sevInfo), $log
+
+proc delays(path: string): seq[float64] =
+  var f = openSeismic(path, keys = true)
+  doAssert f.log.count(sevWarning) + f.log.count(sevError) == 0, $f.log
+  for i in 0..<f.len: result.add f.traceKeys(i).t0Ms
+  f.close()
+
 proc start(us: int64, shotUs = 0'i64): Start = Start(stampUs: shotUs + us, shotUs: shotUs)
 
 proc main*() =
@@ -105,5 +128,155 @@ proc main*() =
     doAssert starts[4].isNaN, "no Timestamp in the set: " & $starts
     doAssert starts[5].isNaN, "an unstamped trace starts at 0: " & $starts
     doAssert scan[0].setSamples == @[@[Ns, Ns, Ns, Ns, Ns, Ns]]
+    let stated = scanSegdRecords(openMemorySource(bytes(record([@[start(0), start(9000)]],
+      setStartUs = 6000, setEndUs = 10_000)), "in.sgd"))
+    doAssert stated[0].setStartsUs == @[@[6000.0]], "a start the set states wins"
+
+  block one_trace_start:
+    var d = record([@[start(4000)]])
+    doAssert d.record.traceStartUs(d.traces[0]) == 4000
+    d.traces[0].channelSet = 1
+    doAssert d.record.traceStartUs(d.traces[0]).isNaN, "no such channel set"
+    # A Rev 2 extension that ends in 0x42 is no Timestamp.
+    let r2 = SegdRecord(layout: slRev2, scanTypes: @[SegdScanType(layout: slRev2,
+      descriptors: @[SegdChannelSetDescriptor()])])
+    var ext = newSeq[byte](SegdBlockSize)
+    ext[^1] = 0x42
+    doAssert r2.traceStartUs(SegdTrace(layout: slRev2, extensions: ext)) == 0
+
+  let tmp = scratchDir("parseseg_tsegdstart")
+  let src = tmp / "in.sgd"
+  let dst = tmp / "out.sgd"
+  proc convert(d: SegdRecordData, opts = rev(2, 1)): DiagLog =
+    writeBytes(src, bytes(d))
+    result = convertSegdRevision(src, dst, opts)
+    doAssert not result.isFatal and result.count(sevError) == 0, $result
+
+  block one_delay_becomes_the_set_start:
+    let shots = @[start(4000), start(4000, shotUs = 60_000_000)]
+    for minor in 0..1:
+      for source in 0..1: # Rev 3.0 and 3.1
+        let log = convert(record([shots], minor = uint8(source)), rev(2, minor))
+        doAssert log.warnings.len == 0, $log
+        doAssert log.has("type 0x42 (timestamp) have no Rev 2 place", sevInfo), $log
+        doAssert delays(dst) == @[4.0, 4.0], $delays(dst)
+        let d = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+        doAssert d.startTimeMs == 4.0 and d.endTimeMs == 8.0, $d
+        let back = tmp / "back.sgd"
+        let log3 = convertSegdRevision(dst, back, rev(3, 0))
+        doAssert log3.warnings.len == 0, $log3
+        doAssert delays(back) == @[4.0, 4.0], $delays(back)
+        let d3 = readSegd(back).records[0].record.scanTypes[0].descriptorsRev3[0]
+        doAssert d3.startTime == 4000 and d3.endTime == 8000, $d3
+    # `convertFile` takes the same way.
+    writeBytes(src, bytes(record([shots])))
+    let log = convertFile(src, dst, ConvertOptions(target: skSegd, segd: rev(2, 1)))
+    doAssert log.warnings.len == 0, $log
+    doAssert delays(dst) == @[4.0, 4.0], $delays(dst)
+
+  block sets_and_records_have_their_own_start:
+    let one = record([@[start(0)], @[start(6000), start(6000)]])
+    let two = record([@[start(2_000_000)], @[start(8000), start(8000)]])
+    writeBytes(src, bytes(one, two))
+    let log = convertSegdRevision(src, dst, rev(2, 1))
+    doAssert log.warnings.len == 0, $log
+    doAssert delays(dst) == @[0.0, 6.0, 6.0, 2000.0, 8.0, 8.0], $delays(dst)
+    # The set at 0 gets its end as well.
+    let d = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+    doAssert d.startTimeMs == 0.0 and d.endTimeMs == 4.0, $d
+
+  block timing_word_and_skew_are_not_counted_twice:
+    # Seen to fail: `traceStartUs` with the correction in it wrote 6 ms.
+    let log = convert(record([@[Start(stampUs: 4000, word: 1.0, skew: 128)]]))
+    doAssert log.warnings.len == 0, $log
+    let r = readSegd(dst).records[0]
+    doAssert r.record.scanTypes[0].descriptors[0].startTimeMs == 4.0
+    doAssert r.traces[0].header.firstTimingWord == 1.0
+    doAssert r.traces[0].header.sampleSkew == 128
+
+  block a_start_the_set_states_wins:
+    # Our older files state the delay in the set, beside a Timestamp of the shot.
+    # Its end is kept too, here two samples short.
+    var log = convert(record([@[start(0), start(9000)]], setStartUs = 6000,
+      setEndUs = 8000))
+    doAssert log.warnings.len == 0, $log
+    doAssert delays(dst) == @[6.0, 6.0], $delays(dst)
+    let d = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+    doAssert d.endTimeMs == 8.0, $d
+    # Its rounding is the info note it was.
+    log = convert(record([@[start(0)]], setStartUs = 6500, setEndUs = 10_500))
+    doAssert log.warnings.len == 0, $log
+    doAssert log.has("start and end times are rounded", sevInfo), $log
+
+  block an_unstamped_set_stays_as_it_was:
+    let unstamped = Start(stamped: false, stated: false)
+    let log = convert(record([@[unstamped, unstamped]]))
+    doAssert log.warnings.len == 0, $log
+    let d = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+    doAssert d.startTime == 0 and d.endTime == 0, $d
+
+  block what_is_lost_is_said:
+    const Differs = "do not all start alike"
+    oneWarning(convert(record([@[start(4000), start(8000)]])), 2, Differs)
+    let d = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+    doAssert d.startTime == 0 and d.endTime == 0, "the set's times as they were: " & $d
+    # The trace at 0 keeps its start, stamped or not.
+    oneWarning(convert(record([@[start(0), start(8000)]])), 1, Differs)
+    oneWarning(convert(record([@[Start(stamped: false, stated: false), start(8000)]])), 1,
+      Differs)
+    let unknown = Start(stampUs: 4000, stated: false)
+    oneWarning(convert(record([@[unknown, unknown]])), 2, "do not state the time of their shot")
+    doAssert delays(dst) == @[0.0, 0.0]
+    oneWarning(convert(record([@[start(-4000), start(-4000)]])), 2, "before their shot")
+    doAssert delays(dst) == @[0.0, 0.0]
+    # 131_070 ms is the last time Rev 2 can state: here the end, then 2 ms more.
+    const last = 131_070_000 - Ns * DtUs
+    var log = convert(record([@[start(last)]]))
+    doAssert log.warnings.len == 0, $log
+    doAssert delays(dst) == @[float64(last) / 1000]
+    log = convert(record([@[start(last + 2000)]]))
+    oneWarning(log, 1, "past 131 s")
+    doAssert delays(dst) == @[0.0]
+    # Two reasons are two lines.
+    log = convert(record([@[start(4000), start(8000)], @[unknown]]))
+    doAssert log.count(sevWarning) == 2, $log
+    doAssert log.has("2 traces do not keep", sevWarning), $log
+    doAssert log.has("1 traces do not keep", sevWarning), $log
+
+  block a_rounded_delay_is_said:
+    # As a set that states 2.5 ms itself: rounded, half a unit away from 0.
+    oneWarning(convert(record([@[start(2500), start(2500)]])), 2, "rounded to Rev 2's 2 ms")
+    doAssert delays(dst) == @[2.0, 2.0], $delays(dst)
+    oneWarning(convert(record([@[start(3000)]])), 1, "rounded to Rev 2's 2 ms")
+    doAssert delays(dst) == @[4.0], $delays(dst)
+
+  block a_long_stamped_set_is_still_converted:
+    # 210 s from 0: its end has no Rev 2 value, so its times stay 0 and 0, and
+    # the start is right. Seen to fail: without `rev2Holds` the record is skipped.
+    var d = record([@[start(0)]], ns = 14_000, dtUs = 15_000)
+    d.record.gh1.baseScanInterval16 = 240
+    let log = convert(d)
+    doAssert log.warnings.len == 0, $log
+    let c = readSegd(dst).records[0].record.scanTypes[0].descriptors[0]
+    doAssert c.startTime == 0 and c.endTime == 0, $c
+
+  block a_stream_without_a_scan_says_it:
+    let b = bytes(record([@[start(4000), start(4000), start(0)]]))
+    var sink = openMemSink("out.sgd")
+    oneWarning(convertSegdRevision(openMemorySource(b, "in.sgd"), sink, rev(2, 1)), 2,
+      "without a header scan")
+    # With the caller's scan the set states it.
+    let same = bytes(record([@[start(4000), start(4000)]]))
+    let scan = scanSegdRecords(openMemorySource(same, "in.sgd"))
+    sink = openMemSink("out.sgd")
+    let log = convertSegdRevision(openMemorySource(same, "in.sgd"), sink, rev(2, 1), scan)
+    doAssert log.warnings.len == 0, $log
+    writeBytes(dst, sink.takeBytes())
+    doAssert delays(dst) == @[4.0, 4.0], $delays(dst)
+    # A scan that does not know the set is none for it.
+    let short = @[SegdRecordScan(rev2Trailer: -1, setStartsUs: @[newSeq[float64]()])]
+    sink = openMemSink("out.sgd")
+    let lost = convertSegdRevision(openMemorySource(same, "in.sgd"), sink, rev(2, 1), short)
+    doAssert not lost.isFatal and lost.warnings.len == 1, $lost
 
 when isMainModule: main()
