@@ -50,7 +50,8 @@ type
     raw*: string         ## The line as read; "" for a built record.
 
   SpsPointKind* = enum
-    ## The record type of a point record (column 1).
+    ## The record type of a point record (column 1). It also says what the
+    ## points of a P1 file are (`addP1`).
     pkReceiver = "R"
     pkSource = "S"
 

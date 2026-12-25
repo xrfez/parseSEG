@@ -12939,10 +12939,10 @@ Raises: KeyError, ValueError.
 ### `addP1`
 
 ```nim fragment
-proc addP1(g: var SurveyGeometry; f: P1File; elevation = false)
+proc addP1(g: var SurveyGeometry; f: P1File; elevation = false; kind = pkSource)
 ```
 
-Adds the shotpoints of the P1 logical files in `f` as sources. The reshoot code is the point index (blank 0 = any, `A` 2, `B` 3, ...). Columns 62-66 are z only with `elevation` (the header says whether they hold elevation or water depth); else z is unknown.
+Adds the points of the P1 logical files in `f` as stations of `kind`. SEG P1 does not say whether its points are sources or receivers, so the caller does; neither the header's words nor the file's name are read for it. One call adds one kind: a file that holds both is added by a caller who splits it (`P1File.files`, or their records). The reshoot code is the point index (blank 0 = any, `A` 2, `B` 3, ...). Columns 62-66 are z only with `elevation` (the header says whether they hold elevation or water depth); else z is unknown. A source given before is replaced; a receiver is replaced and reported in `g.log` as `addSps` does for an R record without a point code.
 
 Raises: KeyError, ValueError.
 
@@ -12961,10 +12961,10 @@ Raises: ValueError, IOError, OSError, KeyError.
 
 ```nim fragment
 proc addP1(g: var SurveyGeometry; path: string; opts = P1Options();
-           elevation = false)
+           elevation = false; kind = pkSource)
 ```
 
-Reads the SEG P1 file at `path` (`readP1` with `opts`: the implicit decimals of the grid and depth/elevation fields, which the file's header gives, and the angle unit) and adds its shotpoints; with `elevation`, columns 62-66 are z. Raises `IOError` if the file cannot be read, `ValueError` for decimals outside 0..8.
+Reads the SEG P1 file at `path` (`readP1` with `opts`: the implicit decimals of the grid and depth/elevation fields, which the file's header gives, and the angle unit) and adds its points as stations of `kind` (the file does not say which they are; see the `P1File` overload); with `elevation`, columns 62-66 are z. Raises `IOError` if the file cannot be read, `ValueError` for decimals outside 0..8.
 
 Raises: ValueError, IOError, OSError, KeyError.
 
@@ -13470,7 +13470,7 @@ SpsPointKind = enum
   pkReceiver = "R", pkSource = "S"
 ```
 
-The record type of a point record (column 1).
+The record type of a point record (column 1). It also says what the points of a P1 file are (`addP1`).
 
 ### `SpsPoint`
 

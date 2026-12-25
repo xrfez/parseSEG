@@ -47,6 +47,26 @@ proc traceAt(record, channel: float64, src, rcv: (float64, float64), srcIndex = 
   (result.srcLine, result.srcPoint, result.srcIndex) = (src[0], src[1], srcIndex)
   (result.rcvLine, result.rcvPoint) = rcv
 
+proc p1Point(line, point: string, reshoot: char, e, n, z: string): string =
+  ## A P1 data record.
+  result = repeat(' ', 80)
+  result.putCol(27, "17543354N110445881E") # latitude, longitude
+  result.putCol(2, line)
+  result.putCol(18, point.align(8))
+  result[25] = reshoot
+  result.putCol(46, e.align(8))
+  result.putCol(54, n.align(8))
+  result.putCol(62, z.align(5))
+
+proc p1Lines(records: varargs[string]): string =
+  (@["H SEG P1"] & @records).join("\n") & "\n"
+
+proc p1Of(records: varargs[string]): P1File =
+  parseP1(p1Lines(records), opts = P1Options(depthDecimals: 0))
+
+proc messages(g: SurveyGeometry): seq[(Severity, string)] =
+  for d in g.log: result.add (d.severity, d.msg)
+
 # --------------------------------------------------------- receiver domain ---
 
 proc pairs(g: SurveyGeometry, domain: RelationDomain): seq[(float64, float64, float64, float64)] =
@@ -301,6 +321,118 @@ proc main*() =
     g4.addP1(parseP1(["H X", p1a].join("\n")), elevation = true)
     doAssert stationKey(4960, 12340, 3) in g4.table.sources
     doAssert g4.table.sources[stationKey(4960, 12340, 3)].z == 857
+
+  block p1_receivers_join_the_receiver_side:
+    # Break: in addP1 (join.nim) add every point to the sources, whatever
+    # `kind` is; or drop `kind` where the path overload passes it on.
+    let points = [p1Point("10", "104", ' ', "500100", "6000000", "12"),
+      p1Point("10", "105", 'A', "500200", "6000000", "13")]
+    let s = r21('S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0", " 19001150")
+    let survey = parseSps([H00, s,
+      x21("T1", 63, "20.00", "99.50", '1', 1, 1, '1', "10.00", "104.00", "104.00", '1'),
+      x21("T1", 63, "20.00", "99.50", '1', 2, 2, '1', "10.00", "105.00", "105.00", '2')]
+      .join("\n"))
+    let path = getTempDir() / "tsurvey_rcv.p1"
+    writeFile(path, p1Lines(points))
+    for byPath in [false, true]:
+      var g: SurveyGeometry
+      g.addSps(survey)
+      if byPath:
+        g.addP1(path, P1Options(depthDecimals: 0), elevation = true, kind = pkReceiver)
+      else:
+        g.addP1(p1Of(points), elevation = true, kind = pkReceiver)
+      doAssert g.sourceCount == 1, "no source is added: " & $g.sourceCount
+      doAssert g.receiverCount == 2 and g.log.len == 0, $g.log
+      doAssert stationKey(10, 104, 0) in g.table.receivers
+      doAssert stationKey(10, 105, 2) in g.table.receivers
+      for (channel, point, index, x, z) in [(1, 104.0, 1'i16, 500100.0, 12.0),
+          (2, 105.0, 2'i16, 500200.0, 13.0)]:
+        var k = traceAt(63, float64(channel), (20.0, 99.5), (NaN, NaN), 1'i16)
+        doAssert k.applySurvey(g)
+        doAssert k.rcvPoint == point and k.rcvIndex == index
+        doAssert k.rcvX == x and k.rcvY == 6_000_000 and k.rcvZ == z
+        doAssert k.srcX == 500000 and k.srcY == 6000400
+    # Not said, or said to be sources: as before.
+    for byPath in [false, true]:
+      var g, h: SurveyGeometry
+      if byPath:
+        g.addP1(path, P1Options(depthDecimals: 0), elevation = true)
+        h.addP1(path, P1Options(depthDecimals: 0), elevation = true, kind = pkSource)
+      else:
+        g.addP1(p1Of(points), elevation = true)
+        h.addP1(p1Of(points), elevation = true, kind = pkSource)
+      for v in [g, h]:
+        doAssert v.sourceCount == 2 and v.receiverCount == 0 and v.log.len == 0
+        doAssert v.table.sources[stationKey(10, 104, 0)].x == 500100
+        doAssert v.table.sources[stationKey(10, 105, 2)].z == 13
+    removeFile(path)
+
+  block p1_of_both_kinds_written_into_segy:
+    # Break: as above (every point a source): no receiver is held.
+    let dir = getTempDir() / "tsurvey_p1kinds"
+    createDir(dir)
+    writeRecordSegd(dir / "record.sgd")
+    var g: SurveyGeometry
+    g.addP1(p1Of(p1Point("20", "99.5", ' ', "500000", "6000400", "10")), elevation = true)
+    g.addP1(p1Of(p1Point("10", "104", ' ', "500100", "6000000", "12")), elevation = true,
+      kind = pkReceiver)
+    doAssert g.sourceCount == 1 and g.receiverCount == 1
+    let log = convertWithGeometry(dir / "record.sgd", dir / "out.sgy", g)
+    doAssert not log.isFatal, $log
+    var f = openSeismic(dir / "out.sgy", keys = true)
+    let k = f.index.keys[0]
+    doAssert k.srcX == 500000 and k.srcY == 6000400
+    doAssert k.rcvX == 500100 and k.rcvY == 6_000_000
+    doAssert abs(k.offset - hypot(100.0, 400.0)) < 1
+    f.close()
+    removeDir(dir)
+
+  block p1_receiver_given_twice_is_as_in_sps:
+    # Break: in addP1 (join.nim) add a receiver with `addReceiver` instead of
+    # `addStation` (no report), or drop `cap.summarize` (no count of the
+    # reports over the first few).
+    # Index 2 in SPS is reshoot 'A' in P1.
+    var sps = @[H00]
+    var same, moved: seq[string]
+    for i in 0 ..< 12:
+      let point = $(100 + i)
+      sps.add r21('R', "10.00", point & ".00", '2', "", "500100.0", "6000000.0", "12.0")
+      same.add p1Point("10", point, 'A', "500100", "6000000", "12")
+      moved.add p1Point("10", point, 'A', "500999", "6000000", "12")
+    let first = parseSps(sps.join("\n"))
+    for (p1, e) in [(same, "500100.0"), (moved, "500999.0")]:
+      var again = @[H00]
+      for i in 0 ..< 12:
+        again.add r21('R', "10.00", $(100 + i) & ".00", '2', "", e, "6000000.0", "12.0")
+      var two, mixed, reversed: SurveyGeometry
+      two.addSps(first)
+      two.addSps(parseSps(again.join("\n")))
+      mixed.addSps(first)
+      mixed.addP1(p1Of(p1), elevation = true, kind = pkReceiver)
+      reversed.addP1(p1Of(p1), elevation = true, kind = pkReceiver)
+      reversed.addSps(first)
+      doAssert two.log.len > 1 and mixed.messages == two.messages, $mixed.log
+      doAssert reversed.log.len == two.log.len, $reversed.log
+      doAssert mixed.receiverCount == 12
+      doAssert mixed.table.receivers[stationKey(10, 100, 2)].x == parseFloat(e)
+      doAssert reversed.table.receivers[stationKey(10, 100, 2)].x == 500100
+    # At a station with two point codes, a P1 point is a row without a code.
+    let coded = parseSps([H00,
+      r21('R', "10.00", "104.00", '2', "G1", "1000.0", "2000.0", "1.0"),
+      r21('R', "10.00", "104.00", '2', "H1", "3000.0", "4000.0", "2.0")].join("\n"))
+    var two, mixed: SurveyGeometry
+    two.addSps(coded)
+    two.addSps(parseSps([H00,
+      r21('R', "10.00", "104.00", '2', "", "500100.0", "6000000.0", "12.0")].join("\n")))
+    mixed.addSps(coded)
+    mixed.addP1(p1Of(p1Point("10", "104", 'A', "500100", "6000000", "12")), elevation = true,
+      kind = pkReceiver)
+    for (traceCode, x) in [(0, 500100.0), (12, 1000.0)]: # unknown sensor, geophone
+      for g in [two, mixed]:
+        var k = initTraceKeys()
+        (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 104.0, 2'i16)
+        k.traceCode = int16(traceCode)
+        doAssert k.applySurvey(g) and k.rcvX == x, $traceCode & ": " & $k.rcvX
 
   block join_to_a_real_file:
     # The demo record.sgd (SEG-D 2.0): file 63, one trace (channel 1), stations

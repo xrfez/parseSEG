@@ -801,12 +801,19 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
         " m); the coordinates are taken as they are", -1)
   cap.summarize(g.logStore, f.name)
 
-proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false) =
-  ## Adds the shotpoints of the P1 logical files in `f` as sources. The
-  ## reshoot code is the point index (blank 0 = any, `A` 2, `B` 3, ...).
-  ## Columns 62-66 are z only with `elevation` (the header says whether
-  ## they hold elevation or water depth); else z is unknown.
+proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource) =
+  ## Adds the points of the P1 logical files in `f` as stations of `kind`.
+  ## SEG P1 does not say whether its points are sources or receivers, so the
+  ## caller does; neither the header's words nor the file's name are read for
+  ## it. One call adds one kind: a file that holds both is added by a caller
+  ## who splits it (`P1File.files`, or their records). The reshoot code is the
+  ## point index (blank 0 = any, `A` 2, `B` 3, ...). Columns 62-66 are z only
+  ## with `elevation` (the header says whether they hold elevation or water
+  ## depth); else z is unknown. A source given before is replaced; a receiver
+  ## is replaced and reported in `g.log` as `addSps` does for an R record
+  ## without a point code.
   var unresolved: HashSet[string]
+  var cap: RepeatCap
   var files = 0
   for lf in f.files:
     if lf.format == pfP1:
@@ -820,8 +827,13 @@ proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false) =
           else:
             let index = if r.reshoot in {'A'..'Z'}: int16(ord(r.reshoot) - ord('A') + 2)
                         else: 0'i16
-            g.table.addSource(l.get, r.point, index, r.easting, r.northing,
-              if elevation: r.depthOrElevation else: NaN)
+            let c = Coordinates(x: r.easting, y: r.northing,
+              z: if elevation: r.depthOrElevation else: NaN)
+            if kind == pkReceiver:
+              g.addStation(cap, kind, f.name, i, l.get, r.point, index, c)
+            else:
+              g.table.addSource(l.get, r.point, index, c.x, c.y, c.z)
+  cap.summarize(g.logStore, f.name)
   if files > 1:
     g.note(sevInfo, f.name, $files & " P1 logical files merged; each may have its own " &
       "projection (see their headers)")
@@ -855,17 +867,19 @@ proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
     g.reserveRelations(n, domain)
   g.addSps(f, xDomain)
 
-proc addP1*(g: var SurveyGeometry, path: string, opts = P1Options(), elevation = false) =
+proc addP1*(g: var SurveyGeometry, path: string, opts = P1Options(), elevation = false,
+    kind = pkSource) =
   ## Reads the SEG P1 file at `path` (`readP1` with `opts`: the implicit
   ## decimals of the grid and depth/elevation fields, which the file's header
-  ## gives, and the angle unit) and adds its shotpoints; with `elevation`,
-  ## columns 62-66 are z. Raises `IOError` if the file cannot be read,
+  ## gives, and the angle unit) and adds its points as stations of `kind`
+  ## (the file does not say which they are; see the `P1File` overload); with
+  ## `elevation`, columns 62-66 are z. Raises `IOError` if the file cannot be read,
   ## `ValueError` for decimals outside 0..8.
   if opts.gridDecimals notin 0..8 or opts.depthDecimals notin 0..8:
     raise newException(ValueError, "decimals must be 0..8")
   let f = readP1(path, opts)
   g.addLog(f.log)
-  g.addP1(f, elevation)
+  g.addP1(f, elevation, kind)
 
 proc relation*(g: SurveyGeometry, record, channel: int64,
     domain = rdSource): Option[StationRelation] =
