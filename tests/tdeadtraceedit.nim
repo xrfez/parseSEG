@@ -14,7 +14,8 @@
 ## map code 3 was live there; it read past the file's end, or gave an answer for a file cut
 ## short, without its checks of the offset and of the cut. With `convertJoined` handing SEG-2
 ## only `opts.seg2`, the options' maps left SEG-2 traces live; with its test of
-## `opts.vendors.maps` removed, a registry set in `seg2.vendors` alone was lost.
+## `opts.vendors.maps` removed, a registry set in `seg2.vendors` alone was lost. With
+## `readUnderOtherDeadCodes` comparing the first record only, a change for the second passed.
 
 import std/[assertions, os, options, sequtils, strutils]
 
@@ -142,6 +143,28 @@ proc main*() =
     var plain = openSeismic(path)
     for i in 0 ..< plain.len: doAssert not plain.deadByVendorMap(i)
     plain.close()
+
+  block read_under_other_dead_codes:
+    const general = "(match (format segd)) (deadTraceEdit 9)"
+    var f = openSeismic(path, opts = OpenOptions(vendors: vendors))
+    doAssert not f.readUnderOtherDeadCodes(vendors)
+    doAssert f.readUnderOtherDeadCodes(VendorRegistry())
+    doAssert f.readUnderOtherDeadCodes(mapsOf(deadEditMap(4)))
+    # The first record's codes are unchanged; the second's alone differ.
+    doAssert f.readUnderOtherDeadCodes(mapsOf(deadEditMap(), general))
+    f.close()
+    doAssert f.readUnderOtherDeadCodes(VendorRegistry()) # the index stays
+    var plain = openSeismic(path)
+    doAssert not plain.readUnderOtherDeadCodes(VendorRegistry())
+    doAssert plain.readUnderOtherDeadCodes(vendors)
+    plain.close()
+    let q = tmp / "other.sgy"
+    doAssert not convertFile(path, q).isFatal
+    var y = openSeismic(q)
+    doAssert not y.readUnderOtherDeadCodes(vendors)
+    y.close()
+    # The by-context lookup is the library's own.
+    static: doAssert not compiles(deadTraceEditsFor(VendorRegistry(), VendorContext()))
 
   block dead_by_the_map_asked_of_a_bad_file:
     var f = openSeismic(path, opts = OpenOptions(vendors: vendors))

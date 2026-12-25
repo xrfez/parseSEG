@@ -411,11 +411,15 @@ proc resolveLayout(f: var SeismicFile) =
   # The SEG-Y layout plan of the index just made (see `gr`).
   if f.idx.kind == skSegy and f.idx.detected: f.gr = initGeometryReader(f.idx.segy)
 
-func sameDeadTraceEdits(ix: TraceIndex, vendors: VendorRegistry): bool =
-  # Every record's keys were read under the codes `vendors` gives it now.
-  result = true
-  for rec in ix.segdRecords:
-    if rec.deadTraceEdits != vendors.deadTraceEdits(rec): return false
+func readUnderOtherDeadCodes*(f: SeismicFile, vendors: VendorRegistry): bool =
+  ## Whether some SEG-D record of `f` was read under other dead-trace codes
+  ## (`(deadTraceEdit)`) than `vendors` gives it. Then the file's keys do not follow
+  ## `vendors`: open it again with them. Every record is compared, since maps can
+  ## differ by record. Layouts and other clauses of the maps are not compared.
+  ## False for SEG-Y and SEG-2. Answers for a closed file too.
+  result = false
+  for rec in f.idx.segdRecords:
+    if rec.deadTraceEdits != vendors.deadTraceEdits(rec): return true
 
 proc requireWholeOpen(f: SeismicFile) =
   # The end of an open: a file cut short while it was walked (the walk read
@@ -466,7 +470,7 @@ proc openSource(src: MemFileSource, path: string, twosComplement8015, keys, writ
       # A map's layout applies: the cached keys were read without it.
       why = "a vendor map has a layout for this file, which the cached keys were read without"
       f.idx = TraceIndex()
-    if why.len == 0 and not f.idx.sameDeadTraceEdits(vendors):
+    if why.len == 0 and f.readUnderOtherDeadCodes(vendors):
       why = "its keys were read under other vendor map codes for dead traces (deadTraceEdit)"
       f.idx = TraceIndex()
     if why.len == 0 and forced != skUnknown and f.idx.kind != forced:

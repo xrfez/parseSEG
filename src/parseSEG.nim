@@ -35,10 +35,11 @@ export seg2headers, seg2reader, seg2writer
 
 import parseSEG/vendor/[maps, apply, scaffold, columns]
 export maps except NumberRead, nrNone, nrInt, nrFloat, nrOther, readNumber, fieldIsOn,
-  targetMatches, decodeField, elementIndex, applicableSpecs, selectMapWith, valueKind
+  targetMatches, decodeField, elementIndex, applicableSpecs, selectMapWith, valueKind,
+  deadTraceEditsFor
 export apply except typedBlockSpan, eachRecordArea, eachFileArea, NumberRead, nrNone, nrInt,
   nrFloat, nrOther, readNumber, fieldIsOn, targetMatches, decodeField, elementIndex,
-  applicableSpecs, selectMapWith, valueKind
+  applicableSpecs, selectMapWith, valueKind, deadTraceEditsFor
 export scaffold, columns
 
 import parseSEG/convert
@@ -69,6 +70,7 @@ export traceindex.SeismicFile, traceindex.openSeismic, traceindex.close, tracein
   traceindex.startTimeMs, traceindex.startTimeMsInto, traceindex.recordTimeZeroUs,
   traceindex.traceOrientation,
   traceindex.deadByVendorMap,
+  traceindex.readUnderOtherDeadCodes,
   traceindex.recordOrientation,
   traceindex.unitSerial,
   traceindex.recordSensorSerial,

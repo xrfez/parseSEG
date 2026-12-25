@@ -222,13 +222,13 @@ proc main*() =
       other = "(match (format segd) (manufacturer 98)) (deadTraceEdit 5)"
       without = "(match (format segd) (rev 2.1) (manufacturer 99)) (target (kind block))"
     let ctx = ctxAcme()
-    doAssert regOf(general, special).deadTraceEdits(ctx) == {4'u8}
-    doAssert regOf(special, general).deadTraceEdits(ctx) == {4'u8}
+    doAssert regOf(general, special).deadTraceEditsFor(ctx) == {4'u8}
+    doAssert regOf(special, general).deadTraceEditsFor(ctx) == {4'u8}
     # A more specific map without the clause says nothing about it.
-    doAssert regOf(without, general).deadTraceEdits(ctx) == {3'u8}
-    doAssert regOf(other).deadTraceEdits(ctx) == {} and regOf().deadTraceEdits(ctx) == {}
+    doAssert regOf(without, general).deadTraceEditsFor(ctx) == {3'u8}
+    doAssert regOf(other).deadTraceEditsFor(ctx) == {} and regOf().deadTraceEditsFor(ctx) == {}
     # Equally specific: the one loaded first, not both.
-    doAssert regOf(general, "(match (format segd)) (deadTraceEdit 6)").deadTraceEdits(ctx) ==
+    doAssert regOf(general, "(match (format segd)) (deadTraceEdit 6)").deadTraceEditsFor(ctx) ==
       {3'u8}
 
   sampleBlock applied_to_63_sgd:

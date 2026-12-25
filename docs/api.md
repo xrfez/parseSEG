@@ -5645,6 +5645,16 @@ A read of the file failed (an I/O error: a network share or disk that failed) an
 
 Raises nothing.
 
+### `readUnderOtherDeadCodes`
+
+```nim fragment
+func readUnderOtherDeadCodes(f: SeismicFile; vendors: VendorRegistry): bool
+```
+
+Whether some SEG-D record of `f` was read under other dead-trace codes (`(deadTraceEdit)`) than `vendors` gives it. Then the file's keys do not follow `vendors`: open it again with them. Every record is compared, since maps can differ by record. Layouts and other clauses of the maps are not compared. False for SEG-Y and SEG-2. Answers for a closed file too.
+
+Raises nothing.
+
 ### `openSeismic`
 
 ```nim fragment
@@ -14391,7 +14401,7 @@ Raises nothing.
 func deadTraceEdits(reg: VendorRegistry; rec: SegdRecord): set[uint8]
 ```
 
-The trace edit codes that the maps of `reg` call dead in the SEG-D record `rec`, besides 1 and 2 (`(deadTraceEdit)`). A file opened with `OpenOptions.vendors` holds them in each record's `deadTraceEdits`: where that differs from this answer, the file was read under other maps, and only opening it again brings its keys up to date.
+The trace edit codes that the maps of `reg` call dead in the SEG-D record `rec`, besides 1 and 2 (`(deadTraceEdit)`). A file opened with `OpenOptions.vendors` holds them in each record's `deadTraceEdits`: where that differs from this answer, the file was read under other codes (`readUnderOtherDeadCodes` asks this of a whole file), and only opening it again brings its keys up to date.
 
 Raises nothing.
 
@@ -15045,16 +15055,6 @@ func vendorLayout(reg: VendorRegistry; ctx: VendorContext): seq[LayoutEntry]
 ```
 
 The `(layout)` entries of the most specific map with a layout that applies to `ctx` (the one loaded first when equally specific); empty when none does. `openSeismic` merges them over a SEG-Y file's layout (`OpenOptions.vendors`).
-
-Raises nothing.
-
-### `deadTraceEdits`
-
-```nim fragment
-func deadTraceEdits(reg: VendorRegistry; ctx: VendorContext): set[uint8]
-```
-
-The `(deadTraceEdit)` codes of the most specific map with that clause that applies to `ctx` (the one loaded first when equally specific); empty when none does. Two maps' codes are never joined.
 
 Raises nothing.
 
