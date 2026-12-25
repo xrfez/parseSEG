@@ -15134,7 +15134,7 @@ Nimble builds pass it as `-d:NimblePkgVersion`. Other builds read it from the ni
 ### `PackageVersion`
 
 ```nim fragment
-PackageVersion = "0.30.0"
+PackageVersion = "0.31.0"
 ```
 
 The package version, e.g. "0.4.0".

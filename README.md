@@ -34,7 +34,7 @@ atlas use https://github.com/xrfez/parseSEG
 With Nimble, in your `.nimble` file:
 
 ```nims
-requires "https://github.com/xrfez/parseSEG >= 0.23.1"
+requires "https://github.com/xrfez/parseSEG >= 0.31.0"
 ```
 
 Use [contrib/devcontainer](contrib/devcontainer/README.md) with a dev container editor or with
