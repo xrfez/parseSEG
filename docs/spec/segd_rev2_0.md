@@ -1,6 +1,6 @@
 # SEG-D Rev 2.0 (December 1996, manufacturers' list revised Jan 2006) — implementation spec note
 
-Source: `SEG Field Tape Standards Committee Proposal for SEG-D, Rev 2_`. All `[p.N]` are
+Source: `SEG Field Tape Standards Committee Proposal for SEG-D, Rev 2`. All `[p.N]` are
 `=== PAGE N ===` markers **of that file** (printed page = N − 2). They do **not** match the `[p.N]` of
 `segd_rev2_1.md`.
 

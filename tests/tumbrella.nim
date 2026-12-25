@@ -110,5 +110,7 @@ proc main*() =
       f.close()
       doAssert not f.isOpen
       doAssertRaises(ValueError): discard f.copyBytes(0, 1)
+    else:
+      skipped("copy_bytes_is_a_bounds_checked_copy")
 
 when isMainModule: main()

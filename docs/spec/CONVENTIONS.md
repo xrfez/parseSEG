@@ -1,7 +1,7 @@
 # Spec note conventions
 
-Every file in `docs/spec/` distills one SEG standard (or part of one) from the
-page-marked text of each standard. These notes are the **only** spec source
+Every file in `docs/spec/` distills one SEG standard (or part of one) from its
+page-marked text. These notes are the **only** spec source
 that implementation sessions should read. Nobody should open the PDFs again.
 
 ## Source citations

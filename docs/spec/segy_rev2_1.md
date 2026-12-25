@@ -860,7 +860,7 @@ byte assigned to exactly one block, no gaps or overlaps.
 
 | File offset (0-based) | Bytes | Block | Decoded |
 |---|---|---|---|
-| 0 | 3200 | Textual header | EBCDIC (byte 0 = 0xC3). C01 `AREA : Taranaki_Basin - INGLEWOOD-3D Migration`. Revision card is **C24** `SEG Y REV 21`; C39 = `DATE : APRIL 2013`; C40 = company line (no `END TEXTUAL HEADER`). |
+| 0 | 3200 | Textual header | EBCDIC (byte 0 = 0xC3). C01 = the area line. Revision card is **C24** `SEG Y REV 21`; C39 = `DATE : APRIL 2013`; C40 = company line (no `END TEXTUAL HEADER`). |
 | 3200 | 400 | Binary header | 3297-3300 = `01 02 03 04` → big-endian. 3205 line 360; 3209 reel 7; 3213 dataTr 227; 3215 auxTr 227; 3217 dt 2000; 3221 ns 2001; 3225 format 1 (IBM); 3227 fold 1; 3255 meas 1 (m); 3261 extDataTr 227; 3265 extAuxTr 227; 3269 extNs 2001; 3273 extDt 2000.0 (f64 `40 9F 40 00 00 00 00 00`); 3293 extFold 1; 3501-3502 = `02 01`; 3503 fixed 1; 3505 nExt −1; 3507 maxAddl 0; 3509 survey 0; 3511 timeBasis 0; 3513 numTraces 0; 3521 firstTraceOffset 0; 3529 trailer 0. 3301-3500 and 3533-3600 all zero. |
 | 3600 | 3200 (1 rec) | Ext rec 0 | `((SEG:LAYOUT:text/xml:))` ASCII; XML (812 bytes incl. name) immediately after `))`, LF line ends, SPACE padded (2364). Entries: linetrc 1, reeltrc 5, iline 13, xline 17, cdp 21, trctype 29, fold 31, rectype 35, offset 37, ed_scal 69, co_scal 71, cdp_x 73, cdp_y 77, relev 85, nsamps 115, dt 117. |
 | 6800 | 38400 (12) | Ext rec 1-12 | `((OGP:P1/11))` ASCII, P1/11 CSV, CRLF, lines up to 283 chars, SPACE padded (174). |

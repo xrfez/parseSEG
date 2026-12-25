@@ -1,9 +1,10 @@
 # Spec notes index
 
-Implementation sessions read **these notes, never the PDFs**. Raw page-marked text of each standard is
-kept outside the repository, for targeted greps. Format rules for the notes are in `CONVENTIONS.md`. Each note ends with a
-**Resolutions** section that overrides the AMBIGUITY items above it. `*_verified.md` and
-the verification sections (facts checked against real files) override everything.
+Implementation sessions read **these notes, never the PDFs**. Raw page-marked text of each
+standard is kept outside the repository, for targeted greps. Format rules for the notes are in
+`CONVENTIONS.md`. Each note ends with a **Resolutions** section that overrides the AMBIGUITY items
+above it. `*_verified.md` and the verification sections (facts checked against real files) override
+everything.
 
 | Note | Standard | Status |
 |---|---|---|

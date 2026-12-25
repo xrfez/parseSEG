@@ -2,10 +2,12 @@ bin/
 htmldocs/
 nimcache/
 # The SEG standards and the sample data files stay local: they are not
-# redistributable (tests that need the samples skip without them).
-/exampleFiles/
+# redistributable (tests that need the samples skip without them). No slash at
+# the end, so that a symbolic link of that name is ignored too: a link that is
+# committed and merged replaces the real folder, and the files in it are lost.
+/exampleFiles
 # The old name of that folder, still ignored until the owner has moved every file.
-/SEG Spec/
+/SEG Spec
 # Atlas: dependency checkouts are reproducible from atlas.lock
 deps/*
 !deps/atlas.config
