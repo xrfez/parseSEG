@@ -1,6 +1,6 @@
 # Changes
 
-## 0.31.0
+## Unreleased
 
 ### Added
 
@@ -11,9 +11,6 @@
   where a Location Data stanza (`Horizontal CRS name`) or a P1/11 record gives it.
 - `addP1` takes `kind`: `pkReceiver` adds a SEG P1 file's points as receivers. The default,
   `pkSource`, adds them as sources, as before.
-- Tape writes report a full or write-protected medium with `TapeFullError` and
-  `TapeProtectedError`, both subtypes of `IOError`.
-- `endAfterLastFile` closes a full tape at the last file completed in the current write run.
 - A vendor map may say which SEG-D trace edit codes mean a dead trace, besides 1 and 2:
   `(deadTraceEdit 3)` beside its `(match)`, codes 3 to 255. parseSEG before this release
   refuses a map with this clause. A SEG-D file opened with the map (`OpenOptions.vendors`)
@@ -26,14 +23,6 @@
   file reads it under, so those traces are dead in the SEG-Y or SEG-2 file too.
 - An index cache holds the codes its keys were read under and is not used under others. Caches
   saved before are not used: the file is indexed again.
-- Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
-  images through the `TapeDevice` interface.
-- `findAppendPoint` returns the recorded end and append positions, plus the last nonempty
-  section's number and opening blocks. `proveAppendPoint(tape, point)` verifies both positions
-  before writing. Appending requires a drive whose `position` counts blocks and tape marks.
-  If the drive reports a wrong position, or its end of data stands in front of older data
-  (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
-  last section with what the tape should hold before writing.
 - `SegdRecordScan.setStartsUs`, from `scanSegdRecords`, gives the start time that the
   Timestamp blocks of a SEG-D Rev 3 channel set's traces state, and `traceStartUs` one
   trace's, without the first timing word and the sample skew.
@@ -49,6 +38,7 @@
 - `SubsetPatch.time` is refused for a SEG-D Rev 3 record in relative time (General Header
   #3, byte 30 = 1): the first `writeTrace` raises `ValueError` naming the record. Before, an
   absolute time was written into a record still marked relative.
+
 ### Fixed
 
 - Threads that open multiplexed SEG-D files at the same instant no longer share one temporary
@@ -56,9 +46,6 @@
   exclusively, so a file or symbolic link that has its name already is neither opened nor
   followed. It is named `parseseg_demux.<random>.tmp`. A folder that cannot take the copy
   is named in the `IOError`.
-- A compound system of a Location Data stanza that names its `Horizontal CRS name` is given
-  as that horizontal part (that name, no EPSG code; projected when the stanza states a
-  projection), as a P1/11 compound system is.
 - SEG-D Rev 3 to Rev 2 keeps the start that only the Timestamps of a channel set's traces
   state: it becomes the set's start time. Where Rev 2 cannot hold it, or the traces differ
   or do not state their shot, a warning says how many traces do not keep it. It was dropped
@@ -67,6 +54,22 @@
   raised to it, and an info note says once that lengths were raised.
 - SEG-D Rev 3 to Rev 2 writes a negative first timing word as 0 and says so in a warning. Its
   bits were copied into Rev 2's unsigned field, where -1 ms reads as 65535 ms.
+
+## 0.31.0
+
+### Added
+
+- Tape writes report a full or write-protected medium with `TapeFullError` and
+  `TapeProtectedError`, both subtypes of `IOError`.
+- `endAfterLastFile` closes a full tape at the last file completed in the current write run.
+- Added `openImageTape` for reading, positioning and copying sections from SIMH and E11
+  images through the `TapeDevice` interface.
+- `findAppendPoint` returns the recorded end and append positions, plus the last nonempty
+  section's number and opening blocks. `proveAppendPoint(tape, point)` verifies both positions
+  before writing. Appending requires a drive whose `position` counts blocks and tape marks.
+  If the drive reports a wrong position, or its end of data stands in front of older data
+  (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
+  last section with what the tape should hold before writing.
 
 ## 0.30.0
 
