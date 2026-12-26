@@ -331,8 +331,8 @@ sources or receivers, so the program is told: `g.addP1(path)` adds sources,
 both by its logical files (`P1File.files`) or their records. The command line's `--p1` adds
 sources. An SPS row with a point code stays beside the P1 row at the same station (subject to
 the SPS rules for KL and PM), and a blank P1 reshoot code gives index 0 alongside SPS index 1.
-At the same line and point, these two indices each serve traces of their own index, and
-`g.log` warns when their positions differ.
+At the same line and point these are two stations, and a trace takes the one of its own index.
+`g.log` warns when their positions differ (z counts only where both have one).
 
 A `SurveyGeometry` collects them; `applySurvey` joins them to a file's keys **in memory**
 (the file does not change). **Traces are matched by their stations** (line, point, index),

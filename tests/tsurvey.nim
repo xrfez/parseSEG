@@ -8,8 +8,12 @@
 ## disjoint_whole_station_ranges_do_not_warn saw an extra warning.
 ## Without the cross-format receiver check, p1_and_sps_receivers_split_indices
 ## misses the warning with either file first.
-## Bypassing the index, origin, row or coordinate checks, the cap, or
-## clearing replaced P1 rows, makes the existing or new receiver tests fail.
+## Without the index, row or position checks, the cap, or either flag that
+## says what was loaded, p1_and_sps_receiver_warning_cap_and_scope logs a
+## warning too many. When a z known on one side only counts as a difference,
+## split_receiver_z_known_on_one_side_only sees a warning. When a station with
+## several point codes is compared by its last row only,
+## split_receiver_names_a_coded_row names 300 or misses the warning.
 ## With an index local to each logical file, p1_repeat_record_across_files
 ## reports record 0 instead of record 2.
 ## With the elevation check removed from addP1, p1_keeps_depth_out_of_z
@@ -465,8 +469,8 @@ proc main*() =
         doAssert k.applySurvey(g) and k.rcvX == x, $traceCode & ": " & $k.rcvX
 
   block p1_and_sps_receivers_split_indices:
-    const warning = "receiver 10.0/104.0 has two positions: traces of index 0 take " &
-      "P1 (999.0, 2000.0, 12.0), traces of index 1 take SPS (100.0, 2000.0, 12.0)"
+    const warning = "receiver 10.0/104.0 has two positions: index 0 at (999.0, 2000.0, 12.0), " &
+      "index 1 at (100.0, 2000.0, 12.0); a trace takes the one of its own index"
     let p1 = p1Point("10", "104", ' ', "999", "2000", "12")
     let p1Path = getTempDir() / "tsurvey_split.p1"
     let spsPath = getTempDir() / "tsurvey_split.sps"
@@ -549,19 +553,72 @@ proc main*() =
     otherIndex.addSps(parseSps([H00, r21('R', "10", "104", '2', "", "100.0", "2000.0", "")]
       .join("\n")))
     doAssert otherIndex.log.len == 0, "SPS index 2 logged as index 1: " & $otherIndex.log
-    block two_sps_indices:
+    let zero = parseSps([H00, r21('R', "10", "104", '0', "", "999.0", "2000.0", "")].join("\n"))
+    block without_a_p1_index_0:
       var two: SurveyGeometry
-      let zero = parseSps([H00, r21('R', "10", "104", '0', "", "999.0", "2000.0", "")]
-        .join("\n"))
       two.addSps(zero)
       two.addSps(f)
-      doAssert two.log.len == 0, "SPS index 0 logged as P1: " & $two.log
+      doAssert two.log.len == 0, "two SPS indices logged: " & $two.log
       two = SurveyGeometry()
-      two.addP1(p1Of(moved[0]), kind = pkReceiver)
+      two.addP1(p1Of(reshoot), kind = pkReceiver) # index 2 only
       two.addSps(zero)
-      let before = two.log.len
       two.addSps(f)
-      doAssert two.log.len == before, "replaced P1 row still logged: " & $two.log
+      doAssert two.log.len == 0, "two SPS indices logged after P1 index 2: " & $two.log
+    block table_without_a_loaded_index_1:
+      # Rows copied through `table` were not loaded from SPS here.
+      var loaded, copied: SurveyGeometry
+      loaded.addSps(f)
+      copied.table = loaded.table
+      copied.addSps(parseSps([H00, r21('R', "10", "900", '2', "", "1.0", "2.0", "")].join("\n")))
+      copied.addP1(p1Of(moved[0]), kind = pkReceiver)
+      doAssert copied.log.len == 0, "copied table logged as SPS: " & $copied.log
+
+  block split_receiver_z_known_on_one_side_only:
+    for (spsZ, elevation) in [("12.0", false), ("", true)]:
+      let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", spsZ)]
+        .join("\n"))
+      for (x, y, warnings) in [("100", "2000", 0), ("999", "2000", 1), ("100", "2999", 1)]:
+        let p1 = p1Of(p1Point("10", "104", ' ', x, y, "12"))
+        for p1First in [false, true]:
+          var g: SurveyGeometry
+          if p1First: g.addP1(p1, elevation, pkReceiver)
+          g.addSps(sps)
+          if not p1First: g.addP1(p1, elevation, pkReceiver)
+          let c = g.table.receivers
+          doAssert c[stationKey(10, 104, 0)].z.isNaN != c[stationKey(10, 104, 1)].z.isNaN
+          doAssert g.log.len == warnings, "SPS z '" & spsZ & "', P1 at " & x & "/" & y &
+            ", p1First=" & $p1First & ": " & $g.log
+    # Known on both sides, z alone makes two positions.
+    let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", "13.0")]
+      .join("\n"))
+    let p1 = p1Of(p1Point("10", "104", ' ', "100", "2000", "12"))
+    for p1First in [false, true]:
+      var g: SurveyGeometry
+      if p1First: g.addP1(p1, elevation = true, kind = pkReceiver)
+      g.addSps(sps)
+      if not p1First: g.addP1(p1, elevation = true, kind = pkReceiver)
+      doAssert g.log.has("index 0 at (100.0, 2000.0, 12.0), index 1 at (100.0, 2000.0, 13.0)",
+        sevWarning), $g.log
+
+  block split_receiver_names_a_coded_row:
+    let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", ""),
+      r21('R', "10", "104", '1', "H1", "300.0", "2000.0", "")].join("\n"))
+    for (x, at1) in [("999", "100.0"), ("300", "100.0"), ("100", "300.0")]:
+      var g: SurveyGeometry
+      g.addSps(sps)
+      g.addP1(p1Of(p1Point("10", "104", ' ', x, "2000", "12")), kind = pkReceiver)
+      doAssert g.log.len == 1 and g.log.has("index 0 at (" & x & ".0, 2000.0, nan), index 1 at (" &
+        at1 & ", 2000.0, nan)", sevWarning), "P1 at " & x & ": " & $g.log
+    # Index 0 with two rows: a coded SPS row, and P1's without a code.
+    var g: SurveyGeometry
+    g.addSps(parseSps([H00, r21('R', "10", "104", '0', "G1", "500.0", "2000.0", "")].join("\n")))
+    g.addP1(p1Of(p1Point("10", "104", ' ', "100", "2000", "12")), kind = pkReceiver)
+    doAssert g.log.len == 0, $g.log
+    g.addSps(sps)
+    doAssert g.log.count(sevWarning) == 2 and
+      g.log.has("index 0 at (500.0, 2000.0, nan), index 1 at (100.0, 2000.0, nan)", sevWarning) and
+      g.log.has("index 0 at (500.0, 2000.0, nan), index 1 at (300.0, 2000.0, nan)", sevWarning),
+      $g.log
 
   block p1_repeat_record_across_files:
     let first = p1Point("10", "104", ' ', "100", "2000", "12")

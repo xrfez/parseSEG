@@ -42,8 +42,9 @@
 ### Fixed
 
 - Loading P1 index-0 and SPS index-1 receivers at the same line and point warns when their
-  positions differ, in either load order. The warning names the position each trace index
-  uses. The survey log counts further warnings after the first few per file.
+  positions differ, in either load order (z counts only where both have one). The warning
+  names both positions; a trace takes the one of its own index. The survey log counts
+  further warnings after the first few per file.
 - P1 receiver diagnostics count records across all logical files in the input.
 - Threads that open multiplexed SEG-D files at the same instant no longer share one temporary
   copy, where a file could give another file's samples without a word. The copy is now created

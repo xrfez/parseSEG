@@ -201,7 +201,8 @@ type
       ## The receiver stations that hold more than one point code. Only
       ## these cost an entry here; their table row keeps the last loaded
       ## coordinates.
-    p1Receivers: HashSet[StationKey] ## Index-0 receiver rows loaded from P1.
+    p1Index0: bool ## An index-0 receiver was loaded from P1.
+    spsIndex1: bool ## An index-1 receiver was loaded from SPS.
 
   GeometryFields* = object
     ## Which joined values are written to a file (`writeGeometry`,
@@ -293,9 +294,7 @@ proc addReceiver*(g: var SurveyGeometry, line, point: float64, index: int16, x, 
   ## The station's rows from SPS, and their point codes, are dropped: this
   ## coordinate is the one `applySurvey` uses.
   g.table.addReceiver(line, point, index, x, y, z)
-  let key = stationKey(line, point, index)
-  g.p1Receivers.excl(key)
-  if g.several.len > 0: g.several.del(key)
+  if g.several.len > 0: g.several.del(stationKey(line, point, index))
 
 proc mapLine*(g: var SurveyGeometry, name: string, line: float64) =
   ## Maps a text line name (SPS 1.0, P1) to a line number, for the files
@@ -423,11 +422,11 @@ proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, rec
   let id = g.codeIdOf(code)
   var row = c
   row.codeId = id
-  var known = false
+  if not g.table.receivers.hasKeyOrPut(key, row): return # a new station, looked up once
+  var known = true
   var same = false
   g.table.receivers.withValue(key, held):
     let old = held.codeId
-    known = true
     if old == SeveralCodes and key in g.several and not isMarker(code):
       g.several.withValue(key, s):
         let found = s.rows.findCode(id)
@@ -453,25 +452,39 @@ proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, rec
       same = sameCoordinates(held[], c)
       held[] = row
       if g.several.len > 0: g.several.del(key)
-  do:
-    g.table.receivers[key] = row
   if known: g.noteAgain(cap, pkReceiver, file, record, key, same)
+
+func otherPosition(g: SurveyGeometry, key: StationKey, c: Coordinates): Option[Coordinates] =
+  # Where a file puts receiver `key`, when that is not the position `c`: of
+  # several rows the first that differs. A z that only one of the two has is
+  # no difference. A station written by hand has no code ID.
+  func differs(a, b: Coordinates): bool =
+    a.x != b.x or a.y != b.y or (a.z != b.z and not a.z.isNaN and not b.z.isNaN)
+  result = none(Coordinates)
+  g.table.receivers.withValue(key, held):
+    if held.codeId == SeveralCodes:
+      g.several.withValue(key, s):
+        for row in s.rows:
+          if row.c.differs(c): return some(row.c)
+    elif held.codeId != 0 and held.differs(c):
+      result = some(held)
+
+func splitText(key: StationKey, at0, at1: Coordinates): string =
+  func text(c: Coordinates): string = "(" & $c.x & ", " & $c.y & ", " & $c.z & ")"
+  "receiver " & $key.line & "/" & $key.point & " has two positions: index 0 at " & at0.text &
+    ", index 1 at " & at1.text & "; a trace takes the one of its own index"
 
 proc noteSplitReceiver(g: var SurveyGeometry, cap: var RepeatCap, file: string, record: int,
     key: StationKey, c: Coordinates, fromP1: bool) =
-  # P1's blank reshoot is index 0, whereas SPS numbers its original position 1.
-  if key.index == (if fromP1: 0 else: 1):
-    let other = StationKey(line: key.line, point: key.point, index: (if fromP1: 1 else: 0))
-    if fromP1 or other in g.p1Receivers:
-      let held = g.table.receivers.getOrDefault(other)
-      # An absent or manually written row has no point code ID.
-      if held.codeId != 0 and not sameCoordinates(held, c):
-        let p1 = if fromP1: c else: held
-        let sps = if fromP1: held else: c
-        func position(p: Coordinates): string = "(" & $p.x & ", " & $p.y & ", " & $p.z & ")"
-        g.noteCapped(cap, "split receiver", sevWarning, file, "receiver " & $key.line & "/" &
-          $key.point & " has two positions: traces of index 0 take P1 " & position(p1) &
-          ", traces of index 1 take SPS " & position(sps), record)
+  # A blank P1 reshoot code is index 0, a blank SPS index is 1: one point of
+  # both is two stations.
+  let otherIndex = if fromP1: 1'i16 else: 0'i16
+  if key.index == 1 - otherIndex:
+    let other = g.otherPosition(
+      StationKey(line: key.line, point: key.point, index: otherIndex), c)
+    if other.isSome:
+      g.noteCapped(cap, "split receiver", sevWarning, file,
+        if fromP1: splitText(key, c, other.get) else: splitText(key, other.get, c), record)
 
 proc addStation(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, file: string,
     record: int, line, point: float64, index: int16, c: Coordinates, code = "", fromP1 = false) =
@@ -480,12 +493,13 @@ proc addStation(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, f
   # one station. A receiver with another point code is kept beside it.
   let key = stationKey(line, point, index)
   if kind == pkReceiver:
-    g.noteSplitReceiver(cap, file, record, key, c, fromP1)
+    # The other index is looked up only when the other format gave one.
+    let otherLoaded = if fromP1: g.spsIndex1 else: g.p1Index0
+    if otherLoaded: g.noteSplitReceiver(cap, file, record, key, c, fromP1)
     g.addReceiverRow(cap, file, record, key, code, c)
-    if fromP1 and index == 0:
-      g.p1Receivers.incl(key)
-    else:
-      g.p1Receivers.excl(key)
+    if fromP1:
+      if index == 0: g.p1Index0 = true
+    elif index == 1: g.spsIndex1 = true
     return
   var known = false
   var same = false
@@ -765,14 +779,14 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   ## class gets (`pointCodeWarnings` names the stations where that is not
   ## clear; nothing about point codes goes to `g.log`). `KL` and `PM` still
   ## replace the station. A warning when the later coordinates differ, an
-  ## info when they are the same. An index-1 receiver whose coordinates differ
-  ## from the P1 index-0 receiver at its line and point also gives a warning.
-  ## A relation that shares the first channel of
-  ## a station with an earlier one of its field record or gather gets a
-  ## warning (component channels are not compared). It is compared with the
-  ## first 1,024 of them; where a record has more and their channels overlap
-  ## or interleave, one warning per file and record says that the check is
-  ## not complete there.
+  ## info when they are the same. Once `addP1` has added receivers, an index-1
+  ## receiver at another position than the index-0 one of its line and point
+  ## gives a warning too (see `addP1`). A relation that shares the first
+  ## channel of a station with an earlier one of its field record or gather
+  ## gets a warning (component channels are not compared). It is compared with
+  ## the first 1,024 of them; where a record has more and their channels
+  ## overlap or interleave, one warning per file and record says that the
+  ## check is not complete there.
   ## `g.log` gets the first few reports of each kind per file, then a count
   ## (the count names how many were not logged); line names and incomplete
   ## overlap checks are reported once each, however many there are.
@@ -840,7 +854,8 @@ proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource
   ## uncoded row and is reported in `g.log`. A row with an SPS point code
   ## stays beside the P1 row at the same station, subject to the `addSps`
   ## rules for KL and PM. A blank reshoot code adds an index-0 station
-  ## alongside the SPS station of index 1. If their coordinates differ,
+  ## alongside the SPS station of index 1; a trace takes the one of its own
+  ## index. If their positions differ (z counts only where both have one),
   ## `g.log` warns, with the same cap as for repeated receivers. Record
   ## numbers in the receiver reports count from zero across logical files.
   var unresolved: HashSet[string]
