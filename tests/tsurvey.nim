@@ -10,6 +10,8 @@
 ## misses the warning with either file first.
 ## Bypassing the index, origin, row or coordinate checks, the cap, or
 ## clearing replaced P1 rows, makes the existing or new receiver tests fail.
+## With an index local to each logical file, p1_repeat_record_across_files
+## reports record 0 instead of record 2.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -536,6 +538,19 @@ proc main*() =
       let before = two.log.len
       two.addSps(f)
       doAssert two.log.len == before, "replaced P1 row still logged: " & $two.log
+
+  block p1_repeat_record_across_files:
+    let first = p1Point("10", "104", ' ', "100", "2000", "12")
+    let next = p1Point("10", "105", ' ', "100", "2000", "12")
+    let moved = p1Point("10", "104", ' ', "999", "2000", "12")
+    let f = p1Of(first, next, "H SEG P1 SECOND", moved)
+    doAssert f.files.len == 2 and f.files[0].records.len == 2 and f.files[1].records.len == 1
+    var g: SurveyGeometry
+    g.addP1(f, kind = pkReceiver)
+    doAssert g.log.count(sevWarning) == 1, $g.log
+    for d in g.log:
+      if d.severity == sevWarning:
+        doAssert d.loc.record == 2, "P1 repeat record " & $d.loc.record & ", expected 2"
 
   block join_to_a_real_file:
     # The demo record.sgd (SEG-D 2.0): file 63, one trace (channel 1), stations

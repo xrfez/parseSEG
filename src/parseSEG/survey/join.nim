@@ -835,14 +835,18 @@ proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource
   ## who splits it (`P1File.files`, or their records). The reshoot code is the
   ## point index (blank 0 = any, `A` 2, `B` 3, ...). Columns 62-66 are z only
   ## with `elevation` (the header says whether they hold elevation or water
-  ## depth); else z is unknown. A source given before is replaced; a receiver
-  ## is replaced and reported in `g.log` as `addSps` does for an R record
-  ## without a point code.
-  ## An index-0 receiver whose coordinates differ from the SPS index-1
-  ## receiver at its line and point gives a capped warning in `g.log`.
+  ## depth); otherwise z is unknown. A repeated source replaces the earlier
+  ## row. A repeated receiver without a point code replaces the earlier
+  ## uncoded row and is reported in `g.log`. A row with an SPS point code
+  ## stays beside the P1 row at the same station, subject to the `addSps`
+  ## rules for KL and PM. A blank reshoot code adds an index-0 station
+  ## alongside the SPS station of index 1. If their coordinates differ,
+  ## `g.log` warns, with the same cap as for repeated receivers. Record
+  ## numbers in the receiver reports count from zero across logical files.
   var unresolved: HashSet[string]
   var cap: RepeatCap
   var files = 0
+  var recordBase = 0
   for lf in f.files:
     if lf.format == pfP1:
       inc files
@@ -858,9 +862,11 @@ proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource
             let c = Coordinates(x: r.easting, y: r.northing,
               z: if elevation: r.depthOrElevation else: NaN)
             if kind == pkReceiver:
-              g.addStation(cap, kind, f.name, i, l.get, r.point, index, c, fromP1 = true)
+              g.addStation(cap, kind, f.name, recordBase + i, l.get, r.point, index, c,
+                fromP1 = true)
             else:
               g.table.addSource(l.get, r.point, index, c.x, c.y, c.z)
+    recordBase += lf.records.len
   cap.summarize(g.logStore, f.name)
   if files > 1:
     g.note(sevInfo, f.name, $files & " P1 logical files merged; each may have its own " &
