@@ -8,7 +8,7 @@
 ##
 ## Held for each checksum of Nim (Linux x64, Linux arm64, Windows x64): both files name it, with the
 ## same 64 hexadecimal digits, also where only one of them uses it (arm64 the Dockerfile, Windows
-## ci.yml). That it is the checksum of the file at either place, only the download itself proves.
+## ci.yml). The nph version and checksum must also match. Each download verifies its checksum.
 ##
 ## Seen to fail, one at a time: one digit changed in either file in `NIM_VERSION`, `NIM_NIGHTLY` or
 ## any of the three checksums of Nim; one digit added to a checksum in both files; one character
@@ -16,7 +16,7 @@
 ## `apt-get install` line in ci.yml (also with CRLF line endings, a package on a continuation
 ## line); "Nim 2.4.4" taken out of contrib/devcontainer/README.md; "contrib/devcontainer" taken
 ## out of README.md; the `docker build` line taken out of ci.yml; the `postCreateCommand`
-## commented out in devcontainer.json.
+## commented out in devcontainer.json. Changing one digit in either nph pin also failed.
 ## The parser checks failed with apt option and comment handling, command splitting, and the
 ## exemption removed. The Docker build checks failed with continuation or list-prefix handling
 ## removed, or with a partial command or context match. The README checks failed with partial
@@ -144,7 +144,7 @@ proc main*() =
     doAssert text.wrongSize.len == 0, "not a SHA-256: " & text.wrongSize.join(", ")
   for name in [
     "NIM_VERSION", "NIM_NIGHTLY", "NIM_SHA256_LINUX_X64", "NIM_SHA256_LINUX_ARM64",
-    "NIM_SHA256_WINDOWS_X64",
+    "NIM_SHA256_WINDOWS_X64", "NPH_VERSION", "NPH_SHA256",
   ]:
     let
       here = dockerfile.setting("ARG " & name & "=")

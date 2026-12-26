@@ -126,9 +126,8 @@ task asan, "Run the threaded tests under ASan/LSan (any leak or memory error fai
       "--passL:-fsanitize=address --nimcache:nimcache/asan/" & t & " -o:bin/asan/" & t &
       " tests/" & t & ".nim"
 
-task fmt, "Format codebase via nimpretty":
-  ## Formats source and test files in-place.
-  exec "nimpretty --indent:2 src/parseSEG.nim"
+task fmt, "Format the Nim files in place with nph":
+  selfExec "r --hints:off --warnings:off tests/tformat.nim --write"
 
 task apidoc, "Write docs/api.md from the doc comments":
   selfExec "r --hints:off --warnings:off tools/apidoc.nim"

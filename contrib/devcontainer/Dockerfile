@@ -1,5 +1,5 @@
 # A minimal build-and-test environment for parseSEG: what its test suite needs.
-# Ubuntu 24.04, gcc and clang, and Nim with its bundled atlas, nimble and nimpretty.
+# Ubuntu 24.04, gcc and clang, Nim with its bundled atlas and nimble, and nph.
 # See README.md in this folder.
 FROM ubuntu:24.04
 
@@ -55,6 +55,17 @@ RUN arch=$(dpkg --print-architecture) \
  && mkdir -p /opt/nim && tar -xJf "$f" -C /opt/nim --no-same-owner --strip-components=1 && rm "$f"
 ENV PATH=/opt/nim/bin:$PATH
 
+# nph, the formatter: `nim fmt`, and the test that checks the formatting. On x86-64 only: the archive
+# 0.7.0 offers for arm64 holds an x86-64 program, so there the test leaves the check to CI.
+ARG NPH_VERSION=0.7.0
+ARG NPH_SHA256=1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f
+RUN if [ "$(dpkg --print-architecture)" = amd64 ]; then \
+      curl -fsSL -o /tmp/nph.tar.gz "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz" \
+      && echo "${NPH_SHA256}  /tmp/nph.tar.gz" | sha256sum --check --strict - \
+      && tar -xzf /tmp/nph.tar.gz -C /usr/local/bin --no-same-owner nph && rm /tmp/nph.tar.gz \
+      && nph --version; \
+    fi
+
 # A user of its own (Ubuntu 24.04's image has `ubuntu` at 1000: replaced).
 RUN (userdel -r ubuntu 2>/dev/null || true) \
  && groupadd -o --gid "${USER_GID}" "${USERNAME}" \
@@ -64,4 +75,4 @@ RUN (userdel -r ubuntu 2>/dev/null || true) \
 RUN git config --system --add safe.directory '*'
 USER ${USERNAME}
 
-RUN nim --version && atlas --version && nimpretty --version && clang --version
+RUN nim --version && atlas --version && clang --version

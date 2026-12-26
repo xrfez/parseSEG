@@ -5,9 +5,9 @@ on Linux, and no more. CI builds it and runs the suite in it; to use it yourself
 need it.
 
 - `Dockerfile`: Ubuntu 24.04, gcc and clang, and Nim 2.4.4 (the version CI uses) with atlas,
-  nimble and nimpretty. The image takes Nim from nim-lang.org, and from the Nim project's build
-  archive on GitHub when that does not answer or answers with another file. The test suite needs
-  no other system packages.
+  and nimble. On x86-64 it also includes nph 0.7.0 for `nim fmt` and the format check.
+  The image takes Nim from nim-lang.org, and from the Nim project's build archive on GitHub
+  when that does not answer or answers with another file.
 - `devcontainer.json`: opens the repository in that container (VS Code, Cursor, or any editor
   that reads devcontainer files) and fetches the dependencies.
 

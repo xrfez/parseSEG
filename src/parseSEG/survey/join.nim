@@ -88,12 +88,12 @@ type
     ## + count]`, in `room` slots from `first` (the rest free for its next
     ## runs).
     first, count, room: int
+    # A run does not start after the channels of the one before it (its
+    # multi-component extent, the wider one). Lookups then scan in file
+    # order and give a channel to the first run covering it. Otherwise the
+    # runs ascend and share no channel, with or without `multiComponent`:
+    # a lookup is a binary search and nothing needs an earlier-run scan.
     case scattered: bool
-      ## A run does not start after the channels of the one before it (its
-      ## multi-component extent, the wider one). Lookups then scan in file
-      ## order and give a channel to the first run covering it. Otherwise the
-      ## runs ascend and share no channel, with or without `multiComponent`:
-      ## a lookup is a binary search and nothing needs an earlier-run scan.
     of false:
       channels: array[bool, int64]
         ## The record's channel count, without and with `multiComponent`.

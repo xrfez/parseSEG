@@ -32,6 +32,9 @@ env:
   NIM_SHA256_LINUX_ARM64: b951de829180147c75f53cc253b0e10129a538d986de26d11096412612df879b
   NIM_SHA256_WINDOWS_X64: 72e44ea4d7e8f93211aa5e4e3f339eda1404f0d557691cf1934aac89e99909ea
 
+  NPH_VERSION: '0.7.0'
+  NPH_SHA256: 1a01337e704e18471cf5d584547ff82ce92cb54df1e44b25c5027c73cc67479f
+
 jobs:
   # The test suite and the command line tool, built with Nim's default C
   # compiler and with zig.
@@ -71,6 +74,13 @@ jobs:
 
       - name: Fetch dependencies (Atlas)
         run: atlas rep atlas.lock
+
+      - name: nph, the formatter tformat checks with (keep in step with contrib/devcontainer)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
+          echo "${NPH_SHA256}  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
+          mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - name: Run test suite
         run: nim test
