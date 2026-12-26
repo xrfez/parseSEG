@@ -6,6 +6,10 @@
 ## saw a warning for the second run and a mixed-station warning for the third.
 ## Without the shared-range check or rounding up to the first station,
 ## disjoint_whole_station_ranges_do_not_warn saw an extra warning.
+## Without the cross-format receiver check, p1_and_sps_receivers_split_indices
+## misses the warning with either file first.
+## Bypassing the index, origin, row or coordinate checks, the cap, or
+## clearing replaced P1 rows, makes the existing or new receiver tests fail.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -433,6 +437,105 @@ proc main*() =
         (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 104.0, 2'i16)
         k.traceCode = int16(traceCode)
         doAssert k.applySurvey(g) and k.rcvX == x, $traceCode & ": " & $k.rcvX
+
+  block p1_and_sps_receivers_split_indices:
+    const warning = "receiver 10.0/104.0 has two positions: traces of index 0 take " &
+      "P1 (999.0, 2000.0, 12.0), traces of index 1 take SPS (100.0, 2000.0, 12.0)"
+    let p1 = p1Point("10", "104", ' ', "999", "2000", "12")
+    let p1Path = getTempDir() / "tsurvey_split.p1"
+    let spsPath = getTempDir() / "tsurvey_split.sps"
+    writeFile(p1Path, p1Lines(p1))
+    var missing: seq[string]
+    for index in [' ', '1']:
+      let sps = [H00, r21('R', "10", "104", index, "G1", "100.0", "2000.0", "12.0")].join("\n")
+      writeFile(spsPath, sps)
+      for p1First in [false, true]:
+        for byPath in [false, true]:
+          var g: SurveyGeometry
+          template addP1Receiver() =
+            if byPath:
+              g.addP1(p1Path, P1Options(depthDecimals: 0), elevation = true, kind = pkReceiver)
+            else:
+              g.addP1(p1Of(p1), elevation = true, kind = pkReceiver)
+          template addSpsReceiver() =
+            if byPath: g.addSps(spsPath)
+            else: g.addSps(parseSps(sps))
+          if p1First:
+            addP1Receiver()
+            addSpsReceiver()
+          else:
+            addSpsReceiver()
+            addP1Receiver()
+          if not g.log.has(warning, sevWarning):
+            missing.add "p1First=" & $p1First & ", byPath=" & $byPath & ", SPS index=" & $index
+          doAssert g.receiverCount == 2
+          for (i, x) in [(0'i16, 999.0), (1'i16, 100.0)]:
+            var k = initTraceKeys()
+            (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 104.0, i)
+            doAssert k.applySurvey(g) and k.rcvX == x
+    removeFile(p1Path)
+    removeFile(spsPath)
+    doAssert missing.len == 0, "missing split-receiver warning: " & missing.join("; ")
+
+  block p1_and_sps_receiver_warning_cap_and_scope:
+    var sps = @[H00]
+    var same, moved: seq[string]
+    for i in 0..<(MaxRepeats + 2):
+      let point = $(104 + i)
+      sps.add r21('R', "10", point, '1', "", "100.0", "2000.0", "")
+      same.add p1Point("10", point, ' ', "100", "2000", "12")
+      moved.add p1Point("10", point, ' ', "999", "2000", "12")
+    let f = parseSps(sps.join("\n"))
+    for p1First in [false, true]:
+      var equal, different, sources: SurveyGeometry
+      if p1First:
+        equal.addP1(p1Of(same), kind = pkReceiver)
+        different.addP1(p1Of(moved), kind = pkReceiver)
+        sources.addP1(p1Of(moved))
+      equal.addSps(f)
+      different.addSps(f)
+      sources.addSps(f)
+      if not p1First:
+        equal.addP1(p1Of(same), kind = pkReceiver)
+        different.addP1(p1Of(moved), kind = pkReceiver)
+        sources.addP1(p1Of(moved))
+      doAssert equal.log.len == 0, "equal positions logged: " & $equal.log
+      doAssert sources.log.len == 0, "P1 sources logged: " & $sources.log
+      doAssert different.log.count(sevWarning) == MaxRepeats, "split-receiver warning cap"
+      doAssert different.log.has("2 more diagnostics of this kind for split receiver", sevInfo),
+        $different.log
+    var manual: SurveyGeometry
+    manual.addP1(p1Of(moved[0]), kind = pkReceiver)
+    manual.addReceiver(10, 104, 0, 300, 2000)
+    manual.addSps(f)
+    doAssert manual.log.len == 0, "manual index 0 logged as P1: " & $manual.log
+    manual = SurveyGeometry()
+    manual.addReceiver(10, 104, 1, 300, 2000)
+    manual.addP1(p1Of(moved[0]), kind = pkReceiver)
+    doAssert manual.log.len == 0, "manual index 1 logged as SPS: " & $manual.log
+    let reshoot = p1Point("10", "104", 'A', "999", "2000", "12")
+    var otherIndex: SurveyGeometry
+    otherIndex.addSps(f)
+    otherIndex.addP1(p1Of(reshoot), kind = pkReceiver)
+    doAssert otherIndex.log.len == 0, "P1 index 2 logged as index 0: " & $otherIndex.log
+    otherIndex = SurveyGeometry()
+    otherIndex.addP1(p1Of(moved[0]), kind = pkReceiver)
+    otherIndex.addSps(parseSps([H00, r21('R', "10", "104", '2', "", "100.0", "2000.0", "")]
+      .join("\n")))
+    doAssert otherIndex.log.len == 0, "SPS index 2 logged as index 1: " & $otherIndex.log
+    block two_sps_indices:
+      var two: SurveyGeometry
+      let zero = parseSps([H00, r21('R', "10", "104", '0', "", "999.0", "2000.0", "")]
+        .join("\n"))
+      two.addSps(zero)
+      two.addSps(f)
+      doAssert two.log.len == 0, "SPS index 0 logged as P1: " & $two.log
+      two = SurveyGeometry()
+      two.addP1(p1Of(moved[0]), kind = pkReceiver)
+      two.addSps(zero)
+      let before = two.log.len
+      two.addSps(f)
+      doAssert two.log.len == before, "replaced P1 row still logged: " & $two.log
 
   block join_to_a_real_file:
     # The demo record.sgd (SEG-D 2.0): file 63, one trace (channel 1), stations

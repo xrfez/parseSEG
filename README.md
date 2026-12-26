@@ -15,6 +15,8 @@ needs no parser of its own per format.
   the input; conversions report what they lose.
 - **Diagnostics for file problems.** Check `f.log` after opening. Strict `readTraces`
   raises on undecodable samples. Pass a log to get zero rows and diagnostics.
+  Check `g.log` when combining SPS and SEG P1 receiver positions
+  ([survey guide](docs/guide/conversion.md#survey-files-give-the-traces-their-geometry)).
 - **Files in memory** can be written and read with no temporary file.
 - **Tape images** can be opened read-only with `openImageTape` to navigate and copy sections.
 

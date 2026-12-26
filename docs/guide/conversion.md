@@ -329,7 +329,8 @@ SEG P1 files give point coordinates, and the format does not say whether the poi
 sources or receivers, so the program is told: `g.addP1(path)` adds sources,
 `g.addP1(path, kind = pkReceiver)` receivers. One call adds one kind. Split a file that holds
 both by its logical files (`P1File.files`) or their records. The command line's `--p1` adds
-sources.
+sources. At the same line and point, a P1 receiver with index 0 and an SPS receiver with
+index 1 each serve traces of their own index, and `g.log` warns when their positions differ.
 
 A `SurveyGeometry` collects them; `applySurvey` joins them to a file's keys **in memory**
 (the file does not change). **Traces are matched by their stations** (line, point, index),
