@@ -15,7 +15,8 @@
 ## several point codes is compared by its last row only,
 ## split_receiver_names_a_coded_row names 300 or misses the warning.
 ## With an index local to each logical file, p1_repeat_record_across_files
-## reports record 0 instead of record 2.
+## reports record 0 instead of record 4; with the records of P1 logical files
+## counted only, record 2.
 ## With the elevation check removed from addP1, p1_keeps_depth_out_of_z
 ## finds z = 12 for both station kinds.
 
@@ -624,14 +625,20 @@ proc main*() =
     let first = p1Point("10", "104", ' ', "100", "2000", "12")
     let next = p1Point("10", "105", ' ', "100", "2000", "12")
     let moved = p1Point("10", "104", ' ', "999", "2000", "12")
-    let f = p1Of(first, next, "H SEG P1 SECOND", moved)
-    doAssert f.files.len == 2 and f.files[0].records.len == 2 and f.files[1].records.len == 1
+    var p2 = [repeat(' ', 80), repeat(' ', 80)] # one P2 group: not P1, but two records
+    p2[1][0] = '1'
+    p2[1][8] = 'N'
+    p2[1][18] = 'E'
+    let f = p1Of(first, next, "H SEG P2 BETWEEN", p2[0], p2[1], "H SEG P1 SECOND", moved)
+    doAssert f.files.len == 3
+    for i, (format, records) in [(pfP1, 2), (pfP2, 2), (pfP1, 1)]:
+      doAssert f.files[i].format == format and f.files[i].records.len == records, $i
     var g: SurveyGeometry
     g.addP1(f, kind = pkReceiver)
     doAssert g.log.count(sevWarning) == 1, $g.log
     for d in g.log:
       if d.severity == sevWarning:
-        doAssert d.loc.record == 2, "P1 repeat record " & $d.loc.record & ", expected 2"
+        doAssert d.loc.record == 4, "P1 repeat record " & $d.loc.record & ", expected 4"
 
   block join_to_a_real_file:
     # The demo record.sgd (SEG-D 2.0): file 63, one trace (channel 1), stations
