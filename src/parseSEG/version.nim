@@ -26,5 +26,10 @@ proc nimbleVersion(): string {.compileTime.} =
         return parts[1].strip.strip(chars = {'"'})
   "unknown"
 
-const PackageVersion* = when NimblePkgVersion.len > 0: NimblePkgVersion else: nimbleVersion()
-  ## The package version, e.g. "0.4.0".
+const packageVersionValue =
+  when NimblePkgVersion.len > 0:
+    NimblePkgVersion
+  else:
+    nimbleVersion()
+
+const PackageVersion* = packageVersionValue ## The package version, e.g. "0.4.0".

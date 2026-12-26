@@ -2,8 +2,8 @@
 ## `tdocs`): the names a module exports (`name*` declarations), the modules
 ## an `export` statement names, and the umbrella's allowlisted names. A
 ## line scanner, not a parser: it knows the declaration forms the library
-## uses (top-level routines and consts, and `Name* = ...` in type and
-## const sections), which is enough to keep the lists in step.
+## uses (top-level routines and bindings, inline types in `when` branches,
+## and `Name* = ...` in type and const sections).
 
 import std/[os, strutils]
 
@@ -31,17 +31,17 @@ func exportedNames*(source: string): seq[string] =
   ## (`=destroy`, ...) are left out: they follow their type.
   for raw in source.splitLines:
     let line = raw.strip(leading = false)
+    let bare = line.strip(leading = true, trailing = false)
+    let indent = line.len - bare.len
     var name = ""
     var after = -1
-    if line.len == 0 or line.strip.startsWith("#"): discard
-    elif line[0] != ' ':
-      let word = line.split(' ', 1)[0]
-      if word in routineKeywords or word in ["const", "type", "var", "let"]:
-        after = identAt(line, word.len + 1, name)
-    else:
+    let word = bare.split(' ', 1)[0]
+    if word == "type" or
+        (indent == 0 and (word in routineKeywords or word in ["const", "var", "let"])):
+      after = identAt(line, indent + word.len + 1, name)
+    elif indent > 0 and not bare.startsWith("#"):
       # `  Name* = ...` or `  Name*[T] = ...` inside a type or const section.
-      let ind = line.len - line.strip(trailing = false).len
-      after = identAt(line, ind, name)
+      after = identAt(line, indent, name)
       if after > 0 and after < line.len and line[after] == '*':
         var rest = line[after + 1 .. ^1].strip
         if rest.startsWith("{.") and ".}" in rest: # `Name* {.acyclic.} = ref object`
@@ -54,19 +54,21 @@ func exportedNames*(source: string): seq[string] =
       result.add name
 
 func exportStatements*(source: string): seq[string] =
-  ## The text of each `export` statement of `source` (with its
-  ## continuation lines), `when` branches included.
-  let lines = source.splitLines
-  var i = 0
-  while i < lines.len:
-    let s = lines[i].strip
-    if s.startsWith("export ") or s == "export":
-      var text = s
-      while text.endsWith(",") and i + 1 < lines.len:
-        inc i
-        text.add " " & lines[i].strip
-      result.add text
-    inc i
+  ## Each `export` statement of `source` on one line, including indented
+  ## continuations after a standalone `export` or an `except` clause.
+  var exportIndent = high(int)
+  for raw in source.splitLines:
+    let line = raw.split('#', 1)[0]
+    let bare = line.strip
+    if bare.len > 0:
+      let indent = line.len - line.strip(trailing = false).len
+      if bare.startsWith("export ") or bare == "export":
+        exportIndent = indent
+        result.add bare
+      elif indent > exportIndent:
+        result[^1].add " " & bare
+      else:
+        exportIndent = high(int)
 
 func words*(text: string): seq[string] =
   ## The identifiers in `text` (anything but identifier characters splits

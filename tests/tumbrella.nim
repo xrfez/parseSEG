@@ -1,5 +1,6 @@
 ## Compiles the umbrella module, so every public module (including the
 ## platform tape backend) stays importable together.
+## Seen failing when the name scanner skipped an indented `type Name* = ...`.
 
 import std/[algorithm, assertions, os, macros]
 
@@ -20,6 +21,14 @@ const privateDir = block:
   here[0 ..< cut] & "src/parseSEG/private/"
 
 proc main*() =
+  block private_type_layouts:
+    const header = "when defined(windows):\n"
+    const section = header & "  type\n    FileMap* = object\n      size*: int\n"
+    const inlineType = header & "  type FileMap* = object\n    size*: int\n"
+    doAssert exportedNames(section) == @["FileMap"]
+    doAssert exportedNames(inlineType) == @["FileMap"],
+      "the scanner missed the private module's inline type declaration"
+
   doAssert TraceHeaderSize == 240
 
   doAssert SegdTraceHeaderSize == 20 and traceHeaderFields.len > 0 and segdTraceHeaderFields.len > 0

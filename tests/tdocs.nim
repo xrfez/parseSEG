@@ -16,6 +16,7 @@
 ## says **Internal.** is public, both read from the sources. Seen failing with
 ## `traceindex.pinMap` added to the umbrella's allowlist, and with an example of
 ## docs/limits.md asserting the wrong thing.
+## Seen failing when the export scanner read only comma-ended continuations.
 ## Writing tape sections in the working directory overwrote the older files below.
 
 import std/[algorithm, assertions, os, osproc, sets, strutils, tables, tempfiles]
@@ -97,6 +98,18 @@ proc internalNames(): seq[Name] =
             break
 
 proc main*() =
+  block export_layouts:
+    const inlineList = "export model.open,\n  model.close\n"
+    const wrappedList = "export\n  model.open, # first name\n\n  model.close\n"
+    doAssert allowlist(inlineList, "model") == @["open", "close"]
+    doAssert allowlist(wrappedList, "model") == @["open", "close"],
+      "the standalone export lost its allowlist"
+    const nested =
+      "when enabled:\n  export model except\n    hidden,\n    secret\n" &
+      "  proc unrelated() =\n    discard\n"
+    doAssert exportStatements(nested) == @["export model except hidden, secret"],
+      "the nested export lost its exceptions or included the next statement"
+
   block umbrella_allowlists:
     # `src/parseSEG.nim` re-exports these modules by name. Every name a module
     # exports is either on its allowlist or one of its internals listed here.

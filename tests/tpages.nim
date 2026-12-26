@@ -9,6 +9,7 @@
 ## Seen failing with a link to a page, or to a heading, that is not there added to docs/index.md,
 ## with a new page under docs/ that nothing links to, and with a doc comment changed and docs/api.md
 ## not written again; with each exception of `firstSentence` taken out in turn.
+## Seen failing after formatting moved the PackageVersion doc comment into the value expression.
 ## The old host-only API omitted the other system's tape adapter. Without decoding HTML entities
 ## in names, the headings for the revision comparison operators were escaped.
 ## The old page checks rejected a newline-terminated 150-line README, accepted a path in a code
