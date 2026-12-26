@@ -12,6 +12,8 @@
 ## clearing replaced P1 rows, makes the existing or new receiver tests fail.
 ## With an index local to each logical file, p1_repeat_record_across_files
 ## reports record 0 instead of record 2.
+## With the elevation check removed from addP1, p1_keeps_depth_out_of_z
+## finds z = 12 for both station kinds.
 
 import std/[assertions, options, streams, strutils, math, os, tables, algorithm]
 
@@ -327,6 +329,28 @@ proc main*() =
     g4.addP1(parseP1(["H X", p1a].join("\n")), elevation = true)
     doAssert stationKey(4960, 12340, 3) in g4.table.sources
     doAssert g4.table.sources[stationKey(4960, 12340, 3)].z == 857
+
+  block p1_keeps_depth_out_of_z:
+    let p1 = p1Point("10", "104", ' ', "100", "2000", "12")
+    let key = stationKey(10, 104, 0)
+    let f = p1Of(p1)
+    doAssert f.files[0].records[0].depthOrElevation == 12
+    let path = getTempDir() / "tsurvey_depth.p1"
+    writeFile(path, p1Lines(p1))
+    for byPath in [false, true]:
+      var g: SurveyGeometry
+      if byPath:
+        let opts = P1Options(depthDecimals: 0)
+        g.addP1(path, opts)
+        g.addP1(path, opts, kind = pkReceiver)
+      else:
+        g.addP1(f)
+        g.addP1(f, kind = pkReceiver)
+      let srcZ = g.table.sources[key].z
+      let rcvZ = g.table.receivers[key].z
+      doAssert srcZ.isNaN and rcvZ.isNaN, "P1 z without elevation: source " & $srcZ &
+        ", receiver " & $rcvZ
+    removeFile(path)
 
   block p1_receivers_join_the_receiver_side:
     # Break: in addP1 (join.nim) add every point to the sources, whatever
