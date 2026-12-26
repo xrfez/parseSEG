@@ -16,6 +16,7 @@
 ## only `opts.seg2`, the options' maps left SEG-2 traces live; with its test of
 ## `opts.vendors.maps` removed, a registry set in `seg2.vendors` alone was lost. With
 ## `readUnderOtherDeadCodes` comparing the first record only, a change for the second passed.
+## With the cut block run under `-d:parseSegNoMapGuard`, the program ended with SIGBUS.
 
 import std/[assertions, os, options, sequtils, strutils]
 
@@ -27,7 +28,7 @@ from parseSEG/convert/tosegy import GeometryJoin
 
 from parseSEG/model/traceindex import mindex # a test puts a trace outside the file
 
-when defined(posix):
+when defined(posix) and not defined(parseSegNoMapGuard):
   from std/posix import truncate
 
 import ./utils/[deadtraces, testutils]
@@ -173,7 +174,9 @@ proc main*() =
     f.mindex.entries[5].offset = getFileSize(path) - 3
     doAssertRaises ValueError: discard f.deadByVendorMap(5)
     f.close()
-    when defined(posix):
+    # Not in the build without the guard: a read past the cut ends the program with
+    # SIGBUS before anything asks the size (docs/guide/viewer.md).
+    when defined(posix) and not defined(parseSegNoMapGuard):
       let p = tmp / "cut.sgd"
       copyFile(path, p)
       var g = openSeismic(p, opts = OpenOptions(vendors: vendors, access: faMapped))
