@@ -4,6 +4,8 @@
 
 import std/[os, strutils]
 import parseSEG/common/diagnostics
+from parseSEG/common/seismickind import skUnknown
+from parseSEG/model/indexwalk import detectKind
 import ../../tools/demofiles
 
 const
@@ -69,11 +71,26 @@ proc sampleOr*(name: string): string =
   doAssert stand.len > 0, name & " has no demo stand-in"
   demoDir() / stand
 
+proc hasSeismicKind(path: string): bool =
+  const DetectionBytes = 3728 # Includes a SEG-Y tape label and both headers.
+  var head = newSeq[byte](DetectionBytes)
+  let file = open(path)
+  defer: file.close()
+  head.setLen(file.readBytes(head, 0, head.len))
+  result = detectKind(head) != skUnknown
+
+proc inputFiles*(dir: string): seq[string] =
+  ## Lists files directly in `dir` in directory walk order. Excludes files
+  ## whose format is unknown to `detectKind`, except files named in `sampleNames`.
+  for path in walkFiles(dir / "*"):
+    if path.extractFilename in sampleNames or hasSeismicKind(path):
+      result.add path
+
 proc inputFiles*(): seq[string] =
-  ## Every sample file (the optional 65 MB one included when present), or
-  ## without them every demo file.
-  let dir = if haveSamples: exampleDir else: demoDir()
-  for n in walkFiles(dir / "*"): result.add n
+  ## Lists recognized seismic files and files named in `sampleNames` from the
+  ## sample directory if the samples are present, or from the demo directory otherwise.
+  ## Other files of unknown format are excluded.
+  inputFiles(if haveSamples: exampleDir else: demoDir())
 
 proc scratchDir*(name: string): string =
   ## `getTempDir() / name`, emptied: a previous run's files are removed.
