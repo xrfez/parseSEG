@@ -14,12 +14,14 @@ import ../tools/demofiles
 
 proc doubled(f: SeismicFile, i: int): seq[float32] =
   ## Trace `i`'s samples, times 2: "processed".
-  let x = f.readTraces(i..i)
-  for j in 0 ..< int(f.traceEntry(i).numSamples): result.add 2'f32 * x[0, j]
+  let x = f.readTraces(i .. i)
+  for j in 0 ..< int(f.traceEntry(i).numSamples):
+    result.add 2'f32 * x[0, j]
 
 proc warned(log: DiagLog, text: string): bool =
   for d in log:
-    if d.severity == sevWarning and text in d.msg: return true
+    if d.severity == sevWarning and text in d.msg:
+      return true
 
 proc shotSegy(path: string) =
   ## A SEG-Y shot in the standard layout, from keys: 8 traces of 50
@@ -31,7 +33,8 @@ proc shotSegy(path: string) =
     (k.srcX, k.srcY, k.srcZ, k.srcPoint) = (500000.0, 6_000_000.0, 10.0, 101.0)
     (k.rcvX, k.rcvY, k.rcvZ) = (500025.0 * 1 + 25.0 * float64(i), 6_000_000.0, 12.0)
     var x = newSeq[float32](50)
-    for j in 0 ..< 50: x[j] = float32(i * 100 + j)
+    for j in 0 ..< 50:
+      x[j] = float32(i * 100 + j)
     w.writeTrace(k, x)
   discard w.close()
 
@@ -62,11 +65,12 @@ proc main*() =
       doAssert k.rcvX == want[i].rcvX and k.rcvY == want[i].rcvY, $i
       doAssert k.offset == 100 + float64(i) and k.cmpX == 600050.0 + float64(i) / 2, $k
       doAssert k.srcZ == 10 and k.rcvZ == 12 and k.channel == float64(i + 1)
-      doAssert o.readTraces(i..i)[0, 30] == 2'f32 * f.readTraces(i..i)[0, 30]
+      doAssert o.readTraces(i .. i)[0, 30] == 2'f32 * f.readTraces(i .. i)[0, 30]
     o.close()
     # The same keys as the headers: nothing changes but the samples.
     var same = openSeismicWriter(tmp / "shot_same.sgy", like = f)
-    for i in 0 ..< f.len: same.writeTrace(f, i, f.doubled(i), f.index.keys[i])
+    for i in 0 ..< f.len:
+      same.writeTrace(f, i, f.doubled(i), f.index.keys[i])
     let sameLog = same.close()
     doAssert sameLog.len == 0, $sameLog
     doAssert readFile(tmp / "shot_same.sgy").len == readFile(src).len
@@ -85,8 +89,9 @@ proc main*() =
       (k.srcX, k.srcY, k.rcvX, k.rcvY) = (600000.0, 4_100_000.0, 600100.0, 4_100_000.0)
       w.writeTrace(f, i, f.doubled(i), k)
     let log = w.close()
-    doAssert log.warned("source X/Y: the file's layout has no field for it; not written " &
-      "in 200 traces"), $log
+    doAssert log.warned(
+      "source X/Y: the file's layout has no field for it; not written " & "in 200 traces"
+    ), $log
     var o = openSeismic(tmp / "survey_xy.sgy", keys = true)
     doAssert o.traceKeys(5).rcvX == 600100 and o.traceKeys(5).srcX.isNaN
     doAssert o.traceKeys(5).inline == f.index.keys[5].inline
@@ -113,14 +118,16 @@ proc main*() =
     doAssert seismic >= 0 and f.index.keys[seismic].rcvX.isNaN
     doAssert f.applyGeometry(g) >= 1 and f.index.keys[seismic].rcvX == 500100
     var w = openSeismicWriter(tmp / "record_joined.sgy", like = f)
-    for i in 0 ..< f.len: w.writeTrace(f, i, f.doubled(i), f.index.keys[i])
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, f.doubled(i), f.index.keys[i])
     doAssert not w.close().hasErrors
     var o = openSeismic(tmp / "record_joined.sgy", keys = true)
     doAssert o.traceKeys(seismic).rcvX == 500100 and o.traceKeys(seismic).rcvZ == 12.5
     doAssert o.traceKeys(seismic).rcvPoint == f.index.keys[seismic].rcvPoint
     o.close()
     var plain = openSeismicWriter(tmp / "record_plain.sgy", like = f)
-    for i in 0 ..< f.len: plain.writeTrace(f, i, f.doubled(i))
+    for i in 0 ..< f.len:
+      plain.writeTrace(f, i, f.doubled(i))
     discard plain.close()
     var p = openSeismic(tmp / "record_plain.sgy", keys = true)
     doAssert p.traceKeys(seismic).rcvX.isNaN
@@ -150,7 +157,8 @@ proc main*() =
     var o = openSeismic(dst, keys = true)
     doAssert o.traceKeys(edited).rcvPoint == f.index.keys[edited].rcvPoint + 1
     doAssert o.traceKeys(edited).rcvX.isNaN
-    doAssert o.readTraces(edited..edited)[0, 10] == 2'f32 * f.readTraces(edited..edited)[0, 10]
+    doAssert o.readTraces(edited .. edited)[0, 10] ==
+      2'f32 * f.readTraces(edited .. edited)[0, 10]
     o.close()
     f.close()
 
@@ -202,11 +210,15 @@ proc main*() =
       doAssert k.srcX == -5 and k.srcY == 0 and k.srcZ == 101.5, $k
       doAssert k.rcvX == 2.5 * float64(i) and k.rcvY == 1, $k
       doAssert k.rcvPoint == float64(200 + i) and k.srcPoint == 199, $k
-      if i == 3: doAssert k.rcvLine.isNaN, $k # two lines: no LINE_ID (the warning)
-      else: doAssert k.rcvLine == 7 and k.srcLine == 7, $k
+      if i == 3:
+        doAssert k.rcvLine.isNaN, $k
+        # two lines: no LINE_ID (the warning)
+      else:
+        doAssert k.rcvLine == 7 and k.srcLine == 7, $k
       doAssert k.offset == hypot(2.5 * float64(i) + 5, 1)
-      doAssert o.readTraces(i..i)[0, 10] == 2'f32 * f.readTraces(i..i)[0, 10]
+      doAssert o.readTraces(i .. i)[0, 10] == 2'f32 * f.readTraces(i .. i)[0, 10]
     o.close()
     f.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

@@ -18,7 +18,8 @@ proc nimPaths(): string =
   for line in readFile(root / "nim.cfg").splitLines:
     let s = line.strip
     if s.startsWith("--path:"):
-      result.add " --path:" & quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
+      result.add " --path:" &
+        quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
 
 # Every function defined in the file: its name (before the `__` of the
 # module suffix) and its body.
@@ -30,22 +31,30 @@ iterator callees(body: string): string =
   while k < body.len:
     if body[k] in IdentStartChars:
       let a = k
-      while k < body.len and body[k] in IdentChars: inc k
+      while k < body.len and body[k] in IdentChars:
+        inc k
       var j = k
-      while j < body.len and body[j] == ' ': inc j
-      if j < body.len and body[j] == '(': yield body[a ..< k]
-    else: inc k
+      while j < body.len and body[j] == ' ':
+        inc j
+      if j < body.len and body[j] == '(':
+        yield body[a ..< k]
+    else:
+      inc k
 
 func isLocal(name: string): bool =
   ## A local of the generated C: the previous handler (`h_1`), a temporary (`T12_`).
-  (name.len > 2 and name.startsWith("h_") and name[2 .. ^1].allCharsInSet(Digits)) or
-    (name.len > 2 and name[0] == 'T' and name.endsWith("_") and
-      name[1 .. ^2].allCharsInSet(Digits))
+  (name.len > 2 and name.startsWith("h_") and name[2 .. ^1].allCharsInSet(Digits)) or (
+    name.len > 2 and name[0] == 'T' and name.endsWith("_") and
+    name[1 .. ^2].allCharsInSet(Digits)
+  )
 
 func short(name: string): string =
   ## `name` without the module suffix that follows its first inner `__`.
   let k = name.find("__", 1)
-  if k < 0: name else: name[0 ..< k]
+  if k < 0:
+    name
+  else:
+    name[0 ..< k]
 
 proc main*() =
   when not defined(posix):
@@ -61,21 +70,27 @@ proc main*() =
 
   let main = tmp / "guardmain.nim"
 
-  writeFile(main, "import std/os\nimport parseSEG\nvar f = openSeismic(paramStr(1))\nf.close()\n")
+  writeFile(
+    main,
+    "import std/os\nimport parseSEG\nvar f = openSeismic(paramStr(1))\nf.close()\n",
+  )
 
   let cache = tmp / "nimcache"
 
-  let (o, code) = execCmdEx(getCurrentCompilerExe().quoteShell & " c --compileOnly" &
-    " --hints:off --warnings:off --skipParentCfg --skipUserCfg --stackTrace:on" &
-    " --lineTrace:on --checks:on" &
-    (when defined(parseSegNoMapGuard): " -d:parseSegNoMapGuard" else: "") & nimPaths() & " --nimcache:" & quoteShell(cache) & " " &
-    quoteShell(main))
+  let (o, code) = execCmdEx(
+    getCurrentCompilerExe().quoteShell & " c --compileOnly" &
+      " --hints:off --warnings:off --skipParentCfg --skipUserCfg --stackTrace:on" &
+      " --lineTrace:on --checks:on" &
+      (when defined(parseSegNoMapGuard): " -d:parseSegNoMapGuard" else: "") & nimPaths() &
+      " --nimcache:" & quoteShell(cache) & " " & quoteShell(main)
+  )
 
   doAssert code == 0, o
 
   var cFile = ""
 
-  for path in walkFiles(cache / "*mapguard.nim.c"): cFile = path
+  for path in walkFiles(cache / "*mapguard.nim.c"):
+    cFile = path
 
   doAssert cFile.len > 0, "no C file for private/mapguard"
 
@@ -108,28 +123,36 @@ proc main*() =
 
     echo "tmapguardc: ok (no handler: -d:parseSegNoMapGuard)"
   else:
-    let handler = ["onBus", "chain", "lowerCut", "countIn", "countOut", "sentByTheKernel"]
+    let handler =
+      ["onBus", "chain", "lowerCut", "countIn", "countOut", "sentByTheKernel"]
 
-    let allowed = toHashSet(["__atomic_load_n", "__atomic_store_n", "__atomic_compare_exchange_n",
-      "__atomic_add_fetch",
-      "fstat", "mmap",
-      "sigaction", "sigemptyset", "raise", "nimZeroMem", "nimErrorFlag", "NIM_UNLIKELY",
-      "if", "while", "sizeof"])
+    let allowed = toHashSet(
+      [
+        "__atomic_load_n", "__atomic_store_n", "__atomic_compare_exchange_n",
+        "__atomic_add_fetch", "fstat", "mmap", "sigaction", "sigemptyset", "raise",
+        "nimZeroMem", "nimErrorFlag", "NIM_UNLIKELY", "if", "while", "sizeof",
+      ]
+    )
 
     var seen = 0
 
     for f in fns:
       let n = f.name.short
-      if n.split('_')[0] notin handler: continue
+      if n.split('_')[0] notin handler:
+        continue
       inc seen
-      doAssert "nimfr_" notin f.body and "nimFrame" notin f.body, n & " has a stack frame"
+      doAssert "nimfr_" notin f.body and "nimFrame" notin f.body,
+        n & " has a stack frame"
       for c in f.body.callees:
         let callee = c.short
-        if callee.split('_')[0] in handler or callee in allowed or callee.isLocal: continue
+        if callee.split('_')[0] in handler or callee in allowed or callee.isLocal:
+          continue
         doAssert false, n & " calls " & callee
 
-    doAssert seen == handler.len, "found " & $seen & " of the handler's functions in " & cFile
+    doAssert seen == handler.len,
+      "found " & $seen & " of the handler's functions in " & cFile
 
     echo "tmapguardc: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

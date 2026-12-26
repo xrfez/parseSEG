@@ -8,9 +8,10 @@ type
   RawCopyEnd* = enum
     ## How far a raw tape copy got.
     rceIncomplete ## No end reached (the copy failed or was cancelled).
-    rceTapeMark   ## The copy stopped after consuming a tape mark.
-    rceBlankTape  ## The input reported end of recorded data. Check `blocks`: the
-                  ## last section may hold data and lack its mark.
+    rceTapeMark ## The copy stopped after consuming a tape mark.
+    rceBlankTape
+      ## The input reported end of recorded data. Check `blocks`: the
+      ## last section may hold data and lack its mark.
 
   RawCopyResult* = object
     ## Data accepted by the sink during this call, excluding tape marks. A sink
@@ -21,8 +22,13 @@ type
     blocks*: int64 ## Number of data blocks accepted.
     largestBlock*: int ## Largest data block in bytes, or zero when empty.
 
-proc copySection*(dev: TapeDevice; sink: RecordSink; copied: var RawCopyResult;
-    maxBlockSize: Positive = DefaultMaxBlockSize; progress: Progress = nil) =
+proc copySection*(
+    dev: TapeDevice,
+    sink: RecordSink,
+    copied: var RawCopyResult,
+    maxBlockSize: Positive = DefaultMaxBlockSize,
+    progress: Progress = nil,
+) =
   ## Copies blocks from the current head to the next tape mark or blank tape.
   ## Consumes a tape mark without writing it. Consecutive marks delimit empty
   ## sections. The caller owns both handles.
@@ -48,7 +54,8 @@ proc copySection*(dev: TapeDevice; sink: RecordSink; copied: var RawCopyResult;
   var tk = initProgressTicker(progress, -1)
   var buf = newSeqUninit[byte](maxBlockSize)
   while true:
-    if not tk.tick(copied.bytes): raiseCancelled()
+    if not tk.tick(copied.bytes):
+      raiseCancelled()
     var n = 0
     case dev.readBlock(buf, n)
     of rkData:
@@ -64,8 +71,12 @@ proc copySection*(dev: TapeDevice; sink: RecordSink; copied: var RawCopyResult;
       break
   discard tk.finish() # the end is already read: nothing is left to cancel
 
-proc copySection*(dev: TapeDevice; sink: RecordSink;
-    maxBlockSize: Positive = DefaultMaxBlockSize; progress: Progress = nil): RawCopyResult =
+proc copySection*(
+    dev: TapeDevice,
+    sink: RecordSink,
+    maxBlockSize: Positive = DefaultMaxBlockSize,
+    progress: Progress = nil,
+): RawCopyResult =
   ## Copies one tape section and returns its end and block counts. Follows the
   ## contract of the overload that takes `copied`. Use that one to retain the
   ## counts on failure or cancellation.

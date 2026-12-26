@@ -29,11 +29,10 @@ const
   root = currentSourcePath().parentDir.parentDir
   guideDir = root / "docs" / "guide"
 
-type
-  Snippet = object
-    page: string ## Page name without `.md`.
-    line: int    ## 1-based line of the opening fence.
-    code: string
+type Snippet = object
+  page: string ## Page name without `.md`.
+  line: int ## 1-based line of the opening fence.
+  code: string
 
 proc fail(msg: string) {.noreturn.} =
   quit "tdocs: " & msg
@@ -43,7 +42,8 @@ proc mustRun(cmd: string, what: string, dir = "") =
   if code != 0:
     echo o
     fail what & " failed: " & cmd
-  if o.strip.len > 0: echo o.strip
+  if o.strip.len > 0:
+    echo o.strip
 
 proc snippets(path: string): seq[Snippet] =
   ## The `nim` blocks of the Markdown file `path`.
@@ -62,13 +62,17 @@ proc snippets(path: string): seq[Snippet] =
       indent = line.len - line.strip(trailing = false).len
     elif inBlock and s == "```":
       inBlock = false
-      if keep: result.add cur
+      if keep:
+        result.add cur
     elif inBlock and keep:
-      cur.code.add line.substr(min(indent, line.len - line.strip(trailing = false).len)) & "\n"
-  if inBlock: fail path & ": a code block is not closed"
+      cur.code.add line.substr(min(indent, line.len - line.strip(trailing = false).len)) &
+        "\n"
+  if inBlock:
+    fail path & ": a code block is not closed"
 
 proc ident(s: string): string =
-  for c in s: result.add(if c in IdentChars: c else: '_')
+  for c in s:
+    result.add(if c in IdentChars: c else: '_')
 
 proc newRunDir(base: string): string =
   ## A fresh scratch directory holding the demo files.
@@ -82,7 +86,8 @@ proc nimPaths(): string =
   for line in readFile(root / "nim.cfg").splitLines:
     let s = line.strip
     if s.startsWith("--path:"):
-      result.add " --path:" & quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
+      result.add " --path:" &
+        quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
 
 proc internalNames(): seq[Name] =
   ## The declarations under `src/` whose doc comment says **Internal.**.
@@ -115,30 +120,47 @@ proc main*() =
     # exports is either on its allowlist or one of its internals listed here.
     let umbrella = readFile(srcDir / "parseSEG.nim")
     const allowlisted = [
-      ("traceindex", "model/traceindex.nim", @["MapPin", "pinMap", "openSeismicRw",
-        "remapWritable", "requireOpen", "requireTrace", "requireKind", "unsafeMemory",
-        "mappedSize", "flush", "segyIntervalOf", "refreshKeys", "refreshSegyInterval", "mindex",
-        "requireUncut", "requireUncutFirst", "cutSeen", "unsafeGuard", "unsafeCache", "holdBytes",
-        "coverBytes", "coverSeg2Block", "coverHeaders", "seg2FileBlockEnd", "writeFileBytes",
-        "withHeld", "memoryId", "openId", "requireEditable", "stopCause", "stopSeen"]),
-      ("memsource", "io/memsource.nim", @["mapGuard", "readCache", "endWalk", "resolveAccess",
-        "walkError", "openMemorySource", "isMemory", "remapSource", "stopCause"]),
+      (
+        "traceindex",
+        "model/traceindex.nim",
+        @[
+          "MapPin", "pinMap", "openSeismicRw", "remapWritable", "requireOpen",
+          "requireTrace", "requireKind", "unsafeMemory", "mappedSize", "flush",
+          "segyIntervalOf", "refreshKeys", "refreshSegyInterval", "mindex",
+          "requireUncut", "requireUncutFirst", "cutSeen", "unsafeGuard", "unsafeCache",
+          "holdBytes", "coverBytes", "coverSeg2Block", "coverHeaders",
+          "seg2FileBlockEnd", "writeFileBytes", "withHeld", "memoryId", "openId",
+          "requireEditable", "stopCause", "stopSeen",
+        ],
+      ),
+      (
+        "memsource",
+        "io/memsource.nim",
+        @[
+          "mapGuard", "readCache", "endWalk", "resolveAccess", "walkError",
+          "openMemorySource", "isMemory", "remapSource", "stopCause",
+        ],
+      ),
       ("headerfields", "model/headerfields.nim", newSeq[string]()),
       ("edit", "model/edit.nim", @["logVar", "writeBytes", "batching", "flushPending"]),
       ("tosegy", "convert/tosegy.nim", @["GeometryJoin", "convertSegdToSegyJoined"]),
-      ("convert", "convert.nim", @["convertJoined"])]
+      ("convert", "convert.nim", @["convertJoined"]),
+    ]
     for (module, file, internal) in allowlisted:
       let listed = allowlist(umbrella, module)
       let exported = exportedNames(readFile(srcDir / "parseSEG" / file))
       doAssert listed.len > 0, module & ": no allowlist in src/parseSEG.nim"
       for n in listed:
         doAssert n in exported, module & "." & n & " is allowlisted but not exported"
-        doAssert n notin internal, module & "." & n & " is both allowlisted and internal"
+        doAssert n notin internal,
+          module & "." & n & " is both allowlisted and internal"
       for n in exported:
-        doAssert n in listed or n in internal, module & "." & n &
-          " is neither on the umbrella's allowlist nor a listed internal"
+        doAssert n in listed or n in internal,
+          module & "." & n &
+            " is neither on the umbrella's allowlist nor a listed internal"
       for n in internal:
-        doAssert n in exported, module & "." & n & " is listed as internal but not exported"
+        doAssert n in exported,
+          module & "." & n & " is listed as internal but not exported"
     echo "tdocs: umbrella allowlists ok"
 
   block no_internal_name_is_public:
@@ -166,13 +188,17 @@ proc main*() =
 
   var pages: seq[string]
 
-  for f in walkFiles(guideDir / "*.md"): pages.add f
+  for f in walkFiles(guideDir / "*.md"):
+    pages.add f
 
-  pages.add [root / "README.md", root / "docs" / "index.md", root / "docs" / "limits.md"]
+  pages.add [
+    root / "README.md", root / "docs" / "index.md", root / "docs" / "limits.md"
+  ]
 
   pages.sort()
 
-  for f in pages: all.add snippets(f)
+  for f in pages:
+    all.add snippets(f)
 
   doAssert all.len > 0, "no examples found in " & guideDir
 
@@ -187,14 +213,18 @@ proc main*() =
     for s in all:
       inc n
       let name = "doc_" & ident(s.page) & "_" & $s.line
-      writeFile(gen / name & ".nim", "# " & s.page & ".md, line " & $s.line & "\n" &
-        s.code)
+      writeFile(
+        gen / name & ".nim", "# " & s.page & ".md, line " & $s.line & "\n" & s.code
+      )
       main.add "import " & name & "\n"
     writeFile(gen / "docs_main.nim", main)
     let exe = gen / "docs_main".addFileExt(ExeExt)
-    mustRun(getCurrentCompilerExe().quoteShell & " c --hints:off --warnings:off" & nimPaths() &
-      " --nimcache:" & quoteShell(tmp / "nimcache") & " -o:" & quoteShell(exe) & " " &
-      quoteShell(gen / "docs_main.nim"), "compiling the Nim examples")
+    mustRun(
+      getCurrentCompilerExe().quoteShell & " c --hints:off --warnings:off" & nimPaths() &
+        " --nimcache:" & quoteShell(tmp / "nimcache") & " -o:" & quoteShell(exe) & " " &
+        quoteShell(gen / "docs_main.nim"),
+      "compiling the Nim examples",
+    )
     let dir = newRunDir(tmp)
     let older = [dir / "section_1.raw", dir / "section_2.raw"]
     for path in older:
@@ -207,4 +237,5 @@ proc main*() =
 
   removeDir(tmp)
 
-when isMainModule: main()
+when isMainModule:
+  main()

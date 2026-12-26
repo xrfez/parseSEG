@@ -36,11 +36,13 @@ template expect(part: string, body: untyped) =
 proc sensorBlock(serial: openArray[byte]): seq[byte] =
   # A Sensor Info block: the serial in bytes 14-31 (18 bytes), type 0x41.
   result = newSeq[byte](32)
-  for i in 0 ..< min(serial.len, 18): result[13 + i] = serial[i]
+  for i in 0 ..< min(serial.len, 18):
+    result[13 + i] = serial[i]
   result[31] = 0x41
 
 proc text(s: string): seq[byte] =
-  for c in s: result.add byte(c)
+  for c in s:
+    result.add byte(c)
 
 proc padded(s: string): seq[byte] =
   text(s & ' '.repeat(18 - s.len))
@@ -48,30 +50,69 @@ proc padded(s: string): seq[byte] =
 proc sensorFile(path: string, general, trace: seq[byte], manufacturerSerial = 0) =
   # One Rev 3 trace; `general` is appended to the general header blocks and
   # `trace` to the trace header extensions (either may be empty).
-  var r = SegdRecord(layout: slRev3, format: some(sd8058),
-    revision: SegdRevision(major: 3, minor: 0))
+  var r = SegdRecord(
+    layout: slRev3, format: some(sd8058), revision: SegdRevision(major: 3, minor: 0)
+  )
   r.generalBlocks.add general
-  r.gh1 = SegdGeneralHeader1(fileNumber: 1, formatCode: 8058, year: 24,
-    additionalGhBlocks: uint8(2 + general.len div 32), julianDay: 61, hour: 6, minute: 7,
-    second: 8, manufacturerSerial: manufacturerSerial, baseScanInterval16: 16,
-    recordType: 8, recordLength: BcdAllF, scanTypesPerRecord: 1, channelSetsPerScanType: 1)
-  r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 1, revisionMajor: 3, revisionMinor: 0,
-    extRecordLength: 1000, blockType: BlockTypeGeneralHeader2)
-  r.gh3 = SegdGeneralHeader3(timeZero: unixToTimestamp(ShotTime),
-    blockType: BlockTypeGeneralHeader3)
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 1,
+    formatCode: 8058,
+    year: 24,
+    additionalGhBlocks: uint8(2 + general.len div 32),
+    julianDay: 61,
+    hour: 6,
+    minute: 7,
+    second: 8,
+    manufacturerSerial: manufacturerSerial,
+    baseScanInterval16: 16,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+  )
+  r.gh2Rev3 = SegdGeneralHeader2Rev3(
+    extFileNumber: 1,
+    revisionMajor: 3,
+    revisionMinor: 0,
+    extRecordLength: 1000,
+    blockType: BlockTypeGeneralHeader2,
+  )
+  r.gh3 = SegdGeneralHeader3(
+    timeZero: unixToTimestamp(ShotTime), blockType: BlockTypeGeneralHeader3
+  )
   var t = SegdTrace(layout: slRev3, index: 0, numSamples: 1)
-  t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(numSamples: 1, sensorType: 1, depthIndex: 1,
-    blockType: BlockTypeTraceHeaderExt1))
+  t.ext1Rev3 = some(
+    SegdTraceHeaderExt1Rev3(
+      numSamples: 1, sensorType: 1, depthIndex: 1, blockType: BlockTypeTraceHeaderExt1
+    )
+  )
   t.extensions = trace
   let the = uint8(1 + trace.len div 32)
-  t.header = SegdTraceHeader(fileNumber: 1, scanTypeNumber: 1, channelSetNumber: 1,
-    traceNumber: 1, traceHeaderExtensions: the)
-  var d = SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1,
-    channelType: 0x10, endTime: 1000, numSamples: 1, descaleMultiplier: 1.0,
-    channelsInSet: 1, samplingInterval: 1000, arrayForming: 1, traceHeaderExtensions: the,
-    verticalStack: 1, blockType1: BlockTypeChannelSet1, blockType2: BlockTypeChannelSet2,
-    blockType3: BlockTypeChannelSet3)
-  for i in 0 ..< d.description.len: d.description[i] = ' '
+  t.header = SegdTraceHeader(
+    fileNumber: 1,
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    traceNumber: 1,
+    traceHeaderExtensions: the,
+  )
+  var d = SegdChannelSetDescriptorRev3(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    channelType: 0x10,
+    endTime: 1000,
+    numSamples: 1,
+    descaleMultiplier: 1.0,
+    channelsInSet: 1,
+    samplingInterval: 1000,
+    arrayForming: 1,
+    traceHeaderExtensions: the,
+    verticalStack: 1,
+    blockType1: BlockTypeChannelSet1,
+    blockType2: BlockTypeChannelSet2,
+    blockType3: BlockTypeChannelSet3,
+  )
+  for i in 0 ..< d.description.len:
+    d.description[i] = ' '
   r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[d])]
   t.samples = newSeq[byte](dataBytes(sd8058, 1))
   encodeSamples(sd8058, [1.0'f32], t.samples)
@@ -87,23 +128,53 @@ proc sensorFile(path: string, general, trace: seq[byte], manufacturerSerial = 0)
 
 proc rev2File(path: string, trace: seq[byte]) =
   # A Rev 2 file whose trace extensions carry a 0x41 block: not a serial there.
-  var r = SegdRecord(layout: slRev2, format: some(sd8058),
-    revision: SegdRevision(major: 2, minor: 0))
-  r.gh1 = SegdGeneralHeader1(fileNumber: 1, formatCode: 8058, year: 24,
-    additionalGhBlocks: 1, julianDay: 1, manufacturerCode: 9, baseScanInterval16: 32,
-    recordType: 8, recordLength: BcdAllF, scanTypesPerRecord: 1, channelSetsPerScanType: 1)
-  r.gh2 = some SegdGeneralHeader2(extFileNumber: 1, revisionMajor: 2, revisionMinor: 0,
-    extRecordLength: 1000, blockNumber: 2)
+  var r = SegdRecord(
+    layout: slRev2, format: some(sd8058), revision: SegdRevision(major: 2, minor: 0)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 1,
+    formatCode: 8058,
+    year: 24,
+    additionalGhBlocks: 1,
+    julianDay: 1,
+    manufacturerCode: 9,
+    baseScanInterval16: 32,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+  )
+  r.gh2 = some SegdGeneralHeader2(
+    extFileNumber: 1,
+    revisionMajor: 2,
+    revisionMinor: 0,
+    extRecordLength: 1000,
+    blockNumber: 2,
+  )
   let the = uint8(1 + trace.len div 32)
-  let c = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, startTime: 1,
-    endTime: 2, channelCount: 1, channelType: 1, gainControl: 1, traceHeaderExtensions: the,
-    verticalStack: 1, arrayForming: 1)
+  let c = SegdChannelSetDescriptor(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    startTime: 1,
+    endTime: 2,
+    channelCount: 1,
+    channelType: 1,
+    gainControl: 1,
+    traceHeaderExtensions: the,
+    verticalStack: 1,
+    arrayForming: 1,
+  )
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[c])]
   r.traceCount = 1
   var t = SegdTrace(layout: slRev2, index: 0, numSamples: 1)
   t.ext1 = some(SegdTraceHeaderExt1())
-  t.header = SegdTraceHeader(fileNumber: 1, scanTypeNumber: 1, channelSetNumber: 1,
-    traceNumber: 1, traceHeaderExtensions: the)
+  t.header = SegdTraceHeader(
+    fileNumber: 1,
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    traceNumber: 1,
+    traceHeaderExtensions: the,
+  )
   t.extensions = trace
   t.samples = newSeq[byte](dataBytes(sd8058, 1))
   encodeSamples(sd8058, [1.0'f32], t.samples)
@@ -152,14 +223,17 @@ proc main*() =
       (text("0123456789ABCDEFGH"), "0123456789ABCDEFGH"),
       (text("X") & newSeq[byte](17), "X"),
       (padded(""), ""),
-      (newSeq[byte](18), "")]
+      (newSeq[byte](18), ""),
+    ]
     for i, c in cases:
       let path = tmp / ("trim" & $i & ".sgd")
       s(path, none32, sensorBlock(c[0]))
       var f = openSeismic(path)
       let got = f.traceSerial(0)
-      if c[1].len == 0: doAssert got.isNone, $got
-      else: doAssert got.isSome and got.get == c[1], $got
+      if c[1].len == 0:
+        doAssert got.isNone, $got
+      else:
+        doAssert got.isSome and got.get == c[1], $got
       f.close()
     let path = tmp / "two.sgd"
     s(path, none32, sensorBlock(padded("FIRST")) & sensorBlock(padded("SECOND")))
@@ -249,4 +323,5 @@ proc main*() =
 
   echo "tsensor ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

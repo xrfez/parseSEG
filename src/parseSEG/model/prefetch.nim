@@ -91,95 +91,108 @@
 ## itself.
 
 import std/[locks, atomics, monotimes, os, times]
-when defined(posix): import std/posix
+when defined(posix):
+  import std/posix
 import ../common/diagnostics
 import ../segy/samples
 import ./[traceindex, tracerows]
 import ../private/[checks, decodeentry, mapguard, readcache]
 
-type
-  ChunkTransform*[T] = proc (worker: int, samples: ptr UncheckedArray[T], rows, cols: int,
-      traces: TraceRows, failed: openArray[int], user: pointer) {.nimcall, gcsafe, raises: [].}
-    ## A per-chunk hook (`newPrefetcher`'s `transform`), run on the worker
-    ## thread right after the chunk is decoded, while it is still in the CPU
-    ## cache: `worker` is the worker's index (`0 ..< workers`, e.g. for
-    ## per-worker scratch), `samples` the `rows × cols` row-major chunk (it may
-    ## change them in place), `traces` the chunk's rows, `failed` the rows
-    ## that could not be decoded (left zero), `user` the pointer given to
-    ## `newPrefetcher`. It must not raise, and may reach only memory that
-    ## outlives the prefetcher through raw pointers (no closures: it may
-    ## capture nothing ref-counted).
-    ##
-    ## A `Defect` raised in the hook ends the process: it is raised on a
-    ## worker thread, where nothing can catch it (an index out of bounds, an
-    ## overflow in a checked build, a failed `doAssert`, `keysAt` on rows
-    ## without keys). Every kernel reached from the hook must therefore be
-    ## free of Defects for any samples and keys: check sizes and `hasKeys`
-    ## before the prefetcher is made, and treat bad data as data.
-    ##
-    ## A chunk that a `seek` or a `close` dropped while it was decoded is
-    ## not transformed, so the hook cannot be used to count chunks decoded.
+type ChunkTransform*[T] = proc(
+  worker: int,
+  samples: ptr UncheckedArray[T],
+  rows, cols: int,
+  traces: TraceRows,
+  failed: openArray[int],
+  user: pointer,
+) {.nimcall, gcsafe, raises: [].}
+  ## A per-chunk hook (`newPrefetcher`'s `transform`), run on the worker
+  ## thread right after the chunk is decoded, while it is still in the CPU
+  ## cache: `worker` is the worker's index (`0 ..< workers`, e.g. for
+  ## per-worker scratch), `samples` the `rows × cols` row-major chunk (it may
+  ## change them in place), `traces` the chunk's rows, `failed` the rows
+  ## that could not be decoded (left zero), `user` the pointer given to
+  ## `newPrefetcher`. It must not raise, and may reach only memory that
+  ## outlives the prefetcher through raw pointers (no closures: it may
+  ## capture nothing ref-counted).
+  ##
+  ## A `Defect` raised in the hook ends the process: it is raised on a
+  ## worker thread, where nothing can catch it (an index out of bounds, an
+  ## overflow in a checked build, a failed `doAssert`, `keysAt` on rows
+  ## without keys). Every kernel reached from the hook must therefore be
+  ## free of Defects for any samples and keys: check sizes and `hasKeys`
+  ## before the prefetcher is made, and treat bad data as data.
+  ##
+  ## A chunk that a `seek` or a `close` dropped while it was decoded is
+  ## not transformed, so the hook cannot be used to count chunks decoded.
 
 type
-  SlotState = enum ssFree, ssBusy, ssReady
+  SlotState = enum
+    ssFree
+    ssBusy
+    ssReady
 
   WorkerState = enum
     # A worker's state (`Shared.states`), changed by compare-and-swap.
-    wsRunning   # waiting for work, or decoding a chunk (a read may wait there)
+    wsRunning # waiting for work, or decoding a chunk (a read may wait there)
     wsTransform # inside the caller's `transform`: close waits for it
     wsAbandoned # given up on by `close` (stopped in a read): it must not transform again
-    wsExited    # its last touch of the shared block was this store
+    wsExited # its last touch of the shared block was this store
 
   FailedRow = object
-    row: int       # row of the chunk
+    row: int # row of the chunk
     status: DecodeStatus # why: undecodable, past the end, past a cut
 
   Slot[T] = object
     state: SlotState
-    gen: int     # generation (see `seek`) the chunk was decoded for
-    chunk: int   # chunk number since the last seek
+    gen: int # generation (see `seek`) the chunk was decoded for
+    chunk: int # chunk number since the last seek
     first, count: int
     aheadLo, aheadHi: int # positions to advise read-ahead for (`adviseTraces`)
-    failed: int  # rows that could not be decoded: `fails[0 ..< failed]`
+    failed: int # rows that could not be decoded: `fails[0 ..< failed]`
     fails: ptr UncheckedArray[FailedRow] # `chunkTraces` entries
     failRows: ptr UncheckedArray[int] # the same rows, for `transform`
     data: ptr UncheckedArray[T]
 
   Shared[T] = object
     lock: Lock
-    work: Cond   # the workers wait here for a free slot or a stop
-    ready: Cond  # the consumer waits here for a ready chunk
+    work: Cond # the workers wait here for a free slot or a stop
+    ready: Cond # the consumer waits here for a ready chunk
     slots: ptr UncheckedArray[Slot[T]]
     depth: int
     gen: int
     live: Atomic[int]
       # `gen`, readable without the lock: a worker inside a chunk compares it
       # with the chunk's generation to stop decoding what a `seek` dropped.
-    stopNow: Atomic[bool] # set by `shutdown` before it takes the lock, for the same reason
+    stopNow: Atomic[bool]
+      # set by `shutdown` before it takes the lock, for the same reason
     start, stop: int # trace range [start, stop) of the current generation
-    nextChunk: int   # next chunk a worker claims
-    takeChunk: int   # next chunk the consumer takes
+    nextChunk: int # next chunk a worker claims
+    takeChunk: int # next chunk the consumer takes
     quit: bool
     chunkTraces, cols: int
     firstSample: int # samples `firstSample ..< firstSample + cols` of each trace
     mem: ptr UncheckedArray[byte]
     size: int64
     guard: MapGuard # the map's registration: traces past its cut fail (`dsCut`)
-    cache: ptr ReadCache # unmapped: a chunk's windows are held as spans before they are read
+    cache: ptr ReadCache
+      # unmapped: a chunk's windows are held as spans before they are read
     entries: ptr UncheckedArray[TraceEntry]
     codecs: ptr UncheckedArray[TraceCodec]
-    sel: ptr UncheckedArray[int] # selection mode: positions index this list; nil = ranges
-    quick: bool      # `quickFirst`: chunk 0 of each range holds `head` rows
-    head: int        # rows of chunk 0 of the current range
-    advised: int     # positions before this one were advised read-ahead (this range)
+    sel: ptr UncheckedArray[int]
+      # selection mode: positions index this list; nil = ranges
+    quick: bool # `quickFirst`: chunk 0 of each range holds `head` rows
+    head: int # rows of chunk 0 of the current range
+    advised: int # positions before this one were advised read-ahead (this range)
     aheadTraces: int # advice is issued for at least this many positions at a time
     workers: int
     threads: ptr UncheckedArray[Thread[(ptr Shared[T], int)]]
     states: ptr UncheckedArray[Atomic[int32]] # per worker: a `WorkerState`
-    joined: ptr UncheckedArray[bool]          # per worker, closing thread only
-    view: TraceRows  # every position: row `pos` is position `pos`
-    uniform: bool    # chunk bounds come from `bounds`
-    bounds: ptr UncheckedArray[int] # uniform: chunk n is positions bounds[n] ..< bounds[n + 1]
+    joined: ptr UncheckedArray[bool] # per worker, closing thread only
+    view: TraceRows # every position: row `pos` is position `pos`
+    uniform: bool # chunk bounds come from `bounds`
+    bounds: ptr UncheckedArray[int]
+      # uniform: chunk n is positions bounds[n] ..< bounds[n + 1]
     nBounds: int
     transform: ChunkTransform[T]
     user: pointer
@@ -190,18 +203,22 @@ type
     ## prefetchers on one open file, but its index must not change, nor the
     ## file be closed, while another thread uses it.
     sh: ptr Shared[T]
-    pin: MapPin             # keeps the map (and a destroyed file's index) alive for the workers
+    pin: MapPin # keeps the map (and a destroyed file's index) alive for the workers
     tensors: seq[Tensor[T]] # slot storage, consumer side
-    spare: seq[Tensor[T]]   # recycled slot-shaped buffers, at most `depth`
-    lent: Tensor[T]         # the whole buffer of the last short chunk taken, whose `samples`
-                            # is a view of it: given back, it is a slot buffer again
-    last: int               # end of the whole range (exclusive)
-    selection: seq[int]     # selection mode: the trace list (fixed for the prefetcher's life)
-    path: string            # the file's, for diagnostics
-    untaken: int            # chunks of the range not yet taken: `sh.chunkCount - sh.takeChunk`,
-                            # kept by the consumer so `atEnd` needs no lock
-    bounds: seq[int]        # uniform: the current range's chunk bounds (`sh.bounds`)
-    closeTimeout: Duration  # how long `close` and the destructor wait for a worker in a read
+    spare: seq[Tensor[T]] # recycled slot-shaped buffers, at most `depth`
+    lent: Tensor[T]
+      # the whole buffer of the last short chunk taken, whose `samples`
+      # is a view of it: given back, it is a slot buffer again
+    last: int # end of the whole range (exclusive)
+    selection: seq[int]
+      # selection mode: the trace list (fixed for the prefetcher's life)
+    path: string # the file's, for diagnostics
+    untaken: int
+      # chunks of the range not yet taken: `sh.chunkCount - sh.takeChunk`,
+      # kept by the consumer so `atEnd` needs no lock
+    bounds: seq[int] # uniform: the current range's chunk bounds (`sh.bounds`)
+    closeTimeout: Duration
+      # how long `close` and the destructor wait for a worker in a read
 
   PrefetchChunk*[T: SampleType] = object
     ## One decoded run of consecutive positions, as `next` and `tryNext`
@@ -209,13 +226,13 @@ type
     first*: int
       ## Position of the chunk's first row: its trace index, or in selection
       ## mode its position in the selection (`traceAt` maps it).
-    count*: int         ## Traces in the chunk.
+    count*: int ## Traces in the chunk.
     samples*: Tensor[T]
       ## `[count, cols]`; shorter traces are zero-padded. The caller's: no
       ## worker writes it again. For a chunk shorter than `chunkTraces` it is
       ## a view of the first rows of a whole chunk buffer (see the module
       ## documentation).
-    failed*: int        ## Traces that could not be decoded (left zero).
+    failed*: int ## Traces that could not be decoded (left zero).
     failedRows*: seq[int] ## Those traces' rows (0-based in the chunk), ascending.
     firstSample*: int
       ## The trace sample in column 0: the prefetcher's `firstSample` (0
@@ -233,7 +250,8 @@ type
 proc pause(us: int) =
   # Sleeps about `us` microseconds (0: yields).
   when defined(posix):
-    var ts = Timespec(tv_sec: posix.Time(us div 1_000_000), tv_nsec: (us mod 1_000_000) * 1000)
+    var ts =
+      Timespec(tv_sec: posix.Time(us div 1_000_000), tv_nsec: (us mod 1_000_000) * 1000)
     discard nanosleep(ts, ts)
   else:
     sleep(max(1, us div 1000))
@@ -246,7 +264,7 @@ proc freeState[T](sh: ptr Shared[T]) =
   deinitCond(sh.work)
   deinitCond(sh.ready)
   deinitLock(sh.lock)
-  for i in 0..<sh.depth:
+  for i in 0 ..< sh.depth:
     freeShared(sh.slots[i].fails)
     freeShared(sh.slots[i].failRows)
   freeShared(sh.slots)
@@ -266,26 +284,38 @@ proc stopWorkers[T](sh: ptr Shared[T], timeout: Duration): bool =
   var spins = 0
   while true:
     var waiting = 0
-    for i in 0..<sh.workers:
-      if sh.joined[i]: continue
+    for i in 0 ..< sh.workers:
+      if sh.joined[i]:
+        continue
       let st = WorkerState(sh.states[i].load(moAcquire))
       if st == wsExited:
         joinThread(sh.threads[i]) # past its last touch of `sh`: returns at once
         sh.joined[i] = true
-      elif st != wsAbandoned: inc waiting
-    if waiting == 0: break
+      elif st != wsAbandoned:
+        inc waiting
+    if waiting == 0:
+      break
     if not (getMonoTime() < deadline):
-      for i in 0..<sh.workers:
+      for i in 0 ..< sh.workers:
         if not sh.joined[i]:
           var running = int32(ord(wsRunning))
-          discard sh.states[i].compareExchange(running, int32(ord(wsAbandoned)), moAcquireRelease,
-            moAcquire) # fails for one transforming (waited for) or gone (joined next round)
+          discard sh.states[i].compareExchange(
+            running, int32(ord(wsAbandoned)), moAcquireRelease, moAcquire
+          ) # fails for one transforming (waited for) or gone (joined next round)
     # Workers leave within microseconds of the broadcast: yield first, then sleep.
     inc spins
-    pause(if spins < 50: 0 elif spins < 100: 50 else: 1000)
+    pause(
+      if spins < 50:
+        0
+      elif spins < 100:
+        50
+      else:
+        1000
+    )
   result = true
-  for i in 0..<sh.workers:
-    if not sh.joined[i]: result = false
+  for i in 0 ..< sh.workers:
+    if not sh.joined[i]:
+      result = false
 
 # ------------------------------------------------- workers given up on --
 
@@ -299,15 +329,15 @@ type
     # touch only the orphan, in shared memory, which the list hands to one
     # thread at a time under `orphanLock`.
     next: ptr OrphanBase
-    done: proc (o: ptr OrphanBase): bool {.nimcall, gcsafe, raises: [].}
-    free: proc (o: ptr OrphanBase) {.nimcall, gcsafe, raises: [].}
+    done: proc(o: ptr OrphanBase): bool {.nimcall, gcsafe, raises: [].}
+    free: proc(o: ptr OrphanBase) {.nimcall, gcsafe, raises: [].}
 
   Orphan[T] = object
     base: OrphanBase # first: a `ptr Orphan[T]` is a `ptr OrphanBase`
     sh: ptr Shared[T]
-    pin: MapPin             # the map (or read cache) the workers read
+    pin: MapPin # the map (or read cache) the workers read
     tensors: seq[Tensor[T]] # the slot buffers they decode into
-    selection: seq[int]     # and the lists they read
+    selection: seq[int] # and the lists they read
     bounds: seq[int]
 
 var
@@ -315,21 +345,23 @@ var
   # thread is GC-safe; `orphanLock` orders those reaches.
   orphanLock: Lock
   orphans: ptr OrphanBase # under `orphanLock`
-  orphanCount: int        # under `orphanLock`
+  orphanCount: int # under `orphanLock`
 initLock(orphanLock)
 
 proc orphanDone[T](o: ptr OrphanBase): bool {.raises: [].} =
   let sh = cast[ptr Orphan[T]](o).sh
-  for i in 0..<sh.workers:
-    if not sh.joined[i] and WorkerState(sh.states[i].load(moAcquire)) != wsExited: return false
+  for i in 0 ..< sh.workers:
+    if not sh.joined[i] and WorkerState(sh.states[i].load(moAcquire)) != wsExited:
+      return false
   true
 
 proc orphanFree[T](o: ptr OrphanBase) {.raises: [].} =
   let x = cast[ptr Orphan[T]](o)
   let sh = x.sh
-  for i in 0..<sh.workers:
+  for i in 0 ..< sh.workers:
     if not sh.joined[i]:
-      {.cast(raises: []).}: joinThread(sh.threads[i])
+      {.cast(raises: []).}:
+        joinThread(sh.threads[i])
   freeState(sh)
   `=destroy`(x[]) # the pin, the buffers and the lists, on this thread
   freeShared(x)
@@ -362,8 +394,12 @@ proc reapPrefetchers*(): int {.gcsafe, raises: [].} =
     ready = o.next
     o.free(o)
 
-proc giveUp[T](sh: ptr Shared[T], pin: var MapPin, tensors: var seq[Tensor[T]],
-    selection, bounds: var seq[int]) =
+proc giveUp[T](
+    sh: ptr Shared[T],
+    pin: var MapPin,
+    tensors: var seq[Tensor[T]],
+    selection, bounds: var seq[int],
+) =
   # The workers not joined keep `sh` and what they read and write: moved to
   # an orphan, freed by `reapPrefetchers` once they have left.
   let o = createShared(Orphan[T]) # zeroed: empty seqs and pin
@@ -386,8 +422,10 @@ proc `=destroy`[T](p: Prefetcher[T]) =
   # stopped in a read) hand them over to the worker (`giveUp`).
   let pp = addr p
   if p.sh != nil:
-    if stopWorkers(p.sh, p.closeTimeout): freeState(p.sh)
-    else: giveUp(p.sh, pp[].pin, pp[].tensors, pp[].selection, pp[].bounds)
+    if stopWorkers(p.sh, p.closeTimeout):
+      freeState(p.sh)
+    else:
+      giveUp(p.sh, pp[].pin, pp[].tensors, pp[].selection, pp[].bounds)
   `=destroy`(p.pin) # after the shutdown: the workers read the map
   `=destroy`(p.tensors)
   `=destroy`(p.spare)
@@ -403,42 +441,63 @@ proc `=dup`[T](src: Prefetcher[T]): Prefetcher[T] {.error.}
 
 func chunkCount[T](sh: ptr Shared[T]): int {.inline.} =
   # Chunk 0 holds `head` rows, the others `chunkTraces` (uniform: `bounds`).
-  if sh.uniform: return max(sh.nBounds - 1, 0)
+  if sh.uniform:
+    return max(sh.nBounds - 1, 0)
   let n = sh.stop - sh.start
-  if n <= 0: 0
-  elif n <= sh.head: 1
-  else: 1 + (n - sh.head + sh.chunkTraces - 1) div sh.chunkTraces
+  if n <= 0:
+    0
+  elif n <= sh.head:
+    1
+  else:
+    1 + (n - sh.head + sh.chunkTraces - 1) div sh.chunkTraces
 
 func chunkFirst[T](sh: ptr Shared[T], n: int): int {.inline.} =
-  if sh.uniform: sh.bounds[n]
-  else: sh.start + (if n == 0: 0 else: sh.head + (n - 1) * sh.chunkTraces)
+  if sh.uniform:
+    sh.bounds[n]
+  else:
+    sh.start + (if n == 0: 0 else: sh.head + (n - 1) * sh.chunkTraces)
 
 func chunkRows[T](sh: ptr Shared[T], n, first: int): int {.inline.} =
-  if sh.uniform: sh.bounds[n + 1] - first
-  else: min(if n == 0: sh.head else: sh.chunkTraces, sh.stop - first)
+  if sh.uniform:
+    sh.bounds[n + 1] - first
+  else:
+    min(if n == 0: sh.head else: sh.chunkTraces, sh.stop - first)
 
 proc chunkView(v: TraceRows, first, count: int): TraceRows {.raises: [].} =
   # The rows of positions `first ..< first + count` (always inside `v`).
-  try: v.sub(first ..< first + count)
-  except ValueError: TraceRows()
+  try:
+    v.sub(first ..< first + count)
+  except ValueError:
+    TraceRows()
 
 func headRows[T](sh: ptr Shared[T]): int {.inline.} =
-  if sh.quick: max(1, sh.chunkTraces div 4) else: sh.chunkTraces
+  if sh.quick:
+    max(1, sh.chunkTraces div 4)
+  else:
+    sh.chunkTraces
 
 proc traceOf[T](sh: ptr Shared[T], pos: int): int {.inline.} =
-  if sh.sel != nil: sh.sel[pos] else: pos
+  if sh.sel != nil:
+    sh.sel[pos]
+  else:
+    pos
 
-proc decodeChunk[T](sh: ptr Shared[T], s: ptr Slot[T], worker: int): bool {.raises: [].} =
+proc decodeChunk[T](
+    sh: ptr Shared[T], s: ptr Slot[T], worker: int
+): bool {.raises: [].} =
   # Runs without the lock: the slot is busy, so nobody else touches it.
   # `tryDecodeEntry` reports failures as a status: no exception is made on
   # this thread (one destroyed here would leak ORC's per-thread cycle buffer).
   # False when the chunk was given up: a `seek` or a `close` made it stale.
   if sh.cache == nil:
-    adviseTraces(sh.mem, sh.size, sh.entries, sh.codecs, sh.sel, s.aheadLo, s.aheadHi, sh.cols,
-      sh.firstSample)
+    adviseTraces(
+      sh.mem, sh.size, sh.entries, sh.codecs, sh.sel, s.aheadLo, s.aheadHi, sh.cols,
+      sh.firstSample,
+    )
   else:
-    sh.cache.adviseSpans(sh.entries, sh.codecs, sh.sel, s.aheadLo, s.aheadHi, sh.cols,
-      sh.firstSample)
+    sh.cache.adviseSpans(
+      sh.entries, sh.codecs, sh.sel, s.aheadLo, s.aheadHi, sh.cols, sh.firstSample
+    )
   s.failed = 0
   # A cut known before the chunk: the traces past it fail unread (without the
   # guard a read there faults).
@@ -450,7 +509,7 @@ proc decodeChunk[T](sh: ptr Shared[T], s: ptr Slot[T], worker: int): bool {.rais
       # The chunk's windows held as spans: one request for a run of
       # consecutive traces (`holdSpan`); a trace whose bytes did not arrive fails.
       var sp: SpanHold
-    for k in 0..<s.count:
+    for k in 0 ..< s.count:
       # Every 8 traces: has a `seek` or a `close` dropped this chunk? Then the
       # consumer is waiting for the worker (a 1024-trace IBM chunk took 0.6 ms
       # to finish: a seek while it decoded took twice as long as an idle one).
@@ -463,22 +522,37 @@ proc decodeChunk[T](sh: ptr Shared[T], s: ptr Slot[T], worker: int): bool {.rais
       let e = sh.entries[sh.traceOf(s.first + k)]
       let c = sh.codecs[e.record]
       var st = dsOk
-      if cutKnown and not undecodable(e, c, sh.size) and pastCut(e, c, known): st = knownWhy
+      if cutKnown and not undecodable(e, c, sh.size) and pastCut(e, c, known):
+        st = knownWhy
       else:
         when unmapped:
           let (x, y) = readSpan(e, c, sh.cols, sh.firstSample)
           if y > x and (x < sp.lo or y > sp.hi):
-            sh.cache.holdSpan(sp, sh.entries, sh.codecs, sh.sel, s.first + k, s.first + s.count,
-              sh.cols, sh.firstSample)
-          if y > x and sp.failed and not sh.cache.holds(x, y): st = dsNotRead
-        if st == dsOk: st = tryDecodeEntry(sh.mem, sh.size, e, c, row, sh.cols, sh.firstSample)
+            sh.cache.holdSpan(
+              sp,
+              sh.entries,
+              sh.codecs,
+              sh.sel,
+              s.first + k,
+              s.first + s.count,
+              sh.cols,
+              sh.firstSample,
+            )
+          if y > x and sp.failed and not sh.cache.holds(x, y):
+            st = dsNotRead
+        if st == dsOk:
+          st = tryDecodeEntry(sh.mem, sh.size, e, c, row, sh.cols, sh.firstSample)
       if st != dsOk:
-        for c in 0..<sh.cols: row[c] = T(0)
+        for c in 0 ..< sh.cols:
+          row[c] = T(0)
         s.fails[s.failed] = FailedRow(row: k, status: st)
         s.failRows[s.failed] = k
         inc s.failed
-  if sh.cache == nil: rows(false)
-  else: rows(true)
+
+  if sh.cache == nil:
+    rows(false)
+  else:
+    rows(true)
   if s.count > 0 and sh.guard.guardCut < sh.size:
     # A cut was found during the chunk (or before): every trace decoded
     # whose bytes reach past it read zeros there, and fails. One check per
@@ -487,37 +561,47 @@ proc decodeChunk[T](sh: ptr Shared[T], s: ptr Slot[T], worker: int): bool {.rais
     let why = sh.guard.cutStatus
     let had = s.failed
     var j = 0
-    for k in 0..<s.count:
+    for k in 0 ..< s.count:
       if j < had and s.fails[j].row == k:
         inc j
         continue
       let e = sh.entries[sh.traceOf(s.first + k)]
       if pastCut(e, sh.codecs[e.record], cut):
         let row = cast[ptr UncheckedArray[T]](addr s.data[k * sh.cols])
-        for c in 0..<sh.cols: row[c] = T(0)
+        for c in 0 ..< sh.cols:
+          row[c] = T(0)
         s.fails[s.failed] = FailedRow(row: k, status: why)
         inc s.failed
     if s.failed > had:
       # Back in row order: an insertion sort, on this rare path, of at most
       # `chunkTraces` rows (nothing is allocated on a worker thread).
-      for a in 1..<s.failed:
+      for a in 1 ..< s.failed:
         let x = s.fails[a]
         var b = a
         while b > 0 and s.fails[b - 1].row > x.row:
           s.fails[b] = s.fails[b - 1]
           dec b
         s.fails[b] = x
-      for a in 0..<s.failed: s.failRows[a] = s.fails[a].row
+      for a in 0 ..< s.failed:
+        s.failRows[a] = s.fails[a].row
   if sh.transform != nil:
     # Never once `close` gave up on this worker (it may have returned, and the
     # caller freed what `user` points to): running -> transforming, or stop.
     var running = int32(ord(wsRunning))
     if sh.stopNow.load(moRelaxed) or
-        not sh.states[worker].compareExchange(running, int32(ord(wsTransform)), moAcquireRelease,
-          moAcquire):
+        not sh.states[worker].compareExchange(
+          running, int32(ord(wsTransform)), moAcquireRelease, moAcquire
+        ):
       return false
-    sh.transform(worker, s.data, s.count, sh.cols, chunkView(sh.view, s.first, s.count),
-      s.failRows.toOpenArray(0, s.failed - 1), sh.user)
+    sh.transform(
+      worker,
+      s.data,
+      s.count,
+      sh.cols,
+      chunkView(sh.view, s.first, s.count),
+      s.failRows.toOpenArray(0, s.failed - 1),
+      sh.user,
+    )
     sh.states[worker].store(int32(ord(wsRunning)), moRelease)
   true
 
@@ -601,7 +685,8 @@ func uniformBounds(v: TraceRows, start, stop, chunkTraces, head: int): seq[int] 
   while cur < stop:
     let limit = if result.len == 1: head else: chunkTraces
     var e = cur + 1
-    while e < stop and e - cur < limit and sameClass(v, cur, e): inc e
+    while e < stop and e - cur < limit and sameClass(v, cur, e):
+      inc e
     result.add e
     cur = e
 
@@ -618,10 +703,21 @@ const DefaultCloseTimeout* = initDuration(seconds = 2)
   ## How long a prefetcher's `close` (and its destructor) waits for a worker
   ## that is stopped in a read before it gives up on it.
 
-proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTraces = 256,
-    depth = 4, cols = -1, firstSample = 0, workers = 1, quickFirst = false,
-    maxRingBytes = DefaultRingBytes, uniform = false, transform: ChunkTransform[T] = nil,
-    user: pointer = nil, closeTimeout = DefaultCloseTimeout): Prefetcher[T] {.gcsafe.} =
+proc newPrefetcher*[T: SampleType](
+    f: SeismicFile,
+    traces: Slice[int],
+    chunkTraces = 256,
+    depth = 4,
+    cols = -1,
+    firstSample = 0,
+    workers = 1,
+    quickFirst = false,
+    maxRingBytes = DefaultRingBytes,
+    uniform = false,
+    transform: ChunkTransform[T] = nil,
+    user: pointer = nil,
+    closeTimeout = DefaultCloseTimeout,
+): Prefetcher[T] {.gcsafe.} =
   ## Starts decoding `traces` on `workers` threads, `chunkTraces` at a time,
   ## at most `depth` chunks ahead; chunks are delivered in order whatever
   ## the number of workers. The ring holds at most `maxRingBytes` of
@@ -650,29 +746,52 @@ proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTrac
   ## long `close` and the destructor wait for a worker stopped in a read (a
   ## hung network share) before they give up on it (see `close`).
   discard reapPrefetchers()
-  if uniform and not f.hasKeys: raiseArg("uniform chunks need stored keys (keys = true)")
-  if f.len > 0: f.requireOpen()
-  if not f.index.contiguous: raiseArg("prefetch needs a plain disk file")
+  if uniform and not f.hasKeys:
+    raiseArg("uniform chunks need stored keys (keys = true)")
+  if f.len > 0:
+    f.requireOpen()
+  if not f.index.contiguous:
+    raiseArg("prefetch needs a plain disk file")
   if chunkTraces <= 0 or depth <= 0 or cols < -1 or firstSample < 0 or workers <= 0:
-    raiseArg("need chunkTraces > 0, depth > 0, cols >= -1, firstSample >= 0 and workers > 0")
+    raiseArg(
+      "need chunkTraces > 0, depth > 0, cols >= -1, firstSample >= 0 and workers > 0"
+    )
   if cols > high(int) - firstSample:
-    raiseArg("the sample window " & $firstSample & " + " & $cols & " lies outside the int range")
+    raiseArg(
+      "the sample window " & $firstSample & " + " & $cols & " lies outside the int range"
+    )
   checkSpan(traces, f.len)
   let first = traces.a
-  let stop = if traces.b >= first: traces.b + 1 else: first
-  let width = if cols >= 0: cols
-    elif first < stop: max(f.maxSamples(first..<stop) - firstSample, 0)
-    else: 0
+  let stop =
+    if traces.b >= first:
+      traces.b + 1
+    else:
+      first
+  let width =
+    if cols >= 0:
+      cols
+    elif first < stop:
+      max(f.maxSamples(first ..< stop) - firstSample, 0)
+    else:
+      0
   # No range (even after a seek) holds more traces than the file.
   let rows = max(1, min(chunkTraces, f.len))
   if width > 0 and rows > high(int) div sizeof(T) div width:
     raiseArg("chunks of " & $rows & " traces of " & $width & " samples are too large")
   let chunkBytes = rows * width * sizeof(T)
   # min(depth, max(workers + 1, fit)), without a sum that could overflow.
-  let fit = if chunkBytes == 0: depth else: maxRingBytes div chunkBytes
-  let depth = if fit > workers: min(depth, fit)
-              elif workers < depth: workers + 1
-              else: depth
+  let fit =
+    if chunkBytes == 0:
+      depth
+    else:
+      maxRingBytes div chunkBytes
+  let depth =
+    if fit > workers:
+      min(depth, fit)
+    elif workers < depth:
+      workers + 1
+    else:
+      depth
   let sh = createShared(Shared[T])
   sh.slots = cast[ptr UncheckedArray[Slot[T]]](createShared(Slot[T], depth))
   sh.depth = depth
@@ -699,41 +818,75 @@ proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: Slice[int], chunkTrac
   initLock(sh.lock)
   initCond(sh.work)
   initCond(sh.ready)
-  result = Prefetcher[T](sh: sh, pin: f.pinMap, last: f.len, path: f.path,
-    closeTimeout: closeTimeout)
-  if uniform: result.setBounds(uniformBounds(sh.view, sh.start, sh.stop, rows, sh.head))
+  result = Prefetcher[T](
+    sh: sh, pin: f.pinMap, last: f.len, path: f.path, closeTimeout: closeTimeout
+  )
+  if uniform:
+    result.setBounds(uniformBounds(sh.view, sh.start, sh.stop, rows, sh.head))
   result.untaken = sh.chunkCount
-  for i in 0..<depth:
+  for i in 0 ..< depth:
     result.tensors.add newTensorUninit[T](rows, width)
     sh.slots[i].data = rawData(result.tensors[i])
-    sh.slots[i].fails = cast[ptr UncheckedArray[FailedRow]](createShared(FailedRow, rows))
+    sh.slots[i].fails =
+      cast[ptr UncheckedArray[FailedRow]](createShared(FailedRow, rows))
     sh.slots[i].failRows = cast[ptr UncheckedArray[int]](createShared(int, rows))
-  sh.threads = cast[ptr UncheckedArray[Thread[(ptr Shared[T], int)]]](
-    createShared(Thread[(ptr Shared[T], int)], workers))
-  sh.states = cast[ptr UncheckedArray[Atomic[int32]]](createShared(Atomic[int32], workers))
+  sh.threads = cast[ptr UncheckedArray[Thread[(ptr Shared[T], int)]]](createShared(
+    Thread[(ptr Shared[T], int)], workers
+  ))
+  sh.states =
+    cast[ptr UncheckedArray[Atomic[int32]]](createShared(Atomic[int32], workers))
   sh.joined = cast[ptr UncheckedArray[bool]](createShared(bool, workers))
   # `workers` counts the threads made: when the OS refuses one
   # (`ResourceExhaustedError`), the destructor stops and joins those, and
   # waits for none that never ran.
-  for i in 0..<workers:
+  for i in 0 ..< workers:
     createThread(sh.threads[i], worker[T], (sh, i))
     sh.workers = i + 1
 
-proc newPrefetcher*[T: SampleType](f: SeismicFile, traces: sink seq[int], chunkTraces = 256,
-    depth = 4, cols = -1, firstSample = 0, workers = 1, quickFirst = false,
-    maxRingBytes = DefaultRingBytes, uniform = false, transform: ChunkTransform[T] = nil,
-    user: pointer = nil, closeTimeout = DefaultCloseTimeout): Prefetcher[T] {.gcsafe.} =
+proc newPrefetcher*[T: SampleType](
+    f: SeismicFile,
+    traces: sink seq[int],
+    chunkTraces = 256,
+    depth = 4,
+    cols = -1,
+    firstSample = 0,
+    workers = 1,
+    quickFirst = false,
+    maxRingBytes = DefaultRingBytes,
+    uniform = false,
+    transform: ChunkTransform[T] = nil,
+    user: pointer = nil,
+    closeTimeout = DefaultCloseTimeout,
+): Prefetcher[T] {.gcsafe.} =
   ## Read-ahead over a list of trace indices (a gather, a component group, a
   ## sort order), decoded in list order. Positions (`seek`) index the list;
   ## `traceAt` maps them to traces. The list is fixed for the prefetcher's
   ## life (for another list, make another prefetcher).
   for i in traces:
-    if i notin 0 ..< f.len: raiseArg("trace " & $i & " lies outside the file")
-  let width = if cols >= 0: cols else: max(f.maxSamples(traces) - firstSample, 0)
+    if i notin 0 ..< f.len:
+      raiseArg("trace " & $i & " lies outside the file")
+  let width =
+    if cols >= 0:
+      cols
+    else:
+      max(f.maxSamples(traces) - firstSample, 0)
   # Build in range mode over positions, then switch the workers to the list
   # before they can run: the lock orders the hand-over.
-  result = newPrefetcher[T](f, 0 .. -1, chunkTraces, depth, width, firstSample, workers,
-    quickFirst, maxRingBytes, uniform, transform, user, closeTimeout)
+  result = newPrefetcher[T](
+    f,
+    0 .. -1,
+    chunkTraces,
+    depth,
+    width,
+    firstSample,
+    workers,
+    quickFirst,
+    maxRingBytes,
+    uniform,
+    transform,
+    user,
+    closeTimeout,
+  )
   result.selection = traces
   result.last = result.selection.len
   let sh = result.sh
@@ -761,8 +914,12 @@ func len*[T](p: Prefetcher[T]): int {.inline.} =
 proc traceAt*[T](p: Prefetcher[T], pos: int): int =
   ## The trace index at position `pos` (the position itself in range mode).
   ## Raises `ValueError` for a position outside `0 ..< p.len`.
-  if pos notin 0 ..< p.last: raiseArg("position " & $pos & " is outside 0.." & $(p.last - 1))
-  if p.selection.len > 0: p.selection[pos] else: pos
+  if pos notin 0 ..< p.last:
+    raiseArg("position " & $pos & " is outside 0.." & $(p.last - 1))
+  if p.selection.len > 0:
+    p.selection[pos]
+  else:
+    pos
 
 proc reusable[T](p: Prefetcher[T], t: Tensor[T]): bool =
   # `t` can be a slot buffer: the slot's shape, row-major from its storage's
@@ -770,15 +927,16 @@ proc reusable[T](p: Prefetcher[T], t: Tensor[T]): bool =
   # view of the tensor shares it).
   let sh = p.sh
   sh.cols > 0 and t.rank == 2 and t.shape[0] == sh.chunkTraces and t.shape[1] == sh.cols and
-    t.offset == 0 and t.is_C_contiguous and not t.storage.isNil and
-    t.storage.isMemOwner and isUniqueRef(t.storage)
+    t.offset == 0 and t.is_C_contiguous and not t.storage.isNil and t.storage.isMemOwner and
+    isUniqueRef(t.storage)
 
 proc giveBack[T](p: var Prefetcher[T], t: var Tensor[T]): bool =
   # The caller gives `t` up: true when it can be a slot buffer (`reusable`).
   # The `samples` of the last short chunk are a view of a whole slot buffer:
   # that view is first replaced by the buffer itself, which the prefetcher
   # kept (`lent`), so it is known by identity and not by its shape.
-  if not t.storage.isNil and t.storage == p.lent.storage: t = move p.lent
+  if not t.storage.isNil and t.storage == p.lent.storage:
+    t = move p.lent
   p.reusable(t)
 
 proc recycle*[T](p: var Prefetcher[T], t: sink Tensor[T]) =
@@ -790,7 +948,8 @@ proc recycle*[T](p: var Prefetcher[T], t: sink Tensor[T]) =
   ## `depth` buffers are already spare.
   if p.sh != nil and p.spare.len < p.sh.depth:
     var buf = t
-    if p.giveBack(buf): p.spare.add buf
+    if p.giveBack(buf):
+      p.spare.add buf
 
 proc recycle*[T](p: var Prefetcher[T], c: sink PrefetchChunk[T]) {.inline.} =
   ## `recycle(p, c.samples)`.
@@ -809,19 +968,33 @@ proc take[T](p: var Prefetcher[T], c: var PrefetchChunk[T], into: bool) =
   c.firstSample = sh.firstSample
   c.failed = s.failed
   c.failedRows.setLen s.failed
-  for k in 0..<s.failed: c.failedRows[k] = s.failRows[k]
+  for k in 0 ..< s.failed:
+    c.failedRows[k] = s.failRows[k]
   c.rows = chunkView(sh.view, s.first, s.count)
   c.log = DiagLog()
-  for k in 0..<s.failed:
+  for k in 0 ..< s.failed:
     let fr = s.fails[k]
     let trace = sh.traceOf(s.first + fr.row)
     let e = sh.entries[trace]
     var text = decodeMessages[fr.status]
-    if fr.status == dsReadFailed: text.add sh.guard.statusNote
-    c.log.report(sevError, diagCodeOf(fr.status), text,
-      e.offset, Location(file: p.path, trace: trace,
+    if fr.status == dsReadFailed:
+      text.add sh.guard.statusNote
+    c.log.report(
+      sevError,
+      diagCodeOf(fr.status),
+      text,
+      e.offset,
+      Location(
+        file: p.path,
+        trace: trace,
         # SEG-2: `record` indexes the codecs; the file is one record.
-        record: if sh.codecs[e.record].kind == skSeg2: 0 else: int(e.record)))
+        record:
+          if sh.codecs[e.record].kind == skSeg2:
+            0
+          else:
+            int(e.record),
+      ),
+    )
   if sh.cols == 0:
     c.samples = newTensor[T](s.count, 0)
   else:
@@ -829,9 +1002,12 @@ proc take[T](p: var Prefetcher[T], c: var PrefetchChunk[T], into: bool) =
     # caller's previous one if it gave it up (`into`) and it can be one, else
     # a spare or a fresh one.
     var next: Tensor[T]
-    if into and p.giveBack(c.samples): next = move c.samples
-    elif p.spare.len > 0: next = p.spare.pop
-    else: next = newTensorUninit[T](sh.chunkTraces, sh.cols)
+    if into and p.giveBack(c.samples):
+      next = move c.samples
+    elif p.spare.len > 0:
+      next = p.spare.pop
+    else:
+      next = newTensorUninit[T](sh.chunkTraces, sh.cols)
     swap(next, p.tensors[i])
     if s.count == sh.chunkTraces:
       c.samples = move next
@@ -861,21 +1037,25 @@ func atEnd*[T](p: Prefetcher[T]): bool {.inline.} =
   p.sh == nil or p.untaken <= 0
 
 proc pollTake[T](p: var Prefetcher[T], c: var PrefetchChunk[T], into: bool): bool =
-  if p.sh == nil: return false
+  if p.sh == nil:
+    return false
   acquire(p.sh.lock)
   let ok = p.sh.takeChunk < p.sh.chunkCount and p.sh.headReady
   release(p.sh.lock)
-  if ok: p.take(c, into)
+  if ok:
+    p.take(c, into)
   ok
 
 proc waitTake[T](p: var Prefetcher[T], c: var PrefetchChunk[T], into: bool): bool =
-  if p.sh == nil: return false
+  if p.sh == nil:
+    return false
   acquire(p.sh.lock)
   let more = p.sh.takeChunk < p.sh.chunkCount
   while more and not p.sh.headReady:
     wait(p.sh.ready, p.sh.lock)
   release(p.sh.lock)
-  if more: p.take(c, into)
+  if more:
+    p.take(c, into)
   more
 
 proc tryNext*[T](p: var Prefetcher[T], c: var PrefetchChunk[T]): bool =
@@ -906,7 +1086,8 @@ iterator chunks*[T](p: var Prefetcher[T]): PrefetchChunk[T] =
   ## Yields the chunks of the current range in order, waiting for each
   ## (`next` in a loop). Do not `seek` or `close` inside the loop.
   var c: PrefetchChunk[T]
-  while p.next(c): yield move(c)
+  while p.next(c):
+    yield move(c)
 
 proc seek*[T](p: var Prefetcher[T], span: Slice[int]) =
   ## Restarts read-ahead over the positions `span` (traces in range mode).
@@ -916,15 +1097,21 @@ proc seek*[T](p: var Prefetcher[T], span: Slice[int]) =
   ## after `close`.
   ## Raises `ValueError` for positions out of range (an empty span must
   ## still start in `0 .. len`).
-  if p.sh == nil: return
+  if p.sh == nil:
+    return
   checkSpan(span, p.last, "positions")
   let first = span.a
-  let stop = if span.b >= first: span.b + 1 else: first
+  let stop =
+    if span.b >= first:
+      span.b + 1
+    else:
+      first
   let sh = p.sh
   # The view and the chunk sizes never change: the bounds are cut before the
   # workers are stopped.
   var bounds: seq[int]
-  if sh.uniform: bounds = uniformBounds(sh.view, first, stop, sh.chunkTraces, sh.headRows)
+  if sh.uniform:
+    bounds = uniformBounds(sh.view, first, stop, sh.chunkTraces, sh.headRows)
   acquire(sh.lock)
   inc sh.gen
   sh.live.store(sh.gen)
@@ -934,10 +1121,12 @@ proc seek*[T](p: var Prefetcher[T], span: Slice[int]) =
   sh.takeChunk = 0
   sh.head = sh.headRows
   sh.advised = first
-  if sh.uniform: p.setBounds(move bounds)
+  if sh.uniform:
+    p.setBounds(move bounds)
   p.untaken = sh.chunkCount
-  for i in 0..<sh.depth:
-    if sh.slots[i].state == ssReady: sh.slots[i].state = ssFree
+  for i in 0 ..< sh.depth:
+    if sh.slots[i].state == ssReady:
+      sh.slots[i].state = ssFree
   broadcast(sh.work)
   release(sh.lock)
 
@@ -964,8 +1153,10 @@ proc close*[T](p: var Prefetcher[T], timeout: Duration): bool {.discardable, gcs
   result = true
   if p.sh != nil:
     result = stopWorkers(p.sh, timeout)
-    if result: freeState(p.sh)
-    else: giveUp(p.sh, p.pin, p.tensors, p.selection, p.bounds)
+    if result:
+      freeState(p.sh)
+    else:
+      giveUp(p.sh, p.pin, p.tensors, p.selection, p.bounds)
     p.sh = nil
     p.pin = MapPin() # the last pin unmaps a file closed meanwhile
     p.tensors.setLen 0

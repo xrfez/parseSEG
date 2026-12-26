@@ -17,9 +17,11 @@ func sameKeys(a, b: TraceKeys): bool =
   result = true
   for x, y in fields(a, b):
     when x is SomeFloat:
-      if not (x == y or (x.isNaN and y.isNaN)): return false
+      if not (x == y or (x.isNaN and y.isNaN)):
+        return false
     else:
-      if x != y: return false
+      if x != y:
+        return false
 
 proc checkRows(f: SeismicFile, p: var Prefetcher[float32]) =
   var seen = 0
@@ -29,7 +31,8 @@ proc checkRows(f: SeismicFile, p: var Prefetcher[float32]) =
       let t = p.traceAt(c.first + row)
       doAssert c.rows.traceOf(row) == t
       doAssert c.rows.numSamples(row) == int(f.traceEntry(t).numSamples)
-      if f.hasKeys: doAssert sameKeys(c.rows.traceKeys(row), f.traceKeys(t))
+      if f.hasKeys:
+        doAssert sameKeys(c.rows.traceKeys(row), f.traceKeys(t))
     seen += c.count
   doAssert seen == p.len
 
@@ -42,8 +45,10 @@ proc twoIntervals(path: string) =
       c.samplingInterval = 2000
       c.endTime = int32(2000 * (int(c.numSamples) - 1))
   let sink = openDiskSink(path)
-  try: doAssert not writeSegd(sink, d).isFatal
-  finally: sink.close()
+  try:
+    doAssert not writeSegd(sink, d).isFatal
+  finally:
+    sink.close()
 
 type Tally = object
   calls: Atomic[int]
@@ -51,48 +56,72 @@ type Tally = object
   failed: Atomic[int]
   byWorker: array[4, Atomic[int]]
 
-proc negate(worker: int, samples: ptr UncheckedArray[float32], rows, cols: int,
-    traces: TraceRows, failed: openArray[int], user: pointer) {.nimcall, gcsafe, raises: [].} =
+proc negate(
+    worker: int,
+    samples: ptr UncheckedArray[float32],
+    rows, cols: int,
+    traces: TraceRows,
+    failed: openArray[int],
+    user: pointer,
+) {.nimcall, gcsafe, raises: [].} =
   let t = cast[ptr Tally](user)
   discard t.calls.fetchAdd(1)
   discard t.rows.fetchAdd(traces.len)
   discard t.failed.fetchAdd(failed.len)
   discard t.byWorker[worker].fetchAdd(1)
-  for i in 0 ..< rows * cols: samples[i] = -samples[i]
+  for i in 0 ..< rows * cols:
+    samples[i] = -samples[i]
 
 type KeySum = object
   sum: Atomic[float64]
   rows: Atomic[int]
 
-proc sumCmpX(worker: int, samples: ptr UncheckedArray[float32], rows, cols: int,
-    traces: TraceRows, failed: openArray[int], user: pointer) {.nimcall, gcsafe, raises: [].} =
+proc sumCmpX(
+    worker: int,
+    samples: ptr UncheckedArray[float32],
+    rows, cols: int,
+    traces: TraceRows,
+    failed: openArray[int],
+    user: pointer,
+) {.nimcall, gcsafe, raises: [].} =
   # A transform reads keys on the worker: `keysAt` is the non-raising form.
   let t = cast[ptr KeySum](user)
   var s = 0.0
-  for row in 0 ..< traces.len: s += abs(traces.keysAt(row).cmpX)
+  for row in 0 ..< traces.len:
+    s += abs(traces.keysAt(row).cmpX)
   var old = t.sum.load
-  while not t.sum.compareExchange(old, old + s): discard
+  while not t.sum.compareExchange(old, old + s):
+    discard
   discard t.rows.fetchAdd(traces.len)
 
 # Review: a file closed, then destroyed, while its prefetcher still runs.
 proc startOnTemporary(): Prefetcher[float32] =
   var f = openSeismic(demoDir() / "survey.sgy", keys = true)
-  result = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16, cols = 8, workers = 2)
+  result =
+    newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16, cols = 8, workers = 2)
   f.close() # then destroyed on return
 
 # A prefetcher made before `openEditor(f)`: the keys its chunks' rows and its
 # transform read are parked with the old map, as the entries and codecs are
 # (they were freed with the file; `nim asan` runs this file under ASan).
-proc stampCmpX(worker: int, samples: ptr UncheckedArray[float32], rows, cols: int,
-    traces: TraceRows, failed: openArray[int], user: pointer) {.nimcall, gcsafe, raises: [].} =
+proc stampCmpX(
+    worker: int,
+    samples: ptr UncheckedArray[float32],
+    rows, cols: int,
+    traces: TraceRows,
+    failed: openArray[int],
+    user: pointer,
+) {.nimcall, gcsafe, raises: [].} =
   # Column 0 of each row gets the midpoint the worker read for it.
-  for row in 0 ..< rows: samples[row * cols] = float32(traces.keysAt(row).cmpX)
+  for row in 0 ..< rows:
+    samples[row * cols] = float32(traces.keysAt(row).cmpX)
 
 proc startThenEdit(path: string, expect: var seq[TraceKeys]): Prefetcher[float32] =
   var f = openSeismic(path, keys = true)
   expect = f.traceKeys(0 ..< f.len)
-  result = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16, depth = 2, cols = 8,
-    transform = stampCmpX)
+  result = newPrefetcher[float32](
+    f, 0 ..< f.len, chunkTraces = 16, depth = 2, cols = 8, transform = stampCmpX
+  )
   var c: PrefetchChunk[float32]
   doAssert result.next(c)
   var ed = openEditor(move f, journalPath = path & ".journal.nif")
@@ -110,7 +139,8 @@ proc main*() =
       checkRows(f, p)
       p.close()
       var sel: seq[int]
-      for t in countdown(f.len - 1, 0, 3): sel.add t
+      for t in countdown(f.len - 1, 0, 3):
+        sel.add t
       var q = newPrefetcher[float32](f, sel, chunkTraces = 7, cols = 8, workers = 2)
       checkRows(f, q)
       # After a seek too.
@@ -123,11 +153,13 @@ proc main*() =
 
   block failed_rows_are_public:
     var f = openSeismic(demoDir() / "survey.sgy", keys = true)
-    for t in [3, 4, 9]: f.mindex.entries[t].numSamples = 1_000_000_000 # past the end
+    for t in [3, 4, 9]:
+      f.mindex.entries[t].numSamples = 1_000_000_000 # past the end
     var p = newPrefetcher[float32](f, 0 ..< 12, chunkTraces = 6, cols = 8)
     var c: PrefetchChunk[float32]
     doAssert p.next(c) and c.failed == 2 and c.failedRows == @[3, 4]
-    doAssert p.next(c) and c.failed == 1 and c.failedRows == @[3] and c.rows.traceOf(3) == 9
+    doAssert p.next(c) and c.failed == 1 and c.failedRows == @[3] and
+      c.rows.traceOf(3) == 9
     p.close()
     var q = newPrefetcher[float32](f, @[9, 0, 4], chunkTraces = 3, cols = 8)
     doAssert q.next(c) and c.failedRows == @[0, 2]
@@ -138,7 +170,8 @@ proc main*() =
     # `readTracesInto` reports the failed rows as the
     # prefetcher does, into a caller's list that is cleared and reused.
     var f = openSeismic(demoDir() / "survey.sgy", keys = true)
-    for t in [3, 4, 9]: f.mindex.entries[t].numSamples = 1_000_000_000 # past the end
+    for t in [3, 4, 9]:
+      f.mindex.entries[t].numSamples = 1_000_000_000 # past the end
     var dst = newTensor[float32](12, 8)
     var failed = @[99, 98, 97, 96, 95, 94, 93, 92]
     doAssert f.readTracesInto(0 ..< 12, dst, failed) == 3 and failed == @[3, 4, 9]
@@ -147,8 +180,9 @@ proc main*() =
     doAssert p.next(c) and c.failedRows == failed, "the same rows as the prefetcher"
     p.close()
     let selection = @[9, 0, 4]
-    doAssert f.readTracesInto(selection, dst, failed, row = 2) == 2 and failed == @[0, 2],
-      "positions in the selection, not rows of dst"
+    doAssert f.readTracesInto(selection, dst, failed, row = 2) == 2 and failed == @[
+      0, 2
+    ], "positions in the selection, not rows of dst"
     var narrow = newTensor[float32](3, 4)
     doAssert f.readTracesInto(selection, 2 .. 5, narrow, failed) == 2
     doAssert failed == @[0, 2]
@@ -167,7 +201,8 @@ proc main*() =
     # A chunk records the prefetcher's `firstSample`.
     var f = openSeismic(demoDir() / "survey.sgy", keys = true)
     var c: PrefetchChunk[float32]
-    var p = newPrefetcher[float32](f, 0 ..< 6, chunkTraces = 3, cols = 4, firstSample = 5)
+    var p =
+      newPrefetcher[float32](f, 0 ..< 6, chunkTraces = 3, cols = 4, firstSample = 5)
     doAssert p.next(c) and c.firstSample == 5
     doAssert c.samples[1, 0] == f.readTraces(1 .. 1, 5 .. 5)[0, 0]
     p.close()
@@ -187,8 +222,9 @@ proc main*() =
     doAssert mixed.next(c) and c.count == 5 and mixed.atEnd
     mixed.close()
     for quick in [false, true]:
-      var u = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 8, cols = 4, uniform = true,
-        quickFirst = quick)
+      var u = newPrefetcher[float32](
+        f, 0 ..< f.len, chunkTraces = 8, cols = 4, uniform = true, quickFirst = quick
+      )
       var starts: seq[int]
       for c in u.chunks:
         starts.add c.first
@@ -198,12 +234,15 @@ proc main*() =
       doAssert starts == @[0, 1, 2, 3], $starts
       u.seek(2 ..< 5)
       starts.setLen 0
-      for c in u.chunks: starts.add c.first
+      for c in u.chunks:
+        starts.add c.first
       doAssert starts == @[2, 3]
       u.close()
     # A selection: positions 0, 1 are CS4, CS4; then CS1.
-    var s = newPrefetcher[float32](f, @[3, 4, 0], chunkTraces = 8, cols = 4, uniform = true)
-    doAssert s.next(c) and c.count == 2 and s.next(c) and c.count == 1 and c.rows.traceOf(0) == 0
+    var s =
+      newPrefetcher[float32](f, @[3, 4, 0], chunkTraces = 8, cols = 4, uniform = true)
+    doAssert s.next(c) and c.count == 2 and s.next(c) and c.count == 1 and
+      c.rows.traceOf(0) == 0
     s.close()
     f.close()
     var n = openSeismic(p)
@@ -217,31 +256,49 @@ proc main*() =
     f.mindex.entries[50].numSamples = 1_000_000_000
     let plain = f.readTraces(0 ..< 49, 0 ..< 16)
     var tally: Tally
-    var p = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16, cols = 16, workers = 4,
-      transform = negate, user = addr tally)
+    var p = newPrefetcher[float32](
+      f,
+      0 ..< f.len,
+      chunkTraces = 16,
+      cols = 16,
+      workers = 4,
+      transform = negate,
+      user = addr tally,
+    )
     var chunks = 0
     for c in p.chunks:
       inc chunks
       if c.first == 0:
         for i in 0 ..< 16:
-          for j in 0 ..< 16: doAssert c.samples[i, j] == -plain[i, j]
+          for j in 0 ..< 16:
+            doAssert c.samples[i, j] == -plain[i, j]
     p.close()
     doAssert tally.calls.load == chunks and chunks == 13
     doAssert tally.rows.load == f.len and tally.failed.load == 1
     var sum = 0
-    for w in 0..3: sum += tally.byWorker[w].load
+    for w in 0 .. 3:
+      sum += tally.byWorker[w].load
     doAssert sum == chunks
     f.close()
 
   block transform_reads_keys_with_keys_at:
     var f = openSeismic(demoDir() / "survey.sgy", keys = true)
     var want = 0.0
-    for t in 0 ..< f.len: want += abs(f.traceKeys(t).cmpX)
+    for t in 0 ..< f.len:
+      want += abs(f.traceKeys(t).cmpX)
     doAssert want > 0
     var acc: KeySum
-    var p = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16, cols = 8, workers = 4,
-      transform = sumCmpX, user = addr acc)
-    for c in p.chunks: discard c.count
+    var p = newPrefetcher[float32](
+      f,
+      0 ..< f.len,
+      chunkTraces = 16,
+      cols = 8,
+      workers = 4,
+      transform = sumCmpX,
+      user = addr acc,
+    )
+    for c in p.chunks:
+      discard c.count
     p.close()
     doAssert acc.rows.load == f.len
     doAssert abs(acc.sum.load - want) <= 1e-9 * want
@@ -257,24 +314,30 @@ proc main*() =
     for keys in [true, false]:
       var f = openSeismic(p, keys = keys)
       var runs: seq[Slice[int]]
-      for r in f.uniformRuns(0 ..< f.len): runs.add r
-      doAssert runs == @[0..0, 1..1, 2..2, 3..4], $runs
+      for r in f.uniformRuns(0 ..< f.len):
+        runs.add r
+      doAssert runs == @[0 .. 0, 1 .. 1, 2 .. 2, 3 .. 4], $runs
       runs.setLen 0
-      for r in f.uniformRuns(2 ..< 5): runs.add r
-      doAssert runs == @[2..2, 3..4]
+      for r in f.uniformRuns(2 ..< 5):
+        runs.add r
+      doAssert runs == @[2 .. 2, 3 .. 4]
       runs.setLen 0
-      for r in f.uniformRuns(5 ..< 5): runs.add r
+      for r in f.uniformRuns(5 ..< 5):
+        runs.add r
       doAssert runs.len == 0
       runs.setLen 0
-      for r in f.uniformRuns([3, 4, 0, 3]): runs.add r
-      doAssert runs == @[0..1, 2..2, 3..3], $runs
+      for r in f.uniformRuns([3, 4, 0, 3]):
+        runs.add r
+      doAssert runs == @[0 .. 1, 2 .. 2, 3 .. 3], $runs
       doAssertRaises(ValueError):
-        for r in f.uniformRuns(0 .. 5): discard
+        for r in f.uniformRuns(0 .. 5):
+          discard
       f.close()
     var y = openSeismic(demoDir() / "survey.sgy")
     var one: seq[Slice[int]]
-    for r in y.uniformRuns(0 ..< y.len): one.add r
-    doAssert one == @[0..199]
+    for r in y.uniformRuns(0 ..< y.len):
+      one.add r
+    doAssert one == @[0 .. 199]
     y.close()
 
   echo "uniform runs: ok"
@@ -301,7 +364,8 @@ proc main*() =
     doAssert p.next(c) and not c.rows.hasKeys
     f.ensureKeys() # the prefetcher of this thread keeps running
     doAssert f.hasKeys and f.keysRevision == 1 and not view.hasKeys
-    doAssertRaises(ValueError): discard view.traceKeys(0)
+    doAssertRaises(ValueError):
+      discard view.traceKeys(0)
     p.seek(0 ..< f.len)
     doAssert p.next(c) and c.count == 16 and not c.rows.hasKeys
     p.close()
@@ -334,4 +398,5 @@ proc main*() =
 
   echo "editor hand-over: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

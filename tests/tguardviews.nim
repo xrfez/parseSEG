@@ -44,8 +44,9 @@ import ./utils/testutils
 when defined(windows):
   import std/winlean
 
-  type MemoryBasicInformation {.importc: "MEMORY_BASIC_INFORMATION",
-      header: "<windows.h>".} = object
+  type MemoryBasicInformation {.
+    importc: "MEMORY_BASIC_INFORMATION", header: "<windows.h>"
+  .} = object
     State: uint32
     Type: uint32
 
@@ -58,14 +59,17 @@ when defined(windows):
     PageNoAccess = 0x01'u32
     PageReadWrite = 0x04'u32
 
-  proc virtualQuery(a: pointer, info: ptr MemoryBasicInformation, n: csize_t): csize_t {.
-    stdcall, importc: "VirtualQuery", header: "<windows.h>".}
+  proc virtualQuery(
+    a: pointer, info: ptr MemoryBasicInformation, n: csize_t
+  ): csize_t {.stdcall, importc: "VirtualQuery", header: "<windows.h>".}
 
-  proc virtualAlloc(a: pointer, size: csize_t, kind, protect: uint32): pointer {.
-    stdcall, importc: "VirtualAlloc", header: "<windows.h>".}
+  proc virtualAlloc(
+    a: pointer, size: csize_t, kind, protect: uint32
+  ): pointer {.stdcall, importc: "VirtualAlloc", header: "<windows.h>".}
 
-  proc virtualFree(a: pointer, size: csize_t, kind: uint32): int32 {.
-    stdcall, importc: "VirtualFree", header: "<windows.h>".}
+  proc virtualFree(
+    a: pointer, size: csize_t, kind: uint32
+  ): int32 {.stdcall, importc: "VirtualFree", header: "<windows.h>".}
 
   proc query(p: pointer): MemoryBasicInformation =
     result = MemoryBasicInformation()
@@ -91,7 +95,8 @@ else:
     let a = cast[uint](p)
     for line in lines("/proc/self/maps"):
       let r = line.split(' ')[0].split('-')
-      if fromHex[uint](r[0]) <= a and a < fromHex[uint](r[1]): return true
+      if fromHex[uint](r[0]) <= a and a < fromHex[uint](r[1]):
+        return true
     false
 
 const
@@ -112,7 +117,7 @@ var
   holdMs: Atomic[int]
   replaceSize: Atomic[int]
   setZeroed: Atomic[bool]
-  viewAt: Atomic[uint]  # the view the holder's slot registers (0: none, a fake address)
+  viewAt: Atomic[uint] # the view the holder's slot registers (0: none, a fake address)
   leftAt: Atomic[int64] # `MonoTime` ticks (ns) just before the holder counted out
 
 proc hold(g: MapGuard) {.thread.} =
@@ -123,19 +128,26 @@ proc hold(g: MapGuard) {.thread.} =
   inside.store(true)
   let t0 = getMonoTime()
   let ms = holdMs.load
-  while (if ms >= 0: getMonoTime() - t0 < initDuration(milliseconds = ms) else: not letGo.load):
+  while (
+    if ms >= 0: getMonoTime() - t0 < initDuration(milliseconds = ms)
+    else: not letGo.load
+  )
+  :
     sleep(1)
   let p = cast[pointer](viewAt.load)
   wasView.store(p == nil or isView(p))
   when defined(windows):
     let n = replaceSize.load
-    if n > 0: replace(p, n)
-  if setZeroed.load: setGuardState(g, vsZeroed)
+    if n > 0:
+      replace(p, n)
+  if setZeroed.load:
+    setGuardState(g, vsZeroed)
   leftAt.store(getMonoTime().ticks)
   leaveSlot(g)
 
-proc startHolder(g: MapGuard, ms: int, view: pointer = nil, replaceBytes = 0,
-    zeroed = false) =
+proc startHolder(
+    g: MapGuard, ms: int, view: pointer = nil, replaceBytes = 0, zeroed = false
+) =
   viewAt.store(cast[uint](view))
   inside.store(false)
   letGo.store(false)
@@ -148,7 +160,8 @@ proc startHolder(g: MapGuard, ms: int, view: pointer = nil, replaceBytes = 0,
     doAssert getMonoTime() - t0 < initDuration(seconds = 10), "the holder never came in"
     sleep(1)
 
-proc msSince(t0: MonoTime): float = float((getMonoTime() - t0).inMicroseconds) / 1000
+proc msSince(t0: MonoTime): float =
+  float((getMonoTime() - t0).inMicroseconds) / 1000
 
 proc main*() =
   doAssert mapsTracked, "maps are not tracked on this platform"
@@ -158,8 +171,9 @@ proc main*() =
   let size = int(getFileSize(path))
 
   block the_release_follows_the_state:
-    for (state, want) in [(vsLive, mrUnmap), (vsReplacing, mrLeave), (vsZeroed, mrFree),
-        (vsLost, mrLeave)]:
+    for (state, want) in [
+      (vsLive, mrUnmap), (vsReplacing, mrLeave), (vsZeroed, mrFree), (vsLost, mrLeave)
+    ]:
       let g = guardMap(FakeMap, FakeLen, noFile, false)
       doAssert g != nil
       setGuardState(g, state)
@@ -198,19 +212,24 @@ proc main*() =
       doAssert g != nil, "a mapped view has no slot"
       let p = cast[pointer](s.memory)
       let replaced = defined(windows) and round mod 2 == 1
-      startHolder(g, HoldMs, p, replaceBytes = (if replaced: size else: 0), zeroed = replaced)
+      startHolder(
+        g, HoldMs, p, replaceBytes = (if replaced: size else: 0), zeroed = replaced
+      )
       let t0 = getMonoTime()
       s.close()
       let back = getMonoTime()
       joinThread(holder)
-      let early = leftAt.load - back.ticks # ns the close came back before the holder left
-      doAssert early < 0, "close did not wait for the holder (back " &
-        $(float(early) / 1e6) & " ms before it left)"
+      let early = leftAt.load - back.ticks
+        # ns the close came back before the holder left
+      doAssert early < 0,
+        "close did not wait for the holder (back " & $(float(early) / 1e6) &
+          " ms before it left)"
       let ms = float((back - t0).inMicroseconds) / 1000
       doAssert ms < float(UnguardWaitMs), $ms
       doAssert wasView.load, "the view was released under a holder inside its slot"
       when defined(windows):
-        doAssert query(p).State == MemFree, "round " & $round & ": the range was not released"
+        doAssert query(p).State == MemFree,
+          "round " & $round & ": the range was not released"
       else:
         doAssert not isView(p), "the map was not unmapped"
 
@@ -222,11 +241,15 @@ proc main*() =
         var s = openMemFileSource(path, access = faMapped)
         let p = cast[pointer](s.memory)
         case state
-        of vsZeroed: replace(p, size)
+        of vsZeroed:
+          replace(p, size)
         of vsLost:
           doAssert unmapViewOfFile(p) != 0
-          doAssert virtualAlloc(p, csize_t(size), MemReserve or MemCommit, PageReadWrite) == p
-        else: discard
+          doAssert virtualAlloc(
+            p, csize_t(size), MemReserve or MemCommit, PageReadWrite
+          ) == p
+        else:
+          discard
         setGuardState(s.mapGuard, state)
         s.close()
         let q = query(p)
@@ -251,20 +274,25 @@ proc main*() =
     let t0 = getMonoTime()
     s.close()
     let ms = msSince(t0)
-    doAssert ms >= float(UnguardWaitMs) * 0.9, "close did not wait for the holder (" & $ms &
-      " ms)"
-    doAssert ms < float(UnguardWaitMs) * 5, "close waited without a bound (" & $ms & " ms)"
+    doAssert ms >= float(UnguardWaitMs) * 0.9,
+      "close did not wait for the holder (" & $ms & " ms)"
+    doAssert ms < float(UnguardWaitMs) * 5,
+      "close waited without a bound (" & $ms & " ms)"
     doAssert isView(p), "the view was released under a holder still inside its slot"
     var others: seq[MemFileSource] = @[]
     for _ in 0 ..< 3:
       others.add openMemFileSource(path, access = faMapped)
       doAssert others[^1].mapGuard != g, "the slot of a map left for good was reused"
-    for o in others: o.close()
+    for o in others:
+      o.close()
     letGo.store(true)
     joinThread(holder)
-    when defined(windows): doAssert unmapViewOfFile(p) != 0
-    else: doAssert munmap(p, size) == 0
+    when defined(windows):
+      doAssert unmapViewOfFile(p) != 0
+    else:
+      doAssert munmap(p, size) == 0
 
   echo "tguardviews: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

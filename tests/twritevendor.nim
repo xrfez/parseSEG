@@ -52,56 +52,124 @@ proc makeRec(rev3: bool, version: byte, traces = 3): SegdRecordData =
   ## One channel set of `traces` traces, each with THE#1 and two vendor blocks (Rev 2:
   ## extensions 2 and 3; Rev 3: types 0xB0 and 0xB1), a pattern in every byte.
   let fmt = sd8058
-  var r = SegdRecord(layout: (if rev3: slRev3 else: slRev2), format: some(fmt),
-    revision: SegdRevision(major: (if rev3: 3 else: 2), minor: (if rev3: 0 else: 1)))
-  r.gh1 = SegdGeneralHeader1(fileNumber: 12, formatCode: ord(fmt), year: 26,
-    additionalGhBlocks: (if rev3: 2 else: 1), julianDay: 311, manufacturerCode: 77,
-    baseScanInterval16: (if rev3: 16 else: 32), recordType: 8, recordLength: BcdAllF,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 1, extendedHeaderBlocks: 1)
+  var r = SegdRecord(
+    layout: (if rev3: slRev3 else: slRev2),
+    format: some(fmt),
+    revision: SegdRevision(major: (if rev3: 3 else: 2), minor: (if rev3: 0 else: 1)),
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 12,
+    formatCode: ord(fmt),
+    year: 26,
+    additionalGhBlocks: (if rev3: 2 else: 1),
+    julianDay: 311,
+    manufacturerCode: 77,
+    baseScanInterval16: (if rev3: 16 else: 32),
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+    extendedHeaderBlocks: 1,
+  )
   r.extended = newSeq[byte](32)
-  for i in 0 ..< 32: r.extended[i] = byte(90 + i)
+  for i in 0 ..< 32:
+    r.extended[i] = byte(90 + i)
   r.extended[0 .. 3] = [0x5A'u8, 0, 0, 6]
   r.extended[4] = version
   if rev3:
-    r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 12, revisionMajor: 3,
-      extRecordLength: uint32(1000 * Ns), blockType: 2)
+    r.gh2Rev3 = SegdGeneralHeader2Rev3(
+      extFileNumber: 12,
+      revisionMajor: 3,
+      extRecordLength: uint32(1000 * Ns),
+      blockType: 2,
+    )
     r.gh3 = SegdGeneralHeader3(timeZero: 1474994765504000, blockType: 3)
-    r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[
-      SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1, channelType: 0x10,
-        endTime: int32(1000 * Ns), numSamples: uint32(Ns), descaleMultiplier: 0.25,
-        channelsInSet: uint32(traces), samplingInterval: 1000, traceHeaderExtensions: 3,
-        blockType1: 0x30, blockType2: 0x31, blockType3: 0x32)])]
+    r.scanTypes = @[
+      SegdScanType(
+        layout: slRev3,
+        descriptorsRev3: @[
+          SegdChannelSetDescriptorRev3(
+            scanTypeNumber: 1,
+            channelSetNumber: 1,
+            channelType: 0x10,
+            endTime: int32(1000 * Ns),
+            numSamples: uint32(Ns),
+            descaleMultiplier: 0.25,
+            channelsInSet: uint32(traces),
+            samplingInterval: 1000,
+            traceHeaderExtensions: 3,
+            blockType1: 0x30,
+            blockType2: 0x31,
+            blockType3: 0x32,
+          )
+        ],
+      )
+    ]
   else:
-    r.gh2 = some SegdGeneralHeader2(extFileNumber: 12, revisionMajor: 2, revisionMinor: 1,
-      extRecordLength: uint32(2 * Ns), blockNumber: 2)
-    r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[
-      SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, endTime: uint16(Ns),
-        channelCount: traces, channelType: 1, traceHeaderExtensions: 3)])]
+    r.gh2 = some SegdGeneralHeader2(
+      extFileNumber: 12,
+      revisionMajor: 2,
+      revisionMinor: 1,
+      extRecordLength: uint32(2 * Ns),
+      blockNumber: 2,
+    )
+    r.scanTypes = @[
+      SegdScanType(
+        layout: slRev2,
+        descriptors: @[
+          SegdChannelSetDescriptor(
+            scanTypeNumber: 1,
+            channelSetNumber: 1,
+            endTime: uint16(Ns),
+            channelCount: traces,
+            channelType: 1,
+            traceHeaderExtensions: 3,
+          )
+        ],
+      )
+    ]
   r.traceCount = traces
   var all: seq[SegdTrace]
   for k in 0 ..< traces:
     var t = SegdTrace(layout: r.layout, index: k, numSamples: Ns)
-    t.header = SegdTraceHeader(fileNumber: 12, scanTypeNumber: 1, channelSetNumber: 1,
-      traceNumber: k + 1, traceHeaderExtensions: 3'u8)
+    t.header = SegdTraceHeader(
+      fileNumber: 12,
+      scanTypeNumber: 1,
+      channelSetNumber: 1,
+      traceNumber: k + 1,
+      traceHeaderExtensions: 3'u8,
+    )
     if rev3:
-      t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(receiverLineNumber: 7,
-        receiverPointNumber: int32(100 + k), numSamples: uint32(Ns), sensorType: 2,
-        groupIndex: 1, blockType: 0x40)
+      t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(
+        receiverLineNumber: 7,
+        receiverPointNumber: int32(100 + k),
+        numSamples: uint32(Ns),
+        sensorType: 2,
+        groupIndex: 1,
+        blockType: 0x40,
+      )
     else:
-      t.ext1 = some SegdTraceHeaderExt1(receiverLineNumber: 2000,
-        receiverPointNumber: int32(100 + k), receiverPointIndex: 1,
-        samplesPerTrace: uint32(Ns), sensorType: 2)
+      t.ext1 = some SegdTraceHeaderExt1(
+        receiverLineNumber: 2000,
+        receiverPointNumber: int32(100 + k),
+        receiverPointIndex: 1,
+        samplesPerTrace: uint32(Ns),
+        sensorType: 2,
+      )
     t.extensions = newSeq[byte](64)
-    for i in 0 ..< 64: t.extensions[i] = byte(31 * k + 3 * i + 1)
+    for i in 0 ..< 64:
+      t.extensions[i] = byte(31 * k + 3 * i + 1)
     if rev3:
       t.extensions[31] = 0xB0
       t.extensions[63] = 0xB1
     var vals = newSeq[float64](Ns)
-    for i in 0 ..< Ns: vals[i] = float64((i * (k + 2)) mod 11 - 5) * 0.125
+    for i in 0 ..< Ns:
+      vals[i] = float64((i * (k + 2)) mod 11 - 5) * 0.125
     t.samples = newSeq[byte](dataBytes(fmt, Ns))
     encodeSamples(fmt, vals, t.samples)
     all.add t
-  if rev3: computeRev3Sizes(r, all)
+  if rev3:
+    computeRev3Sizes(r, all)
   result.record = r
   result.traces = all
 
@@ -115,9 +183,17 @@ proc blocks(g: SeismicFile, trace: int): seq[seq[byte]] =
 proc decodeA(g: SeismicFile, reg: VendorRegistry, trace: int, rev3: bool): VendorBlock =
   let rec = g.index.segdRecords[g.traceEntry(trace).record]
   let ctx = vendorContext(rec, true)
-  let area = if rev3: VendorArea(kind: vtBlock, blockIndex: -1, blockType: 0xB0,
-      where: "traceHeader", extIndex: -1)
-    else: VendorArea(kind: vtTraceExt, blockIndex: -1, blockType: -1, extIndex: 2)
+  let area =
+    if rev3:
+      VendorArea(
+        kind: vtBlock,
+        blockIndex: -1,
+        blockType: 0xB0,
+        where: "traceHeader",
+        extIndex: -1,
+      )
+    else:
+      VendorArea(kind: vtTraceExt, blockIndex: -1, blockType: -1, extIndex: 2)
   var log: DiagLog
   let r = reg.decode(ctx, area, g.blocks(trace)[0], log)
   doAssert r.isSome, "block A of trace " & $trace & " is not decoded"
@@ -125,7 +201,8 @@ proc decodeA(g: SeismicFile, reg: VendorRegistry, trace: int, rev3: bool): Vendo
 
 func sameOutside(a, b: openArray[byte], skip: Slice[int]): bool =
   for i in 0 ..< a.len:
-    if a[i] != b[i] and i notin skip: return false
+    if a[i] != b[i] and i notin skip:
+      return false
   true
 
 proc runCase(rev3: bool) =
@@ -145,8 +222,10 @@ proc runCase(rev3: bool) =
     let b = tmp / "b.sgd"
     for (p, maps) in [(a, false), (b, true)]:
       var w = openSeismicWriter(p, f)
-      if maps: w.useVendorMaps(reg)
-      for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+      if maps:
+        w.useVendorMaps(reg)
+      for i in 0 ..< f.len:
+        w.writeTrace(f, i, x, i)
       doAssert not w.close().isFatal
     doAssert readFile(a) == readFile(b)
     doAssert readFile(a) == readFile(src), "a like copy differs from its source"
@@ -165,15 +244,25 @@ proc runCase(rev3: bool) =
     var w = openSeismicWriter(dst, f)
     w.useVendorMaps(reg)
     w.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.time", Big)])
-    w.writeTrace(f, 1, x, 1, overrides = [headerOverride("vendor.time", -Big),
-      headerOverride("vendor.serial", 4_000_000_000'i64),
-      headerOverride("vendor.gain", 1.5), headerOverride("trace.traceNumber", 9)])
+    w.writeTrace(
+      f,
+      1,
+      x,
+      1,
+      overrides = [
+        headerOverride("vendor.time", -Big),
+        headerOverride("vendor.serial", 4_000_000_000'i64),
+        headerOverride("vendor.gain", 1.5),
+        headerOverride("trace.traceNumber", 9),
+      ],
+    )
     w.writeTrace(f, 2, x, 2)
     doAssert not w.close().isFatal
     var g = openSeismic(dst)
     doAssert not g.log.isFatal, $g.log
     doAssert g.decodeA(reg, 0, rev3)["time"].intVal == Big
-    doAssert g.decodeA(reg, 0, rev3)["serial"].intVal == f.decodeA(reg, 0, rev3)["serial"].intVal
+    doAssert g.decodeA(reg, 0, rev3)["serial"].intVal ==
+      f.decodeA(reg, 0, rev3)["serial"].intVal
     doAssert g.decodeA(reg, 1, rev3)["time"].intVal == -Big
     doAssert g.decodeA(reg, 1, rev3)["serial"].intVal == 4_000_000_000'i64
     doAssert g.decodeA(reg, 1, rev3)["gain"].floatVal == 1.5
@@ -187,8 +276,14 @@ proc runCase(rev3: bool) =
     var w = openSeismicWriter(dst, f)
     w.useVendorMaps(reg)
     w.startSubset(f, [1, 2], SubsetPatch(fileNumber: 33))
-    w.writeTrace(f, 1, x, 1, overrides = [headerOverride("vendor.time", Big),
-      headerOverride("vendor.gain", -2)])
+    w.writeTrace(
+      f,
+      1,
+      x,
+      1,
+      overrides =
+        [headerOverride("vendor.time", Big), headerOverride("vendor.gain", -2)],
+    )
     w.writeTrace(f, 2, x, 2, overrides = [headerOverride("vendor.time", 5)])
     doAssert not w.close().isFatal
     var g = openSeismic(dst)
@@ -197,7 +292,8 @@ proc runCase(rev3: bool) =
     doAssert g.decodeA(reg, 0, rev3)["gain"].floatVal == -2.0
     doAssert g.decodeA(reg, 1, rev3)["time"].intVal == 5
     doAssert g.blocks(0)[1] == f.blocks(1)[1] and g.blocks(1)[1] == f.blocks(2)[1]
-    doAssert g.decodeA(reg, 0, rev3)["serial"].intVal == f.decodeA(reg, 1, rev3)["serial"].intVal
+    doAssert g.decodeA(reg, 0, rev3)["serial"].intVal ==
+      f.decodeA(reg, 1, rev3)["serial"].intVal
     doAssert sameOutside(g.blocks(1)[0], f.blocks(2)[0], timeSpan)
 
   block refusals_write_nothing:
@@ -227,24 +323,40 @@ proc runCase(rev3: bool) =
     var w = openSeismicWriter(dst, f)
     w.useVendorMaps(reg)
     doAssertRaises(ValueError):
-      w.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.gain", 3.0),
-        headerOverride("vendor.serial", -5)])
-    doAssertRaises(ValueError): # text for a number
+      w.writeTrace(
+        f,
+        0,
+        x,
+        0,
+        overrides =
+          [headerOverride("vendor.gain", 3.0), headerOverride("vendor.serial", -5)],
+      )
+    doAssertRaises( # text for a number
+      ValueError
+    ):
       w.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.gain", "abc")])
-    for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, x, i)
     doAssert not w.close().isFatal
     doAssert readFile(dst) == readFile(src)
     # No maps set.
     var n = openSeismicWriter(tmp / "nomaps.sgd", f)
     doAssertRaises(ValueError):
       n.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.time", 1)])
-    doAssertRaises(ValueError): # the other blocks' fields are still checked
+    doAssertRaises( # the other blocks' fields are still checked
+      ValueError
+    ):
       n.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.", 1)])
     n.useVendorMaps(reg)
     n.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.time", 1)])
 
-proc refusedWith(w: var SeismicWriter, f: SeismicFile, x: Tensor[float32],
-    patch: SubsetPatch, part: string) =
+proc refusedWith(
+    w: var SeismicWriter,
+    f: SeismicFile,
+    x: Tensor[float32],
+    patch: SubsetPatch,
+    part: string,
+) =
   ## The patch is refused, at `startSubset` or at the first trace, with `part` in the message.
   var msg = ""
   try:
@@ -258,36 +370,70 @@ proc refusedWith(w: var SeismicWriter, f: SeismicFile, x: Tensor[float32],
 proc skewRec(n1, n2, seed: int): SegdRecordData =
   ## Rev 2, one scan type of two sets of `n1` and `n2` traces, one skew block from `seed`.
   let fmt = sd8058
-  var r = SegdRecord(layout: slRev2, format: some(fmt), revision: SegdRevision(major: 2, minor: 1))
-  r.gh1 = SegdGeneralHeader1(fileNumber: 12, formatCode: ord(fmt), year: 26,
-    additionalGhBlocks: 1, julianDay: 311, manufacturerCode: 9, baseScanInterval16: 32,
-    recordType: 8, recordLength: BcdAllF, scanTypesPerRecord: 1, channelSetsPerScanType: 2,
-    skewBlocks: 1)
-  r.gh2 = some SegdGeneralHeader2(extFileNumber: 12, revisionMajor: 2, revisionMinor: 1,
-    extRecordLength: uint32(2 * Ns), blockNumber: 2)
+  var r = SegdRecord(
+    layout: slRev2, format: some(fmt), revision: SegdRevision(major: 2, minor: 1)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 12,
+    formatCode: ord(fmt),
+    year: 26,
+    additionalGhBlocks: 1,
+    julianDay: 311,
+    manufacturerCode: 9,
+    baseScanInterval16: 32,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 2,
+    skewBlocks: 1,
+  )
+  r.gh2 = some SegdGeneralHeader2(
+    extFileNumber: 12,
+    revisionMajor: 2,
+    revisionMinor: 1,
+    extRecordLength: uint32(2 * Ns),
+    blockNumber: 2,
+  )
   var sets: seq[SegdChannelSetDescriptor]
   for k in 1 .. 2:
-    sets.add SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: k,
-      endTime: uint16(Ns), channelCount: (if k == 1: n1 else: n2), channelType: 1,
-      traceHeaderExtensions: 1, arrayForming: 1)
+    sets.add SegdChannelSetDescriptor(
+      scanTypeNumber: 1,
+      channelSetNumber: k,
+      endTime: uint16(Ns),
+      channelCount: (if k == 1: n1 else: n2),
+      channelType: 1,
+      traceHeaderExtensions: 1,
+      arrayForming: 1,
+    )
   var skew = newSeq[byte](32)
-  for i in 0 ..< 32: skew[i] = byte(seed + i)
+  for i in 0 ..< 32:
+    skew[i] = byte(seed + i)
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: sets, skew: skew)]
   r.traceCount = n1 + n2
   for k in 0 ..< n1 + n2:
     var t = SegdTrace(layout: slRev2, index: k, numSamples: Ns)
-    t.header = SegdTraceHeader(fileNumber: 12, scanTypeNumber: 1,
-      channelSetNumber: (if k < n1: 1 else: 2), traceNumber: (if k < n1: k + 1 else: k - n1 + 1),
-      traceHeaderExtensions: 1'u8)
-    t.ext1 = some SegdTraceHeaderExt1(receiverLineNumber: 2000, receiverPointNumber: int32(k),
-      receiverPointIndex: 1, samplesPerTrace: uint32(Ns), sensorType: 2)
+    t.header = SegdTraceHeader(
+      fileNumber: 12,
+      scanTypeNumber: 1,
+      channelSetNumber: (if k < n1: 1 else: 2),
+      traceNumber: (if k < n1: k + 1 else: k - n1 + 1),
+      traceHeaderExtensions: 1'u8,
+    )
+    t.ext1 = some SegdTraceHeaderExt1(
+      receiverLineNumber: 2000,
+      receiverPointNumber: int32(k),
+      receiverPointIndex: 1,
+      samplesPerTrace: uint32(Ns),
+      sensorType: 2,
+    )
     t.samples = newSeq[byte](dataBytes(fmt, Ns))
     result.traces.add t
   result.record = r
 
 proc firstDifference(a, b: openArray[byte]): int =
   for i in 0 ..< a.len:
-    if a[i] != b[i]: return i
+    if a[i] != b[i]:
+      return i
   -1
 
 proc mapOf(kind3: bool, cond: string): string =
@@ -326,29 +472,47 @@ proc main*() =
     let tmp = scratchDir("parseseg_twritevendor_patch")
     var d = makeRec(true, 3)
     for t in d.traces.mitems:
-      t.extensions[0 ..< 32] = @(SegdTimestampHeader(timeZeroOfData: 777, blockType: 0x42).encoded)
+      t.extensions[0 ..< 32] =
+        @(SegdTimestampHeader(timeZeroOfData: 777, blockType: 0x42).encoded)
     let src3 = tmp / "src3.sgd"
     put(src3, SegdData(records: @[d]))
     var f3 = openSeismic(src3)
     let x3 = f3.readTraces(0 ..< f3.len, float32)
     var w3 = openSeismicWriter(tmp / "o3.sgd", f3)
     doAssertRaises(ValueError):
-      w3.writeTrace(f3, 0, x3, 0, overrides = [headerOverride("timestamp.blockType", 0x41)])
-    w3.writeTrace(f3, 0, x3, 0, overrides = [headerOverride("timestamp.timeZeroOfData", 5)])
+      w3.writeTrace(
+        f3, 0, x3, 0, overrides = [headerOverride("timestamp.blockType", 0x41)]
+      )
+    w3.writeTrace(
+      f3, 0, x3, 0, overrides = [headerOverride("timestamp.timeZeroOfData", 5)]
+    )
     w3.abandonRecord()
     let src2 = tmp / "src2.sgd"
     put(src2, SegdData(records: @[makeRec(false, 3)]))
     var f2 = openSeismic(src2)
     let x2 = f2.readTraces(0 ..< f2.len, float32)
     var w2 = openSeismicWriter(tmp / "o2.sgd", f2)
-    for name in ["gh1.fileNumber", "gh1.year", "gh1.julianDay", "gh1.hour", "gh1.minute",
-        "gh1.second"]:
-      w2.refusedWith(f2, x2, SubsetPatch(headers: @[headerOverride(name, 3)]),
-        "SubsetPatch.fileNumber")
-    w2.refusedWith(f2, x2,
-      SubsetPatch(headers: @[headerOverride("gh99999999999999999999.sourceSetNumber", 3)]),
-      "the record fields are gh1")
-    w2.refusedWith(f2, x2, SubsetPatch(headers: @[headerOverride("gh3.nosuch", 3)]), "nosuch")
+    for name in [
+      "gh1.fileNumber", "gh1.year", "gh1.julianDay", "gh1.hour", "gh1.minute",
+      "gh1.second",
+    ]:
+      w2.refusedWith(
+        f2,
+        x2,
+        SubsetPatch(headers: @[headerOverride(name, 3)]),
+        "SubsetPatch.fileNumber",
+      )
+    w2.refusedWith(
+      f2,
+      x2,
+      SubsetPatch(
+        headers: @[headerOverride("gh99999999999999999999.sourceSetNumber", 3)]
+      ),
+      "the record fields are gh1",
+    )
+    w2.refusedWith(
+      f2, x2, SubsetPatch(headers: @[headerOverride("gh3.nosuch", 3)]), "nosuch"
+    )
 
   block value_that_does_not_fit_is_not_tried_later:
     # Seen failing: `vendor.x` of 300 (u8 in the first block, u16 in the second) was
@@ -360,13 +524,21 @@ proc main*() =
       put(src, SegdData(records: @[makeRec(rev3, 3)]))
       var f = openSeismic(src)
       let x = f.readTraces(0 ..< f.len, float32)
-      let head = if rev3: "(target (kind block) (type 0xB0) (where traceHeader) (name a)"
-        else: "(target (kind traceExt) (extension 2) (name a)"
-      let tail = if rev3: "(target (kind block) (type 0xB1) (where traceHeader) (name b)"
-        else: "(target (kind traceExt) (extension 3) (name b)"
-      let reg = regOf("(.nif27)\n(vendormap \"fit\" (match (format segd) (manufacturer 77))\n" &
-        head & " (field x (at 1) (enc u8) (sentinel 0xFF)))\n" &
-        tail & " (field x (at 1) (enc u16))))")
+      let head =
+        if rev3:
+          "(target (kind block) (type 0xB0) (where traceHeader) (name a)"
+        else:
+          "(target (kind traceExt) (extension 2) (name a)"
+      let tail =
+        if rev3:
+          "(target (kind block) (type 0xB1) (where traceHeader) (name b)"
+        else:
+          "(target (kind traceExt) (extension 3) (name b)"
+      let reg = regOf(
+        "(.nif27)\n(vendormap \"fit\" (match (format segd) (manufacturer 77))\n" & head &
+          " (field x (at 1) (enc u8) (sentinel 0xFF)))\n" & tail &
+          " (field x (at 1) (enc u16))))"
+      )
       var w = openSeismicWriter(tmp / "o.sgd", f)
       w.useVendorMaps(reg)
       for v in [300'i64, 255, -1]:
@@ -375,7 +547,8 @@ proc main*() =
       doAssertRaises(ValueError):
         w.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.x", "ab")])
       w.writeTrace(f, 0, x, 0, overrides = [headerOverride("vendor.x", 200)])
-      for i in 1 .. 2: w.writeTrace(f, i, x, i)
+      for i in 1 .. 2:
+        w.writeTrace(f, i, x, i)
       doAssert not w.close().isFatal
       let g = openSeismic(tmp / "o.sgd")
       doAssert g.blocks(0)[0][0] == 200
@@ -399,18 +572,37 @@ proc main*() =
     # The matched byte: the one after the last 2 bytes that never change.
     let mAt = block:
       var q = 0
-      while q in [setAt, fileAt]: inc q
+      while q in [setAt, fileAt]:
+        inc q
       q
     let match = fmt"(match (at {mAt + 1}) (bytes {eA[mAt]}))"
     for (cond, patch, ok) in [
-        (fmt"(record generalHeader {match} (byte {setAt + 1})) (is 1)",
-          SubsetPatch(headers: @[headerOverride("gh3.sourceSetNumber", 2)]), false),
-        (fmt"(record generalHeader {match} (byte {setAt + 1})) (is 2)",
-          SubsetPatch(headers: @[headerOverride("gh3.sourceSetNumber", 2)]), true),
-        (fmt"(record generalHeader {match} (byte {setAt + 1})) (is 1)", SubsetPatch(), true),
-        (fmt"(record generalHeader {match} (byte {fileAt + 1})) (is 33)",
-          SubsetPatch(fileNumber: 33), true),
-        (fmt"(record generalHeader {match} (byte {fileAt + 1})) (is 33)", SubsetPatch(), false)]:
+      (
+        fmt"(record generalHeader {match} (byte {setAt + 1})) (is 1)",
+        SubsetPatch(headers: @[headerOverride("gh3.sourceSetNumber", 2)]),
+        false,
+      ),
+      (
+        fmt"(record generalHeader {match} (byte {setAt + 1})) (is 2)",
+        SubsetPatch(headers: @[headerOverride("gh3.sourceSetNumber", 2)]),
+        true,
+      ),
+      (
+        fmt"(record generalHeader {match} (byte {setAt + 1})) (is 1)",
+        SubsetPatch(),
+        true,
+      ),
+      (
+        fmt"(record generalHeader {match} (byte {fileAt + 1})) (is 33)",
+        SubsetPatch(fileNumber: 33),
+        true,
+      ),
+      (
+        fmt"(record generalHeader {match} (byte {fileAt + 1})) (is 33)",
+        SubsetPatch(),
+        false,
+      ),
+    ]:
       let src = tmp / "src.sgd"
       put(src, SegdData(records: @[makeRec(false, 3)]))
       var d = makeRec(false, 3)
@@ -445,12 +637,14 @@ proc main*() =
     var fa = openSeismic(pa)
     var w = openSeismicWriter(tmp / "o.sgd", fa)
     w.startSubset(fa, [1, 4])
-    for k in [1, 4]: w.writeTrace(fa, k, newSeq[float32](Ns))
+    for k in [1, 4]:
+      w.writeTrace(fa, k, newSeq[float32](Ns))
     fa.close()
     put(pa, SegdData(records: @[skewRec(1, 5, 30)]))
     var fb = openSeismic(pa)
     w.startSubset(fb, [0, 2, 5])
-    for k in [0, 2, 5]: w.writeTrace(fb, k, newSeq[float32](Ns))
+    for k in [0, 2, 5]:
+      w.writeTrace(fb, k, newSeq[float32](Ns))
     doAssert not w.close().isFatal
     let g = openSeismic(tmp / "o.sgd")
     let sk = g.index.segdRecords[1].scanTypes[0].skew
@@ -460,13 +654,16 @@ proc main*() =
   block vendor_maps_need_a_like_segd_writer:
     let tmp = scratchDir("parseseg_twritevendor_kinds")
     var w = openSeismicWriter(tmp / "k.sgy", SegyOutputOptions())
-    doAssertRaises(ValueError): w.useVendorMaps(regOf(Rev2Map))
+    doAssertRaises(ValueError):
+      w.useVendorMaps(regOf(Rev2Map))
     let src = tmp / "src.sgd"
     put(src, SegdData(records: @[makeRec(false, 3)]))
     var f = openSeismic(src)
     var v = openSeismicWriter(tmp / "v.sgd", f)
     v.useVendorMaps(regOf(Rev2Map))
     discard v.close()
-    doAssertRaises(ValueError): v.useVendorMaps(regOf(Rev2Map))
+    doAssertRaises(ValueError):
+      v.useVendorMaps(regOf(Rev2Map))
 
-when isMainModule: main()
+when isMainModule:
+  main()

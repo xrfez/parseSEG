@@ -75,7 +75,8 @@ import ../private/segykeys
 import ./keytypes
 export keytypes
 
-func isSourceBlock(t: uint8): bool {.inline.} = t in {0x15'u8..0x19'u8, 0x1F'u8}
+func isSourceBlock(t: uint8): bool {.inline.} =
+  t in {0x15'u8 .. 0x19'u8, 0x1F'u8}
 
 proc traceKeys*(gr: GeometryReader, t: SegyTrace): TraceKeys =
   ## The keys of a SEG-Y trace, resolved through its file's layout
@@ -83,13 +84,15 @@ proc traceKeys*(gr: GeometryReader, t: SegyTrace): TraceKeys =
   withRawHeaders(gr.planOrder, t, h):
     result = segyKeys(gr, h)
 
-func finite(x: float64): bool {.inline.} = not x.isNaN and x != Inf and x != -Inf
+func finite(x: float64): bool {.inline.} =
+  not x.isNaN and x != Inf and x != -Inf
 
 proc positionOf(area: openArray[byte], at: int, x, y, z: var float64): bool =
   # The first usable tuple of the 96-byte Position block at `at`: valid,
   # not of bad quality (3), with finite coordinates 1-2 (coordinate 3 may be
   # +Inf for a 2-D CRS). Coordinates are kept in the CRS's axis order.
-  if at + 96 > area.len or area[at + 63] != 0x51 or area[at + 95] != 0x52: return false
+  if at + 96 > area.len or area[at + 63] != 0x51 or area[at + 95] != 0x52:
+    return false
   let p = decodeBlock[SegdPositionBlock](area.toOpenArray(at, at + 95))
   template use(c1, c2, c3: float64, valid, quality: uint8) =
     if valid == 1 and quality != 3 and finite(c1) and finite(c2):
@@ -97,12 +100,18 @@ proc positionOf(area: openArray[byte], at: int, x, y, z: var float64): bool =
       y = c2
       z = if finite(c3): c3 else: NaN
       return true
-  use(p.tuple1Coord1, p.tuple1Coord2, p.tuple1Coord3, p.position1Valid, p.position1Quality)
-  use(p.tuple2Coord1, p.tuple2Coord2, p.tuple2Coord3, p.position2Valid, p.position2Quality)
+
+  use(
+    p.tuple1Coord1, p.tuple1Coord2, p.tuple1Coord3, p.position1Valid, p.position1Quality
+  )
+  use(
+    p.tuple2Coord1, p.tuple2Coord2, p.tuple2Coord3, p.position2Valid, p.position2Quality
+  )
   false
 
-proc positionsFrom(area: openArray[byte], k: var TraceKeys, generalArea: bool,
-    srcAt: int) =
+proc positionsFrom(
+    area: openArray[byte], k: var TraceKeys, generalArea: bool, srcAt: int
+) =
   # A Position block describes the block it follows: after a source
   # description it is that source's, after a measurement block (0x61) it is
   # the measurement's (ignored), otherwise in a trace header it is the
@@ -127,8 +136,10 @@ proc positionsFrom(area: openArray[byte], k: var TraceKeys, generalArea: bool,
           if (selected or srcAt < 0) and not k.hasSourceXY:
             (k.srcX, k.srcY, k.srcZ) = (x, y, z)
         elif generalArea:
-          if not k.hasSourceXY: (k.srcX, k.srcY, k.srcZ) = (x, y, z)
-        elif not k.hasReceiverXY: (k.rcvX, k.rcvY, k.rcvZ) = (x, y, z)
+          if not k.hasSourceXY:
+            (k.srcX, k.srcY, k.srcZ) = (x, y, z)
+        elif not k.hasReceiverXY:
+          (k.rcvX, k.rcvY, k.rcvZ) = (x, y, z)
     elif bt notin {0x51'u8, 0x52'u8, 0x56'u8, 0x20'u8, 0x1A'u8, 0x21'u8}:
       # Position parts, relative positions, and a source's Additional Source
       # Info / Aux Channel Reference blocks (§6.5: they sit between the
@@ -149,7 +160,8 @@ func sourceFrom(area: openArray[byte], k: var TraceKeys): int =
   result = -1
   for at, bt in blocks(area):
     if isSourceBlock(bt):
-      let s = decodeBlock[SegdSourceDescription](area.toOpenArray(at, at + SegdBlockSize - 1))
+      let s =
+        decodeBlock[SegdSourceDescription](area.toOpenArray(at, at + SegdBlockSize - 1))
       if isStation(s.sourceLineNumber, s.sourcePointNumber):
         k.srcLine = s.sourceLineNumber
         k.srcPoint = s.sourcePointNumber
@@ -158,7 +170,9 @@ func sourceFrom(area: openArray[byte], k: var TraceKeys): int =
 
 const TimestampBlockType = 0x42'u8
 
-func traceShotTime*(area: openArray[byte], recordZero: int64): Option[int64] {.raises: [].} =
+func traceShotTime*(
+    area: openArray[byte], recordZero: int64
+): Option[int64] {.raises: [].} =
   ## The shot time stated by a Rev 3 trace's own extensions, in microseconds
   ## in the file's time scale. Requires a Timestamp and usable Additional Source
   ## Info. Zero source time means record zero only in the trace's named source group.
@@ -172,7 +186,8 @@ func traceShotTime*(area: openArray[byte], recordZero: int64): Option[int64] {.r
           namedSource = at == srcAt
         elif bt in {0x20'u8, 0x1A'u8}:
           let info = decodeBlock[SegdAdditionalSourceInfo](
-            area.toOpenArray(at, at + SegdBlockSize - 1))
+            area.toOpenArray(at, at + SegdBlockSize - 1)
+          )
           if info.time != 0:
             return some(info.time)
           if namedSource:
@@ -184,19 +199,26 @@ func sinceUs(stamp, reference: int64, correction: float64): float64 =
   float64(stamp div 1_000_000 - reference div 1_000_000) * 1e6 +
     float64(stamp mod 1_000_000 - reference mod 1_000_000) + correction
 
-func stampTiming(t: SegdTrace, at: int,
-    intervalUs: float64): tuple[stamp: int64, correctionUs: float64] =
+func stampTiming(
+    t: SegdTrace, at: int, intervalUs: float64
+): tuple[stamp: int64, correctionUs: float64] =
   # The Timestamp block at `at` of the trace's extensions, and what the first
   # timing word and the sample skew add to it for sample 0.
-  let header = decodeBlock[SegdTimestampHeader](t.extensions.toOpenArray(at,
-    at + SegdBlockSize - 1))
+  let header = decodeBlock[SegdTimestampHeader](
+    t.extensions.toOpenArray(at, at + SegdBlockSize - 1)
+  )
   # The header decoder uses the unsigned Rev 1/2 layout. Rev 3 uses i16.u8.
   var wordMs = t.header.firstTimingWord
-  if wordMs >= 32768.0: wordMs -= 65536.0
-  (header.timeZeroOfData, wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0)
+  if wordMs >= 32768.0:
+    wordMs -= 65536.0
+  (
+    header.timeZeroOfData,
+    wordMs * 1000.0 + float64(t.header.sampleSkew) * intervalUs / 256.0,
+  )
 
-func stampedShot(rec: SegdRecord, t: SegdTrace, stamp: int64,
-    correctionUs: float64): Option[int64] =
+func stampedShot(
+    rec: SegdRecord, t: SegdTrace, stamp: int64, correctionUs: float64
+): Option[int64] =
   # The shot of a stamped trace whose channel set starts at 0: the one its own
   # header states, else the record's time zero when sample 0 is that instant.
   result = traceShotTime(t.extensions, rec.gh3.timeZero)
@@ -205,16 +227,22 @@ func stampedShot(rec: SegdRecord, t: SegdTrace, stamp: int64,
 
 proc noteSegdTime(rec: SegdRecord, t: SegdTrace, k: var TraceKeys) =
   var at = -1
-  if rec.isRev3: at = findBlock(t.extensions, TimestampBlockType)
+  if rec.isRev3:
+    at = findBlock(t.extensions, TimestampBlockType)
   if at >= 0:
     let intervalUs = if k.intervalUs.isNaN: rec.baseScanIntervalUs else: k.intervalUs
     let (stamp, correction) = stampTiming(t, at, intervalUs)
     if k.t0Ms == 0.0:
       let shot = stampedShot(rec, t, stamp, correction)
-      k.t0Ms = if shot.isSome: sinceUs(stamp, shot.get, correction) / 1000.0 else: NaN
+      k.t0Ms =
+        if shot.isSome:
+          sinceUs(stamp, shot.get, correction) / 1000.0
+        else:
+          NaN
     if rec.gh3.relativeTimeMode != 1:
       let whole = int64(round(correction))
-      let corrected = clamp(stamp, low(int64) - min(whole, 0), high(int64) - max(whole, 0)) + whole
+      let corrected =
+        clamp(stamp, low(int64) - min(whole, 0), high(int64) - max(whole, 0)) + whole
       let utcUs = gpsUsToUtcUs(corrected)
       if utcUs notin [low(int64), high(int64)]:
         k.time = timestampToUnix(corrected) + (correction - float64(whole)) / 1e6
@@ -229,13 +257,19 @@ proc noteSegdTime(rec: SegdRecord, t: SegdTrace, k: var TraceKeys) =
 
 func knownSet(rec: SegdRecord, t: SegdTrace): bool =
   # The trace's channel set is one of the record's descriptors.
-  if t.channelSet < 0 or t.scanType < 0 or t.scanType >= rec.scanTypes.len: return false
-  template s: untyped = rec.scanTypes[t.scanType]
-  case s.layout
-  of slRev2: t.channelSet < s.descriptors.len
-  of slRev3: t.channelSet < s.descriptorsRev3.len
+  if t.channelSet < 0 or t.scanType < 0 or t.scanType >= rec.scanTypes.len:
+    return false
+  template s(): untyped =
+    rec.scanTypes[t.scanType]
 
-const StandardDeadEdits = {1'u8, 2'u8} ## Trace edit codes that mean zeroed in every file.
+  case s.layout
+  of slRev2:
+    t.channelSet < s.descriptors.len
+  of slRev3:
+    t.channelSet < s.descriptorsRev3.len
+
+const StandardDeadEdits = {1'u8, 2'u8}
+  ## Trace edit codes that mean zeroed in every file.
 
 func traceStartUs*(rec: SegdRecord, t: SegdTrace): float64 =
   ## The start time, in microseconds after the trace's shot, that a channel set
@@ -250,7 +284,11 @@ func traceStartUs*(rec: SegdRecord, t: SegdTrace): float64 =
       if at >= 0:
         let (stamp, correction) = stampTiming(t, at, rec.sampleIntervalUs(t))
         let shot = stampedShot(rec, t, stamp, correction)
-        result = if shot.isSome: sinceUs(stamp, shot.get, 0.0) else: NaN
+        result =
+          if shot.isSome:
+            sinceUs(stamp, shot.get, 0.0)
+          else:
+            NaN
   else:
     result = NaN
 
@@ -263,10 +301,14 @@ func segdStatus*(rec: SegdRecord, t: SegdTrace): TraceStatus =
   let known = knownSet(rec, t)
   if known:
     let ct = rec.channelType(t.scanType, t.channelSet)
-    if not (if rec.isRev3: ct in [0x10, 0x11] else: ct == 1): return tsAuxiliary
-  if t.header.traceEdit in StandardDeadEdits or t.header.traceEdit in rec.deadTraceEdits: tsDead
-  elif known: tsLive
-  else: tsUnknown
+    if not (if rec.isRev3: ct in [0x10, 0x11] else: ct == 1):
+      return tsAuxiliary
+  if t.header.traceEdit in StandardDeadEdits or t.header.traceEdit in rec.deadTraceEdits:
+    tsDead
+  elif known:
+    tsLive
+  else:
+    tsUnknown
 
 proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
   ## The keys of a SEG-D trace in record `rec`. The delay is the channel
@@ -281,11 +323,16 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
   elif t.channelSet < 0:
     result.intervalUs = rec.baseScanIntervalUs # as `sampleIntervalUs` without a set
   result.status = segdStatus(rec, t)
-  if t.header.traceNumber != BcdAllF: result.channel = float64(t.header.traceNumber)
+  if t.header.traceNumber != BcdAllF:
+    result.channel = float64(t.header.traceNumber)
   if rec.isRev3:
     let srcInTrace = sourceFrom(t.extensions, result)
     noteSegdTime(rec, t, result)
-    let srcAt = if srcInTrace >= 0: srcInTrace else: sourceFrom(rec.generalBlocks, result)
+    let srcAt =
+      if srcInTrace >= 0:
+        srcInTrace
+      else:
+        sourceFrom(rec.generalBlocks, result)
     if t.ext1Rev3.isSome:
       let e = t.ext1Rev3.get
       if isStation(e.receiverLine, e.receiverPoint):
@@ -297,10 +344,18 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
       result.channel = float64(traceNumber(t.header, e))
       result.sensorType = e.sensorType
       result.component = if e.groupIndex != 0: e.groupIndex else: e.sensorType
-    positionsFrom(t.extensions, result, generalArea = false,
-      srcAt = if srcInTrace >= 0: srcInTrace else: -1)
-    positionsFrom(rec.generalBlocks, result, generalArea = true,
-      srcAt = if srcInTrace >= 0: -1 else: srcAt)
+    positionsFrom(
+      t.extensions,
+      result,
+      generalArea = false,
+      srcAt = if srcInTrace >= 0: srcInTrace else: -1,
+    )
+    positionsFrom(
+      rec.generalBlocks,
+      result,
+      generalArea = true,
+      srcAt = if srcInTrace >= 0: -1 else: srcAt,
+    )
     result.deriveGeometry()
   else:
     noteSegdTime(rec, t, result)
@@ -337,35 +392,54 @@ proc traceKeys*(f: Seg2File, t: Seg2Trace): TraceKeys =
   ## - `offset` and the midpoint: derived from the locations.
   result = initTraceKeys()
   let delay = t.delay
-  result.t0Ms = if delay.isSome: delay.get * 1000 else: 0.0
+  result.t0Ms =
+    if delay.isSome:
+      delay.get * 1000
+    else:
+      0.0
   let si = t.sampleInterval
-  if si.isSome: result.intervalUs = si.get * 1e6
+  if si.isSome:
+    result.intervalUs = si.get * 1e6
   let tt = t.traceType
   if tt.isSome:
-    result.status = case tt.get
+    result.status =
+      case tt.get
       of ttSeismicData, ttRadarData: tsLive
       of ttDead: tsDead
       of ttTestData, ttUphole: tsAuxiliary
   let at = f.acquisitionTime
-  if at.isSome: result.time = at.get
+  if at.isSome:
+    result.time = at.get
   template num(key: string): Option[float64] =
-    (let v = t.number(key); if v.isSome: v else: f.number(key))
+    (
+      let v = t.number(key)
+      if v.isSome: v
+      else:
+        f.number(key)
+    )
+
   let shot = num("SHOT_SEQUENCE_NUMBER")
-  if shot.isSome: result.record = shot.get
+  if shot.isSome:
+    result.record = shot.get
   let cdp = t.number("CDP_NUMBER")
-  if cdp.isSome: result.ensemble = cdp.get
+  if cdp.isSome:
+    result.ensemble = cdp.get
   let ch = t.number("CHANNEL_NUMBER")
-  if ch.isSome: result.channel = ch.get
+  if ch.isSome:
+    result.channel = ch.get
   let sp = t.number("SOURCE_STATION_NUMBER")
-  if sp.isSome: result.srcPoint = sp.get
+  if sp.isSome:
+    result.srcPoint = sp.get
   let rp = t.number("RECEIVER_STATION_NUMBER")
-  if rp.isSome: result.rcvPoint = rp.get
+  if rp.isSome:
+    result.rcvPoint = rp.get
   let line = t.value("LINE_ID")
   if line.isSome:
     try:
       let x = parseFloat(line.get.strip)
       (result.srcLine, result.rcvLine) = (x, x)
-    except ValueError: discard # a line name, not a number
+    except ValueError:
+      discard # a line name, not a number
   let datum = num("DATUM")
   let dz = if datum.isSome: datum.get else: 0.0
   let src = t.sourceLocation
@@ -378,7 +452,8 @@ proc traceKeys*(f: Seg2File, t: Seg2Trace): TraceKeys =
   if r.isSome:
     let w = r.get.splitWhitespace
     if w.len > 0:
-      result.component = case w[0].toUpperAscii
+      result.component =
+        case w[0].toUpperAscii
         of "VERTICAL_GEOPHONE": 12
         of "SH_HORIZONTAL_GEOPHONE": 13
         of "SV_HORIZONTAL_GEOPHONE": 14
@@ -400,16 +475,14 @@ type
     line*, point*: float64 ## Line and point numbers, rounded to 1/100 by `stationKey`.
     index*: int16 ## 0 in a table entry matches any index.
 
-  Coordinates* = object
-    ## A station's position, in the survey's grid units.
+  Coordinates* = object ## A station's position, in the survey's grid units.
     x*, y*, z*: float64 ## z may be NaN.
     codeId: uint32
       # A `SurveyGeometry`'s point code of a receiver row (survey/join),
       # kept with the row so a station with one code costs no other entry.
       # 0: none (a row written here or by hand).
 
-  GeometryTable* = object
-    ## Source and receiver coordinates by station.
+  GeometryTable* = object ## Source and receiver coordinates by station.
     sources*, receivers*: Table[StationKey, Coordinates] ## Positions by `stationKey`.
 
 func hash*(k: StationKey): Hash =
@@ -428,26 +501,38 @@ func stationKey*(line, point: float64, index: int16): StationKey =
   ## The table key of a station. Line and point are rounded to 1/100, the
   ## resolution of survey files (SPS F10.2), so values decoded from binary
   ## fractions (SEG-D) match the same station.
-  StationKey(line: round(line * 100) / 100, point: round(point * 100) / 100, index: index)
+  StationKey(
+    line: round(line * 100) / 100, point: round(point * 100) / 100, index: index
+  )
 
-proc addSource*(g: var GeometryTable, line, point: float64, index: int16, x, y: float64,
-    z = NaN) =
+proc addSource*(
+    g: var GeometryTable, line, point: float64, index: int16, x, y: float64, z = NaN
+) =
   ## Adds or replaces a source station; `index` 0 matches any point index.
   g.sources[stationKey(line, point, index)] = Coordinates(x: x, y: y, z: z)
 
-proc addReceiver*(g: var GeometryTable, line, point: float64, index: int16, x, y: float64,
-    z = NaN) =
+proc addReceiver*(
+    g: var GeometryTable, line, point: float64, index: int16, x, y: float64, z = NaN
+) =
   ## Adds or replaces a receiver station; `index` 0 matches any point index.
   g.receivers[stationKey(line, point, index)] = Coordinates(x: x, y: y, z: z)
 
-proc lookup(t: Table[StationKey, Coordinates], line, point: float64, index: int16,
-    c: var Coordinates): bool =
+proc lookup(
+    t: Table[StationKey, Coordinates],
+    line, point: float64,
+    index: int16,
+    c: var Coordinates,
+): bool =
   ## Tries the exact station, then an entry for any index (0). A trace with
   ## no index (0) also matches index 1: survey files number the original
   ## position 1 and never write 0.
-  if line.isNaN or point.isNaN: return false
-  let keys = [stationKey(line, point, index), stationKey(line, point, 0),
-    stationKey(line, point, 1)]
+  if line.isNaN or point.isNaN:
+    return false
+  let keys = [
+    stationKey(line, point, index),
+    stationKey(line, point, 0),
+    stationKey(line, point, 1),
+  ]
   for i in 0 .. (if index == 0: 2 else: 1):
     let key = keys[i]
     if key in t:
@@ -472,16 +557,19 @@ proc applyGeometry*(k: var TraceKeys, g: GeometryTable, overwrite = false): bool
   if (overwrite or not k.hasSourceXY) and
       g.sources.lookup(k.srcLine, k.srcPoint, k.srcIndex, c):
     (k.srcX, k.srcY) = (c.x, c.y)
-    if not c.z.isNaN: k.srcZ = c.z
+    if not c.z.isNaN:
+      k.srcZ = c.z
     found = true
   if (overwrite or not k.hasReceiverXY) and
       g.receivers.lookup(k.rcvLine, k.rcvPoint, k.rcvIndex, c):
     (k.rcvX, k.rcvY) = (c.x, c.y)
-    if not c.z.isNaN: k.rcvZ = c.z
+    if not c.z.isNaN:
+      k.rcvZ = c.z
     found = true
   result = false
   if found:
     k.deriveGeometry(overwrite)
     let after = values(k)
     for i in 0 ..< before.len:
-      if not (before[i] == after[i] or (before[i].isNaN and after[i].isNaN)): return true
+      if not (before[i] == after[i] or (before[i].isNaN and after[i].isNaN)):
+        return true

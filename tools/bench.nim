@@ -15,7 +15,7 @@ const
 
 template best(body: untyped): float =
   var b = Inf
-  for _ in 1..Runs:
+  for _ in 1 .. Runs:
     let t0 = getMonoTime()
     body
     b = min(b, (getMonoTime() - t0).inNanoseconds.float / 1e9)
@@ -25,7 +25,8 @@ proc bench(path: string) =
   var probe = openSeismic(path)
   let traces = probe.len
   var samples = 0
-  for e in probe.index.entries: samples += int(e.numSamples)
+  for e in probe.index.entries:
+    samples += int(e.numSamples)
   let mb = getFileSize(path).float / 1e6
   echo &"{path.extractFilename}: {mb:.1f} MB, {traces} traces, {samples} samples ({probe.kind})"
 
@@ -38,16 +39,23 @@ proc bench(path: string) =
     doAssert f.index.keys.len == traces
     f.close()
   let tFull = best:
-    if probe.kind == skSegd: discard readSegd(path) else: discard readSegy(path)
+    if probe.kind == skSegd:
+      discard readSegd(path)
+    else:
+      discard readSegy(path)
   let tHeaders = best:
-    if probe.kind == skSegd: discard readSegdHeaders(path) else: discard readSegyHeaders(path)
+    if probe.kind == skSegd:
+      discard readSegdHeaders(path)
+    else:
+      discard readSegyHeaders(path)
   let tRange = best:
-    discard probe.readTraces(0..<traces)
+    discard probe.readTraces(0 ..< traces)
   let tPrefetch = best:
     var p = newPrefetcher[float32](probe, 0 ..< probe.len, chunkTraces = 256, depth = 4)
     var c: PrefetchChunk[float32]
     var n = 0
-    while p.next(c): n += c.count
+    while p.next(c):
+      n += c.count
     doAssert n == traces
     p.close()
   proc row(name: string, secs: float) =
@@ -55,6 +63,7 @@ proc bench(path: string) =
     let rate = mb / secs
     let msps = samples.float / secs / 1e6
     echo &"  {name:<34} {ms:9.2f} ms  {rate:9.0f} MB/s  {msps:8.1f} Msamples/s"
+
   row("index (headers only, mmap)", tIndex)
   row("index + per-trace keys", tKeys)
   row("headers-only read (all headers)", tHeaders)
@@ -67,10 +76,21 @@ proc bench(path: string) =
   probe.close()
 
 let args = commandLineParams()
-let paths = if args.len > 0: args
-            else: @["00000151_12900_11300.sgd", "inova_rev30_5traces.sgd", "63.sgd",
-                    "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy"]
+let paths =
+  if args.len > 0:
+    args
+  else:
+    @[
+      "00000151_12900_11300.sgd", "inova_rev30_5traces.sgd", "63.sgd",
+      "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy",
+    ]
 for p in paths:
-  let path = if fileExists(p): p else: exampleDir / p
-  if fileExists(path): bench(path)
-  else: echo p, ": not present, skipped"
+  let path =
+    if fileExists(p):
+      p
+    else:
+      exampleDir / p
+  if fileExists(path):
+    bench(path)
+  else:
+    echo p, ": not present, skipped"

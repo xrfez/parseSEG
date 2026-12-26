@@ -20,14 +20,20 @@ proc noTempFiles() =
   for p in walkDir(tmp):
     doAssert not p.path.endsWith(".tmp"), "left behind: " & p.path
 
-proc rewrite(src, dst: string, scale: float64, segyFormat = stKeep, segdFormat = tfKeep,
-    seg2Format = s2tKeep): DiagLog =
+proc rewrite(
+    src, dst: string,
+    scale: float64,
+    segyFormat = stKeep,
+    segdFormat = tfKeep,
+    seg2Format = s2tKeep,
+): DiagLog =
   # Every trace of `src`, scaled, written like `src`.
   var f = openSeismic(src)
   doAssert not f.log.isFatal, src
   var w = openSeismicWriter(dst, f, segyFormat, segdFormat, seg2Format)
   let x = scale * f.readTraces(0 ..< f.len, float64)
-  for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+  for i in 0 ..< f.len:
+    w.writeTrace(f, i, x, i)
   doAssert w.len == f.len
   doAssert not fileExists(dst) or dst == src # written only on close
   result = w.close()
@@ -62,7 +68,8 @@ proc fileHead(p: string): seq[byte] =
 proc differing(a, b: seq[byte]): seq[int] =
   doAssert a.len == b.len
   for i in 0 ..< a.len:
-    if a[i] != b[i]: result.add i
+    if a[i] != b[i]:
+      result.add i
 
 proc main*() =
   requireSamples()
@@ -70,11 +77,12 @@ proc main*() =
   tmp = scratchDir("parseseg_twritefile")
 
   let
-    bo = exampleDir / "BO_3D-Inglewood_rev21_v7.sgy"   # Rev 2.1, IBM, fixed-length
-    sweep = exampleDir / "Sweep0.sgy"                  # Rev 0, little-endian, IEEE
-    d63 = exampleDir / "63.sgd"                        # SEG-D Rev 2.0, 8058
-    inova = exampleDir / "inova_rev30_5traces.sgd"     # SEG-D Rev 3.0, 5 traces
-    boRev1 = convert(bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1)))
+    bo = exampleDir / "BO_3D-Inglewood_rev21_v7.sgy" # Rev 2.1, IBM, fixed-length
+    sweep = exampleDir / "Sweep0.sgy" # Rev 0, little-endian, IEEE
+    d63 = exampleDir / "63.sgd" # SEG-D Rev 2.0, 8058
+    inova = exampleDir / "inova_rev30_5traces.sgd" # SEG-D Rev 3.0, 5 traces
+    boRev1 =
+      convert(bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1)))
     inovaSegy = convert(inova, "inova.sgy", ConvertOptions()) # Ext1 + PSEGD001
     d63le = convert(d63, "d63le.sgy", ConvertOptions(byteOrder: boLittle))
     inovaRev21 = block:
@@ -88,7 +96,7 @@ proc main*() =
     boSg2 = convert(bo, "bo.sg2", ConvertOptions(target: skSeg2))
     inovaSg2 = convert(inova, "inova.sg2", ConvertOptions(target: skSeg2))
     twoRecords = tmp / "two_records.sgd" # 63.sgd twice: two records
-    twoInova = tmp / "two_inova.sgd"     # 2 Rev 3 records of 5 traces
+    twoInova = tmp / "two_inova.sgd" # 2 Rev 3 records of 5 traces
 
   writeFile(twoRecords, readFile(d63) & readFile(d63))
 
@@ -106,36 +114,62 @@ proc main*() =
 
   block identity_rewrite_is_byte_identical:
     # Scale 1 in the input's format: the output is the input.
-    for src in [bo, sweep, boRev1, inovaSegy, d63le, boVar, d63, inova, inovaRev21, d63Rev3,
-        twoRecords, twoInova, boSg2, inovaSg2]:
+    for src in [
+      bo, sweep, boRev1, inovaSegy, d63le, boVar, d63, inova, inovaRev21, d63Rev3,
+      twoRecords, twoInova, boSg2, inovaSg2,
+    ]:
       let dst = tmp / ("same_" & src.extractFilename)
       discard rewrite(src, dst, 1.0)
       doAssert readFile(dst) == readFile(src), dst
     noTempFiles()
 
   block scaled_segy:
-    for (src, fmt, tol) in [(bo, stKeep, 1e-6), (bo, st5, 1e-6), (bo, st6, 1e-15),
-        (sweep, stKeep, 1e-6), (boRev1, st2, 2e-5), (inovaSegy, stKeep, 1e-6),
-        (inovaSegy, st6, 1e-15), (d63le, st9, 2e-5), (sweep, st3, 2e-5), (boVar, st1, 1e-6)]:
+    for (src, fmt, tol) in [
+      (bo, stKeep, 1e-6),
+      (bo, st5, 1e-6),
+      (bo, st6, 1e-15),
+      (sweep, stKeep, 1e-6),
+      (boRev1, st2, 2e-5),
+      (inovaSegy, stKeep, 1e-6),
+      (inovaSegy, st6, 1e-15),
+      (d63le, st9, 2e-5),
+      (sweep, st3, 2e-5),
+      (boVar, st1, 1e-6),
+    ]:
       let dst = tmp / ("x2_" & $fmt & "_" & src.extractFilename)
       # Integer formats: scaled to a peak of 30000 (int16 range) before rounding.
-      let scale = if fmt in {st2, st3, st9}:
-          (var f = openSeismic(src); 30000.0 / max(abs(f.readTraces(0 ..< f.len, float64))))
-        else: 2.0
+      let scale =
+        if fmt in {st2, st3, st9}:
+          (
+            var f = openSeismic(src)
+            30000.0 / max(abs(f.readTraces(0 ..< f.len, float64)))
+          )
+        else:
+          2.0
       discard rewrite(src, dst, scale, segyFormat = fmt)
       checkSamples(src, dst, scale, tol)
       checkTraceHeaders(src, dst)
       # The file headers differ only in the format code (binary bytes 3225-3226).
       let d = differing(fileHead(src), fileHead(dst))
-      if fmt == stKeep: doAssert d.len == 0, dst
+      if fmt == stKeep:
+        doAssert d.len == 0, dst
       else:
-        for i in d: doAssert i in 3224..3225, dst & " byte " & $i
+        for i in d:
+          doAssert i in 3224 .. 3225, dst & " byte " & $i
         var g = openSeismic(dst)
         doAssert g.summary.formatCode == ord(fmt)
 
   block scaled_segd:
-    for (src, fmt) in [(d63, tfKeep), (d63, tf8048), (inova, tfKeep), (inova, tf8080),
-        (inovaRev21, tf8048), (d63Rev3, tf8080), (twoInova, tfKeep), (twoRecords, tf8058)]:
+    for (src, fmt) in [
+      (d63, tfKeep),
+      (d63, tf8048),
+      (inova, tfKeep),
+      (inova, tf8080),
+      (inovaRev21, tf8048),
+      (d63Rev3, tf8080),
+      (twoInova, tfKeep),
+      (twoRecords, tf8058),
+    ]:
       let dst = tmp / ("x2_" & $fmt & "_" & src.extractFilename)
       discard rewrite(src, dst, 2.0, segdFormat = fmt)
       checkSamples(src, dst, 2.0, if fmt == tf8048: 1e-6 else: 0.0)
@@ -147,15 +181,20 @@ proc main*() =
         let a = f.index.segdRecords[r]
         let b = g.index.segdRecords[r]
         doAssert b.revision == a.revision and b.layout == a.layout
-        if fmt != tfKeep: doAssert b.gh1.formatCode == parseInt($fmt)
-        else: doAssert b.gh1.formatCode == a.gh1.formatCode
+        if fmt != tfKeep:
+          doAssert b.gh1.formatCode == parseInt($fmt)
+        else:
+          doAssert b.gh1.formatCode == a.gh1.formatCode
         # The record headers differ only in the format code (GH#1 bytes 3-4)
         # and, for Rev 3, GH#3's sizes (bytes 65-96).
         let hb = int(a.headerBytes)
         for i in differing(f.copyBytes(a.offset, hb), g.copyBytes(b.offset, hb)):
-          doAssert fmt != tfKeep and (i in 2..3 or (a.isRev3 and i in 64..95)), dst & " " & $i
-        if a.isRev3: doAssert b.trailerRev3 == a.trailerRev3
-        else: doAssert b.trailer == a.trailer
+          doAssert fmt != tfKeep and (i in 2 .. 3 or (a.isRev3 and i in 64 .. 95)),
+            dst & " " & $i
+        if a.isRev3:
+          doAssert b.trailerRev3 == a.trailerRev3
+        else:
+          doAssert b.trailer == a.trailer
 
   block segd_8015_read_as_twos_complement_is_written_like_that:
     # The reader's `twosComplement8015` is the file's convention: written
@@ -168,7 +207,8 @@ proc main*() =
     let x = f.readTraces(0 ..< f.len, float64)
     let dst = tmp / "inova_8015_like.sgd"
     var w = openSeismicWriter(dst, like = f)
-    for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, x, i)
     discard w.close()
     var g = openSeismic(dst, opts = OpenOptions(twosComplement8015: true))
     doAssert g.len == f.len and g.readTraces(0 ..< g.len, float64) == x
@@ -177,8 +217,12 @@ proc main*() =
     f.close()
 
   block scaled_seg2:
-    for (src, fmt, tol) in [(boSg2, s2tKeep, 1e-6), (boSg2, s2t5, 1e-15), (inovaSg2, s2tKeep, 0.0),
-        (inovaSg2, s2t4, 1e-6)]:
+    for (src, fmt, tol) in [
+      (boSg2, s2tKeep, 1e-6),
+      (boSg2, s2t5, 1e-15),
+      (inovaSg2, s2tKeep, 0.0),
+      (inovaSg2, s2t4, 1e-6),
+    ]:
       let dst = tmp / ("x2_" & $fmt & "_" & src.extractFilename)
       discard rewrite(src, dst, 2.0, seg2Format = fmt)
       checkSamples(src, dst, 2.0, tol)
@@ -188,7 +232,8 @@ proc main*() =
       for i in 0 ..< f.len:
         let (a, b) = (f.seg2Trace(i), g.seg2Trace(i))
         doAssert a.strings == b.strings
-        doAssert b.formatCode == (if fmt == s2tKeep: a.formatCode else: uint8(ord(fmt)))
+        doAssert b.formatCode == (if fmt == s2tKeep: a.formatCode
+        else: uint8(ord(fmt)))
 
   block changed_sample_counts_segy:
     for src in [bo, boVar, boRev1, inovaSegy, sweep]:
@@ -197,13 +242,15 @@ proc main*() =
       let dst = tmp / ("half_" & src.extractFilename)
       var w = openSeismicWriter(dst, f)
       let x = f.readTraces(0 ..< f.len, float64)
-      for i in 0 ..< f.len: w.writeTrace(f, i, x, i, count = n)
+      for i in 0 ..< f.len:
+        w.writeTrace(f, i, x, i, count = n)
       discard w.close()
       var g = openSeismic(dst)
       doAssert g.len == f.len and g.maxSamples == n and not g.log.isFatal, $g.log
       doAssert g.readTraces(0 ..< g.len, float64) == x[_, 0 ..< n]
       doAssert g.fileField("binary.samplesPerTrace").intVal == n
-      for i in 0 ..< g.len: doAssert g.traceField(i, "trace.numSamples").intVal == n
+      for i in 0 ..< g.len:
+        doAssert g.traceField(i, "trace.numSamples").intVal == n
       if f.index.segy.binary.extSamplesPerTrace != 0:
         doAssert g.fileField("binary.extSamplesPerTrace").intVal == n
     block mixed_counts_write_the_largest_in_the_binary_header:
@@ -213,19 +260,21 @@ proc main*() =
       let dst = tmp / "mixed.sgy"
       var w = openSeismicWriter(dst, f)
       let x = f.readTraces(0 ..< f.len)
-      for i in 0 ..< f.len: w.writeTrace(f, i, x, i, count = n - i mod 2)
+      for i in 0 ..< f.len:
+        w.writeTrace(f, i, x, i, count = n - i mod 2)
       discard w.close()
       var g = openSeismic(dst)
       doAssert g.fileField("binary.samplesPerTrace").intVal == n
       doAssert g.maxSamples == n
       doAssert g.traceField(1, "trace.numSamples").intVal == n - 1
-      doAssert g.readTraces(1..1)[0, 0 ..< n - 1] == x[1, 0 ..< n - 1]
+      doAssert g.readTraces(1 .. 1)[0, 0 ..< n - 1] == x[1, 0 ..< n - 1]
     block fixed_length_needs_one_count:
       var f = openSeismic(bo)
       var w = openSeismicWriter(tmp / "fixed.sgy", f)
-      let x = f.readTraces(0..1)
+      let x = f.readTraces(0 .. 1)
       w.writeTrace(f, 0, x, 0, count = 100)
-      doAssertRaises(ValueError): w.writeTrace(f, 1, x, 1, count = 99)
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 1, x, 1, count = 99)
       w.writeTrace(f, 1, x, 1, count = 100)
       discard w.close()
       var g = openSeismic(tmp / "fixed.sgy")
@@ -235,17 +284,19 @@ proc main*() =
     var f = openSeismic(boVar)
     var w = openSeismicWriter(tmp / "subset.sgy", f)
     let x = f.readTraces(0 ..< 10)
-    for i in countdown(9, 0): w.writeTrace(f, i, x, i) # any order, any subset
+    for i in countdown(9, 0):
+      w.writeTrace(f, i, x, i) # any order, any subset
     discard w.close()
     var g = openSeismic(tmp / "subset.sgy")
     doAssert g.len == 10 and g.fileField("binary.numTraces").intVal == 10
-    doAssert g.readTraces(0..0) == x[9..9, _]
+    doAssert g.readTraces(0 .. 0) == x[9 .. 9, _]
 
   block changed_sample_counts_seg2:
     var f = openSeismic(boSg2)
     var w = openSeismicWriter(tmp / "half.sg2", f)
     let x = f.readTraces(0 ..< f.len)
-    for i in 0 ..< f.len: w.writeTrace(f, i, x, i, count = 10 + i)
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, x, i, count = 10 + i)
     discard w.close()
     var g = openSeismic(tmp / "half.sg2")
     doAssert g.len == f.len and g.maxSamples == 10 + f.len - 1
@@ -259,28 +310,40 @@ proc main*() =
     let x = f.readTraces(0 ..< f.len)
     block skip_and_reorder_records:
       var w = openSeismicWriter(tmp / "rec10.sgd", f)
-      for i in 5..9: w.writeTrace(f, i, x, i)
-      for i in 0..4: w.writeTrace(f, i, x, i)
+      for i in 5 .. 9:
+        w.writeTrace(f, i, x, i)
+      for i in 0 .. 4:
+        w.writeTrace(f, i, x, i)
       discard w.close()
       var g = openSeismic(tmp / "rec10.sgd")
-      doAssert g.recordCount == 2 and g.readTraces(0 ..< 10) == x[[5, 6, 7, 8, 9, 0, 1, 2, 3, 4], _]
+      doAssert g.recordCount == 2 and
+        g.readTraces(0 ..< 10) == x[[5, 6, 7, 8, 9, 0, 1, 2, 3, 4], _]
       var w2 = openSeismicWriter(tmp / "rec1.sgd", f)
-      for i in 5..9: w2.writeTrace(f, i, x, i)
+      for i in 5 .. 9:
+        w2.writeTrace(f, i, x, i)
       discard w2.close()
       doAssert openSeismic(tmp / "rec1.sgd").len == 5
     block refusals:
       var w = openSeismicWriter(tmp / "bad.sgd", f)
-      doAssertRaises(ValueError): w.writeTrace(f, 1, x, 1)    # not the record's first trace
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 1, x, 1) # not the record's first trace
       w.writeTrace(f, 0, x, 0)
-      doAssertRaises(ValueError): w.writeTrace(f, 2, x, 2)    # trace 1 is next
-      doAssertRaises(ValueError): w.writeTrace(f, 0, x, 0)    # nor again
-      doAssertRaises(ValueError): w.writeTrace(f, 5, x, 5)    # record 0 is incomplete
-      doAssertRaises(ValueError): w.writeTrace(f, 1, x, 1, count = 10) # count changes
-      w.writeTrace(f, 1, x, 1)                                # the writer is still usable
-      doAssertRaises(ValueError): discard w.close()           # record 0 is incomplete
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 2, x, 2) # trace 1 is next
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 0, x, 0) # nor again
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 5, x, 5) # record 0 is incomplete
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 1, x, 1, count = 10) # count changes
+      w.writeTrace(f, 1, x, 1) # the writer is still usable
+      doAssertRaises(ValueError):
+        discard w.close() # record 0 is incomplete
       doAssert not fileExists(tmp / "bad.sgd")
-      doAssertRaises(ValueError): w.writeTrace(f, 2, x, 2)    # closed
-      doAssertRaises(ValueError): discard w.close()
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 2, x, 2) # closed
+      doAssertRaises(ValueError):
+        discard w.close()
     noTempFiles()
 
   block refusals:
@@ -288,38 +351,56 @@ proc main*() =
     var sd = openSeismic(d63)
     var s2 = openSeismic(boSg2)
     var r1 = openSeismic(boRev1)
-    let x = sy.readTraces(0..0)
-    doAssertRaises(ValueError): discard openSeismicWriter(tmp / "a.sgd", sd, segyFormat = st5)
-    doAssertRaises(ValueError): discard openSeismicWriter(tmp / "a.sgy", sy, segdFormat = tf8058)
-    doAssertRaises(ValueError): discard openSeismicWriter(tmp / "a.sgy", r1, segyFormat = st6)
-    doAssertRaises(ValueError): discard openSeismicWriter(tmp / "a.sgd", sd, segdFormat = tf8080)
+    let x = sy.readTraces(0 .. 0)
+    doAssertRaises(ValueError):
+      discard openSeismicWriter(tmp / "a.sgd", sd, segyFormat = st5)
+    doAssertRaises(ValueError):
+      discard openSeismicWriter(tmp / "a.sgy", sy, segdFormat = tf8058)
+    doAssertRaises(ValueError):
+      discard openSeismicWriter(tmp / "a.sgy", r1, segyFormat = st6)
+    doAssertRaises(ValueError):
+      discard openSeismicWriter(tmp / "a.sgd", sd, segdFormat = tf8080)
     block: # 8015 packs 4 samples in 10 bytes: the written count is checked
       var odd = openSeismic(demoDir() / "shot.sgd")
       doAssert odd.maxSamples mod 4 != 0
       var wOdd = openSeismicWriter(tmp / "a.sgd", odd, segdFormat = tf8015)
-      doAssertRaises(ValueError): wOdd.writeTrace(odd, 0, odd.readTraces(0..0), 0)
-      var w8015 = openSeismicWriter(tmp / "a.sgd", sd, segdFormat = tf8015) # 1000 samples: fine
-      doAssertRaises(ValueError): w8015.writeTrace(odd, 0, odd.readTraces(0..0), 0)
+      doAssertRaises(ValueError):
+        wOdd.writeTrace(odd, 0, odd.readTraces(0 .. 0), 0)
+      var w8015 = openSeismicWriter(tmp / "a.sgd", sd, segdFormat = tf8015)
+        # 1000 samples: fine
+      doAssertRaises(ValueError):
+        w8015.writeTrace(odd, 0, odd.readTraces(0 .. 0), 0)
       odd.close()
-    doAssertRaises(ValueError): discard openSeismicWriter(bo, sy)       # the input itself
-    doAssertRaises(IOError): discard openSeismicWriter(tmp / "no" / "dir.sgy", sy)
+    doAssertRaises(ValueError):
+      discard openSeismicWriter(bo, sy) # the input itself
+    doAssertRaises(IOError):
+      discard openSeismicWriter(tmp / "no" / "dir.sgy", sy)
     var w = openSeismicWriter(tmp / "r.sgy", sy, segyFormat = st3)
-    doAssertRaises(ValueError): w.writeTrace(sd, 0, x, 0)               # another standard
-    doAssertRaises(ValueError): w.writeTrace(s2, 0, x, 0)
-    doAssertRaises(ValueError): w.writeTrace(sy, sy.len, x, 0)          # out of range
-    doAssertRaises(ValueError): w.writeTrace(sy, 0, x, 1)               # no such row
-    doAssertRaises(ValueError): w.writeTrace(sy, 0, x, 0, count = 5000) # row too short
-    doAssertRaises(SegFormatError): # int16 overflow
+    doAssertRaises(ValueError):
+      w.writeTrace(sd, 0, x, 0) # another standard
+    doAssertRaises(ValueError):
+      w.writeTrace(s2, 0, x, 0)
+    doAssertRaises(ValueError):
+      w.writeTrace(sy, sy.len, x, 0) # out of range
+    doAssertRaises(ValueError):
+      w.writeTrace(sy, 0, x, 1) # no such row
+    doAssertRaises(ValueError):
+      w.writeTrace(sy, 0, x, 0, count = 5000) # row too short
+    doAssertRaises( # int16 overflow
+      SegFormatError
+    ):
       w.writeTrace(sy, 0, 1e9'f32 * ones[float32](1, sy.maxSamples), 0)
     doAssert w.len == 0
     w.writeTrace(sy, 0, x, 0)
     sy.close()
-    doAssertRaises(ValueError): w.writeTrace(sy, 1, x, 0)               # closed file
+    doAssertRaises(ValueError):
+      w.writeTrace(sy, 1, x, 0) # closed file
     discard w.close()
     doAssert openSeismic(tmp / "r.sgy").len == 1
     block seg2_without_traces:
       var w2 = openSeismicWriter(tmp / "empty.sg2", s2)
-      doAssertRaises(SegFormatError): discard w2.close()
+      doAssertRaises(SegFormatError):
+        discard w2.close()
       doAssert not fileExists(tmp / "empty.sg2")
     noTempFiles()
 
@@ -329,7 +410,7 @@ proc main*() =
       block:
         var f = openSeismic(src)
         var w = openSeismicWriter(dst, f)
-        w.writeTrace(f, 0, f.readTraces(0..0), 0)
+        w.writeTrace(f, 0, f.readTraces(0 .. 0), 0)
       doAssert not fileExists(dst)
     # An existing output is left as it was.
     let dst = tmp / "kept.sgy"
@@ -337,7 +418,7 @@ proc main*() =
     block:
       var f = openSeismic(bo)
       var w = openSeismicWriter(dst, f)
-      w.writeTrace(f, 0, f.readTraces(0..0), 0)
+      w.writeTrace(f, 0, f.readTraces(0 .. 0), 0)
     doAssert readFile(dst) == "old"
     noTempFiles()
 
@@ -349,15 +430,18 @@ proc main*() =
       block:
         var f = openSeismic(bo)
         var w = openSeismicWriter(dst, f)
-        w.writeTrace(f, 0, f.readTraces(0..0), 0)
+        w.writeTrace(f, 0, f.readTraces(0 .. 0), 0)
         var w2 = move w
-        doAssertRaises(ValueError): discard w.close()
+        doAssertRaises(ValueError):
+          discard w.close()
         doAssert w2.len == 1
-        if not drop: discard w2.close()
+        if not drop:
+          discard w2.close()
       doAssert fileExists(dst) == not drop
       removeFile(dst)
     noTempFiles()
 
   removeDir(tmp)
 
-when isMainModule: main()
+when isMainModule:
+  main()

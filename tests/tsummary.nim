@@ -20,31 +20,38 @@ const
 proc copyOf(src, name: string): string =
   result = tmp / name
   copyFile(src, result)
-  if fileExists(result & ".edits.nif"): removeFile(result & ".edits.nif")
+  if fileExists(result & ".edits.nif"):
+    removeFile(result & ".edits.nif")
 
-proc edited(src, name: string, edits: openArray[(HeaderScope, int, string, FieldValue)]):
-    string =
+proc edited(
+    src, name: string, edits: openArray[(HeaderScope, int, string, FieldValue)]
+): string =
   ## A copy of `src` with header edits applied (journal removed).
   result = copyOf(src, name)
   var ed = openEditor(result)
   for (scope, i, field, v) in edits:
-    let ok = case scope
-      of hsFile: ed.setFileField(field, v)
-      of hsRecord: ed.setRecordField(i, field, v)
-      of hsTrace: ed.setTraceField(i, field, v)
+    let ok =
+      case scope
+      of hsFile:
+        ed.setFileField(field, v)
+      of hsRecord:
+        ed.setRecordField(i, field, v)
+      of hsTrace:
+        ed.setTraceField(i, field, v)
     doAssert ok, field
   ed.close()
   removeFile(result & ".edits.nif")
-
 
 proc lengthFile(path: string, ns, dtUs: int) =
   ## A one-trace big-endian IEEE-float SEG-Y of `ns` samples at `dtUs` µs.
   var b = newSeq[byte](3600 + 240 + ns * 4)
   b[0] = 0x43
-  for i in 1 ..< 3200: b[i] = 0x20
+  for i in 1 ..< 3200:
+    b[i] = 0x20
   proc put16(b: var seq[byte], at, v: int) =
     b[at] = byte((v shr 8) and 0xFF)
     b[at + 1] = byte(v and 0xFF)
+
   b.put16(3216, dtUs)
   b.put16(3220, ns)
   b.put16(3224, 5)
@@ -52,15 +59,20 @@ proc lengthFile(path: string, ns, dtUs: int) =
   b.put16(3600 + 114, ns)
   b.put16(3600 + 116, dtUs)
   var s = newString(b.len)
-  for i, c in b: s[i] = char(c)
+  for i, c in b:
+    s[i] = char(c)
   writeFile(path, s)
 
 proc lengthsAreNTimesDt() =
   # A record of 12000 ms at 1 ms is 12000 samples (the last at 11999 ms); the
   # summary's length is N x dt, not (N - 1) x dt. Broke it by restoring the
   # `- 1` in `summary`: 11999 ms.
-  for (ns, dtUs, ms) in [(12000, 1000, 12000.0), (6000, 2000, 12000.0), (24000, 500, 12000.0),
-      (3, 4000, 12.0)]:
+  for (ns, dtUs, ms) in [
+    (12000, 1000, 12000.0),
+    (6000, 2000, 12000.0),
+    (24000, 500, 12000.0),
+    (3, 4000, 12.0),
+  ]:
     let p = tmp / ("len" & $ns & ".sgy")
     lengthFile(p, ns, dtUs)
     var f = openSeismic(p)
@@ -101,7 +113,8 @@ proc main*() =
     doAssert s.standard == skSegd and s.revision == StandardRevision(major: 3, minor: 0)
     doAssert s.formatCode == 8058 and s.traceCount == 5 and s.recordCount == 1
     doAssert s.firstFieldRecord == 151 and s.lastFieldRecord == 151
-    doAssert s.sampleIntervalUs == 1000 and s.samplesPerTrace == 4001 and s.recordLengthMs == 4000
+    doAssert s.sampleIntervalUs == 1000 and s.samplesPerTrace == 4001 and
+      s.recordLengthMs == 4000
     doAssert s.crsFormat == ctStanza and s.coordinateUnits == cuUnknown
     let crs = f.crsText
     doAssert crs.startsWith("((SEG: Location Data") and "CRS code=32050" in crs
@@ -113,7 +126,8 @@ proc main*() =
     for c in cs:
       types.add c.channelType
       traces += c.traceCount
-      doAssert c.sampleIntervalUs == 1000 and c.endTimeMs == 4000 and c.samplesPerTrace == 4001
+      doAssert c.sampleIntervalUs == 1000 and c.endTimeMs == 4000 and
+        c.samplesPerTrace == 4001
     doAssert types == @[0x20, 0x30, 0x70, 0x10] and traces == 5
     doAssert cs[3].traceCount == 2 and cs[3].number == 4
 
@@ -123,8 +137,10 @@ proc main*() =
     let f = openSeismic(inglewood)
     let s = f.summary
     doAssert s.standard == skSegy and $s.revision == "2.1" and s.byteOrder == boBig
-    doAssert s.formatCode == 1 and s.decodable and s.traceCount == 200 and s.recordCount == 1
-    doAssert s.sampleIntervalUs == 2000 and s.samplesPerTrace == 2001 and s.recordLengthMs == 4002
+    doAssert s.formatCode == 1 and s.decodable and s.traceCount == 200 and
+      s.recordCount == 1
+    doAssert s.sampleIntervalUs == 2000 and s.samplesPerTrace == 2001 and
+      s.recordLengthMs == 4002
     doAssert s.firstFieldRecord == 0 and s.lastFieldRecord == 0
     doAssert s.coordinateUnits == cuMeters and s.crsFormat == ctP1_11
     doAssert f.crsText.startsWith("IOGP,IOGP P1") and "HC,1,6,1" in f.crsText
@@ -140,27 +156,48 @@ proc main*() =
     doAssert s.crsFormat == ctNone and f.crsText == ""
 
   sampleBlock segy_coordinate_units:
-    template units(path: string): CoordinateUnits = openSeismic(path).summary.coordinateUnits
-    let deg = edited(sweep, "deg.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(3))])
+    template units(path: string): CoordinateUnits =
+      openSeismic(path).summary.coordinateUnits
+
+    let deg =
+      edited(sweep, "deg.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(3))])
     doAssert units(deg) == cuDegrees
-    let arc = edited(sweep, "arc.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(2))])
+    let arc =
+      edited(sweep, "arc.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(2))])
     doAssert units(arc) == cuArcSeconds
-    let dms = edited(sweep, "dms.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(4))])
+    let dms =
+      edited(sweep, "dms.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(4))])
     doAssert units(dms) == cuDms
-    let ft = edited(sweep, "ft.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(1))])
+    let ft =
+      edited(sweep, "ft.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(1))])
     doAssert units(ft) == cuFeet
-    let length = edited(sweep, "len.sgy", [(hsTrace, 0, "trace.coordinateUnits", toFieldValue(1)),
-      (hsFile, 0, "binary.measurementSystem", toFieldValue(0))])
+    let length = edited(
+      sweep,
+      "len.sgy",
+      [
+        (hsTrace, 0, "trace.coordinateUnits", toFieldValue(1)),
+        (hsFile, 0, "binary.measurementSystem", toFieldValue(0)),
+      ],
+    )
     doAssert units(length) == cuLength
-    let none = edited(sweep, "none.sgy", [(hsFile, 0, "binary.measurementSystem", toFieldValue(0))])
+    let none = edited(
+      sweep, "none.sgy", [(hsFile, 0, "binary.measurementSystem", toFieldValue(0))]
+    )
     doAssert units(none) == cuUnknown
     # No measurement system: the P1/11 CRS's first axis unit (metre).
-    let crs = edited(inglewood, "crs.sgy", [(hsFile, 0, "binary.measurementSystem",
-      toFieldValue(0))])
+    let crs = edited(
+      inglewood, "crs.sgy", [(hsFile, 0, "binary.measurementSystem", toFieldValue(0))]
+    )
     doAssert units(crs) == cuMeters
     # Field records of the first and last trace.
-    let fr = edited(inglewood, "fr.sgy", [(hsTrace, 0, "trace.fieldRecord", toFieldValue(7)),
-      (hsTrace, 199, "trace.fieldRecord", toFieldValue(9))])
+    let fr = edited(
+      inglewood,
+      "fr.sgy",
+      [
+        (hsTrace, 0, "trace.fieldRecord", toFieldValue(7)),
+        (hsTrace, 199, "trace.fieldRecord", toFieldValue(9)),
+      ],
+    )
     let s = openSeismic(fr).summary
     doAssert s.firstFieldRecord == 7 and s.lastFieldRecord == 9
 
@@ -168,16 +205,21 @@ proc main*() =
     # Variable-length traces: one trace with another interval, one with fewer
     # samples (the fixed-length flag cleared).
     var d = readSegy(inglewood)
-    var file = SegyFile(text: d.file.text, binary: d.file.binary, byteOrder: boBig,
-      format: d.file.format, extended: initExtendedTextHeader(),
-      trailer: initExtendedTextHeader())
+    var file = SegyFile(
+      text: d.file.text,
+      binary: d.file.binary,
+      byteOrder: boBig,
+      format: d.file.format,
+      extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader(),
+    )
     file.binary.numExtTextHeaders = 0
     file.binary.fixedLengthTraces = 0
     let path = tmp / "variable.sgy"
     block write:
       let sink = openDiskSink(path)
       var w = openSegyWriter(sink, file, initSegyWriteOptions(file, lenient = true))
-      for k in 0..<3:
+      for k in 0 ..< 3:
         var t = d.traces[k]
         if k == 1:
           t.header.sampleInterval = 4000
@@ -188,18 +230,22 @@ proc main*() =
     var f = openSeismic(path)
     doAssert f.len == 3 and f.log.len == 0
     var s = f.summary
-    doAssert s.sampleIntervalUs.isNaN and s.samplesPerTrace == 2001 and s.recordLengthMs.isNaN
+    doAssert s.sampleIntervalUs.isNaN and s.samplesPerTrace == 2001 and
+      s.recordLengthMs.isNaN
     doAssert s.crsFormat == ctNone and s.coordinateUnits == cuMeters
     f.close()
-    doAssertRaises(ValueError): discard f.summary
+    doAssertRaises(ValueError):
+      discard f.summary
 
   sampleBlock segd_mixed_records:
     # 63.sgd followed by its Rev 2.1 conversion (file number 64): two records
     # of two revisions.
     let r21 = tmp / "63_r21.sgd"
-    doAssert not convertSegdRevision(s63, r21,
-      SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1))).hasErrors
-    let second = edited(r21, "63_r21_64.sgd", [(hsRecord, 0, "gh1.fileNumber", toFieldValue(64))])
+    doAssert not convertSegdRevision(
+      s63, r21, SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1))
+    ).hasErrors
+    let second =
+      edited(r21, "63_r21_64.sgd", [(hsRecord, 0, "gh1.fileNumber", toFieldValue(64))])
     let both = tmp / "two.sgd"
     writeFile(both, readFile(s63) & readFile(second))
     let f = openSeismic(both)
@@ -225,9 +271,11 @@ proc main*() =
                 inc n
                 longest = max(longest, int(e.numSamples))
             result.add (r, st, cs, n, longest)
+
     proc counted(f: SeismicFile): seq[(int, int, int, int, int)] =
       for c in f.channelSets:
         result.add (c.record, c.scanType, c.channelSet, c.traceCount, c.samplesPerTrace)
+
     let path = tmp / "sets.sgd"
     let shot = readFile(demoDir() / "shot.sgd")
     writeFile(path, shot & readFile(demoDir() / "record.sgd") & shot & shot)
@@ -236,7 +284,8 @@ proc main*() =
     let whole = f.counted
     doAssert whole == f.reference and whole.len == f.channelSets.len
     var total = 0
-    for c in whole: total += c[3]
+    for c in whole:
+      total += c[3]
     doAssert total == 16
     doAssert f.channelSets[^1].record == 3 and f.channelSets[^1].samplesPerTrace == 4001
     # The same traces in another order: nothing changes.
@@ -262,15 +311,22 @@ proc main*() =
     # General Header #1 bytes 26-27 hold the record length as three BCD
     # digits. A non-decimal digit there decodes as BcdInvalid (-2), which the
     # summary scaled like a length: -204.8 ms. Unknown is NaN.
-    doAssert recordLengthMs(SegdGeneralHeader1(recordLength: BcdInvalid),
-      SegdGeneralHeader2()).isNaN
-    doAssert recordLengthUs(SegdGeneralHeader1(recordLength: BcdInvalid),
-      SegdGeneralHeader2Rev3()).isNaN
-    doAssert recordLengthMs(SegdGeneralHeader1(recordLength: 20), SegdGeneralHeader2()) == 2048
-    doAssert recordLengthMs(SegdGeneralHeader1(recordLength: BcdAllF),
-      SegdGeneralHeader2(extRecordLength: 3000)) == 3000
-    doAssert recordLengthUs(SegdGeneralHeader1(recordLength: BcdAllF),
-      SegdGeneralHeader2Rev3(extRecordLength: 4_000_000)) == 4_000_000
+    doAssert recordLengthMs(
+      SegdGeneralHeader1(recordLength: BcdInvalid), SegdGeneralHeader2()
+    ).isNaN
+    doAssert recordLengthUs(
+      SegdGeneralHeader1(recordLength: BcdInvalid), SegdGeneralHeader2Rev3()
+    ).isNaN
+    doAssert recordLengthMs(SegdGeneralHeader1(recordLength: 20), SegdGeneralHeader2()) ==
+      2048
+    doAssert recordLengthMs(
+      SegdGeneralHeader1(recordLength: BcdAllF),
+      SegdGeneralHeader2(extRecordLength: 3000),
+    ) == 3000
+    doAssert recordLengthUs(
+      SegdGeneralHeader1(recordLength: BcdAllF),
+      SegdGeneralHeader2Rev3(extRecordLength: 4_000_000),
+    ) == 4_000_000
     for name in ["record.sgd", "shot.sgd"]: # Rev 2.0 and Rev 3.0
       var b = readBytes(demoDir() / name)
       var f = openSeismic(demoDir() / name)
@@ -280,8 +336,8 @@ proc main*() =
       b[26] = 0x00
       writeBytes(tmp / ("badlen_" & name), b)
       f = openSeismic(tmp / ("badlen_" & name))
-      doAssert f.recordCount == 1 and f.log.has("recordLength holds a non-decimal digit",
-        sevWarning), $f.log
+      doAssert f.recordCount == 1 and
+        f.log.has("recordLength holds a non-decimal digit", sevWarning), $f.log
       doAssert f.summary.recordLengthMs.isNaN, name & " " & $f.summary.recordLengthMs
       f.close()
 
@@ -298,9 +354,11 @@ proc main*() =
     let big = exampleDir / "00000151_12900_11300.sgd"
     if fileExists(big):
       let s = openSeismic(big).summary
-      doAssert s.traceCount == 3957 and s.sampleIntervalUs == 1000 and s.samplesPerTrace == 4001
+      doAssert s.traceCount == 3957 and s.sampleIntervalUs == 1000 and
+        s.samplesPerTrace == 4001
       doAssert s.crsFormat == ctStanza
 
   echo "tsummary: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

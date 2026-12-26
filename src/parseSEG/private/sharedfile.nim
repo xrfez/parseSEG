@@ -28,11 +28,14 @@ when defined(windows):
   import std/[oserrors, winlean, widestrs]
 
 when defined(windows):
-  proc openOsfhandle(h: Handle, flags: cint): cint {.importc: "_open_osfhandle",
-    header: "<io.h>".}
+  proc openOsfhandle(
+    h: Handle, flags: cint
+  ): cint {.importc: "_open_osfhandle", header: "<io.h>".}
+
   proc closeFd(fd: cint): cint {.importc: "_close", header: "<io.h>".}
-  proc setvbuf(f: File, buf: pointer, mode: cint, size: csize_t): cint {.importc: "setvbuf",
-    header: "<stdio.h>".}
+  proc setvbuf(
+    f: File, buf: pointer, mode: cint, size: csize_t
+  ): cint {.importc: "setvbuf", header: "<stdio.h>".}
 
   const
     OAppend = 0x0008.cint
@@ -40,22 +43,34 @@ when defined(windows):
     IoFullBuffer = 0.cint
     IoNoBuffer = 4.cint # _IONBF
 
-  proc openShared*(f: var File, path: string, mode: FileMode = fmRead,
-      bufSize: int = -1): bool {.raises: [], tags: [].} =
+  proc openShared*(
+      f: var File, path: string, mode: FileMode = fmRead, bufSize: int = -1
+  ): bool {.raises: [], tags: [].} =
     ## `open`, with every other program allowed to read, write, rename and
     ## delete the file meanwhile. For `fmRead`, `fmReadWriteExisting` and
     ## `fmAppend`; the other modes make or empty a file and open as `open`
     ## does. False when it cannot be opened (a directory too).
     if mode notin {fmRead, fmReadWriteExisting, fmAppend}:
       return open(f, path, mode, bufSize)
-    let access = case mode
-      of fmRead: GENERIC_READ
-      of fmReadWriteExisting: GENERIC_READ or GENERIC_WRITE
-      else: GENERIC_WRITE
-    let h = createFileW(newWideCString(path), access,
-      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil,
-      if mode == fmAppend: OPEN_ALWAYS else: OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, 0)
-    if h == INVALID_HANDLE_VALUE: return false
+    let access =
+      case mode
+      of fmRead:
+        GENERIC_READ
+      of fmReadWriteExisting:
+        GENERIC_READ or GENERIC_WRITE
+      else:
+        GENERIC_WRITE
+    let h = createFileW(
+      newWideCString(path),
+      access,
+      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+      nil,
+      if mode == fmAppend: OPEN_ALWAYS else: OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL,
+      0,
+    )
+    if h == INVALID_HANDLE_VALUE:
+      return false
     let fd = openOsfhandle(h, OBinary or (if mode == fmAppend: OAppend else: 0.cint))
     if fd < 0:
       discard closeHandle(h)
@@ -65,14 +80,17 @@ when defined(windows):
     if not open(f, FileHandle(fd), mode):
       discard closeFd(fd) # closes the handle too
       return false
-    if bufSize > 0: discard setvbuf(f, nil, IoFullBuffer, csize_t(bufSize))
-    elif bufSize == 0: discard setvbuf(f, nil, IoNoBuffer, 0)
+    if bufSize > 0:
+      discard setvbuf(f, nil, IoFullBuffer, csize_t(bufSize))
+    elif bufSize == 0:
+      discard setvbuf(f, nil, IoNoBuffer, 0)
     true
 
   const RetryErrors = [5'i32, 32, 33]
 
-  proc moveFileShared*(source, dest: string, attempts = 10, pauseMs = 20) {.
-      raises: [OSError, IOError].} =
+  proc moveFileShared*(
+      source, dest: string, attempts = 10, pauseMs = 20
+  ) {.raises: [OSError, IOError].} =
     ## `os.moveFile`, tried again (`attempts` times in all, `pauseMs` apart:
     ## about a fifth of a second) when Windows says access denied, sharing
     ## violation or lock violation: another program has `dest` open for a
@@ -84,17 +102,20 @@ when defined(windows):
         return
       except OSError as e:
         inc attempt
-        if attempt >= attempts or e.errorCode notin RetryErrors: raise
+        if attempt >= attempts or e.errorCode notin RetryErrors:
+          raise
         sleep pauseMs
 
 else:
-  proc openShared*(f: var File, path: string, mode: FileMode = fmRead,
-      bufSize: int = -1): bool {.raises: [], tags: [].} =
+  proc openShared*(
+      f: var File, path: string, mode: FileMode = fmRead, bufSize: int = -1
+  ): bool {.raises: [], tags: [].} =
     ## `open`: nothing to share on this platform (see the module's text).
     open(f, path, mode, bufSize)
 
-  proc moveFileShared*(source, dest: string, attempts = 10, pauseMs = 20) {.
-      raises: [OSError, IOError].} =
+  proc moveFileShared*(
+      source, dest: string, attempts = 10, pauseMs = 20
+  ) {.raises: [OSError, IOError].} =
     ## `os.moveFile` (nothing to retry on this platform).
     os.moveFile(source, dest)
 
@@ -108,15 +129,20 @@ proc readFileShared*(path: string): string {.raises: [IOError].} =
   finally:
     close(f)
 
-proc newFileStreamShared*(path: string, mode: FileMode = fmRead): FileStream {.
-    raises: [].} =
+proc newFileStreamShared*(
+    path: string, mode: FileMode = fmRead
+): FileStream {.raises: [].} =
   ## `newFileStream`, with the file opened by `openShared`; nil when it
   ## cannot be opened.
   var f: File
-  if openShared(f, path, mode): newFileStream(f) else: nil
+  if openShared(f, path, mode):
+    newFileStream(f)
+  else:
+    nil
 
-proc openFileShared*(path: string, mode: FileMode = fmRead, bufSize: int = -1): File {.
-    raises: [IOError].} =
+proc openFileShared*(
+    path: string, mode: FileMode = fmRead, bufSize: int = -1
+): File {.raises: [IOError].} =
   ## `open(path, mode)` (which raises `IOError`), with the file opened by
   ## `openShared`.
   result = default(File)
@@ -142,7 +168,8 @@ proc flushOutputChecked*(f: File, name: string) {.raises: [IOError].} =
   ## Raises `IOError` if the buffer could not be written.
   if c_fflush(f) != 0:
     let code = cErrno
-    raise newException(IOError, "write failed (flush): " & name & ": " & $c_strerror(code))
+    raise
+      newException(IOError, "write failed (flush): " & name & ": " & $c_strerror(code))
 
 proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
   ## Flushes and closes the output file `f` (named `name` in the message),
@@ -154,7 +181,8 @@ proc closeChecked*(f: File, name: string) {.raises: [IOError].} =
   let closed = c_fclose(f) == 0
   if not (flushed and closed):
     let code = if flushed: cErrno else: flushError
-    raise newException(IOError, "write failed (close): " & name & ": " & $c_strerror(code))
+    raise
+      newException(IOError, "write failed (close): " & name & ": " & $c_strerror(code))
 
 proc tryCreateTemp(path: string, why: var string): string {.raises: [].} =
   # Creates a new, empty file `<path>.<random>.tmp` and returns its name; ""
@@ -169,26 +197,32 @@ proc tryCreateTemp(path: string, why: var string): string {.raises: [].} =
     # name, keeps a planted file out (std/sysrand would need macOS's
     # Security framework).
     if not nameRandReady:
-      nameRand = initRand(getTime().toUnix * 1_000_000_007 + getTime().nanosecond +
-        int64(getpid()) * 7919 + cast[int64](addr nameRandReady))
+      nameRand = initRand(
+        getTime().toUnix * 1_000_000_007 + getTime().nanosecond + int64(getpid()) * 7919 +
+          cast[int64](addr nameRandReady)
+      )
       nameRandReady = true
     for attempt in 0 ..< 16:
       var name = path & "."
-      for k in 0 ..< 12: name.add hex[nameRand.rand(15)]
+      for k in 0 ..< 12:
+        name.add hex[nameRand.rand(15)]
       name.add ".tmp"
       # O_EXCL fails on any existing name, a symlink included. The mode is
       # 0666 less the umask, as for any new output file.
-      let fd = posix.open(cstring(name), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o666)
+      let fd =
+        posix.open(cstring(name), O_WRONLY or O_CREAT or O_EXCL or O_CLOEXEC, 0o666)
       if fd >= 0:
         discard posix.close(fd)
         return name
       let err = errno
       why = $strerror(err)
-      if err != EEXIST: break
+      if err != EEXIST:
+        break
   else:
     try:
       # Exclusive (CREATE_NEW), with a random part.
-      let (f, name) = createTempFile(extractFilename(path) & ".", ".tmp", parentDir(path))
+      let (f, name) =
+        createTempFile(extractFilename(path) & ".", ".tmp", parentDir(path))
       close(f)
       result = name
     except OSError as e:
@@ -205,7 +239,9 @@ proc createTempOutput*(path: string): string {.raises: [IOError].} =
   var why = ""
   result = tryCreateTemp(path, why)
   if result.len == 0:
-    raise newException(IOError, "cannot create a temporary file next to " & path & ": " & why)
+    raise newException(
+      IOError, "cannot create a temporary file next to " & path & ": " & why
+    )
 
 proc createTempIn*(dir, name: string): string {.raises: [IOError].} =
   ## `createTempOutput` for a file that is no output's and is not renamed: creates
@@ -214,7 +250,9 @@ proc createTempIn*(dir, name: string): string {.raises: [IOError].} =
   var why = ""
   result = tryCreateTemp(dir / name, why)
   if result.len == 0:
-    raise newException(IOError, "cannot create a temporary file in the folder " & dir & ": " & why)
+    raise newException(
+      IOError, "cannot create a temporary file in the folder " & dir & ": " & why
+    )
 
 template withCheckedClose*(f: File, path: string, body: untyped) =
   ## Runs `body` with the open output file and consumes its handle. On an
@@ -239,10 +277,13 @@ template withTempOutput*(path: string, temp, body: untyped) =
     try:
       moveFileShared(temp, path)
     except OSError as e:
-      raise newException(IOError, "cannot move the output into place: " & path & ": " & e.msg)
+      raise newException(
+        IOError, "cannot move the output into place: " & path & ": " & e.msg
+      )
     published = true
   finally:
-    if not published: discard tryRemoveFile(temp)
+    if not published:
+      discard tryRemoveFile(temp)
 
 proc writeFileChecked*(path, text: string) {.raises: [IOError].} =
   ## `writeFile`, which also raises `IOError` when the final flush or close
@@ -262,12 +303,18 @@ proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
   ## source's modification time, as `CopyFileW` gives it, and a partial copy
   ## is removed when the copy fails.
   template refuse(what, path: string) =
-    when defined(windows): raise newException(IOError, what & path)
-    else: raiseOSError(osLastError(), path)
+    when defined(windows):
+      raise newException(IOError, what & path)
+    else:
+      raiseOSError(osLastError(), path)
+
   var i, o: File = nil
-  if not openShared(i, source): refuse("cannot open for reading: ", source)
-  defer: close(i)
-  if not open(o, dest, fmWrite): refuse("cannot write ", dest)
+  if not openShared(i, source):
+    refuse("cannot open for reading: ", source)
+  defer:
+    close(i)
+  if not open(o, dest, fmWrite):
+    refuse("cannot write ", dest)
   template copyAll() =
     withCheckedClose(o, dest):
       var buf = newSeq[byte](1 shl 20)
@@ -275,7 +322,9 @@ proc copyFileShared*(source, dest: string) {.raises: [OSError, IOError].} =
         let n = i.readBuffer(addr buf[0], buf.len)
         if n > 0 and o.writeBuffer(addr buf[0], n) != n:
           raise newException(IOError, "write failed: " & dest)
-        if n < buf.len: break
+        if n < buf.len:
+          break
+
   when defined(windows):
     try:
       copyAll()

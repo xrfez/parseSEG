@@ -15,14 +15,17 @@ func sameKeys(a, b: TraceKeys): bool =
   result = true
   for x, y in fields(a, b):
     when x is SomeFloat:
-      if not (x == y or (x.isNaN and y.isNaN)): return false
+      if not (x == y or (x.isNaN and y.isNaN)):
+        return false
     else:
-      if x != y: return false
+      if x != y:
+        return false
 
 proc copyOf(name, dst: string): string =
   result = tmp / dst
   copyFile(demoDir() / name, result)
-  if fileExists(result & ".edits.nif"): removeFile(result & ".edits.nif")
+  if fileExists(result & ".edits.nif"):
+    removeFile(result & ".edits.nif")
 
 proc freshKeys(path: string): seq[TraceKeys] =
   ## The keys of a fresh open (no index cache, no join).
@@ -34,18 +37,24 @@ proc matchesFresh(ed: HeaderEditor, path: string): bool =
   let k = freshKeys(path)
   result = k.len == ed.file.len
   for i in 0 ..< k.len:
-    if not sameKeys(ed.file.traceKeys(i), k[i]): return false
+    if not sameKeys(ed.file.traceKeys(i), k[i]):
+      return false
 
 proc receiverFile(path: string) =
   ## Four SEG-Y traces of record 1 whose headers hold the receiver X/Y and
   ## elevation only; trace 3 also a (binned) CDP X/Y.
-  if fileExists(path & ".edits.nif"): removeFile(path & ".edits.nif")
-  var w = openSeismicWriter(path, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0)))
+  if fileExists(path & ".edits.nif"):
+    removeFile(path & ".edits.nif")
+  var w = openSeismicWriter(
+    path, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+  )
   for i in 0 ..< 4:
     var k = initTraceKeys()
-    (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), 2000.0, tsLive)
+    (k.record, k.channel, k.intervalUs, k.status) =
+      (1.0, float64(i + 1), 2000.0, tsLive)
     (k.rcvX, k.rcvY, k.rcvZ) = (1000.0 + 10.0 * float64(i), 2000.0, 30.0)
-    if i == 3: (k.cmpX, k.cmpY) = (750.0, 1250.0)
+    if i == 3:
+      (k.cmpX, k.cmpY) = (750.0, 1250.0)
     w.writeTrace(k, [1'f32, 2, 3, 4])
   discard w.close()
 
@@ -56,7 +65,8 @@ proc sourceSurvey(): SurveyGeometry =
   result.addSource(10, 100, 1, 500.0, 600.0)
   var sps = SpsFile()
   var r = initSpsRelation()
-  (r.fieldRecord, r.fromChannel, r.toChannel, r.channelIncrement) = (1'i64, 1'i64, 4'i64, 1)
+  (r.fieldRecord, r.fromChannel, r.toChannel, r.channelIncrement) =
+    (1'i64, 1'i64, 4'i64, 1)
   (r.srcLine, r.srcPoint, r.srcIndex) = (10.0, 100.0, 1)
   (r.rcvLine, r.fromReceiver, r.toReceiver, r.rcvIndex) = (20.0, 201.0, 204.0, 1)
   sps.relations.add r
@@ -86,13 +96,15 @@ proc main*() =
     doAssert ed.matchesFresh(p)
     # The binary interval of a fixed-length file feeds every trace's keys.
     doAssert ed.setFileField("binary.sampleInterval", 4000)
-    doAssert ed.file.traceKeys(0).intervalUs == 4000 and ed.file.traceKeys(199).intervalUs == 4000
+    doAssert ed.file.traceKeys(0).intervalUs == 4000 and
+      ed.file.traceKeys(199).intervalUs == 4000
     doAssert ed.file.keysRevision == 4 and ed.file.index.segyIntervalUs == 4000
     doAssert ed.matchesFresh(p)
     # Rollback on the open editor: keys and the binary header as they were.
     let undo = ed.rollbackJournal()
     doAssert undo.count(sevError) + undo.count(sevFatal) == 0, $undo
-    for i in 0 ..< ed.file.len: doAssert sameKeys(ed.file.traceKeys(i), original[i])
+    for i in 0 ..< ed.file.len:
+      doAssert sameKeys(ed.file.traceKeys(i), original[i])
     doAssert ed.file.index.segy.binary.sampleInterval == 2000
     doAssert ed.file.index.segyIntervalUs == 2000
     doAssert ed.file.keysRevision == 5
@@ -100,7 +112,8 @@ proc main*() =
     # Redo.
     let redo = ed.applyJournal()
     doAssert redo.count(sevError) + redo.count(sevFatal) == 0, $redo
-    doAssert ed.file.traceKeys(17).cmpX == 512_300 and ed.file.traceKeys(0).intervalUs == 4000
+    doAssert ed.file.traceKeys(17).cmpX == 512_300 and
+      ed.file.traceKeys(0).intervalUs == 4000
     doAssert ed.file.keysRevision == 6
     doAssert ed.matchesFresh(p)
     var f = release(move ed)
@@ -113,7 +126,8 @@ proc main*() =
     ed.beginBatch()
     for t in [5, 6, 5]:
       doAssert ed.setTraceField(t, "trace.delayRecordingTime", 10 * t)
-    doAssert ed.file.traceKeys(5).t0Ms == 0 and ed.file.keysRevision == 0 # not yet on the map
+    doAssert ed.file.traceKeys(5).t0Ms == 0 and ed.file.keysRevision == 0
+      # not yet on the map
     doAssert ed.endBatch()
     doAssert ed.file.traceKeys(5).t0Ms == 50 and ed.file.traceKeys(6).t0Ms == 60
     doAssert ed.file.keysRevision == 1 # once per batch
@@ -141,7 +155,8 @@ proc main*() =
     # The station is the file's own (not joined): the edit shows.
     doAssert ed.setTraceField(0, "ext1.receiverPointNumber", 105)
     let k = ed.file.traceKeys(0)
-    doAssert k.rcvPoint == 105 and k.rcvX == 1000 and k.rcvY == 2000, $k # the join's coordinates stay
+    doAssert k.rcvPoint == 105 and k.rcvX == 1000 and k.rcvY == 2000, $k
+      # the join's coordinates stay
     doAssert ed.file.keysRevision == 2
     doAssert ed.setTraceField(0, "trace.traceEdit", 1)
     doAssert ed.file.traceKeys(0).status == tsDead and ed.file.traceKeys(0).rcvX == 1000
@@ -160,27 +175,35 @@ proc main*() =
     receiverFile(p)
     var f = openSeismic(p, keys = true)
     doAssert f.applySurvey(sourceSurvey()) == 4
-    doAssert f.index.joinedGroups(2) == {jgSourceXy, jgDerived, jgSourceStation,
-      jgReceiverStation}, $f.index.joinedGroups(2)
+    doAssert f.index.joinedGroups(2) ==
+      {jgSourceXy, jgDerived, jgSourceStation, jgReceiverStation},
+      $f.index.joinedGroups(2)
     doAssert f.traceKeys(2).offset == hypot(1020.0 - 500, 2000.0 - 600)
     doAssert f.traceKeys(3).cmpX == 750 # the header's midpoint is kept (no overwrite)
     var ed = openEditor(move f)
     let raw = ed.currentTraceField(2, "trace.groupX").intVal
-    doAssert ed.setTraceField(2, "trace.groupX", raw + 7000) # the scalar is -1000: 7 more
+    doAssert ed.setTraceField(2, "trace.groupX", raw + 7000)
+      # the scalar is -1000: 7 more
     var k = ed.file.traceKeys(2)
-    doAssert k.rcvX == 1027 and k.srcX == 500 and k.srcPoint == 100 and k.rcvPoint == 203, $k
+    doAssert k.rcvX == 1027 and k.srcX == 500 and k.srcPoint == 100 and k.rcvPoint == 203,
+      $k
     doAssert k.offset == hypot(1027.0 - 500, 2000.0 - 600), $k.offset
     doAssert k.cmpX == (500.0 + 1027) / 2 and k.cmpY == (600.0 + 2000) / 2
     # The elevation was never joined: it follows its header too.
-    doAssert ed.setTraceField(2, "trace.receiverElevation",
-      ed.currentTraceField(2, "trace.receiverElevation").intVal * 2)
+    doAssert ed.setTraceField(
+      2,
+      "trace.receiverElevation",
+      ed.currentTraceField(2, "trace.receiverElevation").intVal * 2,
+    )
     doAssert ed.file.traceKeys(2).rcvZ == 60
     # A header midpoint the join kept stays when the receiver moves; the
     # offset it derived follows.
-    doAssert ed.setTraceField(3, "trace.groupX", ed.currentTraceField(3, "trace.groupX").intVal +
-      7000)
+    doAssert ed.setTraceField(
+      3, "trace.groupX", ed.currentTraceField(3, "trace.groupX").intVal + 7000
+    )
     k = ed.file.traceKeys(3)
-    doAssert k.cmpX == 750 and k.cmpY == 1250 and k.offset == hypot(1037.0 - 500, 2000.0 - 600), $k
+    doAssert k.cmpX == 750 and k.cmpY == 1250 and
+      k.offset == hypot(1037.0 - 500, 2000.0 - 600), $k
     # An edit elsewhere in the header changes none of the joined values.
     let before = ed.file.traceKeys(1)
     doAssert ed.setTraceField(1, "trace.delayRecordingTime", 8)
@@ -189,7 +212,8 @@ proc main*() =
     doAssert sameKeys(ed.file.traceKeys(1), want)
     let ch = ed.writeGeometry()
     doAssert ch.sourceXy == 4 and ch.receiverXy == 0, $ch
-    doAssert ed.currentTraceField(2, "trace.groupX").intVal == raw + 7000 # the edit stands
+    doAssert ed.currentTraceField(2, "trace.groupX").intVal == raw + 7000
+      # the edit stands
     ed.close()
     let fresh = freshKeys(p)
     doAssert fresh[2].rcvX == 1027 and fresh[2].srcX == 500 and fresh[2].rcvZ == 60
@@ -199,11 +223,14 @@ proc main*() =
     let p = tmp / "both.sgy"
     receiverFile(p)
     var g = sourceSurvey()
-    for i in 0 ..< 4: g.addReceiver(20, 201 + float64(i), 1, 5000.0 + float64(i), 6000.0, 7.0)
+    for i in 0 ..< 4:
+      g.addReceiver(20, 201 + float64(i), 1, 5000.0 + float64(i), 6000.0, 7.0)
     var f = openSeismic(p, keys = true)
     doAssert f.applySurvey(g, overwrite = true) == 4
-    doAssert f.index.joinedGroups(0) == {jgSourceXy, jgReceiverXy, jgReceiverZ, jgDerived,
-      jgSourceStation, jgReceiverStation}, $f.index.joinedGroups(0)
+    doAssert f.index.joinedGroups(0) == {
+      jgSourceXy, jgReceiverXy, jgReceiverZ, jgDerived, jgSourceStation,
+      jgReceiverStation,
+    }, $f.index.joinedGroups(0)
     let joined = f.traceKeys(0)
     var ed = openEditor(move f)
     doAssert ed.setTraceField(0, "trace.groupX", 1)
@@ -220,14 +247,16 @@ proc main*() =
     b.cmpX = 3
     b.rcvIndex = 1
     b.component = 12
-    doAssert changedGroups(a, b) == {jgSourceXy, jgReceiverZ, jgDerived, jgReceiverStation,
-      jgComponent}
+    doAssert changedGroups(a, b) ==
+      {jgSourceXy, jgReceiverZ, jgDerived, jgReceiverStation, jgComponent}
     a = b
     b.srcZ = 4
     b.rcvX = 5
     b.offset = 6
     b.srcPoint = 7
-    doAssert changedGroups(a, b) == {jgSourceZ, jgReceiverXy, jgDerived, jgSourceStation}
+    doAssert changedGroups(a, b) == {
+      jgSourceZ, jgReceiverXy, jgDerived, jgSourceStation
+    }
 
   block rollback_restores_record_headers:
     let p = copyOf("record.sgd", "record.sgd")
@@ -255,7 +284,8 @@ proc main*() =
     let one = readFile(demoDir() / "record.sgd")
     writeFile(p, one & one & one)
     let journal = p & ".edits.nif"
-    if fileExists(journal): removeFile(journal)
+    if fileExists(journal):
+      removeFile(journal)
     let original = freshKeys(p)
     var ed = openEditor(openSeismic(p, keys = true))
     doAssert ed.file.recordCount == 3 and ed.file.len == 3
@@ -269,7 +299,8 @@ proc main*() =
     doAssert getFileSize(journal) == synced, "nothing is synced before the batch ends"
     doAssert ed.file.keysRevision == 0 and sameKeys(ed.file.traceKeys(1), original[1])
     doAssert ed.file.index.segdRecords[1].gh1.hour == hour # the copy follows the map
-    doAssert ed.currentRecordField(1, "gh1.hour").intVal == (hour + 2) mod 24 # as edited so far
+    doAssert ed.currentRecordField(1, "gh1.hour").intVal == (hour + 2) mod 24
+      # as edited so far
     doAssert ed.endBatch()
     doAssert getFileSize(journal) > synced and ed.file.keysRevision == 1 # once per batch
     for r in 0 ..< 3:
@@ -282,11 +313,14 @@ proc main*() =
     let (k0, k1) = (ed.file.traceKeys(0), ed.file.traceKeys(1))
     doAssert ed.setRecordField(1, "gh1.second", 59)
     doAssert ed.file.index.segdRecords[1].gh1.second == 59 and ed.file.keysRevision == 2
-    doAssert sameKeys(ed.file.traceKeys(0), k0) and not sameKeys(ed.file.traceKeys(1), k1)
+    doAssert sameKeys(ed.file.traceKeys(0), k0) and
+      not sameKeys(ed.file.traceKeys(1), k1)
     doAssert ed.matchesFresh(p)
     discard ed.rollbackJournal()
-    for i in 0 ..< 3: doAssert sameKeys(ed.file.traceKeys(i), original[i])
-    doAssert ed.file.index.segdRecords[2].gh1.minute == ed.file.index.segdRecords[0].gh1.minute
+    for i in 0 ..< 3:
+      doAssert sameKeys(ed.file.traceKeys(i), original[i])
+    doAssert ed.file.index.segdRecords[2].gh1.minute ==
+      ed.file.index.segdRecords[0].gh1.minute
     ed.close()
 
   block the_edit_that_fills_a_batch_refreshes_its_keys:
@@ -298,7 +332,8 @@ proc main*() =
     ed.beginBatch()
     for i in 0 ..< 4095:
       doAssert ed.setTraceField(0, "trace.delayRecordingTime", 1 + i mod 2)
-    doAssert ed.setTraceField(95, "trace.delayRecordingTime", 21) # the 4096th: written at once
+    doAssert ed.setTraceField(95, "trace.delayRecordingTime", 21)
+      # the 4096th: written at once
     doAssert ed.setFileField("binary.jobId", 4096) # no trace edit follows
     doAssert ed.endBatch()
     doAssert ed.edits == 4097 and ed.file.traceKeys(95).t0Ms == 21
@@ -307,4 +342,5 @@ proc main*() =
 
   echo "teditkeys: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

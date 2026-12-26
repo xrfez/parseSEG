@@ -30,7 +30,8 @@ proc nimPaths(): string =
   for line in readFile(root / "nim.cfg").splitLines:
     let s = line.strip
     if s.startsWith("--path:"):
-      result.add " --path:" & quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
+      result.add " --path:" &
+        quoteShell(root / s["--path:".len .. ^1].strip(chars = {'"'}))
 
 proc main*() =
   when defined(windows):
@@ -47,21 +48,26 @@ proc main*() =
   let main = tmp / "winmain.nim"
 
   # Reads traces, so that the sample decoders, which use `cpu.h`, are compiled.
-  writeFile(main, "import std/os\nimport parseSEG\n" &
-    "var f = openSeismic(paramStr(1))\necho f.readTraces(0 .. 0).shape\n" &
-    # Files in memory: opened from bytes, written to bytes.
-    "var w = openSeismicWriterBytes(SegyOutputOptions())\n" &
-    "w.addStanza(\"acme\", \"x\", [byte 1])\n" &
-    "var dw = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1))\n" &
-    "dw.writeTrace(initTraceKeys(), [1'f32], externalHeader = newSeq[byte](32))\n" &
-    "var m = openSeismicBytes(w.finishBytes(), \"memory\")\necho m.inMemory\n" &
-    "let tape: TapeDevice = openWindowsTape()\ntape.spaceToEndOfData()\ntape.close()\n")
+  writeFile(
+    main,
+    "import std/os\nimport parseSEG\n" &
+      "var f = openSeismic(paramStr(1))\necho f.readTraces(0 .. 0).shape\n" &
+      # Files in memory: opened from bytes, written to bytes.
+      "var w = openSeismicWriterBytes(SegyOutputOptions())\n" &
+      "w.addStanza(\"acme\", \"x\", [byte 1])\n" &
+      "var dw = openSeismicWriterBytes(SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1))\n" &
+      "dw.writeTrace(initTraceKeys(), [1'f32], externalHeader = newSeq[byte](32))\n" &
+      "var m = openSeismicBytes(w.finishBytes(), \"memory\")\necho m.inMemory\n" &
+      "let tape: TapeDevice = openWindowsTape()\ntape.spaceToEndOfData()\ntape.close()\n",
+  )
 
   let cache = tmp / "nimcache"
 
-  let (o, code) = execCmdEx(getCurrentCompilerExe().quoteShell & " c --os:windows --cpu:amd64" &
-    " --compileOnly --hints:off --warnings:off --skipParentCfg --skipUserCfg" & nimPaths() &
-    " --nimcache:" & quoteShell(cache) & " " & quoteShell(main))
+  let (o, code) = execCmdEx(
+    getCurrentCompilerExe().quoteShell & " c --os:windows --cpu:amd64" &
+      " --compileOnly --hints:off --warnings:off --skipParentCfg --skipUserCfg" &
+      nimPaths() & " --nimcache:" & quoteShell(cache) & " " & quoteShell(main)
+  )
 
   doAssert code == 0, o
 
@@ -75,14 +81,17 @@ proc main*() =
       if line.startsWith("#include") and "cpu.h" in line:
         let header = line.split('"')[1]
         doAssert '\\' notin header, path.extractFilename & ": " & line
-        doAssert fileExists(header), path.extractFilename & ": " & header & " is not there"
+        doAssert fileExists(header),
+          path.extractFilename & ": " & header & " is not there"
         inc checked
         cFiles.add path
 
   doAssert checked >= 2, "the generated C that includes cpu.h: " & $checked & " files"
 
-  for name in ["netfs.nim.c", "readcache.nim.c", "filemap.nim.c", "sharedfile.nim.c",
-      "tape_windows.nim.c"]:
+  for name in [
+    "netfs.nim.c", "readcache.nim.c", "filemap.nim.c", "sharedfile.nim.c",
+    "tape_windows.nim.c",
+  ]:
     var found = false
     for path in walkFiles(cache / "*.c"):
       if path.endsWith(name):
@@ -92,11 +101,17 @@ proc main*() =
 
   # The package version, found in a cross build.
   let vmain = tmp / "winversion.nim"
-  writeFile(vmain, "import parseSEG/version\n" &
-    "static: doAssert PackageVersion != \"unknown\", \"PackageVersion is unknown\"\n")
-  let (vo, vcode) = execCmdEx(getCurrentCompilerExe().quoteShell & " c --os:windows --cpu:amd64" &
-    " --compileOnly --hints:off --warnings:off --skipParentCfg --skipUserCfg" & nimPaths() &
-    " --nimcache:" & quoteShell(tmp / "nimcachev") & " " & quoteShell(vmain))
+  writeFile(
+    vmain,
+    "import parseSEG/version\n" &
+      "static: doAssert PackageVersion != \"unknown\", \"PackageVersion is unknown\"\n",
+  )
+  let (vo, vcode) = execCmdEx(
+    getCurrentCompilerExe().quoteShell & " c --os:windows --cpu:amd64" &
+      " --compileOnly --hints:off --warnings:off --skipParentCfg --skipUserCfg" &
+      nimPaths() & " --nimcache:" & quoteShell(tmp / "nimcachev") & " " &
+      quoteShell(vmain)
+  )
   doAssert vcode == 0, "PackageVersion in a cross build for Windows: " & vo
 
   let zig = findExe("zig")
@@ -106,11 +121,14 @@ proc main*() =
   else:
     let lib = getCurrentCompilerExe().parentDir.parentDir / "lib"
     for c in cFiles:
-      let (zo, zcode) = execCmdEx(quoteShell(zig) & " cc -target x86_64-windows-gnu -c -w" &
-        " -I" & quoteShell(lib) & " -o " & quoteShell(c & ".o") & " " & quoteShell(c))
+      let (zo, zcode) = execCmdEx(
+        quoteShell(zig) & " cc -target x86_64-windows-gnu -c -w" & " -I" &
+          quoteShell(lib) & " -o " & quoteShell(c & ".o") & " " & quoteShell(c)
+      )
       doAssert zcode == 0, c.extractFilename & ": " & zo
     echo "twincross: the includes are checked and zig compiles the C for x86_64-windows-gnu"
 
   echo "twincross: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

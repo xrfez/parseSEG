@@ -21,39 +21,56 @@ proc fresh(name: string): (string, string) =
   let path = tmp / name
   copyFile(exampleDir / name, path)
   let j = path & ".edits.nif"
-  if fileExists(j): removeFile(j)
+  if fileExists(j):
+    removeFile(j)
   (path, j)
 
 proc diffCount(a, b: seq[byte]): int =
   doAssert a.len == b.len
-  for i in 0..<a.len:
-    if a[i] != b[i]: inc result
+  for i in 0 ..< a.len:
+    if a[i] != b[i]:
+      inc result
 
 proc editLines(journal: string): int =
   for l in lines(journal):
-    if l.startsWith("(edit "): inc result
+    if l.startsWith("(edit "):
+      inc result
 
 proc writeTinySegy(path: string, encoding: TextEncoding, label = false) =
   ## One-trace Rev 1 SEG-Y: known job id, one extended stanza, optional tape label.
   var ext = initExtendedTextHeader()
   ext.addText("SEG", "Notes", "keep-me-stanza")
-  var f = SegyFile(text: initTextHeader(encoding), byteOrder: boBig, format: some(sfFloat32),
-    revision: SegyRevision(major: 1), extended: ext, trailer: initExtendedTextHeader())
+  var f = SegyFile(
+    text: initTextHeader(encoding),
+    byteOrder: boBig,
+    format: some(sfFloat32),
+    revision: SegyRevision(major: 1),
+    extended: ext,
+    trailer: initExtendedTextHeader(),
+  )
   if label:
     var lab = newSeq[byte](TapeLabelSize)
     let text = align("1", 4) & "SY" & repeat(' ', TapeLabelSize - 6)
     doAssert text.len == TapeLabelSize
-    for i, c in text: lab[i] = byte(c)
+    for i, c in text:
+      lab[i] = byte(c)
     f.tapeLabel = lab
-  f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: 4,
-    sampleInterval: 1000, measurementSystem: 1, jobId: 77,
-    numExtTextHeaders: int16(ext.recordCount))
+  f.binary = SegyBinaryHeader(
+    formatCode: 5,
+    segyMajor: 1,
+    samplesPerTrace: 4,
+    sampleInterval: 1000,
+    measurementSystem: 1,
+    jobId: 77,
+    numExtTextHeaders: int16(ext.recordCount),
+  )
   let sink = openDiskSink(path)
   var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
   var t = SegyTrace(numSamples: 4, sampleInterval: 1000, samples: newSeq[byte](16))
   t.samples[0] = 0xAB
-  t.header = SegyTraceHeader(fieldRecord: 9, traceNumberInField: 1, numSamples: 4,
-    sampleInterval: 1000)
+  t.header = SegyTraceHeader(
+    fieldRecord: 9, traceNumberInField: 1, numSamples: 4, sampleInterval: 1000
+  )
   w.writeTrace(t)
   w.close()
   sink.close()
@@ -62,7 +79,8 @@ proc paddedCards(lines: openArray[string]): string =
   result = repeat(' ', TextHeaderSize)
   var at = 0
   for line in lines:
-    for j, c in line: result[at + j] = c
+    for j, c in line:
+      result[at + j] = c
     at += CardWidth
 
 proc assertOutside(before, after: seq[byte], at, n: int) =
@@ -70,7 +88,8 @@ proc assertOutside(before, after: seq[byte], at, n: int) =
   doAssert at >= 0 and at + n <= after.len
   for i in 0 ..< before.len:
     if i < at or i >= at + n:
-      doAssert before[i] == after[i], "byte " & $i & " outside the textual header changed"
+      doAssert before[i] == after[i],
+        "byte " & $i & " outside the textual header changed"
   doAssert after[at ..< at + n] != before[at ..< at + n]
 
 proc textOffset(path: string): int =
@@ -81,14 +100,19 @@ proc textOffset(path: string): int =
 proc segyWithExt1(path: string) =
   ## A Rev 2.1 SEG-Y file whose traces carry Trace Header Extension 1.
   var d = readSegy(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")
-  var f = SegyFile(text: d.file.text, binary: d.file.binary, byteOrder: boBig,
-    format: d.file.format, extended: initExtendedTextHeader(),
-    trailer: initExtendedTextHeader())
+  var f = SegyFile(
+    text: d.file.text,
+    binary: d.file.binary,
+    byteOrder: boBig,
+    format: d.file.format,
+    extended: initExtendedTextHeader(),
+    trailer: initExtendedTextHeader(),
+  )
   f.binary.numExtTextHeaders = 0
   f.binary.maxAddlTraceHeaders = 1
   let sink = openDiskSink(path)
   var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
-  for k in 0..<4:
+  for k in 0 ..< 4:
     var t = d.traces[k]
     t.hasExt1 = true
     t.ext1 = initTraceHeaderExt1()
@@ -106,8 +130,10 @@ when defined(linux):
     let want = expandFilename(journal)
     for kind, p in walkDir("/proc/self/fd"):
       var target = ""
-      try: target = expandSymlink(p)
-      except OSError: discard
+      try:
+        target = expandSymlink(p)
+      except OSError:
+        discard
       if target == want:
         let full = posix.open("/dev/full", O_WRONLY)
         doAssert full >= 0 and dup2(full, cint(parseInt(p.extractFilename))) >= 0
@@ -122,8 +148,10 @@ when defined(linux):
     let want = expandFilename(path)
     for kind, p in walkDir("/proc/self/fd"):
       var target = ""
-      try: target = expandSymlink(p)
-      except OSError: discard
+      try:
+        target = expandSymlink(p)
+      except OSError:
+        discard
       if target == want:
         let full = posix.open("/dev/full", O_RDWR)
         doAssert full >= 0 and dup2(full, cint(parseInt(p.extractFilename))) >= 0
@@ -157,7 +185,8 @@ proc chainStates(path, journal: string, original: seq[byte]): seq[seq[byte]] =
   result.add original
   for e in edits:
     var s = result[^1]
-    for k, b in e.new: s[int(e.offset) + k] = b
+    for k, b in e.new:
+      s[int(e.offset) + k] = b
     result.add s
 
 proc main*() =
@@ -179,15 +208,18 @@ proc main*() =
       doAssert not ed.setTraceField(0, "trace.sourceX", 99), "edit after regrowth"
       doAssert ed.file.cutShort and not ed.file.readFailed and ed.edits == 0
       doAssert ed.log[0].code == dcTruncated and "cut short" in ed.log[0].msg
-      doAssertRaises(IOError): ed.close()
-      doAssert readFile(path) == original and not fileExists(journal), "journal on stopped open"
+      doAssertRaises(IOError):
+        ed.close()
+      doAssert readFile(path) == original and not fileExists(journal),
+        "journal on stopped open"
       var clean = openEditor(path, access = access)
       var released = release(move clean)
       writeFile(path, original[0 .. ^2])
       doAssert released.cutShort
       writeFile(path, original)
       var again = openEditor(move released)
-      doAssertRaises(IOError): discard release(move again)
+      doAssertRaises(IOError):
+        discard release(move again)
       var freshEditor = openEditor(path, access = access)
       doAssert freshEditor.setTraceField(0, "trace.sourceX", 99)
       freshEditor.close()
@@ -211,8 +243,10 @@ proc main*() =
     doAssert editLines(journal) == 4
     let d = readSegy(path)
     doAssert d.log.len == 0
-    doAssert d.traces[5].header.sourceX == 1_700_000 and d.traces[7].header.groupStatic == -12
-    doAssert d.file.binary.jobId == 4242 and d.traces[0].header.headerNameText == "ABC     "
+    doAssert d.traces[5].header.sourceX == 1_700_000 and
+      d.traces[7].header.groupStatic == -12
+    doAssert d.file.binary.jobId == 4242 and
+      d.traces[0].header.headerNameText == "ABC     "
     # Undo, twice (the second finds nothing to do), then redo.
     doAssert rollbackJournal(path, journal).len == 0
     doAssert readBytes(path) == original
@@ -226,20 +260,22 @@ proc main*() =
     let original = readBytes(path)
     var ed = openEditor(path)
     let refused = [
-      ed.setTraceField(0, "trace.numSamples", 10),           # structural
-      ed.setFileField("binary.formatCode", 5),              # structural
-      ed.setFileField("binary.maxAddlTraceHeaders", 1),     # structural, revision dependent
-      ed.setTraceField(0, "trace.traceIdCode", 40000),       # int16 overflow
-      ed.setTraceField(0, "trace.sourceX", 1.5),             # not an integer
-      ed.setTraceField(0, "trace.sourceX", "east"),          # text for a number
-      ed.setTraceField(0, "trace.headerName", "TOO LONG!"),  # 9 characters for 8
+      ed.setTraceField(0, "trace.numSamples", 10), # structural
+      ed.setFileField("binary.formatCode", 5), # structural
+      ed.setFileField("binary.maxAddlTraceHeaders", 1), # structural, revision dependent
+      ed.setTraceField(0, "trace.traceIdCode", 40000), # int16 overflow
+      ed.setTraceField(0, "trace.sourceX", 1.5), # not an integer
+      ed.setTraceField(0, "trace.sourceX", "east"), # text for a number
+      ed.setTraceField(0, "trace.headerName", "TOO LONG!"), # 9 characters for 8
       ed.setTraceField(0, "trace.noSuchField", 1),
-      ed.setTraceField(0, "sourceX", 1),                     # no block
-      ed.setTraceField(0, "ext1.extSourceX", 1.0),           # the trace has no Ext1
-      ed.setTraceField(200, "trace.sourceX", 1),             # no such trace
-      ed.setFileField("binary.unassigned1", "x"),           # raw bytes
-      ed.setRecordField(0, "gh1.year", 1)]              # SEG-Y has no records
-    for r in refused: doAssert not r
+      ed.setTraceField(0, "sourceX", 1), # no block
+      ed.setTraceField(0, "ext1.extSourceX", 1.0), # the trace has no Ext1
+      ed.setTraceField(200, "trace.sourceX", 1), # no such trace
+      ed.setFileField("binary.unassigned1", "x"), # raw bytes
+      ed.setRecordField(0, "gh1.year", 1),
+    ] # SEG-Y has no records
+    for r in refused:
+      doAssert not r
     doAssert ed.log.count(sevError) == refused.len and ed.edits == 0
     ed.close()
     doAssert readBytes(path) == original and editLines(journal) == 0
@@ -254,11 +290,13 @@ proc main*() =
     doAssert readBytes(path) == readBytes(exampleDir / "Sweep0.sgy")
     let p2 = tmp / "ext1.sgy"
     segyWithExt1(p2)
-    if fileExists(p2 & ".edits.nif"): removeFile(p2 & ".edits.nif")
+    if fileExists(p2 & ".edits.nif"):
+      removeFile(p2 & ".edits.nif")
     var e2 = openEditor(p2)
     doAssert e2.file.len == 4
     doAssert e2.setTraceField(2, "ext1.extSourceX", 512300.25)
-    doAssert e2.setTraceField(2, "ext1.extTraceSeqLine", 18_000_000_000'i64) # beyond 32 bits
+    doAssert e2.setTraceField(2, "ext1.extTraceSeqLine", 18_000_000_000'i64)
+      # beyond 32 bits
     doAssert not e2.setTraceField(2, "ext1.numAddlTraceHeaders", 2)
     doAssert not e2.setTraceField(2, "ext1.extTraceSeqLine", -1)
     e2.close()
@@ -270,16 +308,17 @@ proc main*() =
     let (path, journal) = fresh("63.sgd")
     let original = readBytes(path)
     var ed = openEditor(path)
-    doAssert ed.setTraceField(0, "ext1.receiverPointNumber", 2050)     # 24-bit
+    doAssert ed.setTraceField(0, "ext1.receiverPointNumber", 2050) # 24-bit
     doAssert not ed.setTraceField(0, "ext1.receiverPointNumber", 9_000_000)
-    doAssert ed.setTraceField(0, "trace.traceNumber", 77)              # 4 BCD digits
+    doAssert ed.setTraceField(0, "trace.traceNumber", 77) # 4 BCD digits
     doAssert not ed.setTraceField(0, "trace.traceNumber", 12345)
     doAssert not ed.setTraceField(0, "trace.traceHeaderExtensions", 1) # structural
-    doAssert ed.setRecordField(0, "gh1.year", 27)                 # 2 BCD digits
+    doAssert ed.setRecordField(0, "gh1.year", 27) # 2 BCD digits
     doAssert not ed.setRecordField(0, "gh1.year", 100)
-    doAssert not ed.setRecordField(0, "gh1.formatCode", 8048)     # structural
+    doAssert not ed.setRecordField(0, "gh1.formatCode", 8048) # structural
     doAssert ed.setRecordField(0, "gh3.sourcePointNumber", 101.25) # i24.u16 fixed point
-    doAssert not ed.setRecordField(0, "gh4.sourcePointNumber", 1.0) # no second source block
+    doAssert not ed.setRecordField(0, "gh4.sourcePointNumber", 1.0)
+      # no second source block
     doAssert not ed.setRecordField(1, "gh1.year", 1)
     doAssert ed.edits == 4 and ed.log.count(sevError) == 7
     doAssert ed.file.index.segdRecords[0].gh1.year == 27
@@ -297,10 +336,10 @@ proc main*() =
   sampleBlock segd_rev3_edits:
     let (path, journal) = fresh("inova_rev30_5traces.sgd")
     var ed = openEditor(path)
-    doAssert ed.setTraceField(4, "ext1.receiverLineNumber", 1234)   # Rev 3 layout
-    doAssert ed.setTraceField(4, "ext1.sensorMoving", 1)            # a Rev 3-only field
-    doAssert not ed.setTraceField(4, "ext1.numSamples", 10)         # structural
-    doAssert not ed.setRecordField(0, "gh3.timeZero", 0)       # Rev 3 blocks are not editable
+    doAssert ed.setTraceField(4, "ext1.receiverLineNumber", 1234) # Rev 3 layout
+    doAssert ed.setTraceField(4, "ext1.sensorMoving", 1) # a Rev 3-only field
+    doAssert not ed.setTraceField(4, "ext1.numSamples", 10) # structural
+    doAssert not ed.setRecordField(0, "gh3.timeZero", 0) # Rev 3 blocks are not editable
     ed.close()
     let d = readSegd(path)
     doAssert d.log.len == 0
@@ -335,7 +374,8 @@ proc main*() =
     doAssert log.count(sevError) == 3, $log.len # two malformed lines, one conflict
     # Trace 1 restored; everything else, trace 2 included, as it was.
     var want = conflicted
-    for k in 0..3: want[at1 + k] = original[at1 + k]
+    for k in 0 .. 3:
+      want[at1 + k] = original[at1 + k]
     doAssert readBytes(path) == want
     # An entry journaled before a crash, never written: rollback skips it.
     let (p2, j2) = fresh("Sweep0.sgy")
@@ -345,7 +385,8 @@ proc main*() =
     b[3600] = 0xAA
     b[3601] = 0xAA
     var s = newString(b.len)
-    for i, c in b: s[i] = char(c)
+    for i, c in b:
+      s[i] = char(c)
     writeFile(p2, s)
     doAssert rollbackJournal(p2, j2).len == 0 and readBytes(p2) == b
     doAssert applyJournal(p2, j2).len == 0 and readBytes(p2)[3600] == 0xBB
@@ -357,13 +398,14 @@ proc main*() =
     let (path, _) = fresh("BO_3D-Inglewood_rev21_v7.sgy")
     var ed = openEditor(path)
     doAssert ed.setTraceField(3, "trace.sourceY", 99)
-    let t = ed.file.readTraces(3..3)
+    let t = ed.file.readTraces(3 .. 3)
     doAssert t.shape == [1, 2001]
     ed.close()
 
   sampleBlock journal_is_the_file:
     let (path, _) = fresh("Sweep0.sgy")
-    doAssertRaises(ValueError): discard openEditor(path, path)
+    doAssertRaises(ValueError):
+      discard openEditor(path, path)
 
   sampleBlock current_fields_raise_like_the_reads:
     let (path, _) = fresh("Sweep0.sgy")
@@ -371,8 +413,10 @@ proc main*() =
     ed.beginBatch()
     doAssert ed.setTraceField(0, "trace.groupX", 77)
     doAssert ed.currentTraceField(0, "trace.groupX").intVal == 77 # the batched edit
-    doAssertRaises(ValueError): discard ed.currentTraceField(0, "trace.nope")
-    doAssertRaises(ValueError): discard ed.currentRecordField(0, "gh1.year")
+    doAssertRaises(ValueError):
+      discard ed.currentTraceField(0, "trace.nope")
+    doAssertRaises(ValueError):
+      discard ed.currentRecordField(0, "gh1.year")
     doAssert ed.endBatch()
     ed.close()
 
@@ -390,7 +434,7 @@ proc main*() =
       failJournal(journal)
       ed.beginBatch()
       doAssert ed.setTraceField(3, "trace.groupX", 4242) # journaled in memory only
-      doAssert not ed.endBatch()                          # the sync fails: nothing written
+      doAssert not ed.endBatch() # the sync fails: nothing written
       doAssert ed.file.traceField(3, "trace.groupX") == before and ed.edits == 0
       doAssert ed.log.count(sevError) == 2 and "cut back" in ed.log[0].msg and
         "cannot be synced" in ed.log[1].msg
@@ -412,14 +456,17 @@ proc main*() =
       limitFileSize(int(session) + 20) # room for part of an entry
       try:
         ed.beginBatch()
-        for t in 0..9: doAssert ed.setTraceField(t, "trace.groupX", 5000 + t)
+        for t in 0 .. 9:
+          doAssert ed.setTraceField(t, "trace.groupX", 5000 + t)
         doAssert not ed.endBatch() and ed.edits == 0
         doAssert getFileSize(journal) == session # the partial write was cut off
-        doAssert not ed.setTraceField(0, "trace.groupY", 123456789) # the journal still fails
+        doAssert not ed.setTraceField(0, "trace.groupY", 123456789)
+          # the journal still fails
         doAssert getFileSize(journal) == session
       finally:
         limitFileSize(-1)
-      doAssert ed.setTraceField(0, "trace.groupY", 7) and ed.edits == 1 # the journal works again
+      doAssert ed.setTraceField(0, "trace.groupY", 7) and ed.edits == 1
+        # the journal works again
       ed.beginBatch()
       doAssert ed.setTraceField(1, "trace.groupY", 8)
       ed.close()
@@ -434,7 +481,8 @@ proc main*() =
       ed.beginBatch()
       doAssert ed.setTraceField(0, "trace.groupX", 77)
       failJournal(journal)
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
       doAssert readBytes(path) == original and editLines(journal) == 0
 
     sampleBlock current_field_needs_no_sync:
@@ -447,7 +495,8 @@ proc main*() =
       doAssert ed.setTraceField(0, "trace.groupX", 77)
       failJournal(journal)
       doAssert ed.currentTraceField(0, "trace.groupX").intVal == 77
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
       doAssert ed.edits == 0 and readBytes(path) == original
 
   sampleBlock batch_edits_several_fields_of_one_header_without_a_flush:
@@ -461,7 +510,7 @@ proc main*() =
     let n = ed.file.len
     let x0 = ed.file.traceField(0, "trace.sourceX").intVal
     ed.beginBatch()
-    for i in 0..<n:
+    for i in 0 ..< n:
       doAssert ed.setTraceField(i, "trace.sourceX", 1000 + i)
       doAssert ed.setTraceField(i, "trace.sourceY", 2000 + i)
       doAssert ed.setTraceField(i, "trace.sourceX", 3000 + i) # the same field again
@@ -470,7 +519,7 @@ proc main*() =
     doAssert ed.file.traceField(0, "trace.sourceX").intVal == x0
     doAssert ed.file.traceField(n - 1, "trace.sourceY").intVal != 2000 + n - 1 or n == 0
     doAssert ed.endBatch()
-    for i in 0..<n:
+    for i in 0 ..< n:
       doAssert ed.file.traceField(i, "trace.sourceX").intVal == 3000 + i
       doAssert ed.file.traceField(i, "trace.sourceY").intVal == 2000 + i
     ed.close()
@@ -526,15 +575,18 @@ proc main*() =
     let orig = readBytes(path)
     var closed = openSeismic(path)
     closed.close()
-    doAssertRaises(ValueError): discard openEditor(move closed)
-    doAssertRaises(ValueError): discard openEditor(openSeismic(path), path) # journal is the file
+    doAssertRaises(ValueError):
+      discard openEditor(move closed)
+    doAssertRaises(ValueError):
+      discard openEditor(openSeismic(path), path) # journal is the file
     # A file that changed size since it was opened: its index would be stale.
     var f = openSeismic(path)
     block:
       let h = open(path, fmAppend)
       h.write("x")
       h.close()
-    doAssertRaises(ValueError): discard openEditor(move f)
+    doAssertRaises(ValueError):
+      discard openEditor(move f)
     doAssert not fileExists(journal), "nothing opened on a refusal"
     doAssert readBytes(path)[0 ..< orig.len] == orig
 
@@ -550,8 +602,10 @@ proc main*() =
     proc editAndDrop(f: sink SeismicFile, journal: string) =
       # The editor, its file and that file's index tables go at the return.
       var ed = openEditor(f, journal)
-      doAssert ed.setTraceField(0, "trace.sourceX", 1_700_000) # headers only: samples unchanged
+      doAssert ed.setTraceField(0, "trace.sourceX", 1_700_000)
+        # headers only: samples unchanged
       ed.close()
+
     doAssert f.len > 3 * 7, "the worker still decodes after the editor is gone"
     editAndDrop(move f, journal)
     var c: PrefetchChunk[float32]
@@ -569,7 +623,8 @@ proc main*() =
 
   block p6_b1_edits_refused_on_files_that_are_not_seismic:
     writeFile(tmp / "junk.bin", repeat('\xEE', 8000))
-    if fileExists(tmp / "junk.bin.edits.nif"): removeFile(tmp / "junk.bin.edits.nif")
+    if fileExists(tmp / "junk.bin.edits.nif"):
+      removeFile(tmp / "junk.bin.edits.nif")
     var ed = openEditor(tmp / "junk.bin")
     doAssert not ed.setFileField("binary.jobId", 5)
     doAssert not ed.setTraceField(0, "trace.sourceX", 5)
@@ -581,13 +636,13 @@ proc main*() =
     let original = readBytes(path)
     var ed = openEditor(path)
     doAssert ed.setTraceField(3, "trace.sourceX", 0x0100_0001) # 4 bytes change
-    doAssert ed.setTraceField(3, "trace.sourceX", 1)           # then only 1 byte
+    doAssert ed.setTraceField(3, "trace.sourceX", 1) # then only 1 byte
     ed.close()
     let edited = readBytes(path)
-    for _ in 1..2:
+    for _ in 1 .. 2:
       doAssert rollbackJournal(path, journal).len == 0
       doAssert readBytes(path) == original
-    for _ in 1..2:
+    for _ in 1 .. 2:
       doAssert applyJournal(path, journal).len == 0
       doAssert readBytes(path) == edited
 
@@ -599,18 +654,23 @@ proc main*() =
     doAssert ed.setTraceField(5, "trace.sourceX", 222)
     ed.close()
     let edited = readBytes(path)
-    doAssert rollbackJournal(path, journal).len == 0 and rollbackJournal(path, journal).len == 0
+    doAssert rollbackJournal(path, journal).len == 0 and
+      rollbackJournal(path, journal).len == 0
     doAssert readBytes(path) == original
-    doAssert applyJournal(path, journal).len == 0 and applyJournal(path, journal).len == 0
+    doAssert applyJournal(path, journal).len == 0 and
+      applyJournal(path, journal).len == 0
     doAssert readBytes(path) == edited
 
   sampleBlock p6_b4_hostile_journals_stay_bounded:
     let j = tmp / "hostile.nif"
     block:
       var f = open(j, fmWrite)
-      for _ in 0..<8: f.write repeat('a', 1 shl 20) # 8 MB, no newline
+      for _ in 0 ..< 8:
+        f.write repeat('a', 1 shl 20)
+        # 8 MB, no newline
       f.write "\n"
-      for _ in 0..<1000: f.write "x\n"
+      for _ in 0 ..< 1000:
+        f.write "x\n"
       f.close()
     var log: DiagLog
     doAssert readJournal(j, log).len == 0
@@ -618,7 +678,8 @@ proc main*() =
     # A conflict-ridden journal is capped too.
     let (path, _) = fresh("Sweep0.sgy")
     var lines = ""
-    for k in 0..<50: lines.add "(edit " & $(4000 + 4 * k) & " \"abab\" \"cdcd\" \"x\")\n"
+    for k in 0 ..< 50:
+      lines.add "(edit " & $(4000 + 4 * k) & " \"abab\" \"cdcd\" \"x\")\n"
     writeFile(j, lines)
     let r = rollbackJournal(path, j)
     doAssert r.count(sevError) == 5 and r.count(sevInfo) == 1
@@ -643,18 +704,26 @@ proc main*() =
       let path = tmp / ("chain_" & scenario & ".sgy")
       let journal = path & ".edits.nif"
       copyFile(src, path)
-      if fileExists(journal): removeFile(journal)
+      if fileExists(journal):
+        removeFile(journal)
       let original = readBytes(path)
       var ed = openEditor(path)
       let at = ed.file.index.entries[5].offset
       doAssert ed.setTraceField(5, "trace.sourceX", 0x11223344) # bytes 73-76
       case scenario
-      of "twice": doAssert ed.setTraceField(5, "trace.sourceX", 0x55667788)
-      of "adjacent": doAssert ed.setTraceField(5, "trace.sourceY", 0x55667788) # bytes 77-80
+      of "twice":
+        doAssert ed.setTraceField(5, "trace.sourceX", 0x55667788)
+      of "adjacent":
+        doAssert ed.setTraceField(5, "trace.sourceY", 0x55667788)
+      # bytes 77-80
       else:
         # Three spans, each sharing bytes with the next only.
-        doAssert ed.writeBytes(at + 74, [0xA1'u8, 0xA2, 0xA3, 0xA4], "bytes 75-78",
-          Location(file: path, trace: 5))
+        doAssert ed.writeBytes(
+          at + 74,
+          [0xA1'u8, 0xA2, 0xA3, 0xA4],
+          "bytes 75-78",
+          Location(file: path, trace: 5),
+        )
         doAssert ed.setTraceField(5, "trace.sourceY", 0x55667788)
       ed.close()
       let states = chainStates(path, journal, original)
@@ -662,7 +731,11 @@ proc main*() =
       for k, state in states:
         for undo in [true, false]:
           writeAt(path, at, state.toOpenArray(int(at), int(at) + 239))
-          let log = if undo: rollbackJournal(path, journal) else: applyJournal(path, journal)
+          let log =
+            if undo:
+              rollbackJournal(path, journal)
+            else:
+              applyJournal(path, journal)
           doAssert log.len == 0, scenario & " at state " & $k & ": " & $log
           doAssert readBytes(path) == (if undo: states[0] else: states[^1]),
             scenario & " at state " & $k
@@ -671,30 +744,45 @@ proc main*() =
       odd[int(at) + 73] = odd[int(at) + 73] xor 0xFF
       writeAt(path, at, odd.toOpenArray(int(at), int(at) + 239))
       let log = rollbackJournal(path, journal)
-      doAssert log.count(sevError) == 1 and readBytes(path)[int(at) + 72 .. int(at) + 75] ==
+      doAssert log.count(sevError) == 1 and
+        readBytes(path)[int(at) + 72 .. int(at) + 75] ==
         odd[int(at) + 72 .. int(at) + 75], scenario
       # The same on the editor's own map.
-      var ed2 = openEditor(path, tmp / "chain_other.nif", access = faMapped) # the map itself
+      var ed2 = openEditor(path, tmp / "chain_other.nif", access = faMapped)
+        # the map itself
       let mem = ed2.file.unsafeMemory
       for undo in [true, false]:
         copyMem(addr mem[at], addr states[1][int(at)], 240)
-        let log = if undo: rollbackJournal(path, journal) else: applyJournal(path, journal)
+        let log =
+          if undo:
+            rollbackJournal(path, journal)
+          else:
+            applyJournal(path, journal)
         doAssert log.len == 0, scenario & ": " & $log
-        let want = if undo: states[0] else: states[^1]
+        let want =
+          if undo:
+            states[0]
+          else:
+            states[^1]
         doAssert equalMem(addr mem[0], addr want[0], want.len), scenario
       ed2.close()
 
   block current_fields_read_through_an_editor_that_is_not_var:
     let path = tmp / "peek.sgy"
     copyFile(sampleOr("BO_3D-Inglewood_rev21_v7.sgy"), path)
-    if fileExists(path & ".edits.nif"): removeFile(path & ".edits.nif")
+    if fileExists(path & ".edits.nif"):
+      removeFile(path & ".edits.nif")
     proc peek(ed: HeaderEditor): (int64, int64) =
       # Compiles only when the readers take the editor by value.
-      (ed.currentTraceField(3, "trace.groupStatic").intVal,
-        ed.currentFileField("binary.jobId").intVal)
+      (
+        ed.currentTraceField(3, "trace.groupStatic").intVal,
+        ed.currentFileField("binary.jobId").intVal,
+      )
+
     var ed = openEditor(path)
     ed.beginBatch()
-    doAssert ed.setTraceField(3, "trace.groupStatic", -7) and ed.setFileField("binary.jobId", 77)
+    doAssert ed.setTraceField(3, "trace.groupStatic", -7) and
+      ed.setFileField("binary.jobId", 77)
     doAssert peek(ed) == (-7'i64, 77'i64)
     doAssert ed.endBatch()
     ed.close()
@@ -705,7 +793,8 @@ proc main*() =
     # refusals and counts the rest.
     let path = tmp / "refused.sgy"
     copyFile(sampleOr("BO_3D-Inglewood_rev21_v7.sgy"), path)
-    if fileExists(path & ".edits.nif"): removeFile(path & ".edits.nif")
+    if fileExists(path & ".edits.nif"):
+      removeFile(path & ".edits.nif")
     let original = readBytes(path)
     var ed = openEditor(path)
     for i in 0 ..< 3000:
@@ -714,8 +803,10 @@ proc main*() =
     doAssert ed.log.count(sevError) == 1000 and ed.log.count(sevInfo) == 1, $ed.log.len
     doAssert ed.setTraceField(0, "trace.groupStatic", 3) and ed.edits == 1 # edits go on
     ed.close()
-    doAssert ed.log.len == 1002 and ed.log.has("2001 refused edits were not logged", sevInfo)
-    doAssert rollbackJournal(path, path & ".edits.nif").len == 0 and readBytes(path) == original
+    doAssert ed.log.len == 1002 and
+      ed.log.has("2001 refused edits were not logged", sevInfo)
+    doAssert rollbackJournal(path, path & ".edits.nif").len == 0 and
+      readBytes(path) == original
 
   # Seen fail first with the write skipped (replaceTextHeader returned true and
   # changed nothing): the read-back text and the 3200-byte window stayed the
@@ -725,7 +816,8 @@ proc main*() =
     let path = tmp / "text_ebcdic.sgy"
     writeTinySegy(path, teEbcdic)
     let journal = path & ".edits.nif"
-    if fileExists(journal): removeFile(journal)
+    if fileExists(journal):
+      removeFile(journal)
     let original = readBytes(path)
     let at = textOffset(path)
     doAssert at == 0
@@ -740,7 +832,8 @@ proc main*() =
     ed.close()
     let edited = readBytes(path)
     assertOutside(original, edited, at, TextHeaderSize)
-    doAssert edited[at ..< at + TextHeaderSize] == encodeText(paddedCards(lines), teEbcdic)
+    doAssert edited[at ..< at + TextHeaderSize] ==
+      encodeText(paddedCards(lines), teEbcdic)
     doAssert editLines(journal) == 1
     var f = openSeismic(path)
     let got = f.textHeader.split('\n')
@@ -759,7 +852,8 @@ proc main*() =
     let ascii = tmp / "text_ascii.sgy"
     writeTinySegy(ascii, teAscii)
     let aj = ascii & ".edits.nif"
-    if fileExists(aj): removeFile(aj)
+    if fileExists(aj):
+      removeFile(aj)
     let a0 = readBytes(ascii)
     doAssert a0[0] == byte('C')
     var ea = openEditor(ascii)
@@ -775,7 +869,8 @@ proc main*() =
     let forced = tmp / "text_forced.sgy"
     writeTinySegy(forced, teEbcdic)
     let fj = forced & ".edits.nif"
-    if fileExists(fj): removeFile(fj)
+    if fileExists(fj):
+      removeFile(fj)
     let f0 = readBytes(forced)
     var ef = openEditor(forced)
     doAssert ef.replaceTextHeader(["C 1 ascii forced"], some(teAscii))
@@ -790,7 +885,8 @@ proc main*() =
     let labelled = tmp / "text_label.sgy"
     writeTinySegy(labelled, teEbcdic, label = true)
     let lj = labelled & ".edits.nif"
-    if fileExists(lj): removeFile(lj)
+    if fileExists(lj):
+      removeFile(lj)
     let l0 = readBytes(labelled)
     let lat = textOffset(labelled)
     doAssert lat == TapeLabelSize
@@ -799,14 +895,17 @@ proc main*() =
     el.close()
     let l1 = readBytes(labelled)
     assertOutside(l0, l1, lat, TextHeaderSize)
-    doAssert l1[lat ..< lat + TextHeaderSize] == encodeText(paddedCards(lines), teEbcdic)
+    doAssert l1[lat ..< lat + TextHeaderSize] == encodeText(
+      paddedCards(lines), teEbcdic
+    )
     var fl = openSeismic(labelled)
     doAssert fl.textHeader.split('\n')[0].startsWith(lines[0])
     doAssert fl.index.segy.tapeLabel.len == TapeLabelSize
     fl.close()
 
     var full = newSeq[string](CardCount)
-    for i in 0 ..< CardCount: full[i] = alignLeft($i, CardWidth)
+    for i in 0 ..< CardCount:
+      full[i] = alignLeft($i, CardWidth)
     let wide = tmp / "text_full.sgy"
     writeTinySegy(wide, teAscii)
     var ew = openEditor(wide)
@@ -821,8 +920,10 @@ proc main*() =
     writeTinySegy(path, teAscii)
     let journal = path & ".edits.nif"
     let original = readBytes(path)
-    let lines = ["1   SY rest of card one", repeat(' ', TapeLabelSize - CardWidth) & "C"]
-    let expected = "line 1 should start with C: as written, " &
+    let lines =
+      ["1   SY rest of card one", repeat(' ', TapeLabelSize - CardWidth) & "C"]
+    let expected =
+      "line 1 should start with C: as written, " &
       "this header would be taken for a tape label"
     var ed = openEditor(path)
     let originalJournal = readFile(journal)
@@ -832,7 +933,8 @@ proc main*() =
         discard ed.replaceTextHeader(lines, enc)
       except ValueError as e:
         message = e.msg
-      doAssert message == expected, "expected tape-label ValueError, got " & repr(message)
+      doAssert message == expected,
+        "expected tape-label ValueError, got " & repr(message)
       doAssert readBytes(path) == original
       doAssert readFile(journal) == originalJournal
       doAssert ed.edits == 0
@@ -855,7 +957,8 @@ proc main*() =
     let path = tmp / "text_reject.sgy"
     writeTinySegy(path, teEbcdic)
     let journal = path & ".edits.nif"
-    if fileExists(journal): removeFile(journal)
+    if fileExists(journal):
+      removeFile(journal)
     let original = readBytes(path)
     var ed = openEditor(path)
     var many = newSeq[string](CardCount + 1)
@@ -877,7 +980,8 @@ proc main*() =
     let seg2 = tmp / "text_seg2.sg2"
     copyFile(demoDir() / "line.sg2", seg2)
     let sj = seg2 & ".edits.nif"
-    if fileExists(sj): removeFile(sj)
+    if fileExists(sj):
+      removeFile(sj)
     let s0 = readBytes(seg2)
     var es = openEditor(seg2)
     doAssert not es.replaceTextHeader(["C 1 no"])
@@ -894,7 +998,8 @@ proc main*() =
       let path = tmp / "text_unwritten.sgy"
       writeTinySegy(path, teEbcdic)
       let journal = path & ".edits.nif"
-      if fileExists(journal): removeFile(journal)
+      if fileExists(journal):
+        removeFile(journal)
       let original = readBytes(path)
       var ed = openEditor(path, access = faUnmapped)
       doAssert ed.file.access == faUnmapped
@@ -907,15 +1012,18 @@ proc main*() =
       doAssert "should not stick" notin ed.file.textHeader
       doAssert readBytes(path) == original
       doAssert ed.log.has("did not reach the file", sevError), $ed.log
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   block replace_text_header_rejects_an_encoding_the_reader_would_not_detect:
     # Seen fail first with the detection check skipped: the forced calls
     # returned true and wrote the header (file and journal changed).
-    proc expectReject(path: string, line: string, enc: Option[TextEncoding],
-        written, readBack: string) =
+    proc expectReject(
+        path: string, line: string, enc: Option[TextEncoding], written, readBack: string
+    ) =
       let journal = path & ".edits.nif"
-      if fileExists(journal): removeFile(journal)
+      if fileExists(journal):
+        removeFile(journal)
       let original = readBytes(path)
       var ed = openEditor(path)
       var msg = ""
@@ -924,7 +1032,8 @@ proc main*() =
         doAssert false, "expected ValueError"
       except ValueError as e:
         msg = e.msg
-      doAssert ("written as " & written) in msg and ("read back as " & readBack) in msg, msg
+      doAssert ("written as " & written) in msg and ("read back as " & readBack) in msg,
+        msg
       ed.close()
       doAssert readBytes(path) == original
       doAssert editLines(journal) == 0
@@ -942,7 +1051,8 @@ proc main*() =
       let path = tmp / ("text_round_" & $encoding & ".sgy")
       writeTinySegy(path, encoding)
       let journal = path & ".edits.nif"
-      if fileExists(journal): removeFile(journal)
+      if fileExists(journal):
+        removeFile(journal)
       let lines = ["C 1 replaced textual header"]
       var ed = openEditor(path)
       doAssert ed.replaceTextHeader(lines)
@@ -964,7 +1074,8 @@ proc main*() =
     let path = tmp / "text_control.sgy"
     writeTinySegy(path, teEbcdic)
     let journal = path & ".edits.nif"
-    if fileExists(journal): removeFile(journal)
+    if fileExists(journal):
+      removeFile(journal)
     let original = readBytes(path)
     var ed = openEditor(path)
     for bad in ["\n", "\r", "\t", "\0"]:
@@ -979,4 +1090,5 @@ proc main*() =
       doAssert editLines(journal) == 0
     ed.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

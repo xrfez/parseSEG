@@ -44,7 +44,8 @@
 import parseSEG/private/mapguard
 
 when defined(windows) and mapsGuarded:
-  import std/[assertions, atomics, monotimes, options, os, osproc, strutils, times, volatile]
+  import
+    std/[assertions, atomics, monotimes, options, os, osproc, strutils, times, volatile]
 
   import parseSEG
 
@@ -53,10 +54,10 @@ when defined(windows) and mapsGuarded:
   const
     Traces = 2048
     Samples = 4000
-    ReadFirst = 64        # traces read before the disk goes
+    ReadFirst = 64 # traces read before the disk goes
     HoldAt = Traces div 2 # the reader goes no further until the disk is gone
-    DiskFailed = 3        # exit code: the disk commands failed
-    NoFault = 4           # exit code: the disk went and no read failed
+    DiskFailed = 3 # exit code: the disk commands failed
+    NoFault = 4 # exit code: the disk went and no read failed
     WaitSeconds = 60
     simulated = defined(parseSegGuardTestHook)
 
@@ -67,19 +68,20 @@ when defined(windows) and mapsGuarded:
       PageNoAccess = 0x01'u32
       AccessViolation = 0xC0000005'u32 # the status of a failed read here
 
-    proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
-      stdcall, importc: "VirtualProtect", header: "<windows.h>".}
+    proc virtualProtect(
+      a: pointer, size: csize_t, prot: uint32, old: ptr culong
+    ): int32 {.stdcall, importc: "VirtualProtect", header: "<windows.h>".}
 
   type Walk = object
     f: ptr SeismicFile
-    failed: int      # reads that failed
+    failed: int # reads that failed
     firstFailed: int # the trace of the first of them; -1: none
-    wrong: string    # the first read that broke a promise; "": none
+    wrong: string # the first read that broke a promise; "": none
 
   var
     reader: Thread[ptr Walk]
     walked: Atomic[int] # traces the reader has read going forward
-    gone: Atomic[bool]  # the disk is detached (or could not be): hold no more
+    gone: Atomic[bool] # the disk is detached (or could not be): hold no more
 
   proc say(s: string) =
     # Flushed: a process the exception ends must have said how far it came.
@@ -89,21 +91,37 @@ when defined(windows) and mapsGuarded:
   proc writeLine(path: string) =
     ## The file: `Traces` traces of `Samples` IEEE samples, each sample its
     ## trace's number, from 1 (no row of a read that succeeded is zeros).
-    var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
-      revision: SegyRevision(major: 1), extended: initExtendedTextHeader(),
-      trailer: initExtendedTextHeader())
-    f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: Samples,
-      sampleInterval: 1000, measurementSystem: 1)
+    var f = SegyFile(
+      text: initTextHeader(teEbcdic),
+      byteOrder: boBig,
+      format: some(sfFloat32),
+      revision: SegyRevision(major: 1),
+      extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader(),
+    )
+    f.binary = SegyBinaryHeader(
+      formatCode: 5,
+      segyMajor: 1,
+      samplesPerTrace: Samples,
+      sampleInterval: 1000,
+      measurementSystem: 1,
+    )
     let sink = openDiskSink(path)
     var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
-    for i in 0..<Traces:
-      var t = SegyTrace(numSamples: Samples, sampleInterval: 1000,
-        samples: newSeq[byte](4 * Samples))
+    for i in 0 ..< Traces:
+      var t = SegyTrace(
+        numSamples: Samples, sampleInterval: 1000, samples: newSeq[byte](4 * Samples)
+      )
       let bits = cast[uint32](float32(i + 1))
-      for s in 0..<Samples:
-        for b in 0..3: t.samples[4 * s + b] = byte((bits shr (24 - 8 * b)) and 0xFF)
-      t.header = SegyTraceHeader(fieldRecord: 1, traceNumberInField: int32(i + 1),
-        numSamples: Samples, sampleInterval: 1000)
+      for s in 0 ..< Samples:
+        for b in 0 .. 3:
+          t.samples[4 * s + b] = byte((bits shr (24 - 8 * b)) and 0xFF)
+      t.header = SegyTraceHeader(
+        fieldRecord: 1,
+        traceNumberInField: int32(i + 1),
+        numSamples: Samples,
+        sampleInterval: 1000,
+      )
       w.writeTrace(t)
     w.close()
     sink.close()
@@ -117,28 +135,37 @@ when defined(windows) and mapsGuarded:
     var i = 0
     while i < Traces:
       let waiting = not gone.load
-      let trace = if waiting and i >= HoldAt: again mod ReadFirst else: i
+      let trace =
+        if waiting and i >= HoldAt:
+          again mod ReadFirst
+        else:
+          i
       var log: DiagLog
-      let failed = w.f[].readTracesInto(trace..trace, row, log)
+      let failed = w.f[].readTracesInto(trace .. trace, row, log)
       let want = float32(trace + 1)
       if failed > 0:
-        if w.firstFailed < 0: w.firstFailed = trace
+        if w.firstFailed < 0:
+          w.firstFailed = trace
         inc w.failed
         for d in log:
-          if d.code != dcIo and w.wrong.len == 0: w.wrong = "trace " & $trace & ": " & $d
+          if d.code != dcIo and w.wrong.len == 0:
+            w.wrong = "trace " & $trace & ": " & $d
       elif w.wrong.len == 0:
         if w.firstFailed >= 0:
-          w.wrong = "trace " & $trace & " was read after the read of trace " &
-            $w.firstFailed & " failed"
+          w.wrong =
+            "trace " & $trace & " was read after the read of trace " & $w.firstFailed &
+            " failed"
         elif row[0, 0] != want or row[0, Samples - 1] != want:
-          w.wrong = "trace " & $trace & " read as " & $row[0, 0] & " .. " &
-            $row[0, Samples - 1] & " and was not counted as failed"
+          w.wrong =
+            "trace " & $trace & " read as " & $row[0, 0] & " .. " & $row[0, Samples - 1] &
+            " and was not counted as failed"
       if trace == i:
         inc i
         walked.store(i)
       else:
         inc again
-      if waiting: sleep(1)
+      if waiting:
+        sleep(1)
 
   proc command(cmd, what: string) =
     ## Runs a disk command; ends the test with `DiskFailed` when it fails.
@@ -146,11 +173,13 @@ when defined(windows) and mapsGuarded:
     let (output, code) = execCmdEx(cmd)
     if code != 0:
       gone.store(true)
-      quit("twinvhd: could not " & what & " the disk (exit " & $code & "): " & output,
-        DiskFailed)
+      quit(
+        "twinvhd: could not " & what & " the disk (exit " & $code & "): " & output,
+        DiskFailed,
+      )
     say what & " said: " & output.strip.splitLines[^1]
 
-  proc waitFor(what: string, cond: proc (): bool) =
+  proc waitFor(what: string, cond: proc(): bool) =
     let t0 = getMonoTime()
     while not cond():
       if getMonoTime() - t0 > initDuration(seconds = WaitSeconds):
@@ -171,24 +200,33 @@ when defined(windows) and mapsGuarded:
       if attach.len > 0:
         command(detach, "detach")
         command(attach, "attach")
-        waitFor("the file did not come back at " & path, proc (): bool = fileExists(path))
+        waitFor(
+          "the file did not come back at " & path,
+          proc(): bool =
+            fileExists(path),
+        )
       var probe = openSeismic(path)
       say "faAuto reads a file on this disk " & $probe.access
       probe.close()
     var f = openSeismic(path, opts = opts)
-    doAssert f.access == faMapped and f.len == Traces, $f.access & ", " & $f.len & " traces"
+    doAssert f.access == faMapped and f.len == Traces,
+      $f.access & ", " & $f.len & " traces"
     let mem = f.unsafeMemory
     let size = f.mappedSize
     var w = Walk(f: addr f, firstFailed: -1)
     createThread(reader, walk, addr w)
-    waitFor("the reader did not read " & $ReadFirst & " traces",
-      proc (): bool = walked.load >= ReadFirst)
+    waitFor(
+      "the reader did not read " & $ReadFirst & " traces",
+      proc(): bool =
+        walked.load >= ReadFirst,
+    )
     when simulated:
       # The second half of the view, from a page boundary: unread so far.
       let start = (size div 2 + 65536) and not 4095'i64
       var old: culong
-      doAssert virtualProtect(addr mem[start], csize_t(size - start), PageNoAccess,
-        addr old) != 0
+      doAssert virtualProtect(
+        addr mem[start], csize_t(size - start), PageNoAccess, addr old
+      ) != 0
       say "the second half of the view is set PAGE_NOACCESS (no disk is detached)"
     else:
       command(detach, "detach")
@@ -197,9 +235,13 @@ when defined(windows) and mapsGuarded:
     joinThread(reader)
     doAssert w.wrong.len == 0, w.wrong
     if w.failed == 0:
-      quit("twinvhd: no read failed after the disk went: " &
-        (if fileExists(path): "the file is still there, so the disk is not detached"
-        else: "every page that was read was in memory"), NoFault)
+      quit(
+        "twinvhd: no read failed after the disk went: " & (
+          if fileExists(path): "the file is still there, so the disk is not detached"
+          else: "every page that was read was in memory"
+        ),
+        NoFault,
+      )
     let g = f.unsafeGuard
     say "the read of trace " & $w.firstFailed & " failed, " & $w.failed &
       " reads in all; status 0x" & toHex(g.guardStatus)
@@ -212,7 +254,8 @@ when defined(windows) and mapsGuarded:
     var log: DiagLog
     let failed = f.readTracesInto(0 ..< Traces, all, log)
     doAssert failed == Traces, $failed & " of " & $Traces & " rows failed"
-    for d in log: doAssert d.code == dcIo, $d
+    for d in log:
+      doAssert d.code == dcIo, $d
     try:
       discard f.traceHeaders(0)
       doAssert false, "a header of a file whose read failed"
@@ -226,7 +269,7 @@ when defined(windows) and mapsGuarded:
     when simulated:
       let head = readFile(path)[0 ..< 3600] # the textual and binary headers
       var fired = false
-      let failing: Progress = proc (done, total: int64): bool =
+      let failing: Progress = proc(done, total: int64): bool =
         if not fired and done == total:
           fired = true
           let view = findView(head.toOpenArrayByte(0, head.len - 1))
@@ -246,8 +289,10 @@ when defined(windows) and mapsGuarded:
       doAssert (", status 0x" & toHex(AccessViolation.BiggestInt, 8)) in msg, msg
       say "an open whose view failed raises: " & msg
       var h = openSeismic(path, opts = opts)
-      doAssert h.readTracesInto(0 ..< Traces, all, log) == 0, "a reopen did not read the file"
-      for i in 0..<Traces: doAssert all[i, 0] == float32(i + 1), "trace " & $i
+      doAssert h.readTracesInto(0 ..< Traces, all, log) == 0,
+        "a reopen did not read the file"
+      for i in 0 ..< Traces:
+        doAssert all[i, 0] == float32(i + 1), "trace " & $i
       h.close()
     else:
       var opened = false
@@ -272,4 +317,5 @@ proc main*() =
     else:
       run(dir)
 
-when isMainModule: main()
+when isMainModule:
+  main()

@@ -7,11 +7,10 @@
 
 import records
 
-type
-  MemSink* {.acyclic.} = ref object of RecordSink
-    ## Collects records back to back in a growable buffer. Acyclic, as
-    ## `DiskSink`.
-    buf: seq[byte]
+type MemSink* {.acyclic.} = ref object of RecordSink
+  ## Collects records back to back in a growable buffer. Acyclic, as
+  ## `DiskSink`.
+  buf: seq[byte]
 
 proc openMemSink*(name: string): MemSink =
   ## A sink with no bytes yet; `name` is for diagnostics, nothing is created
@@ -22,11 +21,15 @@ func len*(s: MemSink): int {.inline.} =
   ## Bytes collected so far.
   s.buf.len
 
-method writeRecordImpl*(s: MemSink; data: openArray[byte]) {.raises: [CatchableError].} =
-  if data.len > 0: s.buf.add data
+method writeRecordImpl*(
+    s: MemSink, data: openArray[byte]
+) {.raises: [CatchableError].} =
+  if data.len > 0:
+    s.buf.add data
   s.offset += data.len
 
-method writeTapeMarkImpl*(s: MemSink) {.raises: [CatchableError].} = discard
+method writeTapeMarkImpl*(s: MemSink) {.raises: [CatchableError].} =
+  discard
 
 proc patch*(s: MemSink, at: int, data: openArray[byte]) =
   ## Overwrites the bytes at `at` with `data`, which must lie inside what was
@@ -34,7 +37,8 @@ proc patch*(s: MemSink, at: int, data: openArray[byte]) =
   ## file is patched). Raises `IndexDefect` otherwise.
   if at < 0 or data.len > s.buf.len - at: # not `at + data.len`: that can wrap
     raise newException(IndexDefect, "patch outside the bytes written")
-  if data.len > 0: copyMem(addr s.buf[at], addr data[0], data.len)
+  if data.len > 0:
+    copyMem(addr s.buf[at], addr data[0], data.len)
 
 proc takeBytes*(s: MemSink): seq[byte] =
   ## The bytes collected, moved out (the sink is empty afterwards).

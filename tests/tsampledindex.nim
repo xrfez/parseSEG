@@ -25,28 +25,41 @@ proc convert(src, name: string, o: ConvertOptions): string =
   doAssert not log.isFatal, name & ": " & $log
 
 proc fixtures(): seq[string] =
-  for p in inputFiles(): result.add p
-  result.add convert(bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1)))
-  result.add convert(bo, "bo_rev1_ibm.sgy",
-    ConvertOptions(revision: SegyRevision(major: 1), format: st1))
+  for p in inputFiles():
+    result.add p
+  result.add convert(
+    bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1))
+  )
+  result.add convert(
+    bo, "bo_rev1_ibm.sgy", ConvertOptions(revision: SegyRevision(major: 1), format: st1)
+  )
   result.add convert(bo, "bo_le.sgy", ConvertOptions(byteOrder: boLittle, format: st5))
-  result.add convert(bo, "bo_ps.sgy", ConvertOptions(byteOrder: boPairSwapped, format: st2))
+  result.add convert(
+    bo, "bo_ps.sgy", ConvertOptions(byteOrder: boPairSwapped, format: st2)
+  )
   result.add convert(bo, "bo_int16.sgy", ConvertOptions(format: st3))
-  result.add convert(bo, "bo_rev20.sgy", ConvertOptions(revision: SegyRevision(major: 2)))
-  result.add convert(bo, "bo_rev0.sgy", ConvertOptions(revision: SegyRevision(major: 0)))
-  result.add convert(sampleOr("63.sgd"), "d63_rev1.sgy",
-    ConvertOptions(revision: SegyRevision(major: 1)))
+  result.add convert(
+    bo, "bo_rev20.sgy", ConvertOptions(revision: SegyRevision(major: 2))
+  )
+  result.add convert(
+    bo, "bo_rev0.sgy", ConvertOptions(revision: SegyRevision(major: 0))
+  )
+  result.add convert(
+    sampleOr("63.sgd"), "d63_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1))
+  )
 
 proc sampled(log: DiagLog): bool =
   for d in log:
-    if d.code == dcIndexSampled: return true
+    if d.code == dcIndexSampled:
+      return true
 
 proc snapshot(ix: TraceIndex): string =
   # The whole index as `binstore` bytes, the `dcIndexSampled` info left out.
   var c = ix
   c.log = DiagLog()
   for d in ix.log:
-    if d.code != dcIndexSampled: c.log.add d
+    if d.code != dcIndexSampled:
+      c.log.add d
   let p = tmp / "snap.bin"
   var f = open(p, fmWrite)
   var w = initBinWriter(f)
@@ -55,7 +68,8 @@ proc snapshot(ix: TraceIndex): string =
   f.close()
   readFile(p)
 
-proc headerAt(f: SeismicFile, trace: int): int64 = f.index.entries[trace].offset
+proc headerAt(f: SeismicFile, trace: int): int64 =
+  f.index.entries[trace].offset
 
 proc patchNs(src, dst: string, trace: int) =
   # A copy of `src` whose trace `trace` has another sample count in its header.
@@ -110,8 +124,8 @@ proc main*() =
   block rev0_and_variable_files_walk:
     for name in ["bo_rev0.sgy", "d63_rev1.sgy"]:
       var f = openSeismic(tmp / name)
-      let fixed = f.index.segy.revision.major >= 1 and
-        f.index.segy.binary.fixedLengthTraces == 1
+      let fixed =
+        f.index.segy.revision.major >= 1 and f.index.segy.binary.fixedLengthTraces == 1
       doAssert fixed or not f.log.sampled, name
       f.close()
 
@@ -171,14 +185,23 @@ proc main*() =
     k.close()
     # The key pass reports progress and can be cancelled.
     var calls = 0
-    var p = openSeismic(bo, keys = true, progress = proc (done, total: int64): bool =
-      inc calls
-      doAssert done <= total
-      true)
+    var p = openSeismic(
+      bo,
+      keys = true,
+      progress = proc(done, total: int64): bool =
+        inc calls
+        doAssert done <= total
+        true,
+    )
     doAssert calls >= 1 and p.hasKeys
     p.close()
     doAssertRaises(SegCancelledError):
-      discard openSeismic(bo, keys = true, progress = proc (done, total: int64): bool = false)
+      discard openSeismic(
+        bo,
+        keys = true,
+        progress = proc(done, total: int64): bool =
+          false,
+      )
     # A header that is not sampled and disagrees: its warning needs the walk,
     # with keys as without.
     let q = tmp / "mismatch1k.sgy"
@@ -232,4 +255,5 @@ proc main*() =
 
   echo "tsampledindex: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

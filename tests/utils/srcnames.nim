@@ -10,7 +10,8 @@ import std/[os, strutils]
 const srcDir* = currentSourcePath().parentDir.parentDir.parentDir / "src"
   ## The library's `src` directory.
 
-const routineKeywords = ["proc", "func", "template", "iterator", "macro", "method", "converter"]
+const routineKeywords =
+  ["proc", "func", "template", "iterator", "macro", "method", "converter"]
 
 func identAt(line: string, start: int, name: var string): int =
   ## The identifier (or backticked operator) at `start`, in `name`; returns
@@ -18,11 +19,14 @@ func identAt(line: string, start: int, name: var string): int =
   var i = start
   if i < line.len and line[i] == '`':
     let e = line.find('`', i + 1)
-    if e < 0: return -1
+    if e < 0:
+      return -1
     name = line[i + 1 ..< e]
     return e + 1
-  while i < line.len and (line[i].isAlphaNumeric or line[i] == '_'): inc i
-  if i == start: return -1
+  while i < line.len and (line[i].isAlphaNumeric or line[i] == '_'):
+    inc i
+  if i == start:
+    return -1
   name = line[start ..< i]
   i
 
@@ -48,7 +52,8 @@ func exportedNames*(source: string): seq[string] =
           rest = rest[rest.find(".}") + 2 .. ^1].strip
         if not (rest.startsWith("=") or rest.startsWith("[")) or rest.startsWith("=="):
           after = -1
-      else: after = -1
+      else:
+        after = -1
     if after > 0 and after < line.len and line[after] == '*' and name.len > 0 and
         not name.startsWith("=") and name notin result:
       result.add name
@@ -74,7 +79,8 @@ func words*(text: string): seq[string] =
   ## The identifiers in `text` (anything but identifier characters splits
   ## them).
   for w in text.split(AllChars - IdentChars):
-    if w.len > 0: result.add w
+    if w.len > 0:
+      result.add w
 
 func allowlist*(umbrella, module: string): seq[string] =
   ## The names the umbrella exports from `module` one by one
@@ -85,15 +91,19 @@ func allowlist*(umbrella, module: string): seq[string] =
       let it = item.strip
       if it.startsWith(module & "."):
         var n = it[module.len + 1 .. ^1].strip
-        if n.startsWith("`") and n.endsWith("`"): n = n[1 .. ^2]
-        if n notin result: result.add n
+        if n.startsWith("`") and n.endsWith("`"):
+          n = n[1 .. ^2]
+        if n notin result:
+          result.add n
 
 proc privateModules*(): seq[string] =
   ## The module names under `src/parseSEG/private/`.
   for kind, path in walkDir(srcDir / "parseSEG" / "private"):
-    if kind == pcFile and path.endsWith(".nim"): result.add path.splitFile.name
+    if kind == pcFile and path.endsWith(".nim"):
+      result.add path.splitFile.name
 
 proc sourceFiles*(): seq[string] =
   ## Every `.nim` file under `src/`.
   for path in walkDirRec(srcDir):
-    if path.endsWith(".nim"): result.add path
+    if path.endsWith(".nim"):
+      result.add path

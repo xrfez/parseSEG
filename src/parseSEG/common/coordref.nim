@@ -24,58 +24,57 @@ type
     ## The kind of a coordinate reference system (P1/11 CRS type codes 1-7,
     ## the stanzas' `CRS type`).
     ckUnknown = "unknown"
-    ckProjected = "projected"       ## Map grid: easting, northing.
+    ckProjected = "projected" ## Map grid: easting, northing.
     ckGeographic2D = "geographic 2D" ## Latitude, longitude.
     ckGeographic3D = "geographic 3D" ## Latitude, longitude, ellipsoidal height.
     ckGeocentric = "geocentric"
     ckVertical = "vertical"
-    ckEngineering = "engineering"   ## A local grid, such as a bin grid.
-    ckCompound = "compound"         ## A horizontal CRS with a vertical one.
+    ckEngineering = "engineering" ## A local grid, such as a bin grid.
+    ckCompound = "compound" ## A horizontal CRS with a vertical one.
 
-  CrsParameter* = object
-    ## One parameter of a map projection, as the file gives it.
-    name*: string            ## As written (`False easting`, `scale factor`).
-    value*: float64 = NaN    ## In `unit`; NaN when it does not read.
-    unit*: string            ## As written (`metre`, `degree`); "" when not given.
+  CrsParameter* = object ## One parameter of a map projection, as the file gives it.
+    name*: string ## As written (`False easting`, `scale factor`).
+    value*: float64 = NaN ## In `unit`; NaN when it does not read.
+    unit*: string ## As written (`metre`, `degree`); "" when not given.
     epsg*: int
       ## EPSG parameter code (8806 false easting, ...); 0 when not given (P1/11
       ## gives it; the stanzas and SPS do not).
 
-  GeodeticDatum* = object
-    ## A geodetic datum and its ellipsoid.
-    name*: string            ## `World Geodetic System 1984`, `ED50`; "" when not given.
-    epsg*: int               ## EPSG datum code; 0 when not given.
-    ellipsoid*: string       ## Ellipsoid (SPS: spheroid) name.
-    ellipsoidEpsg*: int      ## EPSG ellipsoid code; 0 when not given.
+  GeodeticDatum* = object ## A geodetic datum and its ellipsoid.
+    name*: string ## `World Geodetic System 1984`, `ED50`; "" when not given.
+    epsg*: int ## EPSG datum code; 0 when not given.
+    ellipsoid*: string ## Ellipsoid (SPS: spheroid) name.
+    ellipsoidEpsg*: int ## EPSG ellipsoid code; 0 when not given.
     semiMajorAxis*: float64 = NaN ## In `semiMajorAxisUnit` (metres when that is "").
     semiMajorAxisUnit*: string
     inverseFlattening*: float64 = NaN
-    primeMeridian*: string   ## "" when not given (Greenwich, as a rule).
+    primeMeridian*: string ## "" when not given (Greenwich, as a rule).
 
   MapProjection* = object
     ## A map projection: the conversion from the datum's latitude and
     ## longitude to the map grid.
-    name*: string            ## `UTM zone 31N`, `Texas CS27 South Central zone`; SPS: H18 (projection type).
-    epsg*: int               ## EPSG conversion code (16031 UTM zone 31N); 0 when not given.
-    zone*: string            ## SPS: H19 (`Zone 30, North`); "" otherwise.
-    methodName*: string      ## `Transverse Mercator`, `Lambert Conic Conformal (2SP)`.
-    methodEpsg*: int         ## EPSG method code (9807 Transverse Mercator); 0 when not given.
+    name*: string
+      ## `UTM zone 31N`, `Texas CS27 South Central zone`; SPS: H18 (projection type).
+    epsg*: int ## EPSG conversion code (16031 UTM zone 31N); 0 when not given.
+    zone*: string ## SPS: H19 (`Zone 30, North`); "" otherwise.
+    methodName*: string ## `Transverse Mercator`, `Lambert Conic Conformal (2SP)`.
+    methodEpsg*: int ## EPSG method code (9807 Transverse Mercator); 0 when not given.
     parameters*: seq[CrsParameter]
 
   CoordinateReference* = object
     ## What a file says its coordinates are referenced to. A field the file
     ## does not give is unknown: "" for text, 0 for codes, NaN for numbers.
     kind*: CrsKind
-    name*: string            ## The CRS name (`WGS 84 / UTM zone 31N`).
-    epsg*: int               ## The EPSG CRS code (32631); 0 when not given.
+    name*: string ## The CRS name (`WGS 84 / UTM zone 31N`).
+    epsg*: int ## The EPSG CRS code (32631); 0 when not given.
     horizontalName*: string
       ## The name of a compound CRS's horizontal part, where the system's own
       ## text gives it: a stanza's `Horizontal CRS name` (SEG-Y Rev 2, SEG-D
       ## Rev 3), the name in a P1/11 `HC,1,4,1` record; "" when not given.
     datum*: GeodeticDatum
     projection*: MapProjection
-    verticalDatum*: string   ## `Mean Sea Level`; SPS: H17 as written.
-    verticalEpsg*: int       ## EPSG vertical datum code; 0 when not given.
+    verticalDatum*: string ## `Mean Sea Level`; SPS: H17 as written.
+    verticalEpsg*: int ## EPSG vertical datum code; 0 when not given.
 
   CrsList* = object
     ## The coordinate reference systems that CRS texts state (`parseAllCrs`,
@@ -124,10 +123,12 @@ func parameter*(p: MapProjection, name: string): float64 =
   ## P1/11 padding ignored); NaN when the projection has none of that name.
   func norm(s: string): string =
     for c in s:
-      if c notin {' ', '.', '_', '-'}: result.add c.toLowerAscii
+      if c notin {' ', '.', '_', '-'}:
+        result.add c.toLowerAscii
   let n = norm(name)
   for q in p.parameters:
-    if norm(q.name) == n: return q.value
+    if norm(q.name) == n:
+      return q.value
   NaN
 
 # ------------------------------------------------------------------ values --
@@ -135,16 +136,20 @@ func parameter*(p: MapProjection, name: string): float64 =
 func number(s: string): float64 =
   ## A real as written ("" and anything else: NaN).
   let t = s.strip
-  if t.len == 0: return NaN
+  if t.len == 0:
+    return NaN
   try:
     result = parseFloat(t)
-    if result.classify notin {fcNormal, fcZero, fcNegZero, fcSubnormal}: result = NaN
-  except ValueError: result = NaN
+    if result.classify notin {fcNormal, fcZero, fcNegZero, fcSubnormal}:
+      result = NaN
+  except ValueError:
+    result = NaN
 
 func code(s: string): int =
   ## An EPSG code as written; 0 for none or one that is no positive integer.
   let t = s.strip
-  if t.len == 0 or t.len > 9 or not t.allCharsInSet(Digits): return 0
+  if t.len == 0 or t.len > 9 or not t.allCharsInSet(Digits):
+    return 0
   parseInt(t)
 
 func kindOf*(s: string): CrsKind =
@@ -155,7 +160,8 @@ func kindOf*(s: string): CrsKind =
   ## says neither 2D nor 3D: unknown.
   var t = ""
   for c in s:
-    if c notin {' ', '_', '-'}: t.add c.toLowerAscii
+    if c notin {' ', '_', '-'}:
+      t.add c.toLowerAscii
   case t
   of "projected", "projected2d", "1": ckProjected
   of "geographic2d", "2": ckGeographic2D
@@ -184,19 +190,18 @@ func unescape(s: string): string =
 
 # ------------------------------------------------------------------ P1/11 --
 
-type
-  P1Crs = object
-    kind: CrsKind
-    epsg: int
-    name: string
-    datum: GeodeticDatum
-    hasDatum: bool
-    projection: MapProjection
-    base: int                 # base geographic CRS number (projected CRSs)
-    horizontal: int           # number of the horizontal part (compound CRSs)
-    horizontalName: string    # its name, as the compound CRS's record gives it
-    verticalDatum: string
-    verticalEpsg: int
+type P1Crs = object
+  kind: CrsKind
+  epsg: int
+  name: string
+  datum: GeodeticDatum
+  hasDatum: bool
+  projection: MapProjection
+  base: int # base geographic CRS number (projected CRSs)
+  horizontal: int # number of the horizontal part (compound CRSs)
+  horizontalName: string # its name, as the compound CRS's record gives it
+  verticalDatum: string
+  verticalEpsg: int
 
 proc readP1_11(text: string): OrderedTable[int, P1Crs] =
   # The HC,1,3 / 4 / 5 records: each CRS by its number, in the order first
@@ -204,33 +209,46 @@ proc readP1_11(text: string): OrderedTable[int, P1Crs] =
   var crss = initOrderedTable[int, P1Crs]()
   template at(n: int): var P1Crs =
     crss.mgetOrPut(n, P1Crs())
+
   for line in text.splitLines:
     let l = line.strip
-    if not l.startsWith("HC,1,"): continue
+    if not l.startsWith("HC,1,"):
+      continue
     let f = l.split(',')
-    if f.len < 6: continue
-    template field(i: int): string = (if i < f.len: unescape(f[i]) else: "")
+    if f.len < 6:
+      continue
+    template field(i: int): string =
+      (if i < f.len: unescape(f[i]) else: "")
+
     let n = code(f[5])
-    if n <= 0: continue
+    if n <= 0:
+      continue
     case f[2].strip & "," & f[3].strip
     of "3,0":
       at(n).epsg = code(field(6))
-      if at(n).name.len == 0: at(n).name = field(7)
+      if at(n).name.len == 0:
+        at(n).name = field(7)
     of "4,0":
-      if at(n).epsg == 0: at(n).epsg = code(field(6))
+      if at(n).epsg == 0:
+        at(n).epsg = code(field(6))
       at(n).kind = kindOf(field(7))
-      if at(n).kind == ckUnknown: at(n).kind = kindOf(field(8))
-      if field(9).len > 0: at(n).name = field(9)
+      if at(n).kind == ckUnknown:
+        at(n).kind = kindOf(field(8))
+      if field(9).len > 0:
+        at(n).name = field(9)
     of "4,1":
       at(n).horizontal = code(field(6))
       at(n).horizontalName = field(8)
-    of "4,2": discard at(n) # the vertical part: the record still names CRS `n`
-    of "4,3": at(n).base = code(field(6))
+    of "4,2":
+      discard at(n) # the vertical part: the record still names CRS `n`
+    of "4,3":
+      at(n).base = code(field(6))
     of "4,4":
       at(n).hasDatum = true
       at(n).datum.epsg = code(field(6))
       at(n).datum.name = field(7)
-    of "4,5": at(n).datum.primeMeridian = field(7)
+    of "4,5":
+      at(n).datum.primeMeridian = field(7)
     of "4,6":
       at(n).hasDatum = true
       at(n).datum.ellipsoidEpsg = code(field(6))
@@ -248,9 +266,14 @@ proc readP1_11(text: string): OrderedTable[int, P1Crs] =
       at(n).projection.methodEpsg = code(field(6))
       at(n).projection.methodName = field(7)
     of "5,2":
-      at(n).projection.parameters.add CrsParameter(name: field(4).strip(chars = {'.', ' '}),
-        epsg: code(field(6)), value: number(field(7)), unit: field(9))
-    else: discard
+      at(n).projection.parameters.add CrsParameter(
+        name: field(4).strip(chars = {'.', ' '}),
+        epsg: code(field(6)),
+        value: number(field(7)),
+        unit: field(9),
+      )
+    else:
+      discard
   crss
 
 func mainCrs(crss: OrderedTable[int, P1Crs]): int =
@@ -265,19 +288,28 @@ func mainCrs(crss: OrderedTable[int, P1Crs]): int =
         main = if want == ckCompound and c.horizontal in crss: c.horizontal else: n
   if main < 0:
     for n, c in crss:
-      if main < 0 and c.kind notin {ckVertical, ckEngineering}: main = n
+      if main < 0 and c.kind notin {ckVertical, ckEngineering}:
+        main = n
   if main < 0:
     for n in crss.keys:
-      if main < 0: main = n
+      if main < 0:
+        main = n
   main
 
 func system(crss: OrderedTable[int, P1Crs], n: int): CoordinateReference =
   # CRS `n` as its own records state it; the datum of one that names none is
   # its base geographic CRS's.
   let c = crss[n]
-  result = CoordinateReference(kind: c.kind, name: c.name, epsg: c.epsg,
-    horizontalName: c.horizontalName, datum: c.datum, projection: c.projection,
-    verticalDatum: c.verticalDatum, verticalEpsg: c.verticalEpsg)
+  result = CoordinateReference(
+    kind: c.kind,
+    name: c.name,
+    epsg: c.epsg,
+    horizontalName: c.horizontalName,
+    datum: c.datum,
+    projection: c.projection,
+    verticalDatum: c.verticalDatum,
+    verticalEpsg: c.verticalEpsg,
+  )
   if not c.hasDatum and c.base in crss:
     result.datum = crss[c.base].datum
 
@@ -285,7 +317,8 @@ proc fromP1_11(text: string): CoordinateReference =
   # The system of `mainCrs`; a vertical CRS gives the vertical datum.
   result = CoordinateReference() # the field defaults: NaN, not 0
   let crss = readP1_11(text)
-  if crss.len == 0: return
+  if crss.len == 0:
+    return
   result = crss.system(crss.mainCrs)
   result.verticalDatum = ""
   result.verticalEpsg = 0
@@ -301,27 +334,35 @@ func keyOf(s: openArray[char]): string =
   # A stanza keyword compared case- and blank-insensitively (and without
   # hyphens: `semi-major`).
   for c in s:
-    if c notin {' ', '\t', '-', '_'}: result.add c.toLowerAscii
+    if c notin {' ', '\t', '-', '_'}:
+      result.add c.toLowerAscii
 
 proc fromStanza(s: Table[string, string], parameters: bool): CoordinateReference =
   # The values of one stanza's keywords; `parameters`: a keyword starts with
   # `projectionparameter` (else they are not looked for).
-  template v(k: string): string = s.getOrDefault(k)
+  template v(k: string): string =
+    s.getOrDefault(k)
+
   result = CoordinateReference()
   result.kind = kindOf(v("crstype"))
   result.name = v("crsname")
   result.epsg = code(v("crscode"))
   # SEG-Y Rev 2.0 App. D-3, SEG-D Rev 3.0 App. D.1; Rev 1 has no such keyword.
   result.horizontalName = v("horizontalcrsname")
-  result.datum = GeodeticDatum(name: v("geodeticdatumname"), epsg: code(v("geodeticdatumcode")),
-    ellipsoid: v("ellipsoidname"), ellipsoidEpsg: code(v("ellipsoidcode")),
+  result.datum = GeodeticDatum(
+    name: v("geodeticdatumname"),
+    epsg: code(v("geodeticdatumcode")),
+    ellipsoid: v("ellipsoidname"),
+    ellipsoidEpsg: code(v("ellipsoidcode")),
     semiMajorAxis: number(v("ellipsoidsemimajoraxis")),
     semiMajorAxisUnit: v("semimajoraxisunitname"),
     inverseFlattening: number(v("ellipsoidinverseflattening")),
-    primeMeridian: v("primemeridianname"))
+    primeMeridian: v("primemeridianname"),
+  )
   # SEG-Y Rev 1: `Projection zone name`; SEG-D Rev 3: `Projection name`.
   result.projection.name = v("projectionzonename")
-  if result.projection.name.len == 0: result.projection.name = v("projectionname")
+  if result.projection.name.len == 0:
+    result.projection.name = v("projectionname")
   result.projection.epsg = code(v("projectioncode"))
   result.projection.methodName = v("projectionmethodname")
   result.projection.methodEpsg = code(v("projectionmethodcode"))
@@ -331,26 +372,28 @@ proc fromStanza(s: Table[string, string], parameters: bool): CoordinateReference
     # code` is the unit's EPSG code, not the parameter's: not read.)
     let p = "projectionparameter" & $n
     if p & "name" in s:
-      result.projection.parameters.add CrsParameter(name: v(p & "name"),
-        value: number(v(p & "value")), unit: v(p & "unitname"))
+      result.projection.parameters.add CrsParameter(
+        name: v(p & "name"), value: number(v(p & "value")), unit: v(p & "unitname")
+      )
   result.verticalDatum = v("verticaldatumname")
   result.verticalEpsg = code(v("verticaldatumcode"))
-  if result.verticalDatum.len == 0: result.verticalDatum = v("verticalcrsname")
+  if result.verticalDatum.len == 0:
+    result.verticalDatum = v("verticalcrsname")
 
-type
-  StanzaChoice = object
-    # What the choice among stanzas needs, kept as each stanza is read: the
-    # first stanza of each preferred kind, the first that gives anything,
-    # and the first vertical datum.
-    preferred: array[4, CoordinateReference] # projected, compound, geographic 2D, 3D
-    havePreferred: array[4, bool]
-    firstKnown: CoordinateReference
-    haveKnown: bool
-    verticalDatum: string
-    verticalEpsg: int
+type StanzaChoice = object
+  # What the choice among stanzas needs, kept as each stanza is read: the
+  # first stanza of each preferred kind, the first that gives anything,
+  # and the first vertical datum.
+  preferred: array[4, CoordinateReference] # projected, compound, geographic 2D, 3D
+  havePreferred: array[4, bool]
+  firstKnown: CoordinateReference
+  haveKnown: bool
+  verticalDatum: string
+  verticalEpsg: int
 
 proc take(ch: var StanzaChoice, r: CoordinateReference) =
-  let slot = case r.kind
+  let slot =
+    case r.kind
     of ckProjected: 0
     of ckCompound: 1
     of ckGeographic2D: 2
@@ -386,26 +429,34 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool]
       var wanted = true
       case k
       of "crstype", "crsname", "crscode", "geodeticdatumname", "geodeticdatumcode",
-          "ellipsoidname", "ellipsoidcode", "ellipsoidsemimajoraxis", "semimajoraxisunitname",
-          "ellipsoidinverseflattening", "primemeridianname", "projectionzonename",
-          "projectionname", "projectioncode", "projectionmethodname", "projectionmethodcode",
-          "verticaldatumname", "verticaldatumcode", "verticalcrsname", "horizontalcrsname": discard
-      elif k.startsWith("projectionparameter"): parameters = true
-      else: wanted = false
+          "ellipsoidname", "ellipsoidcode", "ellipsoidsemimajoraxis",
+          "semimajoraxisunitname", "ellipsoidinverseflattening", "primemeridianname",
+          "projectionzonename", "projectionname", "projectioncode",
+          "projectionmethodname", "projectionmethodcode", "verticaldatumname",
+          "verticaldatumcode", "verticalcrsname", "horizontalcrsname":
+        discard
+      elif k.startsWith("projectionparameter"):
+        parameters = true
+      else:
+        wanted = false
       if wanted and k notin cur:
-        if cur.len == 0: afterP1 = seenP1
+        if cur.len == 0:
+          afterP1 = seenP1
         cur[k] = line.substr(eq + 1).strip
+
   template close() =
     if cur.len > 0:
       yield (value: fromStanza(cur, parameters), afterP1: afterP1)
       cur.clear()
       parameters = false
+
   for raw in text.splitLines:
     var line = raw.strip
     if pending.len > 0:
       pending.add line
       line = move pending # `pending` is empty again
-    if line.len == 0 or line[0] == '#': continue
+    if line.len == 0 or line[0] == '#':
+      continue
     if line.startsWith("(("):
       close()
       continue
@@ -417,7 +468,8 @@ iterator stanzas(text: string): tuple[value: CoordinateReference, afterP1: bool]
       pending = move line
       continue
     addKey(line)
-  if pending.len > 0: addKey(pending) # the text ends in a continuation
+  if pending.len > 0:
+    addKey(pending) # the text ends in a continuation
   close()
 
 proc chosen(ch: var StanzaChoice): CoordinateReference =
@@ -426,14 +478,18 @@ proc chosen(ch: var StanzaChoice): CoordinateReference =
   result = CoordinateReference() # the field defaults: NaN, not 0
   var main = -1
   for slot in 0 .. 3:
-    if main < 0 and ch.havePreferred[slot]: main = slot
-  if main >= 0: result = move ch.preferred[main]
-  elif ch.haveKnown: result = move ch.firstKnown
+    if main < 0 and ch.havePreferred[slot]:
+      main = slot
+  if main >= 0:
+    result = move ch.preferred[main]
+  elif ch.haveKnown:
+    result = move ch.firstKnown
 
 proc fromStanzas(text: string): CoordinateReference =
   # The chosen stanza, with a vertical datum named in any stanza filled in.
   var ch = StanzaChoice()
-  for s in stanzas(text): ch.take(s.value)
+  for s in stanzas(text):
+    ch.take(s.value)
   result = ch.chosen
   if result.known and result.verticalDatum.len == 0 and ch.verticalDatum.len > 0:
     result.verticalDatum = ch.verticalDatum
@@ -442,7 +498,8 @@ proc fromStanzas(text: string): CoordinateReference =
 func isP1_11(text: string): bool =
   result = false
   for line in text.splitLines:
-    if line.strip.startsWith("HC,1,"): return true
+    if line.strip.startsWith("HC,1,"):
+      return true
 
 proc parseCrsText*(text: string): CoordinateReference =
   ## The coordinate reference system that a CRS text gives (`crsText` of a
@@ -459,8 +516,10 @@ proc parseCrsText*(text: string): CoordinateReference =
   ## none of this. Linear in the text's length, in memory about one stanza.
   ## A text of 80-column cards without line ends (SEG-Y Rev 0/1) must be cut
   ## into lines first; `crs(SeismicFile)` does so.
-  if text.isP1_11: fromP1_11(text)
-  else: fromStanzas(text)
+  if text.isP1_11:
+    fromP1_11(text)
+  else:
+    fromStanzas(text)
 
 # -------------------------------------------------------------------- all --
 
@@ -471,25 +530,30 @@ func same[T](a, b: T): bool =
   elif T is object:
     result = true
     for x, y in fields(a, b):
-      if not same(x, y): return false
+      if not same(x, y):
+        return false
   elif T is seq:
     result = a.len == b.len
     if result:
       for i in 0 ..< a.len:
-        if not same(a[i], b[i]): return false
+        if not same(a[i], b[i]):
+          return false
   else:
     a == b
 
 func indexOf(list: CrsList, c: CoordinateReference): int =
   result = -1
   for i, s in list.systems:
-    if same(s, c): return i
+    if same(s, c):
+      return i
 
 proc add(list: var CrsList, c: CoordinateReference) =
   # A list that is cut stays as it is.
   if not list.truncated and c.known and list.indexOf(c) < 0:
-    if list.systems.len < MaxCrsSystems: list.systems.add c
-    else: list.truncated = true
+    if list.systems.len < MaxCrsSystems:
+      list.systems.add c
+    else:
+      list.truncated = true
 
 func sharedLen(crss: OrderedTable[int, P1Crs], n: int): int =
   # The bytes of text that `system(n)` copies from the base CRS of CRS `n`.
@@ -497,7 +561,8 @@ func sharedLen(crss: OrderedTable[int, P1Crs], n: int): int =
   if not crss[n].hasDatum:
     let base = crss[n].base
     if base in crss:
-      result = crss[base].datum.name.len + crss[base].datum.ellipsoid.len +
+      result =
+        crss[base].datum.name.len + crss[base].datum.ellipsoid.len +
         crss[base].datum.semiMajorAxisUnit.len + crss[base].datum.primeMeridian.len
 
 proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs], textLen: int) =
@@ -507,14 +572,20 @@ proc addP1_11(list: var CrsList, crss: OrderedTable[int, P1Crs], textLen: int) =
   var copied = 0
   for n in crss.keys:
     copied += crss.sharedLen(n)
-    if copied > textLen: list.truncated = true
-    else: list.add crss.system(n)
+    if copied > textLen:
+      list.truncated = true
+    else:
+      list.add crss.system(n)
 
 proc read(list: var CrsList, text: string): CoordinateReference =
   # Adds the systems of one text; returns the one `parseCrsText` takes of
   # it, as it is listed.
   let p1 = text.isP1_11
-  let crss = if p1: readP1_11(text) else: initOrderedTable[int, P1Crs]()
+  let crss =
+    if p1:
+      readP1_11(text)
+    else:
+      initOrderedTable[int, P1Crs]()
   var ch = StanzaChoice()
   var p1Added = false
   for s in stanzas(text):
@@ -522,9 +593,15 @@ proc read(list: var CrsList, text: string): CoordinateReference =
       list.addP1_11(crss, text.len)
       p1Added = true
     list.add s.value
-    if not p1: ch.take(s.value)
-  if not p1Added: list.addP1_11(crss, text.len)
-  result = if crss.len > 0: crss.system(crss.mainCrs) else: ch.chosen
+    if not p1:
+      ch.take(s.value)
+  if not p1Added:
+    list.addP1_11(crss, text.len)
+  result =
+    if crss.len > 0:
+      crss.system(crss.mainCrs)
+    else:
+      ch.chosen
 
 proc parseAllCrs*(texts: varargs[string]): CrsList =
   ## Every coordinate reference system the CRS texts state (the stanzas and
@@ -543,10 +620,12 @@ proc parseAllCrs*(texts: varargs[string]): CrsList =
   var taken = CoordinateReference()
   for i, text in texts:
     let c = result.read(text)
-    if i == 0: taken = c
+    if i == 0:
+      taken = c
   if taken.known:
     result.chosen = result.indexOf(taken)
     if result.chosen < 0: # stated after the list was cut
-      if result.systems.len == MaxCrsSystems: result.systems.setLen MaxCrsSystems - 1
+      if result.systems.len == MaxCrsSystems:
+        result.systems.setLen MaxCrsSystems - 1
       result.systems.add taken
       result.chosen = result.systems.high

@@ -88,7 +88,8 @@ type
     size: int64
     chunk: int
     guard: MapGuard # the cut: the map's registration, or a slot of its own unmapped
-    cache: ptr ReadCache # unmapped: the descriptor, the region, the blocks; nil when mapped
+    cache: ptr ReadCache
+      # unmapped: the descriptor, the region, the blocks; nil when mapped
     walk: Cursor # unmapped: what the record reads hold
     walkError: string # unmapped: why a record read failed ("" if none did)
     access: FileAccess # in memory: `faMapped` (the bytes are reached in place)
@@ -103,12 +104,16 @@ proc resolveAccess*(path: string, access: FileAccess): FileAccess =
   ## Resolves `faAuto` for `path` using the file system type or, on Windows,
   ## the drive, file attributes and storage bus (see `FileAccess`).
   ## An explicit choice passes through unchanged.
-  if access != faAuto: access
-  elif unmappedByDefault(onNetworkFileSystem(path)): faUnmapped
-  else: faMapped
+  if access != faAuto:
+    access
+  elif unmappedByDefault(onNetworkFileSystem(path)):
+    faUnmapped
+  else:
+    faMapped
 
-proc openDiskSource(path: string, writable: bool, chunk: int, access: FileAccess,
-    previous: MapGuard): MemFileSource =
+proc openDiskSource(
+    path: string, writable: bool, chunk: int, access: FileAccess, previous: MapGuard
+): MemFileSource =
   let how = resolveAccess(path, access)
   result = MemFileSource(name: path, chunk: max(1, chunk), access: how)
   if how == faUnmapped:
@@ -126,25 +131,31 @@ proc openDiskSource(path: string, writable: bool, chunk: int, access: FileAccess
     # link. Windows: sized from the opened handle, which follows it too
     # (`getFileSize(path)` there is the link's own size, 0).
     when not defined(windows):
-      if getFileSize(path) <= 0: return
+      if getFileSize(path) <= 0:
+        return
     # `allowRemap` keeps the descriptor open: the guard asks it for the
     # file's size when a read meets a cut.
-    result.mf = when defined(windows): openFileMap(path, writable)
-      else: openFileMap(path, writable, allowRemap = mapsTracked)
+    result.mf =
+      when defined(windows):
+        openFileMap(path, writable)
+      else:
+        openFileMap(path, writable, allowRemap = mapsTracked)
     if result.mf.size > 0:
       result.mapped = true
       result.size = int64(result.mf.size) # the mapped size, not an earlier stat
       when mapsTracked:
         try:
-          result.guard = guardMap(result.mf.mem, result.mf.size, result.mf.handle, writable,
-            previous)
+          result.guard = guardMap(
+            result.mf.mem, result.mf.size, result.mf.handle, writable, previous
+          )
         except OSError:
           result.mf.close()
           result.mapped = false
           raise
 
-proc openMemFileSource*(path: string; writable = false; chunk = DefaultMapChunk;
-    access = DefaultAccess): MemFileSource =
+proc openMemFileSource*(
+    path: string, writable = false, chunk = DefaultMapChunk, access = DefaultAccess
+): MemFileSource =
   ## Opens `path` (read-only unless `writable`), mapped or unmapped as
   ## `access` says (see `FileAccess`; `faAuto` asks the OS once where the
   ## file lies). Raises `IOError` or `OSError` if it cannot be opened, mapped,
@@ -160,20 +171,27 @@ proc remapSource*(s: MemFileSource): MemFileSource =
   ## while `s` is still open. Raises as `openMemFileSource` does.
   openDiskSource(s.name, true, s.chunk, s.access, s.guard)
 
-proc openMemorySource*(bytes: sink seq[byte]; name: string;
-    chunk = DefaultMapChunk): MemFileSource =
+proc openMemorySource*(
+    bytes: sink seq[byte], name: string, chunk = DefaultMapChunk
+): MemFileSource =
   ## A source over `bytes`, which it takes over: moved in when this call is the
   ## argument's last use (or it is passed with `move`; the caller's `seq` is then
   ## empty), copied otherwise, as Nim does for any `sink` parameter. `name` is a display name for
   ## messages; no file system access happens for it. Empty `bytes` read as
   ## end of data. The bytes are never changed, and may be read from any
   ## number of threads until `close`.
-  result = MemFileSource(name: name, chunk: max(1, chunk), access: faMapped,
-    inMemory: true, owned: move bytes)
+  result = MemFileSource(
+    name: name,
+    chunk: max(1, chunk),
+    access: faMapped,
+    inMemory: true,
+    owned: move bytes,
+  )
   if result.owned.len > 0:
     result.mf.mem = addr result.owned[0]
     result.mf.size = result.owned.len
-    when not defined(windows): result.mf.handle = -1
+    when not defined(windows):
+      result.mf.handle = -1
     result.mapped = true
     result.size = int64(result.owned.len)
 
@@ -240,12 +258,15 @@ proc memory*(s: MemFileSource): ptr UncheckedArray[byte] {.inline.} =
   ## The file's bytes, byte `i` at `memory[i]` (nil for an empty file).
   ## Valid until `close`. Bytes from `readable` on read as zeros. Unmapped,
   ## only bytes held in `readCache` (`private/readcache.hold`) are the file's.
-  if s.cache != nil: s.cache.region
-  elif s.mapped: cast[ptr UncheckedArray[byte]](s.mf.mem)
-  else: nil
+  if s.cache != nil:
+    s.cache.region
+  elif s.mapped:
+    cast[ptr UncheckedArray[byte]](s.mf.mem)
+  else:
+    nil
 
 when defined(parseSegFlushHook):
-  var afterFlush*: proc (g: MapGuard) {.nimcall, gcsafe, raises: [].}
+  var afterFlush*: proc(g: MapGuard) {.nimcall, gcsafe, raises: [].}
     ## Tests: called at the end of each `flush` of a disk file that did not
     ## raise, with the file's guard. Nil does nothing.
 
@@ -254,23 +275,32 @@ proc flush*(s: MemFileSource) =
   ## the written bytes to the device, `fsync`; raises `IOError` when it
   ## fails). Raises `IOError` when a failed read replaced the map (Windows:
   ## its range holds zeros, not the file).
-  if s.inMemory: return
+  if s.inMemory:
+    return
   if s.cache != nil:
     if not s.cache.sync():
-      raise newException(IOError, "cannot write " & s.name & " to its device: " &
-        osErrorMsg(osLastError()))
+      raise newException(
+        IOError,
+        "cannot write " & s.name & " to its device: " & osErrorMsg(osLastError()),
+      )
   elif s.mapped:
     if s.guard.viewReplaced:
-      raise newException(IOError, "cannot write " & s.name &
-        " back: a read of its map failed and the map is gone" & s.guard.statusNote &
-        "; open it again")
+      raise newException(
+        IOError,
+        "cannot write " & s.name & " back: a read of its map failed and the map is gone" &
+          s.guard.statusNote & "; open it again",
+      )
     s.mf.flush()
   when defined(parseSegFlushHook):
-    if afterFlush != nil: afterFlush(s.guard)
+    if afterFlush != nil:
+      afterFlush(s.guard)
 
 proc readFailure(s: MemFileSource, at: int64): ref IOError =
-  result = newException(IOError, s.name & " could not be read at byte " & $at & " (" &
-    s.cache.errorText & "); try again")
+  result = newException(
+    IOError,
+    s.name & " could not be read at byte " & $at & " (" & s.cache.errorText &
+      "); try again",
+  )
   s.walkError = result.msg
 
 proc walkError*(s: MemFileSource): lent string {.inline.} =
@@ -279,8 +309,9 @@ proc walkError*(s: MemFileSource): lent string {.inline.} =
   ## fatal diagnostic; `openSeismic` raises it instead.
   s.walkError
 
-method readRecordImpl*(s: MemFileSource; buf: var seq[byte]; maxLen: int): RecordKind {.
-    raises: [CatchableError].} =
+method readRecordImpl*(
+    s: MemFileSource, buf: var seq[byte], maxLen: int
+): RecordKind {.raises: [CatchableError].} =
   ## Returns at most `chunk` (and `maxLen`) bytes, stopping at `readable`. Unmapped,
   ## raises `IOError` when the read fails.
   var n = int(max(0'i64, min(int64(min(maxLen, s.chunk)), s.readable - s.offset)))
@@ -299,9 +330,10 @@ method readRecordImpl*(s: MemFileSource; buf: var seq[byte]; maxLen: int): Recor
   s.offset += n
   if n > 0: rkData else: rkEndOfData
 
-method hasRecordBoundaries*(s: MemFileSource): bool {.raises: [].} = false ## A byte stream.
+method hasRecordBoundaries*(s: MemFileSource): bool {.raises: [].} = ## A byte stream.
+  false
 
-method seekForward*(s: MemFileSource; n: int64): int64 {.raises: [CatchableError].} =
+method seekForward*(s: MemFileSource, n: int64): int64 {.raises: [CatchableError].} =
   ## Advances without reading, up to `readable`.
   result = max(0'i64, min(n, s.readable - s.offset))
   s.offset += result
@@ -329,11 +361,15 @@ method close*(s: MemFileSource) {.raises: [CatchableError].} =
     # one a handler did not leave (it would map zero pages over whatever came
     # there next) or that is no longer this map's is left, with its file.
     case unguard(s.guard)
-    of mrUnmap: s.mf.close()
+    of mrUnmap:
+      s.mf.close()
     of mrFree:
-      when defined(windows): s.mf.close(replaced = true)
-      else: s.mf.close() # POSIX: zero pages over a map go with its unmap
-    of mrLeave: discard
+      when defined(windows):
+        s.mf.close(replaced = true)
+      else:
+        s.mf.close() # POSIX: zero pages over a map go with its unmap
+    of mrLeave:
+      discard
     s.guard = nil
     s.mapped = false
   s.size = 0

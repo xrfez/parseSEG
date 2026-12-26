@@ -21,8 +21,14 @@ import parseSEG/segy/reader as segyreader
 import ./utils/testutils
 
 proc options(major, minor: int): SegyOutputOptions =
-  SegyOutputOptions(revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
-    byteOrder: boBig, format: st5, text: @["T"], traceSorting: 1, measurementSystem: 1)
+  SegyOutputOptions(
+    revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
+    byteOrder: boBig,
+    format: st5,
+    text: @["T"],
+    traceSorting: 1,
+    measurementSystem: 1,
+  )
 
 proc writtenKeys(major, minor: int, k: TraceKeys): seq[byte] =
   var w = openSeismicWriterBytes(options(major, minor), "code.sgy")
@@ -60,7 +66,8 @@ proc segdCodes() =
   # Round trip a dead SEG-Y trace through the SEG-D keys writer (edit 1).
   var dead = codeOf(writtenKeys(1, 0, callerKeys(2, tsDead)))
   dead.time = 1_700_000_000
-  var w = openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 4))
+  var w =
+    openSeismicWriter(src, SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 4))
   w.writeTrace(dead, samples)
   for i, edit in [2, 0, 3]:
     var live = callerKeys(1, tsLive)
@@ -68,13 +75,17 @@ proc segdCodes() =
     live.sensorType = 2
     w.writeTrace(live, samples, overrides = [headerOverride("trace.traceEdit", edit)])
   for ct in [sctWaterBreak, sctSignatureUnfiltered]:
-    w.writeTrace(callerKeys(0, tsAuxiliary), samples,
-      overrides = [headerOverride("trace.traceEdit", 2)], channelType = ct)
+    w.writeTrace(
+      callerKeys(0, tsAuxiliary),
+      samples,
+      overrides = [headerOverride("trace.traceEdit", 2)],
+      channelType = ct,
+    )
   doAssert not w.close().isFatal
   var f = openSeismic(src, keys = true)
   for i, edit in [1, 2, 0, 3, 2, 2]:
     doAssert f.traceField(i, "trace.traceEdit").toFloat == float64(edit)
-  for i in 0..1:
+  for i in 0 .. 1:
     doAssert codeOf(writtenKeys(1, 0, f.traceKeys(i))).traceCode == 2
   f.close()
 
@@ -83,12 +94,18 @@ proc segdCodes() =
     let opts = ConvertOptions(revision: options(major, minor).revision)
     let live = if major == 0: 1 else: 12
     let signature = if major == 0: 0 else: 9
-    for path in ["convertFile", "convertJoined", "convertWithGeometry", "convertSegdToSegy"]:
+    for path in [
+      "convertFile", "convertJoined", "convertWithGeometry", "convertSegdToSegy"
+    ]:
       let label = path & " Rev " & $major & "." & $minor
-      let log = case path
-        of "convertFile": convertFile(src, dst, opts)
-        of "convertJoined": convertJoined(src, dst, opts, GeometryJoin())
-        of "convertWithGeometry": convertWithGeometry(src, dst, initSurveyGeometry(), opts)
+      let log =
+        case path
+        of "convertFile":
+          convertFile(src, dst, opts)
+        of "convertJoined":
+          convertJoined(src, dst, opts, GeometryJoin())
+        of "convertWithGeometry":
+          convertWithGeometry(src, dst, initSurveyGeometry(), opts)
         else:
           let input = openDiskSource(src)
           let output = openDiskSink(dst)
@@ -102,7 +119,8 @@ proc segdCodes() =
       for i, expected in [2, 2, live, live, 8, signature]:
         let actual = y.traces[i].header.traceIdCode
         if actual != expected:
-          failures.add label & " trace " & $i & " expected " & $expected & " got " & $actual
+          failures.add label & " trace " & $i & " expected " & $expected & " got " &
+            $actual
         for j, sample in samples:
           doAssert y.samples[int(i), int(j)] == sample, label
   doAssert failures.len == 0, $failures
@@ -159,4 +177,5 @@ proc main*() =
   doAssert carried(1, 0, 12, tsLive) == 1
   doAssert carried(1, 0, 5, tsAuxiliary) == 5
 
-when isMainModule: main()
+when isMainModule:
+  main()

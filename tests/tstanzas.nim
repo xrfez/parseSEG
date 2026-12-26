@@ -47,8 +47,10 @@ proc shotBytes(n: int, count: uint16, value: float32): seq[byte] =
   # "ACME", a u16 count, an f32 value (big-endian), then `n` filler bytes.
   result = @[byte 0x41, 0x43, 0x4D, 0x45, byte(count shr 8), byte(count and 0xFF)]
   let bits = cast[uint32](value)
-  for k in 0 .. 3: result.add byte((bits shr (8 * (3 - k))) and 0xFF)
-  for i in 0 ..< n: result.add byte(i * 7 + 3)
+  for k in 0 .. 3:
+    result.add byte((bits shr (8 * (3 - k))) and 0xFF)
+  for i in 0 ..< n:
+    result.add byte(i * 7 + 3)
 
 proc keys(i: int): TraceKeys =
   result = initTraceKeys()
@@ -69,7 +71,8 @@ proc keys(i: int): TraceKeys =
 
 proc row(i: int, n = 8): seq[float32] =
   result = newSeq[float32](n)
-  for j in 0 ..< n: result[j] = float32(i) + float32(j) * 0.5'f32
+  for j in 0 ..< n:
+    result[j] = float32(i) + float32(j) * 0.5'f32
 
 proc registry(map: string): VendorRegistry =
   result.addMap loadVendorMap(map, "test")
@@ -86,8 +89,10 @@ proc stanzaData(f: SeismicFile, i: int): seq[byte] =
   doAssert false, "no binary stanza " & $i
 
 proc segyOpts(major, minor: int): SegyOutputOptions =
-  SegyOutputOptions(revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
-    text: @["ACME SHOT STANZAS VERSION 1"])
+  SegyOutputOptions(
+    revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
+    text: @["ACME SHOT STANZAS VERSION 1"],
+  )
 
 proc main*() =
   let tmp = scratchDir("parseseg_tstanzas")
@@ -100,22 +105,34 @@ proc main*() =
     for (major, minor) in [(1, 0), (2, 0), (2, 1)]:
       for memory in [false, true]:
         let o = segyOpts(major, minor)
-        var w = if memory: openSeismicWriterBytes(o) else: openSeismicWriter(tmp / "s.sgy", o)
+        var w =
+          if memory:
+            openSeismicWriterBytes(o)
+          else:
+            openSeismicWriter(tmp / "s.sgy", o)
         w.addStanza("acme", "Shot v1", a)
         w.addStanza("acme", "Shot v1", b, "application/x-acme")
         w.addTextStanza("acme", "Notes", "hello stanza")
         w.addStanza("acme", "One", c)
         w.addStanza("acme", "Empty", empty)
-        for i in 0 ..< 3: w.writeTrace(keys(i), row(i))
+        for i in 0 ..< 3:
+          w.writeTrace(keys(i), row(i))
         var bytes: seq[byte]
-        if memory: bytes = w.finishBytes() else: discard w.close()
-        var f = if memory: openSeismicBytes(bytes, "m.sgy", keys = true)
-          else: openSeismic(tmp / "s.sgy", keys = true)
+        if memory:
+          bytes = w.finishBytes()
+        else:
+          discard w.close()
+        var f =
+          if memory:
+            openSeismicBytes(bytes, "m.sgy", keys = true)
+          else:
+            openSeismic(tmp / "s.sgy", keys = true)
         doAssert f.kind == skSegy and f.len == 3 and not f.log.isFatal, $f.log
         doAssert f.log.count(sevWarning) == 0 and f.log.count(sevError) == 0, $f.log
         let ext = f.index.segy.extended
         # a: 1 record; b: 2 records (3200 + header); text: 1; one: 1; empty: 1.
-        let want = 1 + 2 + 1 + 1 + 1 + (if major >= 2: 1 else: 0) # Rev 2 ends with EndText
+        let want = 1 + 2 + 1 + 1 + 1 + (if major >= 2: 1 else: 0)
+          # Rev 2 ends with EndText
         doAssert ext.recordCount == want, $ext.recordCount & " vs " & $want
         doAssert int(f.index.segy.binary.numExtTextHeaders) == want
         doAssert stanzaData(f, 0) == a and stanzaData(f, 1) == b
@@ -126,7 +143,8 @@ proc main*() =
         # The samples and keys are those written.
         let x = f.readTraces(0 ..< 3)
         for i in 0 ..< 3:
-          for j in 0 ..< 8: doAssert x[i, j] == row(i)[j]
+          for j in 0 ..< 8:
+            doAssert x[i, j] == row(i)[j]
           doAssert f.traceKeys(i).rcvX == keys(i).rcvX
         # Through a map: the first "acme:Shot v1" stanza decodes by name.
         var log: DiagLog
@@ -135,12 +153,17 @@ proc main*() =
         var count = -1'i64
         var value = NaN
         for fl in blocks[0].fields:
-          if fl.name == "count": count = fl.value.intVal
-          if fl.name == "value": value = fl.value.floatVal
+          if fl.name == "count":
+            count = fl.value.intVal
+          if fl.name == "value":
+            value = fl.value.floatVal
         doAssert count == 1 and value == 1.5, $count & " " & $value
         f.close()
-        if not memory: writeFile(tmp / "disk.bin", readFile(tmp / "s.sgy"))
-        else: doAssert readFile(tmp / "disk.bin").toBytes == bytes, "memory differs from disk"
+        if not memory:
+          writeFile(tmp / "disk.bin", readFile(tmp / "s.sgy"))
+        else:
+          doAssert readFile(tmp / "disk.bin").toBytes == bytes,
+            "memory differs from disk"
 
   block segy_like_writers:
     # A template file's own extended header stays first; the stanza follows.
@@ -151,7 +174,8 @@ proc main*() =
     var m = openSeismicWriterBytes(f)
     for w in [addr d, addr m]:
       w[].addStanza("acme", "Shot v1", shotBytes(10, 5, 0.5))
-      for i in 0 ..< 3: w[].writeTrace(f, i, x, i)
+      for i in 0 ..< 3:
+        w[].writeTrace(f, i, x, i)
     discard d.close()
     let bytes = m.finishBytes()
     doAssert readFile(tmp / "like.sgy").toBytes == bytes
@@ -162,8 +186,9 @@ proc main*() =
     for st in g.index.segy.extended.stanzas:
       if st.key == "ACME:SHOTV1":
         found = true
-        doAssert g.index.segy.extended.data[st.dataStart ..< st.dataStart + st.byteCount] ==
-          shotBytes(10, 5, 0.5)
+        doAssert g.index.segy.extended.data[
+          st.dataStart ..< st.dataStart + st.byteCount
+        ] == shotBytes(10, 5, 0.5)
     doAssert found
     doAssert g.readTraces(0 ..< 3) == x
     g.close()
@@ -171,49 +196,67 @@ proc main*() =
 
   block segy_refusals:
     var w = openSeismicWriter(tmp / "r.sgy", segyOpts(2, 1))
-    expect("company"): w.addStanza("", "x", [byte 1])
-    expect("name"): w.addStanza("acme", "a:b", [byte 1])
-    expect("name"): w.addStanza("acme", "a))b", [byte 1])
-    expect("content type"): w.addStanza("acme", "x", [byte 1], "a:b")
-    expect("company"): w.addTextStanza("ac\nme", "x", "t")
+    expect("company"):
+      w.addStanza("", "x", [byte 1])
+    expect("name"):
+      w.addStanza("acme", "a:b", [byte 1])
+    expect("name"):
+      w.addStanza("acme", "a))b", [byte 1])
+    expect("content type"):
+      w.addStanza("acme", "x", [byte 1], "a:b")
+    expect("company"):
+      w.addTextStanza("ac\nme", "x", "t")
     w.addStanza("acme", "ok", [byte 1])
     w.writeTrace(keys(0), row(0))
-    expect("before the first trace"): w.addStanza("acme", "late", [byte 1])
-    expect("before the first trace"): w.addTextStanza("acme", "late", "t")
+    expect("before the first trace"):
+      w.addStanza("acme", "late", [byte 1])
+    expect("before the first trace"):
+      w.addTextStanza("acme", "late", "t")
     discard w.close()
-    expect("closed"): w.addStanza("acme", "x", [byte 1])
+    expect("closed"):
+      w.addStanza("acme", "x", [byte 1])
     # The terminator is the writer's, in every revision.
     for (major, minor) in [(1, 0), (2, 0), (2, 1)]:
       var we = openSeismicWriterBytes(segyOpts(major, minor))
       for (c, n) in [("SEG", "EndText"), ("seg", "End Text"), (" SEG ", "endtext")]:
-        expect("EndText"): we.addStanza(c, n, [byte 1])
-        expect("EndText"): we.addTextStanza(c, n, "t")
+        expect("EndText"):
+          we.addStanza(c, n, [byte 1])
+        expect("EndText"):
+          we.addTextStanza(c, n, "t")
       we.addStanza("acme", "ok", [byte 1]) # the writer is intact
       we.writeTrace(keys(0), row(0))
       var fe = openSeismicBytes(we.finishBytes(), "e.sgy")
       doAssert not fe.log.isFatal and fe.log.count(sevError) == 0, $fe.log
       fe.close()
     var r0 = openSeismicWriter(tmp / "r0.sgy", segyOpts(0, 0))
-    expect("Rev 0"): r0.addStanza("acme", "x", [byte 1])
-    var rd = openSeismicWriter(tmp / "rd.sgd", SegdOutputOptions(sampleIntervalUs: 2000,
-      numSamples: 8, time: 1_709_273_228.0))
-    expect("SEG-D"): rd.addStanza("acme", "x", [byte 1])
+    expect("Rev 0"):
+      r0.addStanza("acme", "x", [byte 1])
+    var rd = openSeismicWriter(
+      tmp / "rd.sgd",
+      SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8, time: 1_709_273_228.0),
+    )
+    expect("SEG-D"):
+      rd.addStanza("acme", "x", [byte 1])
     # Data that looks like a stanza header is data: the byte count covers it.
     var tricky = openSeismicWriterBytes(segyOpts(2, 1))
     var evil = newSeq[byte](3200)
     let inner = "((acme:inner:application/octet-stream:5))"
-    for i, c in inner: evil[i] = byte(c)
+    for i, c in inner:
+      evil[i] = byte(c)
     tricky.addStanza("acme", "outer", evil)
     discard tricky.finishBytes # headers only: a valid file
     # Too many records for the binary header's count.
     var big = openSeismicWriterBytes(segyOpts(2, 1))
     let chunk = newSeq[byte](3200 * 4000)
-    for i in 0 ..< 8: big.addStanza("acme", "n" & $i, chunk)
-    expect("32767"): big.addStanza("acme", "n9", chunk)
+    for i in 0 ..< 8:
+      big.addStanza("acme", "n" & $i, chunk)
+    expect("32767"):
+      big.addStanza("acme", "n9", chunk)
     # A like-writer on a SEG-D file is refused too.
     var sd = openSeismic(demoDir() / "shot.sgd")
     var lw = openSeismicWriterBytes(sd)
-    expect("SEG-D"): lw.addStanza("acme", "x", [byte 1])
+    expect("SEG-D"):
+      lw.addStanza("acme", "x", [byte 1])
     sd.close()
 
   block segd_external_headers:
@@ -222,10 +265,20 @@ proc main*() =
     let sizes = [32, 64, 99 * 32, 100 * 32, 3200 * 3 + 32, 0]
     var heads: seq[seq[byte]]
     for r, n in sizes:
-      heads.add(if n == 0: @[] else: shotBytes(n - 10, uint16(r), float32(r) + 0.25'f32))
+      heads.add(
+        if n == 0:
+          @[]
+        else:
+          shotBytes(n - 10, uint16(r), float32(r) + 0.25'f32)
+      )
     for memory in [false, true]:
-      let o = SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8, time: 1_709_273_228.0)
-      var w = if memory: openSeismicWriterBytes(o) else: openSeismicWriter(tmp / "e.sgd", o)
+      let o =
+        SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8, time: 1_709_273_228.0)
+      var w =
+        if memory:
+          openSeismicWriterBytes(o)
+        else:
+          openSeismicWriter(tmp / "e.sgd", o)
       var t = 0
       for r in 0 ..< sizes.len:
         for ch in 0 ..< 3:
@@ -235,13 +288,23 @@ proc main*() =
           k.rcvPoint = float64(200 + ch)
           k.rcvX = 501_000 + 25 * float64(ch)
           # The first trace sets it; later traces pass nothing or the same bytes.
-          let pass = if ch == 0 or ch == 2: heads[r] else: @[]
+          let pass =
+            if ch == 0 or ch == 2:
+              heads[r]
+            else:
+              @[]
           w.writeTrace(k, row(t), externalHeader = pass)
           inc t
       var bytes: seq[byte]
-      if memory: bytes = w.finishBytes() else: discard w.close()
-      var f = if memory: openSeismicBytes(bytes, "m.sgd", keys = true)
-        else: openSeismic(tmp / "e.sgd", keys = true)
+      if memory:
+        bytes = w.finishBytes()
+      else:
+        discard w.close()
+      var f =
+        if memory:
+          openSeismicBytes(bytes, "m.sgd", keys = true)
+        else:
+          openSeismic(tmp / "e.sgd", keys = true)
       doAssert f.kind == skSegd and f.len == 3 * sizes.len, $f.len
       doAssert not f.log.isFatal and f.log.count(sevError) == 0, $f.log
       let reg = registry(SegdMap)
@@ -251,34 +314,45 @@ proc main*() =
         doAssert rec.externalHeaderBlocks == sizes[r] div 32
         var log: DiagLog
         let blocks = reg.decodeVendorAreas(rec, log)
-        if sizes[r] == 0: doAssert blocks.len == 0
+        if sizes[r] == 0:
+          doAssert blocks.len == 0
         else:
           doAssert blocks.len >= 1 and blocks[0].name == "acmeShot", $r
           for fl in blocks[0].fields:
-            if fl.name == "count": doAssert fl.value.intVal == r
+            if fl.name == "count":
+              doAssert fl.value.intVal == r
       let x = f.readTraces(0 ..< f.len)
       for i in 0 ..< f.len:
-        for j in 0 ..< 8: doAssert x[i, j] == row(i)[j]
+        for j in 0 ..< 8:
+          doAssert x[i, j] == row(i)[j]
       f.close()
-      if not memory: writeFile(tmp / "disk.bin", readFile(tmp / "e.sgd"))
-      else: doAssert readFile(tmp / "disk.bin").toBytes == bytes, "memory differs from disk"
+      if not memory:
+        writeFile(tmp / "disk.bin", readFile(tmp / "e.sgd"))
+      else:
+        doAssert readFile(tmp / "disk.bin").toBytes == bytes, "memory differs from disk"
 
   block segd_refusals:
-    let o = SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8, time: 1_709_273_228.0)
+    let o =
+      SegdOutputOptions(sampleIntervalUs: 2000, numSamples: 8, time: 1_709_273_228.0)
     var w = openSeismicWriterBytes(o)
     let h = shotBytes(22, 1, 1.0) # 32 bytes
-    expect("32-byte blocks"): w.writeTrace(keys(0), row(0), externalHeader = h[0 ..< 31])
-    expect("32-byte blocks"): w.writeTrace(keys(0), row(0), externalHeader = h & @[byte 0])
+    expect("32-byte blocks"):
+      w.writeTrace(keys(0), row(0), externalHeader = h[0 ..< 31])
+    expect("32-byte blocks"):
+      w.writeTrace(keys(0), row(0), externalHeader = h & @[byte 0])
     # More blocks than GH#2's 24-bit count holds: a ValueError, not a failed flush.
     let tooLong = newSeq[byte](0xFF_FFFF * 32 + 32)
-    expect("24-bit"): w.writeTrace(keys(0), row(0), externalHeader = tooLong)
+    expect("24-bit"):
+      w.writeTrace(keys(0), row(0), externalHeader = tooLong)
     doAssert w.len == 0 # nothing was written by the refusals
     w.writeTrace(keys(0), row(0), externalHeader = h)
     var other = h
     other[20] = 99
-    expect("differs"): w.writeTrace(keys(1), row(1), externalHeader = other)
-    expect("differs"): w.writeTrace(keys(1), row(1), externalHeader = h & h)
-    w.writeTrace(keys(1), row(1), externalHeader = h)   # the same bytes
+    expect("differs"):
+      w.writeTrace(keys(1), row(1), externalHeader = other)
+    expect("differs"):
+      w.writeTrace(keys(1), row(1), externalHeader = h & h)
+    w.writeTrace(keys(1), row(1), externalHeader = h) # the same bytes
     doAssert w.len == 2
     # The next record may set another one, or none.
     var k2 = keys(2)
@@ -286,10 +360,12 @@ proc main*() =
     discard w.finishBytes()
     # SEG-Y and a SEG-D file written like another refuse it in plain words.
     var wy = openSeismicWriterBytes(segyOpts(2, 1))
-    expect("only to SEG-D"): wy.writeTrace(keys(0), row(0), externalHeader = h)
+    expect("only to SEG-D"):
+      wy.writeTrace(keys(0), row(0), externalHeader = h)
     var sd = openSeismic(demoDir() / "shot.sgd")
     var wl = openSeismicWriterBytes(sd)
-    expect("only to SEG-D"): wl.writeTrace(keys(0), row(0), externalHeader = h)
+    expect("only to SEG-D"):
+      wl.writeTrace(keys(0), row(0), externalHeader = h)
     sd.close()
 
   block many_stanzas_take_linear_time:
@@ -299,7 +375,8 @@ proc main*() =
     let t0 = epochTime()
     var w = openSeismicWriterBytes(segyOpts(2, 1))
     let data = shotBytes(2048 - 10, 1, 1.0)
-    for i in 0 ..< 4000: w.addStanza("acme", "Shot v" & $i, data)
+    for i in 0 ..< 4000:
+      w.addStanza("acme", "Shot v" & $i, data)
     w.writeTrace(keys(0), row(0))
     let bytes = w.finishBytes()
     let took = epochTime() - t0
@@ -325,4 +402,5 @@ proc main*() =
     b.writeTrace(keys(0), row(0), externalHeader = [])
     doAssert a.finishBytes() == b.finishBytes()
 
-when isMainModule: main()
+when isMainModule:
+  main()

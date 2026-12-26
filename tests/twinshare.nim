@@ -90,10 +90,17 @@ proc main*() =
         doAssert deleted or access == faMapped, "delete of an unmapped open file"
       else:
         doAssert deleted
-      echo "  delete while open, ", access, ": ",
+      echo "  delete while open, ",
+        access,
+        ": ",
         (if deleted: "done" else: "refused by the OS"),
-        (if deleted: (if fileExists(a): ", the name stays until the last handle closes"
-                      else: ", the name is gone at once") else: "")
+        (
+          if deleted: (
+            if fileExists(a): ", the name stays until the last handle closes"
+            else: ", the name is gone at once"
+          )
+          else: ""
+        )
       doAssert f.readTraces(0 ..< f.len) == before
       f.close()
       if deleted:
@@ -120,7 +127,8 @@ proc main*() =
       # Windows: `MoveFileExW(REPLACE_EXISTING)` was seen refusing a target that
       # another handle has open, shared for delete or not, mapped or not
       # (access denied), while a plain delete of the same open file works.
-      echo "  replace while open, ", access, ": ", (if replaced: "done" else: "refused by the OS")
+      echo "  replace while open, ",
+        access, ": ", (if replaced: "done" else: "refused by the OS")
       doAssert f.readTraces(0 ..< f.len) == before
       f.close()
 
@@ -151,7 +159,8 @@ proc main*() =
         let m = openMemFileSource(link, access = access)
         doAssert m.size == size, $access & ": the link's size " & $m.size
         if access == faMapped:
-          for i in 0 ..< 8: doAssert char(m.memory[i]) == readFile(src)[i]
+          for i in 0 ..< 8:
+            doAssert char(m.memory[i]) == readFile(src)[i]
         m.close()
         var f = openSeismic(link, opts = OpenOptions(access: access))
         doAssert f.len > 0
@@ -185,6 +194,7 @@ proc main*() =
       proc letGo(p: ptr File) {.thread.} =
         sleep(50)
         p[].close()
+
       createThread(t, letGo, addr held)
       moveFileShared(a, b, attempts = 100) # a loaded runner may be late to let go
       joinThread(t)
@@ -192,4 +202,5 @@ proc main*() =
 
   echo "twinshare: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

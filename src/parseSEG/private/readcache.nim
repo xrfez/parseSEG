@@ -50,10 +50,18 @@ const
   BlockBytes* = 1 shl BlockShift ## The unit read and kept: 64 KiB.
   AheadFirst = 1
     ## Blocks read after a miss that follows no other (a random read: one block).
-  AheadMax = when stress: 1 else: (16 shl 20) shr BlockShift
+  AheadMax =
+    when stress:
+      1
+    else:
+      (16 shl 20) shr BlockShift
     ## The read-ahead window's limit: 16 MiB (NFS reads ahead about as far);
     ## while a stream goes on, the next window is asked for ahead too.
-  DefaultBudget* = when stress: 0 else: (64 shl 20) shr BlockShift
+  DefaultBudget* =
+    when stress:
+      0
+    else:
+      (64 shl 20) shr BlockShift
     ## Blocks kept loaded with no hold on them: 64 MiB (a viewer's window and
     ## the one before stay; a read of a block that left the cache gets fresh
     ## pages, about 2 GB/s here against 10 GB/s into pages in use).
@@ -62,7 +70,7 @@ const
 type
   ReadStatus* = enum
     ## The outcome of `hold`.
-    rsOk     ## Every byte of the range is held.
+    rsOk ## Every byte of the range is held.
     rsCut
       ## The file ends before the range does: it was cut short while open
       ## (the source's cut is lowered); the bytes past its end read as zeros.
@@ -71,13 +79,17 @@ type
       ## committed: the blocks it did not fill are held but empty (`holds`
       ## tells which); a later hold tries them again.
 
-  BlockState = enum bsEmpty, bsLoading, bsLoaded
+  BlockState = enum
+    bsEmpty
+    bsLoading
+    bsLoaded
 
   CacheBlock = object
-    pins: int32       # holds on the block
+    pins: int32 # holds on the block
     state: BlockState # empty, being read by the hold that marked it, loaded
     prev, next: int32 # the list of loaded blocks without pins (-1: none)
-    fails: uint32     # reads of the block that failed (wraps): a hold that waited sees its own
+    fails: uint32
+      # reads of the block that failed (wraps): a hold that waited sees its own
 
   ReadCache* = object
     ## An unmapped file: its descriptor, the region, the blocks' states.
@@ -87,20 +99,20 @@ type
       fd: cint
     writable: bool
     base: ptr UncheckedArray[byte]
-    size: int64       # the file's size when opened
-    reserved: int     # bytes of the region: whole blocks
-    count: int        # blocks
+    size: int64 # the file's size when opened
+    reserved: int # bytes of the region: whole blocks
+    count: int # blocks
     blocks: ptr UncheckedArray[CacheBlock]
-    guard: MapGuard   # the source's cut, lowered on a short read
-    lock: Lock        # guards the blocks and the fields below
-    settled: Cond     # a read of blocks ended
+    guard: MapGuard # the source's cut, lowered on a short read
+    lock: Lock # guards the blocks and the fields below
+    settled: Cond # a read of blocks ended
     newest, oldest: int32 # ends of the list of loaded blocks without pins
-    kept: int         # blocks in that list
-    budget: int       # at most this many are kept
-    aheadEnd: int     # the block after the last miss read: a miss there is sequential
-    aheadWindow: int  # blocks read ahead now
-    lastError: int32  # the OS error of the last failed read
-    requests: Atomic[int]   # read requests made (tests, measurements)
+    kept: int # blocks in that list
+    budget: int # at most this many are kept
+    aheadEnd: int # the block after the last miss read: a miss there is sequential
+    aheadWindow: int # blocks read ahead now
+    lastError: int32 # the OS error of the last failed read
+    requests: Atomic[int] # read requests made (tests, measurements)
     bytesRead: Atomic[int64]
 
   Hold* = object
@@ -113,7 +125,8 @@ type
 proc release(c: ptr ReadCache, first, last: int) {.raises: [].}
 
 proc `=destroy`*(h: Hold) =
-  if h.c != nil: release(h.c, h.first, h.last)
+  if h.c != nil:
+    release(h.c, h.first, h.last)
 
 proc `=copy`*(dst: var Hold, src: Hold) {.error.}
 proc `=dup`*(src: Hold): Hold {.error.}
@@ -121,17 +134,26 @@ proc `=dup`*(src: Hold): Hold {.error.}
 # ------------------------------------------------------------ the region --
 
 when defined(posix):
-  proc c_madvise(a: pointer, len: csize_t, advice: cint): cint {.importc: "madvise",
-    header: "<sys/mman.h>".}
+  proc c_madvise(
+    a: pointer, len: csize_t, advice: cint
+  ): cint {.importc: "madvise", header: "<sys/mman.h>".}
+
   when defined(linux):
     var
       MADV_DONTNEED {.importc, header: "<sys/mman.h>".}: cint
       MADV_NOHUGEPAGE {.importc, header: "<sys/mman.h>".}: cint
 
   proc reserve(bytes: int): pointer {.raises: [].} =
-    let p = mmap(nil, bytes, PROT_READ or PROT_WRITE,
-      MAP_PRIVATE or MAP_ANONYMOUS or MAP_NORESERVE, -1, 0)
-    if p == MAP_FAILED: return nil
+    let p = mmap(
+      nil,
+      bytes,
+      PROT_READ or PROT_WRITE,
+      MAP_PRIVATE or MAP_ANONYMOUS or MAP_NORESERVE,
+      -1,
+      0,
+    )
+    if p == MAP_FAILED:
+      return nil
     when defined(linux):
       # Small pages: with transparent huge pages a first touch zeroes 2 MiB
       # and freeing one block splits a huge page (sequential reads past the
@@ -142,16 +164,24 @@ when defined(posix):
   proc unreserve(p: pointer, bytes: int) {.raises: [].} =
     discard munmap(p, bytes)
 
-  proc commit(p: pointer, bytes: int): bool {.inline, raises: [].} = true
+  proc commit(p: pointer, bytes: int): bool {.inline, raises: [].} =
+    true
 
   proc clear(p: pointer, bytes: int) {.raises: [].} =
     # The pages of `p` (whole blocks) go back to the OS and read as zeros:
     # Linux `MADV_DONTNEED`; elsewhere (macOS keeps the pages on that advice)
     # fresh zero pages mapped over them.
     when defined(linux):
-      if c_madvise(p, csize_t(bytes), MADV_DONTNEED) == 0: return
-    if mmap(p, bytes, PROT_READ or PROT_WRITE,
-        MAP_PRIVATE or MAP_ANONYMOUS or MAP_NORESERVE or MAP_FIXED, -1, 0) == MAP_FAILED:
+      if c_madvise(p, csize_t(bytes), MADV_DONTNEED) == 0:
+        return
+    if mmap(
+      p,
+      bytes,
+      PROT_READ or PROT_WRITE,
+      MAP_PRIVATE or MAP_ANONYMOUS or MAP_NORESERVE or MAP_FIXED,
+      -1,
+      0,
+    ) == MAP_FAILED:
       zeroMem(p, bytes)
 
 elif defined(windows):
@@ -162,10 +192,13 @@ elif defined(windows):
     MemRelease = 0x8000'u32
     PageNoAccess = 0x01'u32
     PageReadWrite = 0x04'u32
-  proc virtualAlloc(a: pointer, size: csize_t, kind, protect: uint32): pointer {.
-    stdcall, importc: "VirtualAlloc", header: "<windows.h>".}
-  proc virtualFree(a: pointer, size: csize_t, kind: uint32): int32 {.
-    stdcall, importc: "VirtualFree", header: "<windows.h>".}
+  proc virtualAlloc(
+    a: pointer, size: csize_t, kind, protect: uint32
+  ): pointer {.stdcall, importc: "VirtualAlloc", header: "<windows.h>".}
+
+  proc virtualFree(
+    a: pointer, size: csize_t, kind: uint32
+  ): int32 {.stdcall, importc: "VirtualFree", header: "<windows.h>".}
 
   proc reserve(bytes: int): pointer {.raises: [].} =
     virtualAlloc(nil, csize_t(bytes), MemReserve, PageNoAccess)
@@ -188,14 +221,18 @@ when defined(parseSegFailCommits):
     ## (`VirtualAlloc(MEM_COMMIT)`; on POSIX a commit never fails).
 
   proc tryCommit(p: pointer, bytes: int): bool {.raises: [].} =
-    if failCommits.fetchSub(1) > 0: return false
+    if failCommits.fetchSub(1) > 0:
+      return false
     failCommits.atomicInc
     commit(p, bytes)
-else:
-  template tryCommit(p: pointer, bytes: int): bool = commit(p, bytes)
 
-proc c_memset(p: pointer, c: cint, n: csize_t): pointer {.importc: "memset",
-  header: "<string.h>", discardable.}
+else:
+  template tryCommit(p: pointer, bytes: int): bool =
+    commit(p, bytes)
+
+proc c_memset(
+  p: pointer, c: cint, n: csize_t
+): pointer {.importc: "memset", header: "<string.h>", discardable.}
 
 template blockAt(c: ptr ReadCache, i: int): pointer =
   cast[pointer](addr c.base[i shl BlockShift])
@@ -213,21 +250,25 @@ proc emptyBlocks(c: ptr ReadCache, first, stop: int) {.raises: [].} =
 when defined(posix):
   var errnoVar {.importc: "errno", header: "<errno.h>".}: cint
 
-  proc readAt(c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32): int {.
-      raises: [].} =
+  proc readAt(
+      c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32
+  ): int {.raises: [].} =
     # One request: bytes read (0 at the end of the file), -1 on an error.
     while true:
       let r = pread(c.fd, p, n, Off(at))
-      if r >= 0: return r
+      if r >= 0:
+        return r
       if errnoVar != EINTR:
         err = errnoVar
         return -1
 
-  proc writeAtFile(c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32): int {.
-      raises: [].} =
+  proc writeAtFile(
+      c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32
+  ): int {.raises: [].} =
     while true:
       let r = pwrite(c.fd, p, n, Off(at))
-      if r >= 0: return r
+      if r >= 0:
+        return r
       if errnoVar != EINTR:
         err = errnoVar
         return -1
@@ -235,7 +276,10 @@ when defined(posix):
   proc fileSize*(c: ptr ReadCache): int64 {.raises: [].} =
     ## The file's size now (`fstat`), -1 when it cannot be had.
     var st: Stat
-    if regularStat(c.fd, st): int64(st.st_size) else: -1
+    if regularStat(c.fd, st):
+      int64(st.st_size)
+    else:
+      -1
 
   proc sync*(c: ptr ReadCache): bool {.raises: [].} =
     ## Writes the file's changed data to the device (`fsync`).
@@ -243,12 +287,15 @@ when defined(posix):
 
   when defined(linux) or defined(freebsd) or defined(netbsd):
     var POSIX_FADV_WILLNEED {.importc, header: "<fcntl.h>".}: cint
-    proc c_fadvise(fd: cint, offset, len: Off, advice: cint): cint {.
-      importc: "posix_fadvise", header: "<fcntl.h>".}
+    proc c_fadvise(
+      fd: cint, offset, len: Off, advice: cint
+    ): cint {.importc: "posix_fadvise", header: "<fcntl.h>".}
+
   elif defined(macosx):
     type RAdvisory {.importc: "struct radvisory", header: "<fcntl.h>".} = object
       ra_offset: Off
       ra_count: cint
+
     var F_RDADVISE {.importc, header: "<fcntl.h>".}: cint
 
   proc adviseRange*(c: ptr ReadCache, a, b: int64) {.raises: [].} =
@@ -260,22 +307,27 @@ when defined(posix):
     # Whole blocks: what the reads that follow ask for.
     let lo = max(a, 0'i64) and not int64(BlockBytes - 1)
     let hi = min((b + BlockBytes - 1) and not int64(BlockBytes - 1), c.size)
-    if hi <= lo: return
+    if hi <= lo:
+      return
     when defined(linux) or defined(freebsd) or defined(netbsd):
       discard c_fadvise(c.fd, Off(lo), Off(hi - lo), POSIX_FADV_WILLNEED)
     elif defined(macosx):
-      var ra = RAdvisory(ra_offset: Off(lo), ra_count: cint(min(hi - lo, int64(high(cint)))))
+      var ra =
+        RAdvisory(ra_offset: Off(lo), ra_count: cint(min(hi - lo, int64(high(cint)))))
       discard posix.fcntl(c.fd, F_RDADVISE, addr ra)
 
 elif defined(windows):
   type LargeInteger {.importc: "LARGE_INTEGER", header: "<windows.h>".} = object
     QuadPart: int64
-  proc getFileSizeEx(h: pointer, size: ptr LargeInteger): int32 {.stdcall,
-    importc: "GetFileSizeEx", header: "<windows.h>".}
+
+  proc getFileSizeEx(
+    h: pointer, size: ptr LargeInteger
+  ): int32 {.stdcall, importc: "GetFileSizeEx", header: "<windows.h>".}
     # `HANDLE` in C: winlean's `Handle` is an integer
 
-  proc readAt(c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32): int {.
-      raises: [].} =
+  proc readAt(
+      c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32
+  ): int {.raises: [].} =
     # `ReadFile` at an offset (a synchronous handle), at most 1 GiB a call.
     var ov: OVERLAPPED
     ov.offset = DWORD(at and 0xFFFF_FFFF)
@@ -283,13 +335,15 @@ elif defined(windows):
     var got: int32
     if readFile(c.handle, p, int32(min(n, 1 shl 30)), addr got, addr ov) == 0:
       let e = getLastError()
-      if e == ERROR_HANDLE_EOF: return 0
+      if e == ERROR_HANDLE_EOF:
+        return 0
       err = e
       return -1
     int(got)
 
-  proc writeAtFile(c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32): int {.
-      raises: [].} =
+  proc writeAtFile(
+      c: ptr ReadCache, p: pointer, n: int, at: int64, err: var int32
+  ): int {.raises: [].} =
     var ov: OVERLAPPED
     ov.offset = DWORD(at and 0xFFFF_FFFF)
     ov.offsetHigh = DWORD(at shr 32)
@@ -315,8 +369,10 @@ elif defined(windows):
 # ------------------------------------------------------------ open, close --
 
 proc closeFile(c: ptr ReadCache) {.raises: [].} =
-  when defined(windows): discard closeHandle(c.handle)
-  else: discard posix.close(c.fd)
+  when defined(windows):
+    discard closeHandle(c.handle)
+  else:
+    discard posix.close(c.fd)
 
 proc openReadCache*(path: string, writable: bool, guard: MapGuard): ptr ReadCache =
   ## Opens `path` (read-write when `writable`) for unmapped reads, with an
@@ -327,10 +383,20 @@ proc openReadCache*(path: string, writable: bool, guard: MapGuard): ptr ReadCach
   result = createShared(ReadCache)
   let c = result
   when defined(windows):
-    let access = if writable: GENERIC_READ or GENERIC_WRITE else: GENERIC_READ
-    c.handle = createFileW(newWideCString(path), access,
-      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
-      FILE_ATTRIBUTE_NORMAL, 0)
+    let access =
+      if writable:
+        GENERIC_READ or GENERIC_WRITE
+      else:
+        GENERIC_READ
+    c.handle = createFileW(
+      newWideCString(path),
+      access,
+      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+      nil,
+      OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL,
+      0,
+    )
     if c.handle == INVALID_HANDLE_VALUE:
       let e = osLastError()
       freeShared(c)
@@ -357,12 +423,16 @@ proc openReadCache*(path: string, writable: bool, guard: MapGuard): ptr ReadCach
       let e = osLastError()
       c.closeFile()
       freeShared(c)
-      raise newException(OSError, "cannot reserve " & $c.reserved & " bytes of memory for " &
-        path & ": " & osErrorMsg(e))
+      raise newException(
+        OSError,
+        "cannot reserve " & $c.reserved & " bytes of memory for " & path & ": " &
+          osErrorMsg(e),
+      )
     c.blocks = cast[ptr UncheckedArray[CacheBlock]](createSharedU(CacheBlock, c.count))
     for i in 0 ..< c.count:
       c.blocks[i] = CacheBlock(pins: 0, state: bsEmpty, prev: -1, next: -1)
-    when stress: c_memset(c.base, cint(Poison), csize_t(c.reserved))
+    when stress:
+      c_memset(c.base, cint(Poison), csize_t(c.reserved))
   c.newest = -1
   c.oldest = -1
   c.budget = DefaultBudget
@@ -373,9 +443,12 @@ proc openReadCache*(path: string, writable: bool, guard: MapGuard): ptr ReadCach
 proc closeCache*(c: ptr ReadCache) {.raises: [].} =
   ## Closes the file and frees the region. No hold may be left (nil: nothing
   ## to do).
-  if c == nil: return
-  if c.base != nil: unreserve(c.base, c.reserved)
-  if c.blocks != nil: freeShared(c.blocks)
+  if c == nil:
+    return
+  if c.base != nil:
+    unreserve(c.base, c.reserved)
+  if c.blocks != nil:
+    freeShared(c.blocks)
   c.closeFile()
   deinitCond(c.settled)
   deinitLock(c.lock)
@@ -408,8 +481,14 @@ proc errorText*(c: ptr ReadCache): string =
 
 proc unlink(c: ptr ReadCache, i: int) {.raises: [].} =
   let b = addr c.blocks[i]
-  if b.prev >= 0: c.blocks[b.prev].next = b.next else: c.newest = b.next
-  if b.next >= 0: c.blocks[b.next].prev = b.prev else: c.oldest = b.prev
+  if b.prev >= 0:
+    c.blocks[b.prev].next = b.next
+  else:
+    c.newest = b.next
+  if b.next >= 0:
+    c.blocks[b.next].prev = b.prev
+  else:
+    c.oldest = b.prev
   b.prev = -1
   b.next = -1
   dec c.kept
@@ -418,7 +497,10 @@ proc linkNewest(c: ptr ReadCache, i: int) {.raises: [].} =
   let b = addr c.blocks[i]
   b.prev = -1
   b.next = c.newest
-  if c.newest >= 0: c.blocks[c.newest].prev = int32(i) else: c.oldest = int32(i)
+  if c.newest >= 0:
+    c.blocks[c.newest].prev = int32(i)
+  else:
+    c.oldest = int32(i)
   c.newest = int32(i)
   inc c.kept
 
@@ -426,26 +508,30 @@ proc evictOver(c: ptr ReadCache) {.raises: [].} =
   # Under the lock: the oldest blocks without pins go until `budget` are left
   # (an eighth less once over it, so that a stream frees many at a time);
   # neighbours in the file go back to the OS in one call.
-  if c.kept <= c.budget: return
+  if c.kept <= c.budget:
+    return
   let target = c.budget - c.budget div 8
   var runA, runB = -1 # blocks runA ..< runB, emptied together
   while c.kept > target:
     let i = int(c.oldest)
     c.unlink(i)
     c.blocks[i].state = bsEmpty
-    if i == runB: inc runB
+    if i == runB:
+      inc runB
     else:
       c.emptyBlocks(runA, runB)
       (runA, runB) = (i, i + 1)
   c.emptyBlocks(runA, runB)
 
 proc release(c: ptr ReadCache, first, last: int) {.raises: [].} =
-  if last < first: return
+  if last < first:
+    return
   acquire(c.lock)
   for i in first .. last:
     let b = addr c.blocks[i]
     dec b.pins
-    if b.pins == 0 and b.state == bsLoaded: c.linkNewest(i)
+    if b.pins == 0 and b.state == bsLoaded:
+      c.linkNewest(i)
   c.evictOver()
   release(c.lock)
 
@@ -475,14 +561,16 @@ proc setBudget*(c: ptr ReadCache, blocks: Natural) {.raises: [].} =
 
 # ------------------------------------------------------------------ hold --
 
-proc readRun(c: ptr ReadCache, i, j: int, err: var int32): tuple[got: int64, st: ReadStatus] {.
-    raises: [].} =
+proc readRun(
+    c: ptr ReadCache, i, j: int, err: var int32
+): tuple[got: int64, st: ReadStatus] {.raises: [].} =
   # Reads blocks `i ..< j` (marked loading by this hold). Bytes read from the
   # run's start; past the end of the file the run is zeros.
   let at = int64(i) shl BlockShift
   let want = min(int64(j) shl BlockShift, c.size) - at
   if not tryCommit(c.blockAt(i), (j - i) shl BlockShift):
-    when defined(windows): err = getLastError()
+    when defined(windows):
+      err = getLastError()
     return (0'i64, rsFailed)
   var got = 0'i64
   while got < want:
@@ -495,23 +583,33 @@ proc readRun(c: ptr ReadCache, i, j: int, err: var int32): tuple[got: int64, st:
       # The file ends here: cut short since it was opened.
       zeroMem(addr c.base[at + got], int((int64(j) shl BlockShift) - at - got))
       let now = c.fileSize
-      lowerGuardCut(c.guard, if now >= 0: min(now, at + got) else: at + got)
+      lowerGuardCut(
+        c.guard,
+        if now >= 0:
+          min(now, at + got)
+        else:
+          at + got,
+      )
       return (got, rsCut)
     c.bytesRead.atomicInc(int64(n))
     got += n
   (got, rsOk)
 
-proc settle(c: ptr ReadCache, i, j, last: int, got: int64, st: ReadStatus) {.raises: [].} =
+proc settle(
+    c: ptr ReadCache, i, j, last: int, got: int64, st: ReadStatus
+) {.raises: [].} =
   # Under the lock, after `readRun(i, j)`: the blocks read are loaded (those
   # past the hold, `last`, read ahead, go to the list), the others empty.
   let whole = int(got shr BlockShift) # blocks read in full
   for k in i ..< j:
     let b = addr c.blocks[k]
-    let done = st != rsFailed or k - i < whole or
+    let done =
+      st != rsFailed or k - i < whole or
       (int64(k + 1) shl BlockShift) - (int64(i) shl BlockShift) <= got
     if done:
       b.state = bsLoaded
-      if b.pins == 0: c.linkNewest(k)
+      if b.pins == 0:
+        c.linkNewest(k)
     else:
       b.state = bsEmpty
       b.fails += 1
@@ -519,7 +617,8 @@ proc settle(c: ptr ReadCache, i, j, last: int, got: int64, st: ReadStatus) {.rai
     # The part of a block read before the error is not kept.
     let firstEmpty = i + whole
     var stop = firstEmpty
-    while stop < j and c.blocks[stop].state == bsEmpty: inc stop
+    while stop < j and c.blocks[stop].state == bsEmpty:
+      inc stop
     c.emptyBlocks(firstEmpty, stop)
 
 proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].} =
@@ -533,7 +632,8 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
   h.drop()
   let lo = max(a, 0'i64)
   let hi = min(b, c.size)
-  if hi <= lo: return rsOk
+  if hi <= lo:
+    return rsOk
   let first = int(lo shr BlockShift)
   let last = int((hi - 1) shr BlockShift)
   let cut = c.guard.guardCut
@@ -547,7 +647,8 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
       if c.blocks[i].state == bsLoading:
         busy = i
         break
-    if busy < 0: break
+    if busy < 0:
+      break
     let before = c.blocks[busy].fails
     wait(c.settled, c.lock)
     if c.blocks[busy].state == bsEmpty and c.blocks[busy].fails != before:
@@ -557,7 +658,8 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
       break
   for i in first .. last:
     let blk = addr c.blocks[i]
-    if blk.pins == 0 and blk.state == bsLoaded: c.unlink(i)
+    if blk.pins == 0 and blk.state == bsLoaded:
+      c.unlink(i)
     inc blk.pins
   h = Hold(c: c, first: first, last: last)
   if failed:
@@ -572,7 +674,8 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
     if blk.state == bsEmpty:
       if (int64(i) shl BlockShift) >= cut:
         if tryCommit(c.blockAt(i), BlockBytes):
-          when stress: zeroMem(c.blockAt(i), BlockBytes)
+          when stress:
+            zeroMem(c.blockAt(i), BlockBytes)
           blk.state = bsLoaded
         else:
           # No memory for its zeros (Windows: the commit limit): the block
@@ -580,10 +683,12 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
           # for it), so no reader reads it; a later hold tries again. No
           # read was waited for, so no `fails` count moves.
           uncommitted = true
-          when defined(windows): c.lastError = getLastError()
+          when defined(windows):
+            c.lastError = getLastError()
       else:
         blk.state = bsLoading
-        if firstMiss < 0: firstMiss = i
+        if firstMiss < 0:
+          firstMiss = i
         lastMiss = i
   var stop = last + 1
   var adviseFrom, adviseTo = 0 # the window after this one, asked for ahead (a stream)
@@ -595,7 +700,8 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
       c.aheadWindow = AheadFirst
     if lastMiss == last:
       var runStart = last
-      while runStart > first and c.blocks[runStart - 1].state == bsLoading: dec runStart
+      while runStart > first and c.blocks[runStart - 1].state == bsLoading:
+        dec runStart
       let limit = min(c.count, min(runStart + c.aheadWindow, last + 1 + c.budget div 2))
       while stop < limit and c.blocks[stop].state == bsEmpty and
           (int64(stop) shl BlockShift) < cut:
@@ -610,8 +716,15 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
   release(c.lock)
   if adviseTo > adviseFrom:
     c.adviseRange(int64(adviseFrom) shl BlockShift, int64(adviseTo) shl BlockShift)
-  result = if uncommitted: rsFailed elif hi > cut: rsCut else: rsOk
-  if firstMiss < 0: return
+  result =
+    if uncommitted:
+      rsFailed
+    elif hi > cut:
+      rsCut
+    else:
+      rsOk
+  if firstMiss < 0:
+    return
   # Read each run of blocks this hold marked, outside the lock: no other
   # hold changes them meanwhile (it waits for them).
   var i = firstMiss
@@ -620,17 +733,21 @@ proc hold*(c: ptr ReadCache, a, b: int64, h: var Hold): ReadStatus {.raises: [].
       inc i
       continue
     var j = i + 1
-    while j < stop and c.blocks[j].state == bsLoading: inc j
+    while j < stop and c.blocks[j].state == bsLoading:
+      inc j
     var err = 0'i32
     let (got, st) = c.readRun(i, j, err)
     acquire(c.lock)
     c.settle(i, j, last, got, st)
-    if st == rsFailed: c.lastError = err
+    if st == rsFailed:
+      c.lastError = err
     broadcast(c.settled)
     c.evictOver()
     release(c.lock)
-    if st == rsFailed: result = rsFailed
-    elif st == rsCut and result == rsOk: result = rsCut
+    if st == rsFailed:
+      result = rsFailed
+    elif st == rsCut and result == rsOk:
+      result = rsCut
     i = j
 
 proc holds*(c: ptr ReadCache, a, b: int64): bool {.raises: [].} =
@@ -638,7 +755,8 @@ proc holds*(c: ptr ReadCache, a, b: int64): bool {.raises: [].} =
   ## failed, the bytes that arrived (they stay while the hold does).
   let lo = max(a, 0'i64)
   let hi = min(b, c.size)
-  if hi <= lo: return true
+  if hi <= lo:
+    return true
   result = true
   acquire(c.lock)
   for i in int(lo shr BlockShift) .. int((hi - 1) shr BlockShift):
@@ -647,8 +765,9 @@ proc holds*(c: ptr ReadCache, a, b: int64): bool {.raises: [].} =
       break
   release(c.lock)
 
-proc writeAt*(c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32): bool {.
-    raises: [].} =
+proc writeAt*(
+    c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32
+): bool {.raises: [].} =
   ## Writes `n` bytes to the file at `at` (`pwrite`), then into the loaded
   ## blocks that hold them, so later reads see them. False, with the OS
   ## error in `err`, when the write failed (then the blocks are read again).
@@ -656,15 +775,22 @@ proc writeAt*(c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32)
   ## recorded (`MapGuard.stopCause`: this hold or an earlier read found the
   ## file shorter, or a read failed): a write past the cut would grow the
   ## other program's file back.
-  if n <= 0: return true
+  if n <= 0:
+    return true
   var h: Hold
   discard c.hold(at, at + n, h) # the blocks around the bytes, as they are now
   var done = 0
   while done < n:
-    let r = if c.guard.stopCause != scNone: 0
-      else: c.writeAtFile(cast[pointer](cast[uint](src) + uint(done)), n - done, at + done, err)
+    let r =
+      if c.guard.stopCause != scNone:
+        0
+      else:
+        c.writeAtFile(
+          cast[pointer](cast[uint](src) + uint(done)), n - done, at + done, err
+        )
     if r <= 0:
-      if r == 0: err = 0
+      if r == 0:
+        err = 0
       h.drop()
       # What reached the file is unknown: its blocks are read again.
       acquire(c.lock)
@@ -683,19 +809,20 @@ proc writeAt*(c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32)
   while k < at + n:
     let blockEnd = min(((k shr BlockShift) + 1) shl BlockShift, at + n)
     if c.holds(k, blockEnd):
-      copyMem(addr c.base[k], cast[pointer](cast[uint](src) + uint(k - at)), int(blockEnd - k))
+      copyMem(
+        addr c.base[k], cast[pointer](cast[uint](src) + uint(k - at)), int(blockEnd - k)
+      )
     k = blockEnd
   true
 
-type
-  Cursor* = object
-    ## A hold that a reader moving forward keeps from one read to the next:
-    ## `cover` holds what the next read needs, in windows that double while
-    ## the reads go on forward (one block up to `CursorMax`), so a walk takes
-    ## a lock now and then, not once per header.
-    h: Hold
-    lo, hi: int64 # the window held: bytes `lo ..< hi`
-    ahead: int64  # the next window's size
+type Cursor* = object
+  ## A hold that a reader moving forward keeps from one read to the next:
+  ## `cover` holds what the next read needs, in windows that double while
+  ## the reads go on forward (one block up to `CursorMax`), so a walk takes
+  ## a lock now and then, not once per header.
+  h: Hold
+  lo, hi: int64 # the window held: bytes `lo ..< hi`
+  ahead: int64 # the next window's size
 
 const CursorMax* = 4'i64 shl 20 ## A cursor's largest window.
 
@@ -704,9 +831,12 @@ proc cover*(c: ptr ReadCache, cur: var Cursor, a, b: int64): ReadStatus {.raises
   ## them, else a new window from `a` (the old one is released). After
   ## `rsFailed`, `holds` says whether these bytes arrived; the window is not
   ## kept then, so the next call reads again.
-  if cur.h.c != nil and a >= cur.lo and b <= cur.hi: return rsOk
-  if cur.ahead == 0 or a < cur.hi or a - cur.hi > cur.ahead: cur.ahead = BlockBytes
-  else: cur.ahead = min(cur.ahead * 2, CursorMax)
+  if cur.h.c != nil and a >= cur.lo and b <= cur.hi:
+    return rsOk
+  if cur.ahead == 0 or a < cur.hi or a - cur.hi > cur.ahead:
+    cur.ahead = BlockBytes
+  else:
+    cur.ahead = min(cur.ahead * 2, CursorMax)
   let want = max(b, a + cur.ahead)
   result = c.hold(a, want, cur.h)
   cur.lo = a
@@ -717,4 +847,3 @@ proc drop*(cur: var Cursor) {.raises: [].} =
   cur.h.drop()
   cur.lo = 0
   cur.hi = 0
-

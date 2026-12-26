@@ -44,13 +44,12 @@ type
     cuUnknown = "unknown"
     cuMeters = "meters"
     cuFeet = "feet"
-    cuLength = "length"         ## SEG-Y trace code 1 (length) with no measurement system.
+    cuLength = "length" ## SEG-Y trace code 1 (length) with no measurement system.
     cuArcSeconds = "arcSeconds" ## SEG-Y trace code 2 (deprecated in Rev 2).
-    cuDegrees = "degrees"       ## Decimal degrees.
-    cuDms = "dms"               ## SEG-Y trace code 4: degrees, minutes, seconds.
+    cuDegrees = "degrees" ## Decimal degrees.
+    cuDms = "dms" ## SEG-Y trace code 4: degrees, minutes, seconds.
 
-  StandardRevision* = object
-    ## A revision of the standard, e.g. 2.1.
+  StandardRevision* = object ## A revision of the standard, e.g. 2.1.
     major*, minor*: int ## 2.1 is major 2, minor 1.
 
   FileSummary* = object
@@ -82,17 +81,17 @@ type
     coordinateUnits*: CoordinateUnits ## `cuUnknown` when the headers do not say.
     crsFormat*: CrsTextFormat ## Format of `crsText`; `ctNone` when there is none.
 
-  ChannelSetSummary* = object
-    ## One SEG-D channel set of one record.
-    record*: int           ## 0-based record index.
-    scanType*: int         ## 0-based scan type index.
-    channelSet*: int       ## 0-based index within the scan type.
-    number*: int           ## The channel set number in the headers.
-    channelType*: int      ## Rev 1/2 nibble (1 = seismic) or Rev 3 byte (0x10 = seismic).
-    traceCount*: int       ## Traces of this set in the index.
-    samplesPerTrace*: int  ## Samples of its longest trace; 0 when it has none.
+  ChannelSetSummary* = object ## One SEG-D channel set of one record.
+    record*: int ## 0-based record index.
+    scanType*: int ## 0-based scan type index.
+    channelSet*: int ## 0-based index within the scan type.
+    number*: int ## The channel set number in the headers.
+    channelType*: int ## Rev 1/2 nibble (1 = seismic) or Rev 3 byte (0x10 = seismic).
+    traceCount*: int ## Traces of this set in the index.
+    samplesPerTrace*: int ## Samples of its longest trace; 0 when it has none.
     sampleIntervalUs*: float64 ## The set's sample interval in µs.
-    startTimeMs*, endTimeMs*: float64 ## The set's start and end times in the record, in ms.
+    startTimeMs*, endTimeMs*: float64
+      ## The set's start and end times in the record, in ms.
 
 func `$`*(r: StandardRevision): string =
   ## `major.minor`, e.g. `2.1`.
@@ -108,13 +107,15 @@ func segyCrsStanza(file: SegyFile): int =
   # The first P1/11 or Location Data stanza of the extended textual header
   # (-1: none).
   for i, s in file.extended.stanzas:
-    if isCrsStanza(s): return i
+    if isCrsStanza(s):
+      return i
   -1
 
 proc segyCrs(file: SegyFile, text: var string): CrsTextFormat =
   # The first P1/11 or Location Data stanza of the extended textual header.
   let i = file.segyCrsStanza
-  if i < 0: return ctNone
+  if i < 0:
+    return ctNone
   let s = file.extended.stanzas[i]
   text = file.extended.stanzaText(s)
   if s.name.toLowerAscii.startsWith("p1/11"): ctP1_11 else: ctStanza
@@ -150,10 +151,14 @@ proc segdCrs(ix: TraceIndex, text: var string): CrsTextFormat =
 
 func unitsOf(name: string): CoordinateUnits =
   let n = name.strip.toLowerAscii
-  if n in ["metre", "meter", "metres", "meters", "m"]: cuMeters
-  elif "foot" in n or "feet" in n or n == "ft": cuFeet
-  elif n.startsWith("degree") or n == "deg": cuDegrees
-  else: cuUnknown
+  if n in ["metre", "meter", "metres", "meters", "m"]:
+    cuMeters
+  elif "foot" in n or "feet" in n or n == "ft":
+    cuFeet
+  elif n.startsWith("degree") or n == "deg":
+    cuDegrees
+  else:
+    cuUnknown
 
 func crsUnits(text: string, format: CrsTextFormat): CoordinateUnits =
   # P1/11: the unit of the first coordinate axis record (HC,1,6,1), which
@@ -172,8 +177,10 @@ proc crsText*(f: SeismicFile): string =
   ## SEG-D Rev 3, the 0x55 blocks of the first record that has them (from
   ## `((SEG:` or `((OGP:`). Empty when the file has none; `summary` says
   ## which format it is in.
-  if f.kind == skSegy: discard segyCrs(f.index.segy, result)
-  elif f.kind == skSegd: discard segdCrs(f.index, result)
+  if f.kind == skSegy:
+    discard segyCrs(f.index.segy, result)
+  elif f.kind == skSegd:
+    discard segdCrs(f.index, result)
 
 proc crs*(f: SeismicFile): CoordinateReference =
   ## The coordinate reference system `crsText` gives, as values: the CRS,
@@ -202,7 +209,8 @@ proc allCrs*(f: SeismicFile): CrsList =
   if f.kind == skSegy:
     var texts: seq[string]
     for s in f.index.segy.extended.stanzas:
-      if isCrsStanza(s): texts.add f.index.segy.parsedText(s)
+      if isCrsStanza(s):
+        texts.add f.index.segy.parsedText(s)
     parseAllCrs(texts)
   else:
     parseAllCrs(f.crsText)
@@ -216,26 +224,44 @@ proc intField(f: SeismicFile, trace: int, name: string): int64 =
 proc segyUnits(f: SeismicFile, crs: CoordinateUnits): CoordinateUnits =
   # Trace bytes 89-90 of the first trace; length (1) or unset (0) take the
   # binary measurement system, then the CRS.
-  let code = if f.len > 0: f.intField(0, "trace.coordinateUnits") else: 0
-  let system = case f.index.segy.binary.measurementSystem
+  let code =
+    if f.len > 0:
+      f.intField(0, "trace.coordinateUnits")
+    else:
+      0
+  let system =
+    case f.index.segy.binary.measurementSystem
     of 1: cuMeters
     of 2: cuFeet
     else: cuUnknown
   case code
-  of 1: (if system != cuUnknown: system elif crs != cuUnknown: crs else: cuLength)
-  of 2: cuArcSeconds
-  of 3: cuDegrees
-  of 4: cuDms
-  else: (if system != cuUnknown: system else: crs)
+  of 1:
+    (if system != cuUnknown: system
+    elif crs != cuUnknown: crs
+    else: cuLength)
+  of 2:
+    cuArcSeconds
+  of 3:
+    cuDegrees
+  of 4:
+    cuDms
+  else:
+    (if system != cuUnknown: system else: crs)
 
 func segdRecordLengthMs(rec: SegdRecord): float64 =
-  result = case rec.layout
-    of slRev3: recordLengthUs(rec.gh1, rec.gh2Rev3) / 1000
+  result =
+    case rec.layout
+    of slRev3:
+      recordLengthUs(rec.gh1, rec.gh2Rev3) / 1000
     of slRev2:
-      if rec.gh2.isSome: recordLengthMs(rec.gh1, rec.gh2.get)
-      elif rec.gh1.recordLength >= 0: float64(rec.gh1.recordLength) * 102.4
-      else: NaN
-  if result == 0: result = NaN
+      if rec.gh2.isSome:
+        recordLengthMs(rec.gh1, rec.gh2.get)
+      elif rec.gh1.recordLength >= 0:
+        float64(rec.gh1.recordLength) * 102.4
+      else:
+        NaN
+  if result == 0:
+    result = NaN
 
 func sameSet(a, b: TraceEntry): bool {.inline.} =
   # Traces of one channel set of one SEG-D record.
@@ -244,8 +270,10 @@ func sameSet(a, b: TraceEntry): bool {.inline.} =
 func uniformSamples(ix: TraceIndex): int =
   result = -1
   for i, e in ix.entries:
-    if i == 0: result = int(e.numSamples)
-    elif int(e.numSamples) != result: return -1
+    if i == 0:
+      result = int(e.numSamples)
+    elif int(e.numSamples) != result:
+      return -1
 
 proc summary*(f: SeismicFile): FileSummary =
   ## The file's common metadata: standard, revision, byte order, sample
@@ -254,20 +282,36 @@ proc summary*(f: SeismicFile): FileSummary =
   ## CRS text's format. Reads the index and at most two trace headers. An unrecognized file gives
   ## `standard == skUnknown` and zero counts. Raises `ValueError` for a SEG-Y
   ## file that has been closed (its trace headers are read from the map).
-  template ix: untyped = f.index
-  result = FileSummary(standard: f.kind, formatCode: -1, firstFieldRecord: -1,
-    lastFieldRecord: -1, sampleIntervalUs: NaN, samplesPerTrace: ix.uniformSamples,
-    recordLengthMs: NaN, traceCount: f.len, recordCount: f.recordCount)
+  template ix(): untyped =
+    f.index
+
+  result = FileSummary(
+    standard: f.kind,
+    formatCode: -1,
+    firstFieldRecord: -1,
+    lastFieldRecord: -1,
+    sampleIntervalUs: NaN,
+    samplesPerTrace: ix.uniformSamples,
+    recordLengthMs: NaN,
+    traceCount: f.len,
+    recordCount: f.recordCount,
+  )
   result.decodable = f.kind != skUnknown
   for c in ix.codecs:
-    if not c.known: result.decodable = false
+    if not c.known:
+      result.decodable = false
   var text = ""
   case f.kind
-  of skUnknown: discard
+  of skUnknown:
+    discard
   of skSegy:
-    if f.len > 0: f.requireOpen()
-    template s: untyped = ix.segy
-    result.revision = StandardRevision(major: int(s.revision.major), minor: int(s.revision.minor))
+    if f.len > 0:
+      f.requireOpen()
+    template s(): untyped =
+      ix.segy
+
+    result.revision =
+      StandardRevision(major: int(s.revision.major), minor: int(s.revision.minor))
     result.byteOrder = s.byteOrder
     result.formatCode = int(s.binary.formatCode)
     if f.len > 0:
@@ -275,8 +319,8 @@ proc summary*(f: SeismicFile): FileSummary =
       result.lastFieldRecord = f.intField(f.len - 1, "trace.fieldRecord")
       result.sampleIntervalUs = ix.segyIntervalUs
       if result.samplesPerTrace >= 0 and not result.sampleIntervalUs.isNaN:
-        result.recordLengthMs = float64(max(result.samplesPerTrace, 0)) *
-          result.sampleIntervalUs / 1000
+        result.recordLengthMs =
+          float64(max(result.samplesPerTrace, 0)) * result.sampleIntervalUs / 1000
     result.crsFormat = segyCrs(s, text)
     result.coordinateUnits = segyUnits(f, crsUnits(text, result.crsFormat))
   of skSegd:
@@ -284,17 +328,23 @@ proc summary*(f: SeismicFile): FileSummary =
     result.coordinateUnits = cuUnknown
     for i in 0 ..< ix.segdRecords.len:
       # By index: `for i, rec in` copies each record, its header bytes included.
-      template rec: untyped = ix.segdRecords[i]
-      let rv = StandardRevision(major: int(rec.revision.major), minor: int(rec.revision.minor))
+      template rec(): untyped =
+        ix.segdRecords[i]
+
+      let rv =
+        StandardRevision(major: int(rec.revision.major), minor: int(rec.revision.minor))
       let code = int(rec.gh1.formatCode)
       let len = segdRecordLengthMs(rec)
       if i == 0:
         (result.revision, result.formatCode, result.recordLengthMs) = (rv, code, len)
         result.firstFieldRecord = rec.fileNumber
       else:
-        if rv != result.revision: result.mixedRevisions = true
-        if code != result.formatCode: result.formatCode = -1
-        if len != result.recordLengthMs: result.recordLengthMs = NaN
+        if rv != result.revision:
+          result.mixedRevisions = true
+        if code != result.formatCode:
+          result.formatCode = -1
+        if len != result.recordLengthMs:
+          result.recordLengthMs = NaN
       result.lastFieldRecord = rec.fileNumber
     # The interval is its channel set's: asked once per run of traces of one
     # set, not once per trace.
@@ -303,47 +353,61 @@ proc summary*(f: SeismicFile): FileSummary =
       let e = ix.entries[i]
       let cs = if e.scanType >= 0: e.channelSetIndex else: -1
       let dt = ix.segdRecords[e.record].sampleIntervalUs(int(e.scanType), cs)
-      if i == 0: result.sampleIntervalUs = dt
+      if i == 0:
+        result.sampleIntervalUs = dt
       elif dt != result.sampleIntervalUs:
         result.sampleIntervalUs = NaN
         break
       inc i
-      while i < ix.entries.len and ix.entries[i].sameSet(e): inc i
+      while i < ix.entries.len and ix.entries[i].sameSet(e):
+        inc i
     result.crsFormat = segdCrs(ix, text)
     result.coordinateUnits = crsUnits(text, result.crsFormat)
   of skSeg2:
-    if f.len > 0: f.requireOpen()
-    template s: untyped = ix.seg2
+    if f.len > 0:
+      f.requireOpen()
+    template s(): untyped =
+      ix.seg2
+
     result.revision = StandardRevision(major: int(s.revision))
     result.byteOrder = s.order
     if ix.codecs.len == 1 and ix.codecs[0].seg2Format.isSome:
       result.formatCode = ord(ix.codecs[0].seg2Format.get) # the code itself (1-5)
-    result.coordinateUnits = case s.units.get(unNone)
+    result.coordinateUnits =
+      case s.units.get(unNone)
       of unMeters: cuMeters
       of unFeet: cuFeet
       else: cuUnknown
     if f.len > 0:
       proc shot(f: SeismicFile, i: int): int64 =
         let v = f.seg2Trace(i).integer("SHOT_SEQUENCE_NUMBER")
-        if v.isSome: v.get else: f.index.seg2.integer("SHOT_SEQUENCE_NUMBER").get(-1)
+        if v.isSome:
+          v.get
+        else:
+          f.index.seg2.integer("SHOT_SEQUENCE_NUMBER").get(-1)
+
       result.firstFieldRecord = f.shot(0)
       result.lastFieldRecord = f.shot(f.len - 1)
       for i in 0 ..< f.len:
         let dt = float64(f.sampleIntervalUs(i))
-        if i == 0: result.sampleIntervalUs = dt
+        if i == 0:
+          result.sampleIntervalUs = dt
         elif dt != result.sampleIntervalUs:
           result.sampleIntervalUs = NaN
           break
       if result.samplesPerTrace >= 0 and not result.sampleIntervalUs.isNaN:
-        result.recordLengthMs = float64(max(result.samplesPerTrace, 0)) *
-          result.sampleIntervalUs / 1000
+        result.recordLengthMs =
+          float64(max(result.samplesPerTrace, 0)) * result.sampleIntervalUs / 1000
 
 proc channelSets*(f: SeismicFile): seq[ChannelSetSummary] =
   ## Every channel set of every SEG-D record, in record, scan type and
   ## channel set order, with its sample interval, timing and the traces the
   ## index holds for it. Empty for SEG-Y.
-  template ix: untyped = f.index
-  if f.kind != skSegd: return
+  template ix(): untyped =
+    f.index
+
+  if f.kind != skSegd:
+    return
   # The sets of scan type `k`, counted through all records, are
   # `result[firstSet[k] ..< firstSet[k + 1]]`; record `r` has the scan types
   # `firstScanType[r] ..< firstScanType[r + 1]`. Records and scan types are
@@ -352,23 +416,39 @@ proc channelSets*(f: SeismicFile): seq[ChannelSetSummary] =
   var firstScanType = newSeq[int](records + 1)
   var firstSet: seq[int]
   for r in 0 ..< records:
-    template rec: untyped = ix.segdRecords[r]
+    template rec(): untyped =
+      ix.segdRecords[r]
+
     firstScanType[r] = firstSet.len
     for st in 0 ..< rec.scanTypes.len:
-      template s: untyped = rec.scanTypes[st]
+      template s(): untyped =
+        rec.scanTypes[st]
+
       firstSet.add result.len
       for cs in 0 ..< s.channelSetCount:
-        var c = ChannelSetSummary(record: r, scanType: st, channelSet: cs,
-          channelType: rec.channelType(st, cs), sampleIntervalUs: rec.sampleIntervalUs(st, cs))
+        var c = ChannelSetSummary(
+          record: r,
+          scanType: st,
+          channelSet: cs,
+          channelType: rec.channelType(st, cs),
+          sampleIntervalUs: rec.sampleIntervalUs(st, cs),
+        )
         case s.layout
         of slRev2:
-          template d: untyped = s.descriptors[cs]
-          (c.number, c.startTimeMs, c.endTimeMs) = (channelSetNumber(d), d.startTimeMs,
-            d.endTimeMs)
+          template d(): untyped =
+            s.descriptors[cs]
+
+          (c.number, c.startTimeMs, c.endTimeMs) =
+            (channelSetNumber(d), d.startTimeMs, d.endTimeMs)
         of slRev3:
-          template d: untyped = s.descriptorsRev3[cs]
-          (c.number, c.startTimeMs, c.endTimeMs) = (int(d.channelSetNumber),
-            float64(d.startTime) / 1000, float64(d.endTime) / 1000)
+          template d(): untyped =
+            s.descriptorsRev3[cs]
+
+          (c.number, c.startTimeMs, c.endTimeMs) = (
+            int(d.channelSetNumber),
+            float64(d.startTime) / 1000,
+            float64(d.endTime) / 1000,
+          )
         result.add c
   firstScanType[records] = firstSet.len
   firstSet.add result.len
@@ -387,8 +467,11 @@ proc channelSets*(f: SeismicFile): seq[ChannelSetSummary] =
     # A trace that names no set, or one its record does not have, counts nowhere.
     if int(e.record) < records and e.scanType >= 0:
       let k = firstScanType[e.record] + int(e.scanType)
-      if k < firstScanType[e.record + 1] and int(e.channelSet) < firstSet[k + 1] - firstSet[k]:
-        template c: untyped = result[firstSet[k] + int(e.channelSet)]
+      if k < firstScanType[e.record + 1] and
+          int(e.channelSet) < firstSet[k + 1] - firstSet[k]:
+        template c(): untyped =
+          result[firstSet[k] + int(e.channelSet)]
+
         c.traceCount += j - i
         c.samplesPerTrace = max(c.samplesPerTrace, int(longest))
     i = j

@@ -8,9 +8,11 @@ import parseSEG
 
 import ./utils/testutils
 
-proc same(a, b: float64): bool = (a.isNaN and b.isNaN) or a == b
+proc same(a, b: float64): bool =
+  (a.isNaN and b.isNaN) or a == b
 
-proc sameOrZero(a, b: float64): bool = same(a, b) or (b.isNaN and a == 0)
+proc sameOrZero(a, b: float64): bool =
+  same(a, b) or (b.isNaN and a == 0)
   # Elevations, the record, the ensemble and the offset read back 0 when not written.
 
 proc sameXY(ax, ay, kx, ky: float64): bool =
@@ -27,7 +29,8 @@ proc checkKeys(a, k: TraceKeys, major: int) =
   doAssert sameOrZero(a.srcZ, k.srcZ) and sameOrZero(a.rcvZ, k.rcvZ)
   doAssert sameOrZero(a.ensemble, k.ensemble)
   # Before Rev 2 the offset is a whole number (Rev 2: also f64 in Ext1).
-  doAssert k.offset.isNaN or a.offset == (if major >= 2: k.offset else: round(k.offset))
+  doAssert k.offset.isNaN or a.offset == (if major >= 2: k.offset
+  else: round(k.offset))
   doAssert a.t0Ms == k.t0Ms and a.intervalUs == k.intervalUs
   doAssert same(a.time, k.time) or abs(a.time - k.time) < 1e-6
   # Auxiliary has no general SEG-Y code (it reads back unknown); `component`
@@ -38,12 +41,15 @@ proc checkKeys(a, k: TraceKeys, major: int) =
 
 proc paddedHeader(lines: openArray[string]): string =
   result = newString(3200)
-  for i in 0 ..< result.len: result[i] = ' '
+  for i in 0 ..< result.len:
+    result[i] = ' '
   for i, line in lines:
-    if i >= 40: break
+    if i >= 40:
+      break
     let start = i * 80
     let n = min(line.len, 80)
-    for j in 0 ..< n: result[start + j] = line[j]
+    for j in 0 ..< n:
+      result[start + j] = line[j]
 
 proc sameHeader(path: string, lines: openArray[string], encoding: TextEncoding) =
   let want = encodeText(paddedHeader(lines), encoding)
@@ -70,7 +76,8 @@ proc writeOne(path: string, opts: SegyOutputOptions) =
   discard w.close()
 
 proc fileCount(dir: string): int =
-  for p in walkDir(dir): inc result
+  for p in walkDir(dir):
+    inc result
 
 proc roundTrip(src: string, opts: SegyOutputOptions, dst: string) =
   var f = openSeismic(src, keys = true)
@@ -78,7 +85,8 @@ proc roundTrip(src: string, opts: SegyOutputOptions, dst: string) =
   var w = openSeismicWriter(dst, opts)
   for t in 0 ..< f.len:
     var row = newSeq[float32](int(f.traceEntry(t).numSamples))
-    for j in 0 ..< row.len: row[j] = x[t, j]
+    for j in 0 ..< row.len:
+      row[j] = x[t, j]
     w.writeTrace(f.traceKeys(t), row)
   discard w.close()
   var g = openSeismic(dst, keys = true)
@@ -86,8 +94,9 @@ proc roundTrip(src: string, opts: SegyOutputOptions, dst: string) =
   for t in 0 ..< f.len:
     checkKeys(g.traceKeys(t), f.traceKeys(t), int(opts.revision.major))
     let n = int(f.traceEntry(t).numSamples)
-    let y = g.readTraces(t..t)
-    for j in 0 ..< n: doAssert y[0, j] == x[t, j]
+    let y = g.readTraces(t .. t)
+    for j in 0 ..< n:
+      doAssert y[0, j] == x[t, j]
   g.close()
   f.close()
 
@@ -97,17 +106,27 @@ proc main*() =
   block segd_and_seg2_to_segy:
     for name in ["record.sgd", "shot.sgd", "line.sg2"]:
       roundTrip(demoDir() / name, SegyOutputOptions(), tmp / (name & ".sgy"))
-      roundTrip(demoDir() / name, SegyOutputOptions(revision: SegyRevision(major: 1),
-        byteOrder: boBig), tmp / (name & ".rev1.sgy"))
-      roundTrip(demoDir() / name, SegyOutputOptions(byteOrder: boLittle,
-        format: st6), tmp / (name & ".le.sgy"))
+      roundTrip(
+        demoDir() / name,
+        SegyOutputOptions(revision: SegyRevision(major: 1), byteOrder: boBig),
+        tmp / (name & ".rev1.sgy"),
+      )
+      roundTrip(
+        demoDir() / name,
+        SegyOutputOptions(byteOrder: boLittle, format: st6),
+        tmp / (name & ".le.sgy"),
+      )
 
   block stacked_traces:
     # A stack line: CDP numbers, midpoints, inline/crossline, a fractional
     # start time and interval, the fold through an override; one dead bin.
     let dst = tmp / "stack.sgy"
-    var w = openSeismicWriter(dst, SegyOutputOptions(text: @["A STACK", "LINE 7"],
-      traceSorting: 4, measurementSystem: 1))
+    var w = openSeismicWriter(
+      dst,
+      SegyOutputOptions(
+        text: @["A STACK", "LINE 7"], traceSorting: 4, measurementSystem: 1
+      ),
+    )
     var keys: seq[TraceKeys]
     var data: seq[seq[float32]]
     for b in 0 ..< 4:
@@ -123,7 +142,8 @@ proc main*() =
       k.time = 1_700_000_000.25
       k.status = if b == 2: tsDead else: tsLive
       var s = newSeq[float32](70_000)
-      for j in 0 ..< s.len: s[j] = float32(b) + float32(j mod 97) * 0.5
+      for j in 0 ..< s.len:
+        s[j] = float32(b) + float32(j mod 97) * 0.5
       w.writeTrace(k, s, overrides = [headerOverride("trace.numHorzStacked", 10 + b)])
       keys.add k
       data.add s
@@ -139,8 +159,9 @@ proc main*() =
       checkKeys(g.traceKeys(b), keys[b], 2)
       doAssert g.traceField(b, "trace.numHorzStacked").toFloat == float64(10 + b)
       doAssert int(g.traceEntry(b).numSamples) == 70_000
-      let y = g.readTraces(b..b)
-      for j in 0 ..< 70_000: doAssert y[0, j] == data[b][j]
+      let y = g.readTraces(b .. b)
+      for j in 0 ..< 70_000:
+        doAssert y[0, j] == data[b][j]
     doAssert g.index.segy.text.card(1).contains("A STACK")
     g.close()
 
@@ -156,7 +177,8 @@ proc main*() =
       w.writeTrace(k, [1'f32, 2, 3])
     discard w.close()
     var g = openSeismic(dst, keys = true)
-    for i, t0 in t0s: doAssert g.traceKeys(i).t0Ms == t0
+    for i, t0 in t0s:
+      doAssert g.traceKeys(i).t0Ms == t0
     doAssert g.traceKeys(0).status == tsUnknown
     g.close()
     # Float noise on a whole delay keeps the scalar 1 (readers that ignore
@@ -177,35 +199,50 @@ proc main*() =
     var k = initTraceKeys()
     k.intervalUs = 2000
     doAssertRaises(ValueError):
-      discard openSeismicWriter(tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 1),
-        format: st6))
+      discard openSeismicWriter(
+        tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 1), format: st6)
+      )
     doAssertRaises(ValueError):
-      discard openSeismicWriter(tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 1),
-        byteOrder: boLittle))
+      discard openSeismicWriter(
+        tmp / "r.sgy",
+        SegyOutputOptions(revision: SegyRevision(major: 1), byteOrder: boLittle),
+      )
     doAssertRaises(ValueError):
-      discard openSeismicWriter(tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 3)))
+      discard openSeismicWriter(
+        tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 3))
+      )
     doAssertRaises(ValueError):
-      discard openSeismicWriter(tmp / "r.sgy", SegyOutputOptions(byteOrder: boPairSwapped,
-        format: st7))
-    var w = openSeismicWriter(tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 1)))
+      discard openSeismicWriter(
+        tmp / "r.sgy", SegyOutputOptions(byteOrder: boPairSwapped, format: st7)
+      )
+    var w = openSeismicWriter(
+      tmp / "r.sgy", SegyOutputOptions(revision: SegyRevision(major: 1))
+    )
     var bad = k
     bad.intervalUs = NaN
-    doAssertRaises(ValueError): w.writeTrace(bad, [1'f32])
+    doAssertRaises(ValueError):
+      w.writeTrace(bad, [1'f32])
     bad.intervalUs = 0.5
-    doAssertRaises(ValueError): w.writeTrace(bad, [1'f32]) # fractional before Rev 2
+    doAssertRaises(ValueError):
+      w.writeTrace(bad, [1'f32]) # fractional before Rev 2
     bad.intervalUs = 70_000
-    doAssertRaises(ValueError): w.writeTrace(bad, [1'f32]) # over 65535 µs before Rev 2
-    doAssertRaises(ValueError): w.writeTrace(k, newSeq[float32](70_000)) # needs Ext1
+    doAssertRaises(ValueError):
+      w.writeTrace(bad, [1'f32]) # over 65535 µs before Rev 2
+    doAssertRaises(ValueError):
+      w.writeTrace(k, newSeq[float32](70_000)) # needs Ext1
     block rev0_delay:
       # Rev 0 has no time scalar: its delay is a whole ms in an int16. A start
       # time beyond that is refused, as an interval the revision cannot hold
       # is (it was written as 32767).
-      var w0 = openSeismicWriter(tmp / "r0.sgy", SegyOutputOptions(revision: SegyRevision()))
+      var w0 =
+        openSeismicWriter(tmp / "r0.sgy", SegyOutputOptions(revision: SegyRevision()))
       var late = k
       late.t0Ms = 40_000
-      doAssertRaises(ValueError): w0.writeTrace(late, [1'f32])
+      doAssertRaises(ValueError):
+        w0.writeTrace(late, [1'f32])
       late.t0Ms = -32768.4
-      doAssertRaises(ValueError): w0.writeTrace(late, [1'f32])
+      doAssertRaises(ValueError):
+        w0.writeTrace(late, [1'f32])
       late.t0Ms = 32767.4 # rounds into the field
       w0.writeTrace(late, [1'f32])
       # The midpoint has no Rev 0 field: bytes 181-188 stay unassigned, and
@@ -220,21 +257,25 @@ proc main*() =
       doAssert g0.traceKeys(1).cmpX == 200 and g0.traceKeys(1).cmpY == 300
       doAssert g0.traceField(1, "trace.cdpX").toFloat == 0
       g0.close()
-    doAssertRaises(ValueError): w.writeTrace(k, [1'f32], [headerOverride("trace.nope", 1)])
+    doAssertRaises(ValueError):
+      w.writeTrace(k, [1'f32], [headerOverride("trace.nope", 1)])
     doAssert w.len == 0
     w.writeTrace(k, [1'f32])
     discard w.close()
-    doAssertRaises(ValueError): w.writeTrace(k, [1'f32])
+    doAssertRaises(ValueError):
+      w.writeTrace(k, [1'f32])
     # Keys into a SEG-D output are refused.
     var f = openSeismic(demoDir() / "record.sgd", keys = true)
     var v = openSeismicWriter(tmp / "r.sgd", like = f)
-    doAssertRaises(ValueError): v.writeTrace(k, [1'f32])
+    doAssertRaises(ValueError):
+      v.writeTrace(k, [1'f32])
     f.close()
     # Template traces into a writer from SegyOutputOptions: its binary header
     # is made for traces from keys (the interval would stay a placeholder).
     var sg = openSeismic(demoDir() / "survey.sgy")
     var fresh = openSeismicWriter(tmp / "t.sgy", SegyOutputOptions())
-    doAssertRaises(ValueError): fresh.writeTrace(sg, 0, [1'f32])
+    doAssertRaises(ValueError):
+      fresh.writeTrace(sg, 0, [1'f32])
     fresh.writeTrace(k, [1'f32])
     discard fresh.close()
     sg.close()
@@ -284,22 +325,28 @@ proc main*() =
     # 0 samples; written like it, each trace must say its own.
     let src = tmp / "rev0_ns0.sgy"
     block:
-      var w = openSeismicWriter(src, SegyOutputOptions(revision: SegyRevision(major: 0, minor: 0)))
+      var w = openSeismicWriter(
+        src, SegyOutputOptions(revision: SegyRevision(major: 0, minor: 0))
+      )
       var k = initTraceKeys()
       k.intervalUs = 2000
       var x = newSeq[float32](100)
-      for i in 0 ..< 100: x[i] = float32(i)
-      for t in 0 ..< 3: w.writeTrace(k, x)
+      for i in 0 ..< 100:
+        x[i] = float32(i)
+      for t in 0 ..< 3:
+        w.writeTrace(k, x)
       discard w.close()
     var b = readFile(src)
-    for t in 0 ..< 3: (b[3600 + t * 640 + 114], b[3600 + t * 640 + 115]) = ('\0', '\0')
+    for t in 0 ..< 3:
+      (b[3600 + t * 640 + 114], b[3600 + t * 640 + 115]) = ('\0', '\0')
     writeFile(src, b)
     var f = openSeismic(src)
     doAssert f.len == 3 and f.maxSamples == 100
     let x = f.readTraces(0 ..< f.len)
     let dst = tmp / "rev0_ns0_like.sgy"
     var w = openSeismicWriter(dst, like = f)
-    for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, x, i)
     discard w.close()
     var g = openSeismic(dst)
     doAssert g.len == 3 and g.maxSamples == 100 and g.readTraces(0 ..< g.len) == x
@@ -311,8 +358,11 @@ proc main*() =
     # An interval kept in ms and handed back as ms × 1000 is not always the
     # whole number it was: 1001 µs comes back as 1000.9999999999999, as do
     # 1471 other values up to 65535. They are written as the whole numbers.
-    for rev in [SegyRevision(major: 0, minor: 0), SegyRevision(major: 1, minor: 0),
-        SegyRevision(major: 2, minor: 1)]:
+    for rev in [
+      SegyRevision(major: 0, minor: 0),
+      SegyRevision(major: 1, minor: 0),
+      SegyRevision(major: 2, minor: 1),
+    ]:
       let dst = tmp / ("noise_r" & $rev.major & ".sgy")
       var w = openSeismicWriter(dst, SegyOutputOptions(revision: rev))
       var k = initTraceKeys()
@@ -334,9 +384,11 @@ proc main*() =
     # An interval that really has a fraction is another matter.
     var k = initTraceKeys()
     k.intervalUs = 1000.999
-    var w1 = openSeismicWriter(tmp / "frac_r1.sgy",
-      SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0)))
-    doAssertRaises(ValueError): w1.writeTrace(k, [0'f32])
+    var w1 = openSeismicWriter(
+      tmp / "frac_r1.sgy", SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+    )
+    doAssertRaises(ValueError):
+      w1.writeTrace(k, [0'f32])
     var w2 = openSeismicWriter(tmp / "frac_r2.sgy", SegyOutputOptions())
     w2.writeTrace(k, [0'f32])
     discard w2.close()
@@ -354,7 +406,8 @@ proc main*() =
     many[0] = "\x01" & 'y'.repeat(80)
     let all = checkTextHeader(many, rev1, teAscii)
     var kinds: set[TextHeaderFault]
-    for p in all: kinds.incl p.kind
+    for p in all:
+      kinds.incl p.kind
     doAssert thfTooManyLines in kinds and thfLineTooLong in kinds
     doAssert thfBadCharacter in kinds and thfRevisionCard in kinds
     doAssert thfEndMarker in kinds
@@ -396,32 +449,31 @@ proc main*() =
   # check was absent, so both misread headers came back clean).
   block check_text_readback:
     let rev0 = SegyRevision()
-    let label = @[
-      "1   SY rest of card one",
-      repeat(' ', 48) & "C and more"]
+    let label = @["1   SY rest of card one", repeat(' ', 48) & "C and more"]
     let asLabel = checkTextHeader(label, rev0, teAscii)
     doAssert asLabel.len == 1, $asLabel.len
     doAssert asLabel[0].kind == thfReadBack and asLabel[0].line == 1
     doAssert "tape label" in asLabel[0].message, asLabel[0].message
-    doAssert asLabel[0].message == "line 1 should start with C: as written, " &
+    doAssert asLabel[0].message ==
+      "line 1 should start with C: as written, " &
       "this header would be taken for a tape label"
     let asAscii = checkTextHeader(@["\xE4 and more"], rev0, teEbcdic)
     doAssert asAscii.len == 1, $asAscii.len
     doAssert asAscii[0].kind == thfReadBack and asAscii[0].line == 1
-    doAssert asAscii[0].message == "line 1 should start with C: as written, " &
+    doAssert asAscii[0].message ==
+      "line 1 should start with C: as written, " &
       "this header would be read back as ASCII", asAscii[0].message
     doAssert checkTextHeader(@["C 1 client"], rev0, teAscii).len == 0
     doAssert checkTextHeader(@["C 1 client"], rev0, teEbcdic).len == 0
     doAssert checkTextHeader(@["Hello free text"], rev0, teAscii).len == 0
     doAssert checkTextHeader(@["Hello free text"], rev0, teEbcdic).len == 0
-    let longLabel = @[
-      "1   SY " & 'x'.repeat(80),
-      repeat(' ', 48) & "C and more"]
+    let longLabel = @["1   SY " & 'x'.repeat(80), repeat(' ', 48) & "C and more"]
     for p in checkTextHeader(longLabel, rev0, teAscii):
       doAssert p.kind != thfReadBack
     let rev1 = checkTextHeader(@["C 1 client"], SegyRevision(major: 1), teAscii)
     doAssert rev1.len == 2
-    for p in rev1: doAssert p.kind != thfReadBack
+    for p in rev1:
+      doAssert p.kind != thfReadBack
 
   # Seen to fail first: textFault returned "" so an over-long fullText did
   # not raise, and fillFullText did not store the lines (byte 0 differed).
@@ -429,24 +481,44 @@ proc main*() =
     proc linesOf(rev: SegyRevision): seq[string] =
       result = newSeq[string](40)
       for i in 0 ..< 38:
-        result[i] = align($(i + 1), 2, '0') & ":" &
-          repeat(char(ord('A') + (i mod 26)), 77)
-      let name = if rev.major >= 2: "SEG-Y_REV" & $rev
-        elif rev.major == 1: "SEG Y REV1" else: "REV0 CARD"
+        result[i] =
+          align($(i + 1), 2, '0') & ":" & repeat(char(ord('A') + (i mod 26)), 77)
+      let name =
+        if rev.major >= 2:
+          "SEG-Y_REV" & $rev
+        elif rev.major == 1:
+          "SEG Y REV1"
+        else:
+          "REV0 CARD"
       result[38] = cardPrefix(39) & name
       result[39] = cardPrefix(40) & "END TEXTUAL HEADER"
-    for rev in [SegyRevision(major: 2, minor: 1), SegyRevision(major: 1),
-        SegyRevision(major: 2, minor: 0)]:
+
+    for rev in [
+      SegyRevision(major: 2, minor: 1),
+      SegyRevision(major: 1),
+      SegyRevision(major: 2, minor: 0),
+    ]:
       for encoding in [teEbcdic, teAscii]:
         let dst = tmp / ("full_" & $rev.major & "_" & $encoding & ".sgy")
         let lines = linesOf(rev)
-        writeOne(dst, SegyOutputOptions(revision: rev, textEncoding: encoding,
-          text: @["SHOULD NOT APPEAR"], fullText: lines))
+        writeOne(
+          dst,
+          SegyOutputOptions(
+            revision: rev,
+            textEncoding: encoding,
+            text: @["SHOULD NOT APPEAR"],
+            fullText: lines,
+          ),
+        )
         sameHeader(dst, lines, encoding)
         reopenHeader(dst, lines, encoding)
         let src = tmp / ("src_" & $rev.major & "_" & $encoding & ".sgy")
-        writeOne(src, SegyOutputOptions(revision: rev, textEncoding: encoding,
-          text: @["SOURCE HEADER"]))
+        writeOne(
+          src,
+          SegyOutputOptions(
+            revision: rev, textEncoding: encoding, text: @["SOURCE HEADER"]
+          ),
+        )
         var f = openSeismic(src)
         let likeDst = tmp / ("like_" & $rev.major & "_" & $encoding & ".sgy")
         var w = openSeismicWriter(likeDst, like = f, fullText = lines)
@@ -461,13 +533,19 @@ proc main*() =
     custom[38] = "NOT THE REVISION"
     custom[39] = "NOT AN END"
     let raw = tmp / "untouched.sgy"
-    writeOne(raw, SegyOutputOptions(fullText: custom, fixCards: false,
-      text: @["SHOULD NOT APPEAR"]))
+    writeOne(
+      raw,
+      SegyOutputOptions(fullText: custom, fixCards: false, text: @["SHOULD NOT APPEAR"]),
+    )
     sameHeader(raw, custom, teEbcdic)
     reopenHeader(raw, custom, teEbcdic)
     let fixed = tmp / "fixedcards.sgy"
-    writeOne(fixed, SegyOutputOptions(revision: SegyRevision(major: 1),
-      fullText: custom, fixCards: true))
+    writeOne(
+      fixed,
+      SegyOutputOptions(
+        revision: SegyRevision(major: 1), fullText: custom, fixCards: true
+      ),
+    )
     var g = openSeismic(fixed)
     doAssert g.index.segy.text.card(1).startsWith("HI")
     doAssert "SEG Y REV1" in g.index.segy.text.card(39)
@@ -485,7 +563,8 @@ proc main*() =
     h.setCard(39, cardPrefix(39) & "SEG-Y_REV2.1")
     h.setCard(40, cardPrefix(40) & "END TEXTUAL HEADER")
     let got = readFile(plain)
-    for i in 0 ..< 3200: doAssert byte(got[i]) == h.data[i]
+    for i in 0 ..< 3200:
+      doAssert byte(got[i]) == h.data[i]
     var gp = openSeismic(plain)
     doAssert gp.index.segy.text.encoding == teEbcdic
     for n in 1 .. 40:
@@ -518,8 +597,10 @@ proc main*() =
       doAssert not p.endsWith(".tmp"), p
     var badRaised = false
     try:
-      discard openSeismicWriter(tmp / "badchar.sgy", SegyOutputOptions(
-        textEncoding: teAscii, fullText: @["ok\x01"]))
+      discard openSeismicWriter(
+        tmp / "badchar.sgy",
+        SegyOutputOptions(textEncoding: teAscii, fullText: @["ok\x01"]),
+      )
     except ValueError as e:
       badRaised = true
       doAssert "cannot encode" in e.msg, e.msg
@@ -539,7 +620,7 @@ proc main*() =
   block full_text_readback:
     let label = @["1   SY rest of card one", repeat(' ', 48) & "C and more"]
     let umlaut = @["\xE4 and more"]
-    proc noFile(path: string, msgPart: string, openIt: proc () {.closure.}) =
+    proc noFile(path: string, msgPart: string, openIt: proc() {.closure.}) =
       let n = fileCount(tmp)
       var raised = false
       try:
@@ -552,29 +633,64 @@ proc main*() =
       doAssert fileCount(tmp) == n, path
       for kind, p in walkDir(tmp):
         doAssert not p.endsWith(".tmp"), p
+
     let labelPath = tmp / "label_ascii.sgy"
-    noFile(labelPath, "tape label", proc () =
-      discard openSeismicWriter(labelPath, SegyOutputOptions(
-        textEncoding: teAscii, fullText: label, fixCards: false)))
+    noFile(
+      labelPath,
+      "tape label",
+      proc() =
+        discard openSeismicWriter(
+          labelPath,
+          SegyOutputOptions(textEncoding: teAscii, fullText: label, fixCards: false),
+        ),
+    )
     let labelFix = tmp / "label_ascii_fix.sgy"
-    noFile(labelFix, "tape label", proc () =
-      discard openSeismicWriter(labelFix, SegyOutputOptions(
-        textEncoding: teAscii, fullText: label, fixCards: true)))
+    noFile(
+      labelFix,
+      "tape label",
+      proc() =
+        discard openSeismicWriter(
+          labelFix,
+          SegyOutputOptions(textEncoding: teAscii, fullText: label, fixCards: true),
+        ),
+    )
     let umlautPath = tmp / "umlaut.sgy"
-    noFile(umlautPath, "ASCII", proc () =
-      discard openSeismicWriter(umlautPath, SegyOutputOptions(
-        textEncoding: teEbcdic, fullText: umlaut, fixCards: false)))
+    noFile(
+      umlautPath,
+      "ASCII",
+      proc() =
+        discard openSeismicWriter(
+          umlautPath,
+          SegyOutputOptions(textEncoding: teEbcdic, fullText: umlaut, fixCards: false),
+        ),
+    )
     let umlautFix = tmp / "umlaut_fix.sgy"
-    noFile(umlautFix, "ASCII", proc () =
-      discard openSeismicWriter(umlautFix, SegyOutputOptions(
-        textEncoding: teEbcdic, fullText: umlaut, fixCards: true)))
+    noFile(
+      umlautFix,
+      "ASCII",
+      proc() =
+        discard openSeismicWriter(
+          umlautFix,
+          SegyOutputOptions(textEncoding: teEbcdic, fullText: umlaut, fixCards: true),
+        ),
+    )
     let beforeMem = fileCount(tmp)
-    noFile(tmp / "mem_label_unused.sgy", "tape label", proc () =
-      discard openSeismicWriterBytes(SegyOutputOptions(
-        textEncoding: teAscii, fullText: label, fixCards: true)))
-    noFile(tmp / "mem_umlaut_unused.sgy", "ASCII", proc () =
-      discard openSeismicWriterBytes(SegyOutputOptions(
-        textEncoding: teEbcdic, fullText: umlaut, fixCards: false)))
+    noFile(
+      tmp / "mem_label_unused.sgy",
+      "tape label",
+      proc() =
+        discard openSeismicWriterBytes(
+          SegyOutputOptions(textEncoding: teAscii, fullText: label, fixCards: true)
+        ),
+    )
+    noFile(
+      tmp / "mem_umlaut_unused.sgy",
+      "ASCII",
+      proc() =
+        discard openSeismicWriterBytes(
+          SegyOutputOptions(textEncoding: teEbcdic, fullText: umlaut, fixCards: false)
+        ),
+    )
     doAssert fileCount(tmp) == beforeMem
     let srcA = tmp / "src_ascii_rb.sgy"
     writeOne(srcA, SegyOutputOptions(textEncoding: teAscii, text: @["SOURCE"]))
@@ -582,17 +698,36 @@ proc main*() =
     writeOne(srcE, SegyOutputOptions(textEncoding: teEbcdic, text: @["SOURCE"]))
     var fa = openSeismic(srcA)
     let likeLabel = tmp / "like_label.sgy"
-    noFile(likeLabel, "tape label", proc () =
-      discard openSeismicWriter(likeLabel, like = fa, fullText = label, fixCards = true))
-    noFile(tmp / "like_mem_label_unused.sgy", "tape label", proc () =
-      discard openSeismicWriterBytes(fa, fullText = label, fixCards = false))
+    noFile(
+      likeLabel,
+      "tape label",
+      proc() =
+        discard
+          openSeismicWriter(likeLabel, like = fa, fullText = label, fixCards = true),
+    )
+    noFile(
+      tmp / "like_mem_label_unused.sgy",
+      "tape label",
+      proc() =
+        discard openSeismicWriterBytes(fa, fullText = label, fixCards = false),
+    )
     fa.close()
     var fe = openSeismic(srcE)
     let likeUmlaut = tmp / "like_umlaut.sgy"
-    noFile(likeUmlaut, "ASCII", proc () =
-      discard openSeismicWriter(likeUmlaut, like = fe, fullText = umlaut, fixCards = false))
-    noFile(tmp / "like_mem_umlaut_unused.sgy", "ASCII", proc () =
-      discard openSeismicWriterBytes(fe, fullText = umlaut, fixCards = true))
+    noFile(
+      likeUmlaut,
+      "ASCII",
+      proc() =
+        discard
+          openSeismicWriter(likeUmlaut, like = fe, fullText = umlaut, fixCards = false),
+    )
+    noFile(
+      tmp / "like_mem_umlaut_unused.sgy",
+      "ASCII",
+      proc() =
+        discard openSeismicWriterBytes(fe, fullText = umlaut, fixCards = true),
+    )
     fe.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

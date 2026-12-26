@@ -12,17 +12,27 @@ import ../common/endians
 # there does the compiler leave out the error check after each call, which
 # keeps a loop from being vectorized.
 
-func toStored*[T: uint16 | uint32 | uint64](x: T, order: static ByteOrder): T {.
-    inline, raises: [].} =
+func toStored*[T: uint16 | uint32 | uint64](
+    x: T, order: static ByteOrder
+): T {.inline, raises: [].} =
   ## Native `x` as host-order bits of its bytes stored in `order` (and back:
   ## each reordering is its own inverse).
   const lowBytes = when T is uint32: 0x00FF_00FF'u32 else: 0x00FF_00FF_00FF_00FF'u64
   template pairs(y: T): T =
-    when T is uint16: swapBytes(y) else: ((y and lowBytes) shl 8) or ((y shr 8) and lowBytes)
-  when order == hostOrder: x
+    when T is uint16:
+      swapBytes(y)
+    else:
+      ((y and lowBytes) shl 8) or ((y shr 8) and lowBytes)
+
+  when order == hostOrder:
+    x
   elif order == boPairSwapped:
-    when hostOrder == boLittle: pairs(swapBytes(x)) else: pairs(x)
-  else: swapBytes(x)
+    when hostOrder == boLittle:
+      pairs(swapBytes(x))
+    else:
+      pairs(x)
+  else:
+    swapBytes(x)
 
 template storeNum*(p: ByteBuf, pos: int, v: typed, order: static ByteOrder) =
   ## Writes the number `v` in `order` at `pos`, unchecked. A template: after
@@ -31,8 +41,17 @@ template storeNum*(p: ByteBuf, pos: int, v: typed, order: static ByteOrder) =
   when sizeof(v) == 1:
     p[pos] = cast[uint8](v)
   else:
-    var u = toStored(cast[(when sizeof(v) == 2: uint16 elif sizeof(v) == 4: uint32
-                           else: uint64)](v), order)
+    var u = toStored(
+      cast[(
+        when sizeof(v) == 2:
+          uint16
+        elif sizeof(v) == 4:
+          uint32
+        else:
+          uint64
+      )](v),
+      order,
+    )
     copyMem(addr p[pos], addr u, sizeof(u))
 
 template storeU24*(p: ByteBuf, pos: int, v: uint32, order: static ByteOrder) =

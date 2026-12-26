@@ -26,7 +26,8 @@ for t in rd.traces:
   elif seismic < 2:
     keep.add t
     inc seismic
-for i in 0..<keep.len: keep[i].index = i
+for i in 0 ..< keep.len:
+  keep[i].index = i
 rd.record.scanTypes[0].descriptorsRev3[3].channelsInSet = 2
 computeRev3Sizes(rd.record, keep)
 rd.traces = keep

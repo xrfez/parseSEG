@@ -52,19 +52,19 @@ type
   HeaderChange* = object
     ## One field the import changes (or, in a dry run, would change).
     scope*: HeaderScope ## The file, a record or a trace.
-    index*: int        ## Record or trace index (0 for the file).
-    name*: string      ## `<block>.<field>`.
+    index*: int ## Record or trace index (0 for the file).
+    name*: string ## `<block>.<field>`.
     old*, new*: FieldValue
       ## The file's value and the one to write; `old` is unset in a change
       ## from `initHeaderChange`.
 
   ImportOptions* = object
     ## Options for applying or previewing a header patch with `importHeaders`.
-    outPath*: string   ## Edit a copy made here instead of the file itself.
-    journal*: string   ## Journal path; default `<target>.edits.nif`.
-    dryRun*: bool      ## Only list the changes.
-    force*: bool       ## Apply a document made from another file.
-    onChange*: proc (c: HeaderChange) {.closure, raises: [CatchableError].}
+    outPath*: string ## Edit a copy made here instead of the file itself.
+    journal*: string ## Journal path; default `<target>.edits.nif`.
+    dryRun*: bool ## Only list the changes.
+    force*: bool ## Apply a document made from another file.
+    onChange*: proc(c: HeaderChange) {.closure, raises: [CatchableError].}
       ## Called for each change the editor accepts (in a dry run: finds).
       ## An exception it raises stops the import as a fatal diagnostic.
       ## Accepted edits reach the file after their journal entries are
@@ -74,20 +74,23 @@ type
 
   ImportResult* = object
     ## Counts of applied and refused fields, and diagnostics from `importHeaders`.
-    applied*: int      ## Fields that reached the file (dry run: would); see `importHeaders`.
-    refused*: int      ## Fields refused, dropped or not written, each once (see the log).
-    log*: DiagLog      ## The import's problems; `isFatal` when edits were lost or it stopped.
+    applied*: int ## Fields that reached the file (dry run: would); see `importHeaders`.
+    refused*: int ## Fields refused, dropped or not written, each once (see the log).
+    log*: DiagLog ## The import's problems; `isFatal` when edits were lost or it stopped.
 
 const MaxLoggedErrors = 50 ## Entry errors logged one by one; the rest are counted.
 
 func sameValue(a, b: FieldValue): bool =
   ## Equal values; floats by bit pattern (so -0.0 differs from 0.0), every
   ## NaN equal to every NaN.
-  a.kind == b.kind and (case a.kind
+  a.kind == b.kind and (
+    case a.kind
     of fvInt: a.intVal == b.intVal
-    of fvFloat: (a.floatVal.isNaN and b.floatVal.isNaN) or
+    of fvFloat:
+    (a.floatVal.isNaN and b.floatVal.isNaN) or
       cast[uint64](a.floatVal) == cast[uint64](b.floatVal)
-    of fvText: a.text == b.text)
+    of fvText: a.text == b.text
+  )
 
 # ----------------------------------------------------------------- writer --
 
@@ -95,7 +98,7 @@ type NifOut = object
   f: File
   buf: string
   names: array[HeaderBlock, seq[string]] ## `fieldNames` of each block kind.
-  values: seq[Option[FieldValue]]        ## One block's values (see `readFields`).
+  values: seq[Option[FieldValue]] ## One block's values (see `readFields`).
 
 proc put(o: var NifOut, s: string) =
   o.buf.add s
@@ -105,25 +108,40 @@ proc put(o: var NifOut, s: string) =
 
 func nifValue(v: FieldValue): string =
   case v.kind
-  of fvInt: $v.intVal
-  of fvText: nifString(v.text)
+  of fvInt:
+    $v.intVal
+  of fvText:
+    nifString(v.text)
   of fvFloat:
     case classify(v.floatVal)
-    of fcNan: "(nan)"
-    of fcInf: "(inf)"
-    of fcNegInf: "(neginf)"
-    of fcNegZero: "-0.0"
+    of fcNan:
+      "(nan)"
+    of fcInf:
+      "(inf)"
+    of fcNegInf:
+      "(neginf)"
+    of fcNegZero:
+      "-0.0"
     else:
       var s = $v.floatVal
-      if '.' notin s and 'e' notin s and 'E' notin s: s.add ".0"
+      if '.' notin s and 'e' notin s and 'E' notin s:
+        s.add ".0"
       s
 
 func hexOf(b: openArray[byte]): string =
   result = newStringOfCap(2 * b.len)
-  for x in b: result.add toHex(x, 2)
+  for x in b:
+    result.add toHex(x, 2)
 
-proc putBlock(o: var NifOut, f: SeismicFile, blk: BlockRef, raw: bool, indent: string,
-    strings: openArray[Seg2String] = [], rawSize = -1) =
+proc putBlock(
+    o: var NifOut,
+    f: SeismicFile,
+    blk: BlockRef,
+    raw: bool,
+    indent: string,
+    strings: openArray[Seg2String] = [],
+    rawSize = -1,
+) =
   # The block is decoded once, into `o.values`. `strings`: a SEG-2 block's
   # keyword strings; `rawSize`: the raw bytes when they differ from the block's.
   o.put indent & "(block " & blk.name
@@ -138,7 +156,8 @@ proc putBlock(o: var NifOut, f: SeismicFile, blk: BlockRef, raw: bool, indent: s
     var held: Hold
     f.holdBytes(held, blk.offset, blk.offset + size)
     o.put "\n" & indent & " (raw \"" &
-      hexOf(f.unsafeMemory.toOpenArray(int(blk.offset), int(blk.offset) + size - 1)) & "\")"
+      hexOf(f.unsafeMemory.toOpenArray(int(blk.offset), int(blk.offset) + size - 1)) &
+      "\")"
   o.put ")"
 
 func standardName(k: SeismicKind): string =
@@ -151,7 +170,8 @@ func standardName(k: SeismicKind): string =
 
 proc recordBlocks(f: SeismicFile, record: int): seq[BlockRef] =
   var b = f.index.locateBlock(hsRecord, record, "gh1")
-  if b.error.len == 0: result.add b.blk
+  if b.error.len == 0:
+    result.add b.blk
   var n = 3
   b = f.index.locateBlock(hsRecord, record, "gh3")
   while b.error.len == 0:
@@ -159,7 +179,9 @@ proc recordBlocks(f: SeismicFile, record: int): seq[BlockRef] =
     inc n
     b = f.index.locateBlock(hsRecord, record, "gh" & $n)
 
-proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress = nil) =
+proc exportHeaders*(
+    f: SeismicFile, path: string, raw = true, progress: Progress = nil
+) =
   ## Writes every named header field of `f` to the NIF file `path`, streamed
   ## through a buffer (memory does not grow with the file). `raw` adds each
   ## block's bytes, and each trace's whole header, as hex. The document is
@@ -175,12 +197,16 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
   ## that another program cut short while it was open (`cutShort`) stops it
   ## with `SegTruncatedError`, also when the export finds the cut, and
   ## nothing is written.
-  if f.len > 0: f.requireOpen()
+  if f.len > 0:
+    f.requireOpen()
   f.requireUncut()
-  if not f.inMemory and (path == f.path or (fileExists(path) and sameFile(path, f.path))):
+  if not f.inMemory and (
+    path == f.path or (fileExists(path) and sameFile(path, f.path))
+  ):
     raise newException(ValueError, "the output " & path & " is the seismic file itself")
   var o = NifOut()
-  for k in HeaderBlock: o.names[k] = fieldNames(k)
+  for k in HeaderBlock:
+    o.names[k] = fieldNames(k)
   withTempOutput(path, tmp):
     o.f = openFileShared(tmp, fmWrite)
     withCheckedClose(o.f, path):
@@ -193,15 +219,17 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
       if bin.error.len == 0:
         o.put "\n (file\n"
         if seg2:
-          var held: Hold # unmapped: up to the first trace block, as `fileBlockSize` reads
+          var held: Hold
+            # unmapped: up to the first trace block, as `fileBlockSize` reads
           f.holdBytes(held, 0, seg2FileBlockEnd(f))
-          let size = fileBlockSize(f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1),
-            f.index.seg2)
+          let size = fileBlockSize(
+            f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1), f.index.seg2
+          )
           o.putBlock(f, bin.blk, raw, "  ", f.index.seg2.strings, size)
         else:
           o.putBlock(f, bin.blk, raw, "  ")
         o.put ")"
-      for r in 0..<records:
+      for r in 0 ..< records:
         o.put "\n (record " & $r
         for blk in f.recordBlocks(r):
           o.put "\n"
@@ -209,25 +237,36 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
         o.put ")"
       let size = f.mappedSize
       var tk = initProgressTicker(progress, size)
-      for t in 0..<f.len:
-        if not tk.tick(int64(t) * size div f.len): raiseCancelled()
+      for t in 0 ..< f.len:
+        if not tk.tick(int64(t) * size div f.len):
+          raiseCancelled()
         o.put "\n (trace " & $t
         for name in ["trace", "ext1"]:
           let b = f.index.locateBlock(hsTrace, t, name)
           if b.error.len == 0:
             o.put "\n"
-            if seg2: o.putBlock(f, b.blk, false, "  ", f.seg2Strings(t))
-            else: o.putBlock(f, b.blk, false, "  ")
+            if seg2:
+              o.putBlock(f, b.blk, false, "  ", f.seg2Strings(t))
+            else:
+              o.putBlock(f, b.blk, false, "  ")
         if raw and f.index.entries[t].headerBytes > 0:
-          template e: untyped = f.index.entries[t]
+          template e(): untyped =
+            f.index.entries[t]
+
           var held: Hold
           f.holdBytes(held, e.offset, e.offset + int64(e.headerBytes))
-          o.put "\n  (raw \"" & hexOf(f.unsafeMemory.toOpenArray(int(e.offset),
-            int(e.offset) + int(e.headerBytes) - 1)) & "\")"
+          o.put "\n  (raw \"" &
+            hexOf(
+              f.unsafeMemory.toOpenArray(
+                int(e.offset), int(e.offset) + int(e.headerBytes) - 1
+              )
+            ) & "\")"
         o.put ")"
       o.put ")\n"
-      if not tk.finish(): raiseCancelled()
-      f.requireUncut() # before a byte reaches the output: what was read past a cut is zeros
+      if not tk.finish():
+        raiseCancelled()
+      f.requireUncut()
+        # before a byte reaches the output: what was read past a cut is zeros
       o.f.write o.buf
 
 # --------------------------------------------------------------- document --
@@ -236,42 +275,56 @@ proc exportHeaders*(f: SeismicFile, path: string, raw = true, progress: Progress
 proc value(n: var NifIn): FieldValue =
   let t = n.next
   case t.kind
-  of ntInt: toFieldValue(t.i)
-  of ntFloat: toFieldValue(t.f)
-  of ntStr: toFieldValue(t.s)
+  of ntInt:
+    toFieldValue(t.i)
+  of ntFloat:
+    toFieldValue(t.f)
+  of ntStr:
+    toFieldValue(t.s)
   of ntOpen:
-    let v = case t.s
-      of "nan": NaN
-      of "inf": Inf
-      of "neginf": NegInf
-      else: n.docError("unexpected (" & t.s & " as a value")
+    let v =
+      case t.s
+      of "nan":
+        NaN
+      of "inf":
+        Inf
+      of "neginf":
+        NegInf
+      else:
+        n.docError("unexpected (" & t.s & " as a value")
     n.expectClose("(" & t.s)
     toFieldValue(v)
-  else: n.docError("expected a field value")
+  else:
+    n.docError("expected a field value")
 
 type DocFacts = object
   standard: string
   traces, records: int64
 
-iterator entries(n: var NifIn, facts: var DocFacts): (HeaderScope, int64, string, FieldValue) =
+iterator entries(
+    n: var NifIn, facts: var DocFacts
+): (HeaderScope, int64, string, FieldValue) =
   ## Every `(f ...)` of the document, with its scope, index and name; `facts`
   ## holds `(standard)`, `(traces)`, `(records)` once read.
   var t = n.next
   while t.kind == ntOpen and t.s.startsWith("."): # directives
     n.skipTree(1)
     t = n.next
-  if t.kind != ntOpen or t.s != "headers": n.docError("expected (headers")
+  if t.kind != ntOpen or t.s != "headers":
+    n.docError("expected (headers")
   facts = DocFacts(traces: -1, records: -1)
   var done = false
   while not done:
     t = n.next
     case t.kind
-    of ntClose: done = true
+    of ntClose:
+      done = true
     of ntOpen:
       case t.s
       of "standard":
         let x = n.next
-        if x.kind != ntIdent: n.docError("expected segy, segd or seg2")
+        if x.kind != ntIdent:
+          n.docError("expected segy, segd or seg2")
         facts.standard = x.s
         n.expectClose("(standard")
       of "traces":
@@ -282,45 +335,60 @@ iterator entries(n: var NifIn, facts: var DocFacts): (HeaderScope, int64, string
         n.expectClose("(records")
       of "file", "record", "trace":
         let scope = parseEnum[HeaderScope](t.s)
-        let index = if scope == hsFile: 0'i64 else: n.expectInt("a record or trace index")
+        let index =
+          if scope == hsFile:
+            0'i64
+          else:
+            n.expectInt("a record or trace index")
         var inScope = true
         while inScope:
           let b = n.next
           case b.kind
-          of ntClose: inScope = false
+          of ntClose:
+            inScope = false
           of ntOpen:
             if b.s == "block":
               let bn = n.next
-              if bn.kind != ntIdent: n.docError("expected a block name")
+              if bn.kind != ntIdent:
+                n.docError("expected a block name")
               var inBlock = true
               while inBlock:
                 let e = n.next
                 case e.kind
-                of ntClose: inBlock = false
+                of ntClose:
+                  inBlock = false
                 of ntOpen:
                   if e.s == "f":
                     let fname = n.next
-                    if fname.kind != ntIdent: n.docError("expected a field name")
+                    if fname.kind != ntIdent:
+                      n.docError("expected a field name")
                     let v = n.value
                     n.expectClose("a field value")
                     yield (scope, index, bn.s & "." & fname.s, v)
                   else:
                     n.skipTree(4) # (raw ...) and anything newer
-                of ntEof: n.docError("unexpected end of the document")
-                else: n.docError("unexpected token in (block")
+                of ntEof:
+                  n.docError("unexpected end of the document")
+                else:
+                  n.docError("unexpected token in (block")
             else:
               n.skipTree(3)
-          of ntEof: n.docError("unexpected end of the document")
-          else: n.docError("unexpected token in (" & t.s)
+          of ntEof:
+            n.docError("unexpected end of the document")
+          else:
+            n.docError("unexpected token in (" & t.s)
       else:
         n.skipTree(2)
-    of ntEof: n.docError("unexpected end of the document")
-    else: n.docError("unexpected token in (headers")
+    of ntEof:
+      n.docError("unexpected end of the document")
+    else:
+      n.docError("unexpected token in (headers")
 
 # ----------------------------------------------------------------- import --
 
-proc checkFacts(facts: DocFacts, f: SeismicFile, force: bool, nifPath: string,
-    log: var DiagLog): bool =
+proc checkFacts(
+    facts: DocFacts, f: SeismicFile, force: bool, nifPath: string, log: var DiagLog
+): bool =
   ## False (with a fatal diagnostic) when the document describes another file.
   var problems: seq[string]
   let std = standardName(f.kind)
@@ -331,15 +399,24 @@ proc checkFacts(facts: DocFacts, f: SeismicFile, force: bool, nifPath: string,
   let recs = if f.kind == skSegd: f.index.segdRecords.len else: 0
   if facts.records >= 0 and facts.records != recs:
     problems.add "the document has " & $facts.records & " records, the file " & $recs
-  if problems.len == 0: return true
+  if problems.len == 0:
+    return true
   let msg = "the document was not made from this file: " & problems.join("; ")
   if force:
-    log.report(sevWarning, dcValidation, msg & " (applied anyway: force)",
-      loc = Location(file: nifPath))
+    log.report(
+      sevWarning,
+      dcValidation,
+      msg & " (applied anyway: force)",
+      loc = Location(file: nifPath),
+    )
     true
   else:
-    log.report(sevFatal, dcValidation, msg & "; nothing written (force applies it anyway)",
-      loc = Location(file: nifPath))
+    log.report(
+      sevFatal,
+      dcValidation,
+      msg & "; nothing written (force applies it anyway)",
+      loc = Location(file: nifPath),
+    )
     false
 
 func normalized(v, cur: FieldValue): FieldValue =
@@ -353,15 +430,24 @@ func normalized(v, cur: FieldValue): FieldValue =
 
 proc sameFileAs(a, b: string): bool =
   # An unreadable path is not the same file (its open fails later).
-  a.len > 0 and b.len > 0 and (a == b or (fileExists(a) and fileExists(b) and
-    (try: sameFile(a, b) except OSError: false)))
+  a.len > 0 and b.len > 0 and (
+    a == b or (
+      fileExists(a) and fileExists(b) and (
+        try:
+          sameFile(a, b)
+        except OSError:
+          false
+      )
+    )
+  )
 
 func code(cause: StopCause): DiagCode =
   # A shrink is the file's truncation; anything else that stopped writes is I/O.
   if cause == scShrink: dcTruncated else: dcIo
 
-proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult {.
-    raises: [].} =
+proc importHeaders*(
+    path, nifPath: string, opts = ImportOptions()
+): ImportResult {.raises: [].} =
   ## Applies the headers document `nifPath` to `path` as a patch: each entry
   ## is compared with the file as edited so far and written only when it
   ## differs, through the journaled editor (batched: one journal sync per few
@@ -392,21 +478,38 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   template fatal(msg: string, at = nifPath) =
     result.log.report(sevFatal, dcValidation, msg, loc = Location(file: at))
     return
-  if not fileExists(nifPath): fatal("no such document")
-  let size = try: fileSizeShared(nifPath) except OSError: -1
-  if size < 0: fatal("cannot read the document")
-  if size == 0: fatal("the document is empty")
+
+  if not fileExists(nifPath):
+    fatal("no such document")
+  let size =
+    try:
+      fileSizeShared(nifPath)
+    except OSError:
+      -1
+  if size < 0:
+    fatal("cannot read the document")
+  if size == 0:
+    fatal("the document is empty")
   let target = if opts.outPath.len > 0 and not opts.dryRun: opts.outPath else: path
-  let journal = if opts.journal.len > 0: opts.journal else: target & ".edits.nif"
+  let journal =
+    if opts.journal.len > 0:
+      opts.journal
+    else:
+      target & ".edits.nif"
   if opts.outPath.len > 0:
-    if sameFileAs(opts.outPath, path): fatal("the output is the input file", opts.outPath)
-    if sameFileAs(opts.outPath, nifPath): fatal("the output is the document", opts.outPath)
+    if sameFileAs(opts.outPath, path):
+      fatal("the output is the input file", opts.outPath)
+    if sameFileAs(opts.outPath, nifPath):
+      fatal("the output is the document", opts.outPath)
   if not opts.dryRun:
     for (p, what) in [(path, "input"), (nifPath, "document")]:
-      if sameFileAs(journal, p): fatal("the journal is the " & what & " file", journal)
+      if sameFileAs(journal, p):
+        fatal("the journal is the " & what & " file", journal)
   var n: NifIn
-  try: n = openNifIn(nifPath)
-  except IOError: fatal("cannot read the document")
+  try:
+    n = openNifIn(nifPath)
+  except IOError:
+    fatal("cannot read the document")
   var entryErrors = 0
   var tried = 0 # fields the editor was asked to change
   var noops = 0 # of them, accepted with nothing to write
@@ -418,9 +521,14 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
       # A read that met the seismic file's stop: its words, at the file.
       let cause = if opts.dryRun: f.stopCause else: ed.file.stopCause
       if cause != scNone:
-        result.log.report(sevFatal, cause.code, target & ": " & $cause &
-          " during the import", loc = Location(file: target))
+        result.log.report(
+          sevFatal,
+          cause.code,
+          target & ": " & $cause & " during the import",
+          loc = Location(file: target),
+        )
       cause != scNone
+
     if opts.dryRun:
       f = openSeismic(path)
     else:
@@ -428,8 +536,13 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
         copyFileShared(path, opts.outPath)
         if fileExists(journal):
           removeFile(journal)
-          result.log.report(sevInfo, dcValidation, "an earlier journal " & journal &
-            " belonged to an earlier copy and was discarded", loc = Location(file: journal))
+          result.log.report(
+            sevInfo,
+            dcValidation,
+            "an earlier journal " & journal &
+              " belonged to an earlier copy and was discarded",
+            loc = Location(file: journal),
+          )
       ed = openEditor(target, journal)
       ed.beginBatch()
     try:
@@ -438,55 +551,80 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
       for scope, index, name, v in n.entries(facts):
         if not checked:
           checked = true
-          let same = if opts.dryRun: checkFacts(facts, f, opts.force, nifPath, result.log)
-                     else: checkFacts(facts, ed.file, opts.force, nifPath, result.log)
-          if not same: return
+          let same =
+            if opts.dryRun:
+              checkFacts(facts, f, opts.force, nifPath, result.log)
+            else:
+              checkFacts(facts, ed.file, opts.force, nifPath, result.log)
+          if not same:
+            return
         let i = int(clamp(index, -1, int64(high(int32))))
         var cur: FieldValue
         var err = ""
         try:
-          cur = if opts.dryRun:
-                  case scope
-                  of hsFile: f.fileField(name)
-                  of hsRecord: f.recordField(i, name)
-                  of hsTrace: f.traceField(i, name)
-                else:
-                  case scope
-                  of hsFile: ed.currentFileField(name)
-                  of hsRecord: ed.currentRecordField(i, name)
-                  of hsTrace: ed.currentTraceField(i, name)
+          cur =
+            if opts.dryRun:
+              case scope
+              of hsFile:
+                f.fileField(name)
+              of hsRecord:
+                f.recordField(i, name)
+              of hsTrace:
+                f.traceField(i, name)
+            else:
+              case scope
+              of hsFile:
+                ed.currentFileField(name)
+              of hsRecord:
+                ed.currentRecordField(i, name)
+              of hsTrace:
+                ed.currentTraceField(i, name)
         except ValueError as e:
           err = e.msg
         if err.len > 0:
           inc entryErrors
           if entryErrors <= MaxLoggedErrors:
-            result.log.report(sevError, dcValidation, "line " & $n.line & ": " & $scope & " " &
-              $index & ": " & err, loc = Location(file: nifPath, field: name))
+            result.log.report(
+              sevError,
+              dcValidation,
+              "line " & $n.line & ": " & $scope & " " & $index & ": " & err,
+              loc = Location(file: nifPath, field: name),
+            )
         else:
           let nv = normalized(v, cur)
           if not sameValue(cur, nv):
             let c = HeaderChange(scope: scope, index: i, name: name, old: cur, new: nv)
             var ok = true
-            if opts.dryRun: inc result.applied
+            if opts.dryRun:
+              inc result.applied
             else:
               inc tried
               let before = ed.edits
               privateAccess(HeaderEditor)
               let taken = ed.batched
-              ok = case scope
-                of hsFile: ed.setFileField(name, nv)
-                of hsRecord: ed.setRecordField(i, name, nv)
-                of hsTrace: ed.setTraceField(i, name, nv)
+              ok =
+                case scope
+                of hsFile:
+                  ed.setFileField(name, nv)
+                of hsRecord:
+                  ed.setRecordField(i, name, nv)
+                of hsTrace:
+                  ed.setTraceField(i, name, nv)
               # False after the editor took it: the flush it caused failed,
               # and the field is accepted, dropped or not written with its batch.
               if not ok:
-                if ed.batched == taken: inc rejected
-              elif ed.edits == before: inc noops
-            if ok and opts.onChange != nil: opts.onChange(c)
+                if ed.batched == taken:
+                  inc rejected
+              elif ed.edits == before:
+                inc noops
+            if ok and opts.onChange != nil:
+              opts.onChange(c)
     except SegTruncatedError as e:
-      if not stopReported(): raise e
+      if not stopReported():
+        raise e
     except IOError as e:
-      if not stopReported(): raise e
+      if not stopReported():
+        raise e
     finally:
       if not opts.dryRun:
         discard ed.endBatch() # a failure is logged
@@ -500,8 +638,12 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
         let cause = ed.file.stopCause
         result.log.add ed.log
         if missed > 0:
-          result.log.report(sevFatal, cause.code, $missed & " accepted edits were not " &
-            "written (see the errors above)", loc = Location(file: target))
+          result.log.report(
+            sevFatal,
+            cause.code,
+            $missed & " accepted edits were not " & "written (see the errors above)",
+            loc = Location(file: target),
+          )
         try:
           ed.close()
         except IOError as e: # about the file, as the editor's own lines
@@ -513,8 +655,13 @@ proc importHeaders*(path, nifPath: string, opts = ImportOptions()): ImportResult
   finally:
     n.close()
   if entryErrors > MaxLoggedErrors:
-    result.log.report(sevError, dcValidation, $(entryErrors - MaxLoggedErrors) &
-      " more entries name fields or traces the file does not have", loc = Location(file: nifPath))
+    result.log.report(
+      sevError,
+      dcValidation,
+      $(entryErrors - MaxLoggedErrors) &
+        " more entries name fields or traces the file does not have",
+      loc = Location(file: nifPath),
+    )
 
 # ------------------------------------------------------------------ patch --
 
@@ -528,11 +675,13 @@ proc checkChange(scope: HeaderScope, index: int, name: string) =
   if not validName(name):
     raise newException(ValueError, "expected <block>.<field>, not " & name.escape)
   if index < 0 or (scope == hsFile and index != 0):
-    raise newException(ValueError, name & ": index " & $index & " is not a " & $scope &
-      " index")
+    raise newException(
+      ValueError, name & ": index " & $index & " is not a " & $scope & " index"
+    )
 
-proc initHeaderChange*(scope: HeaderScope, index: int, name: string,
-    value: FieldValue): HeaderChange =
+proc initHeaderChange*(
+    scope: HeaderScope, index: int, name: string, value: FieldValue
+): HeaderChange =
   ## A change of field `name` (`<block>.<field>`, as in the listings) of the
   ## file (`hsFile`, index 0), record `index` or trace `index` to `value`, for
   ## `writeHeaderPatch`. A later change of the same field wins when the patch
@@ -549,18 +698,21 @@ proc writeHeaderPatch*(changes: openArray[HeaderChange], path: string) =
   ## a new temporary file next to `path` and renamed when complete. Raises
   ## `ValueError` for a malformed name or index (nothing is written) and
   ## `IOError` if writing or the final flush fails, leaving `path` as it was.
-  for c in changes: checkChange(c.scope, c.index, c.name)
+  for c in changes:
+    checkChange(c.scope, c.index, c.name)
   var s = "(.nif27)\n(.vendor \"parseSEG\")\n(headers"
   var i = 0
   while i < changes.len:
     let c = changes[i]
-    s.add "\n (" & $c.scope & (if c.scope == hsFile: "" else: " " & $c.index)
+    s.add "\n (" & $c.scope & (if c.scope == hsFile: ""
+    else: " " & $c.index)
     while i < changes.len and changes[i].scope == c.scope and changes[i].index == c.index:
       let blk = changes[i].name.split('.')[0]
       s.add " (block " & blk
       while i < changes.len and changes[i].scope == c.scope and
           changes[i].index == c.index and changes[i].name.split('.')[0] == blk:
-        s.add " (f " & changes[i].name.split('.')[1] & " " & nifValue(changes[i].new) & ")"
+        s.add " (f " & changes[i].name.split('.')[1] & " " & nifValue(changes[i].new) &
+          ")"
         inc i
       s.add ")"
     s.add ")"

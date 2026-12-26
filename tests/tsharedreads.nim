@@ -13,7 +13,7 @@ proc work(p: ptr SeismicFile) {.thread.} =
   var t = newTensor[float32](4, p[].maxSamples)
   var log: DiagLog
   var keys: array[4, TraceKeys]
-  for i in 0..<20000:
+  for i in 0 ..< 20000:
     discard p[].readTracesInto((i mod 190) ..< (i mod 190) + 4, t, log)
     if i mod 16 == 0:
       # Keys on demand read the file's layout plan, shared and read-only.
@@ -31,13 +31,17 @@ proc mapped(): bool =
   ## The file is held by this process: mapped, or open unmapped (a descriptor of it).
   when defined(linux):
     let full = expandFilename(path)
-    if full in readFile("/proc/self/maps"): return true
+    if full in readFile("/proc/self/maps"):
+      return true
     for kind, fd in walkDir("/proc/self/fd"):
       try:
-        if expandSymlink(fd) == full: return true
-      except OSError: discard
+        if expandSymlink(fd) == full:
+          return true
+      except OSError:
+        discard
     false
-  else: true
+  else:
+    true
 
 proc prefetchWork(p: ptr SeismicFile) {.thread.} =
   {.cast(gcsafe).}:
@@ -45,7 +49,8 @@ proc prefetchWork(p: ptr SeismicFile) {.thread.} =
     for i in 0 ..< 200:
       var q = newPrefetcher[float32](p[], 0 ..< 64, chunkTraces = 32, cols = 16)
       doAssert q.next(c) and c.count == 32 and c.rows.traceKeys(31).inline > 0
-      if i mod 2 == 0: q.close() # else destroyed without close
+      if i mod 2 == 0:
+        q.close() # else destroyed without close
 
 var c: PrefetchChunk[float32]
 
@@ -56,7 +61,8 @@ proc main*() =
 
   var th: array[8, Thread[ptr SeismicFile]]
 
-  for i in 0..<th.len: createThread(th[i], work, addr f)
+  for i in 0 ..< th.len:
+    createThread(th[i], work, addr f)
 
   joinThreads(th)
 
@@ -68,7 +74,8 @@ proc main*() =
 
   var workers: array[4, Thread[ptr SeismicFile]]
 
-  for i in 0 ..< workers.len: createThread(workers[i], prefetchWork, addr g)
+  for i in 0 ..< workers.len:
+    createThread(workers[i], prefetchWork, addr g)
 
   prefetchWork(addr g) # the file's own thread does the same meanwhile
 
@@ -86,8 +93,10 @@ proc main*() =
 
   last.close()
 
-  when defined(linux): doAssert not mapped()
+  when defined(linux):
+    doAssert not mapped()
 
   echo "prefetchers on several threads: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

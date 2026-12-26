@@ -33,17 +33,31 @@ proc convert(src, name: string, o: ConvertOptions): string =
   doAssert not log.isFatal, name & ": " & $log
 
 proc fixtures(): seq[string] =
-  for n in inputFiles(): result.add n
+  for n in inputFiles():
+    result.add n
   result.add convert(bo, "bo_le.sgy", ConvertOptions(byteOrder: boLittle, format: st2))
-  result.add convert(d63, "d63_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1)))
-  for (name, rev) in [("d63_20.sgd", (2'u8, 0'u8)), ("d63_21.sgd", (2'u8, 1'u8)),
-      ("inova_31.sgd", (3'u8, 1'u8)), ("bo_30.sgd", (3'u8, 0'u8))]:
+  result.add convert(
+    d63, "d63_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1))
+  )
+  for (name, rev) in [
+    ("d63_20.sgd", (2'u8, 0'u8)),
+    ("d63_21.sgd", (2'u8, 1'u8)),
+    ("inova_31.sgd", (3'u8, 1'u8)),
+    ("bo_30.sgd", (3'u8, 0'u8)),
+  ]:
     var o = ConvertOptions(target: skSegd)
     o.segd.revision = SegdRevision(major: rev[0], minor: rev[1])
-    let src = if name.startsWith("d63"): d63 elif name.startsWith("inova"): inova else: bo
-    if src == bo: result.add convert(convert(bo, "bo.sg2", ConvertOptions(target: skSeg2)),
-      name, o)
-    else: result.add convert(src, name, o)
+    let src =
+      if name.startsWith("d63"):
+        d63
+      elif name.startsWith("inova"):
+        inova
+      else:
+        bo
+    if src == bo:
+      result.add convert(convert(bo, "bo.sg2", ConvertOptions(target: skSeg2)), name, o)
+    else:
+      result.add convert(src, name, o)
   var o8015 = ConvertOptions(target: skSegd)
   o8015.segd.format = tf8015
   o8015.segd.revision = SegdRevision(major: 2, minor: 1)
@@ -63,11 +77,16 @@ proc snapshot(ix: TraceIndex): string =
 
 proc has(log: DiagLog, code: DiagCode, text = ""): bool =
   for d in log:
-    if d.code == code and text in d.msg: return true
+    if d.code == code and text in d.msg:
+      return true
 
 proc sameIndex(a, b: SeismicFile, what: string) =
-  template ia: untyped = a.index
-  template ib: untyped = b.index
+  template ia(): untyped =
+    a.index
+
+  template ib(): untyped =
+    b.index
+
   doAssert ia.kind == ib.kind and ia.detected == ib.detected, what
   doAssert ia.entries == ib.entries, what
   doAssert ia.codecs == ib.codecs, what
@@ -94,7 +113,9 @@ proc fresh(name: string): (string, string) =
   (p, cache)
 
 proc rebuiltBecause(p, cache, why: string, keys = false, twos = false) =
-  var f = openSeismic(p, keys = keys, opts = OpenOptions(twosComplement8015: twos, cache: cache))
+  var f = openSeismic(
+    p, keys = keys, opts = OpenOptions(twosComplement8015: twos, cache: cache)
+  )
   doAssert not f.fromCache, p & ": the stale cache was used"
   doAssert f.log.has(dcIndexCache, why), p & ": " & $f.log
   var g = openSeismic(p, keys = keys, opts = OpenOptions(twosComplement8015: twos))
@@ -105,10 +126,16 @@ proc rebuiltBecause(p, cache, why: string, keys = false, twos = false) =
 proc patch(p: string, at: int64, b: byte, keepTime = true) =
   let t = getLastModificationTime(p)
   var s = readFile(p)
-  let i = int(if at < 0: s.len + at else: at)
+  let i = int(
+    if at < 0:
+      s.len + at
+    else:
+      at
+  )
   s[i] = char(b)
   writeFile(p, s)
-  if keepTime: setLastModificationTime(p, t)
+  if keepTime:
+    setLastModificationTime(p, t)
 
 proc main*() =
   tmp = scratchDir("parseseg_tindexcache")
@@ -139,7 +166,8 @@ proc main*() =
     doAssert f.cutShort
     writeFile(path, original)
     setLastModificationTime(path, stamp)
-    doAssertRaises(ValueError): f.saveIndex(cache)
+    doAssertRaises(ValueError):
+      f.saveIndex(cache)
     f.close()
     var clean = reopen(path, cache)
     doAssert clean.fromCache and not clean.cutShort and not clean.readFailed
@@ -152,7 +180,8 @@ proc main*() =
         let cache = tmp / (p.extractFilename & ".pidx")
         removeFile(cache)
         var built = openSeismic(p, keys = keys, opts = OpenOptions(cache: cache))
-        doAssert not built.fromCache and built.log.has(dcIndexCache, "there is no such file"), what
+        doAssert not built.fromCache and
+          built.log.has(dcIndexCache, "there is no such file"), what
         built.saveIndex(cache)
         var walked = openSeismic(p, keys = keys) # without the cache diagnostic
         var c = reopen(p, cache, keys)
@@ -193,14 +222,17 @@ proc main*() =
     let calls = new seq[(int64, int64)]
     proc recorder(calls: ref seq[(int64, int64)]): Progress =
       # A hook must be gcsafe: it captures a parameter, not a global.
-      proc (d, t: int64): bool =
+      proc(d, t: int64): bool =
         calls[].add (d, t)
         true
-    var c = openSeismic(bo, progress = recorder(calls), opts = OpenOptions(cache: cache))
+
+    var c =
+      openSeismic(bo, progress = recorder(calls), opts = OpenOptions(cache: cache))
     doAssert c.fromCache and calls[] == @[(getFileSize(bo), getFileSize(bo))]
     c.close()
     doAssertRaises(SegCancelledError):
-      let cancel: Progress = proc (d, t: int64): bool = false
+      let cancel: Progress = proc(d, t: int64): bool =
+        false
       discard openSeismic(bo, progress = cancel, opts = OpenOptions(cache: cache))
 
   block stale_size:
@@ -254,20 +286,28 @@ proc main*() =
     let three = mapsOf(deadEditMap(3))
     let nine = mapsOf(deadEditMap(9))
     # Another map that comes to the same codes for this file.
-    let alike = mapsOf(deadEditMap(4, maker = 79), "(match (manufacturer 77)) (deadTraceEdit 3)")
+    let alike =
+      mapsOf(deadEditMap(4, maker = 79), "(match (manufacturer 77)) (deadTraceEdit 3)")
     let second = mapsOf(deadEditMap(3, maker = 78)) # differs in the second record only
     for (saved, name) in [(none, "none"), (three, "three"), (nine, "nine")]:
       let cache = p & "." & name & ".pidx"
       var f = openSeismic(p, keys = true, opts = OpenOptions(vendors: saved))
       f.saveIndex(cache)
       f.close()
-      for (reg, now) in [(none, "none"), (three, "three"), (nine, "nine"), (alike, "three"),
-          (second, "second")]:
+      for (reg, now) in [
+        (none, "none"),
+        (three, "three"),
+        (nine, "nine"),
+        (alike, "three"),
+        (second, "second"),
+      ]:
         for keys in [true, false]:
-          var g = openSeismic(p, keys = keys, opts = OpenOptions(vendors: reg, cache: cache))
+          var g =
+            openSeismic(p, keys = keys, opts = OpenOptions(vendors: reg, cache: cache))
           let what = "saved under " & name & ", opened under " & now
           doAssert g.fromCache == (name == now), what & ": " & $g.log
-          if name != now: doAssert g.log.has(dcIndexCache, "deadTraceEdit"), $g.log
+          if name != now:
+            doAssert g.log.has(dcIndexCache, "deadTraceEdit"), $g.log
           var h = openSeismic(p, keys = true, opts = OpenOptions(vendors: reg))
           for i in 0 ..< g.len:
             doAssert g.traceKeys([i])[0].status == h.traceKeys(i).status, what
@@ -318,7 +358,8 @@ proc main*() =
   block save_refusals:
     let (p, cache) = fresh("refuse.sgy")
     var f = openSeismic(p, keys = true)
-    doAssertRaises(ValueError): f.saveIndex(p)
+    doAssertRaises(ValueError):
+      f.saveIndex(p)
     # A join that changes no trace leaves the file's own index: it is saved.
     doAssert f.applyGeometry(GeometryTable()) == 0
     f.saveIndex(cache)
@@ -327,21 +368,27 @@ proc main*() =
     t.addReceiver(7, 8, 0, 1234.5, 6789.5)
     (f.mindex.keys[0].rcvLine, f.mindex.keys[0].rcvPoint) = (7.0, 8.0)
     doAssert f.applyGeometry(t, overwrite = true) == 1
-    doAssertRaises(ValueError): f.saveIndex(cache)
+    doAssertRaises(ValueError):
+      f.saveIndex(cache)
     f.close()
-    doAssertRaises(ValueError): f.saveIndex(cache)
+    doAssertRaises(ValueError):
+      f.saveIndex(cache)
     var g = openSeismic(p)
     setLastModificationTime(p, getLastModificationTime(p) + initDuration(seconds = 3))
-    doAssertRaises(ValueError): g.saveIndex(cache)
+    doAssertRaises(ValueError):
+      g.saveIndex(cache)
     g.close()
     writeFile(tmp / "junk.bin", repeat('j', 5000))
     var j = openSeismic(tmp / "junk.bin")
-    doAssertRaises(ValueError): j.saveIndex(tmp / "junk.pidx")
+    doAssertRaises(ValueError):
+      j.saveIndex(tmp / "junk.pidx")
     j.close()
     doAssertRaises(IOError):
       var h = openSeismic(p)
-      try: h.saveIndex(tmp / "no" / "such" / "dir.pidx")
-      finally: h.close()
+      try:
+        h.saveIndex(tmp / "no" / "such" / "dir.pidx")
+      finally:
+        h.close()
     for x in walkDir(tmp):
       doAssert not x.path.endsWith(".tmp"), x.path
 
@@ -349,4 +396,5 @@ proc main*() =
 
   echo "tindexcache: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

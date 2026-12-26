@@ -19,19 +19,20 @@ func terminator(buf: string, first, last: int): int {.inline.} =
   result = last
   if last > first:
     let lf = memchr(addr buf[first], cint('\n'), csize_t(last - first))
-    if lf != nil: result = first + int(cast[uint](lf) - cast[uint](addr buf[first]))
+    if lf != nil:
+      result = first + int(cast[uint](lf) - cast[uint](addr buf[first]))
     if result > first:
       let cr = memchr(addr buf[first], cint('\r'), csize_t(result - first))
-      if cr != nil: result = first + int(cast[uint](cr) - cast[uint](addr buf[first]))
+      if cr != nil:
+        result = first + int(cast[uint](cr) - cast[uint](addr buf[first]))
 
-type LineSpan* = object
-  ## One line as `lineSpans` yields it.
-  lo*, hi*: int     ## The line is `buf[lo .. hi]`; `hi == lo - 1` when it is empty.
-  offset*: int64    ## Byte offset of the line in the stream.
-  index*: int       ## 0-based line number (the pieces of a cut line share it).
-  crlf*: bool       ## The line ended in CR LF.
+type LineSpan* = object ## One line as `lineSpans` yields it.
+  lo*, hi*: int ## The line is `buf[lo .. hi]`; `hi == lo - 1` when it is empty.
+  offset*: int64 ## Byte offset of the line in the stream.
+  index*: int ## 0-based line number (the pieces of a cut line share it).
+  crlf*: bool ## The line ended in CR LF.
   terminated*: bool ## A line terminator followed.
-  cut*: bool        ## Longer than the limit: cut there, the rest is the next line.
+  cut*: bool ## Longer than the limit: cut there, the rest is the next line.
 
 iterator lineSpans*(s: Stream, buf: var string, maxLine: int): LineSpan =
   ## The lines of `s`, from its position to its end, as spans of `buf`. The
@@ -43,28 +44,42 @@ iterator lineSpans*(s: Stream, buf: var string, maxLine: int): LineSpan =
   ## there (`cut`), and what follows is the next span, of the same line:
   ## `index` counts lines, not spans.
   buf.setLen max(ChunkBytes, 4 * maxLine)
-  var n = 0                        # bytes of `buf` that hold data
-  var lineLo = 0                   # where the current line starts
-  var pos = 0                      # scanned so far
-  var base = int64(s.getPosition)  # stream offset of buf[0]
+  var n = 0 # bytes of `buf` that hold data
+  var lineLo = 0 # where the current line starts
+  var pos = 0 # scanned so far
+  var base = int64(s.getPosition) # stream offset of buf[0]
   var eof = false
   var index = 0
   var done = false
   template emit(last: int, isCrlf, isTerminated, isCut: bool) =
-    yield LineSpan(lo: lineLo, hi: last, offset: base + int64(lineLo), index: index,
-      crlf: isCrlf, terminated: isTerminated, cut: isCut)
-    if not isCut: inc index # a cut piece is not a line of its own
+    yield LineSpan(
+      lo: lineLo,
+      hi: last,
+      offset: base + int64(lineLo),
+      index: index,
+      crlf: isCrlf,
+      terminated: isTerminated,
+      cut: isCut,
+    )
+    if not isCut:
+      inc index
+      # a cut piece is not a line of its own
+
   template refill() =
     # Keeps the unfinished line, at the front, and reads on behind it.
     if lineLo > 0:
-      if n > lineLo: moveMem(addr buf[0], addr buf[lineLo], n - lineLo)
+      if n > lineLo:
+        moveMem(addr buf[0], addr buf[lineLo], n - lineLo)
       base += int64(lineLo)
       pos -= lineLo
       n -= lineLo
       lineLo = 0
     let got = s.readData(addr buf[n], buf.len - n)
-    if got <= 0: eof = true
-    else: n += got
+    if got <= 0:
+      eof = true
+    else:
+      n += got
+
   while not done:
     pos = terminator(buf, pos, min(n, lineLo + maxLine))
     if pos - lineLo >= maxLine:
@@ -84,7 +99,8 @@ iterator lineSpans*(s: Stream, buf: var string, maxLine: int): LineSpan =
       else:
         refill() # the byte after the CR decides
     elif eof:
-      if n > lineLo: emit(n - 1, false, false, false)
+      if n > lineLo:
+        emit(n - 1, false, false, false)
       done = true
     else:
       refill()

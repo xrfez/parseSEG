@@ -13,7 +13,7 @@ proc main*() =
     for i in 0 ..< t.size:
       p[i] = float32(i)
     doAssert t[1, 2] == 6'f32, "row-major [traces, samples] layout"
-    let rows = t[1..2, _]
+    let rows = t[1 .. 2, _]
     doAssert rows.shape[0] == 2
     doAssert rows[0, 0] == 4'f32, "slicing a trace range shares the buffer"
 
@@ -23,4 +23,5 @@ proc main*() =
     p[9] = 1.5
     doAssert d[1, 4] == 1.5
 
-when isMainModule: main()
+when isMainModule:
+  main()

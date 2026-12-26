@@ -20,13 +20,11 @@ type
     field*: string
     error*: string ## Empty when the block was found.
 
-  FieldRead* = object
-    ## A field read from the map (`readField`), or why not.
+  FieldRead* = object ## A field read from the map (`readField`), or why not.
     value*: FieldValue
     error*: string ## Empty when the value was read.
 
-  RawBlock = object
-    ## The (fieldless) header type of `hbRaw`.
+  RawBlock = object ## The (fieldless) header type of `hbRaw`.
 
 template withBlockType*(k: HeaderBlock, body: untyped) =
   ## Runs `body` with `BlockT` (the header type) and
@@ -159,30 +157,55 @@ proc traceBlock(ix: TraceIndex, trace: int, blockName: string, b: var FieldRef) 
     elif e.headerBytes == 0:
       b.error = "the trace has no valid Trace Descriptor Block"
     else:
-      b.blk = BlockRef(kind: hbSeg2Trace, offset: e.offset, size: int(e.headerBytes),
-        order: ix.seg2.order, name: blockName)
+      b.blk = BlockRef(
+        kind: hbSeg2Trace,
+        offset: e.offset,
+        size: int(e.headerBytes),
+        order: ix.seg2.order,
+        name: blockName,
+      )
     return
   case blockName
   of "trace":
-    b.blk = if ix.kind == skSegy:
-        BlockRef(kind: hbSegyTrace, offset: e.offset, size: TraceHeaderSize,
-          order: ix.segy.byteOrder, name: blockName)
+    b.blk =
+      if ix.kind == skSegy:
+        BlockRef(
+          kind: hbSegyTrace,
+          offset: e.offset,
+          size: TraceHeaderSize,
+          order: ix.segy.byteOrder,
+          name: blockName,
+        )
       else:
-        BlockRef(kind: hbSegdTrace, offset: e.offset, size: SegdTraceHeaderSize, order: boBig,
-          name: blockName)
+        BlockRef(
+          kind: hbSegdTrace,
+          offset: e.offset,
+          size: SegdTraceHeaderSize,
+          order: boBig,
+          name: blockName,
+        )
   of "ext1":
     if ix.kind == skSegy:
       if int(e.headerBytes) < 2 * TraceHeaderSize:
         b.error = "the trace has no Trace Header Extension 1"
       else:
-        b.blk = BlockRef(kind: hbSegyExt1, offset: e.offset + TraceHeaderSize,
-          size: TraceHeaderSize, order: ix.segy.byteOrder, name: blockName)
+        b.blk = BlockRef(
+          kind: hbSegyExt1,
+          offset: e.offset + TraceHeaderSize,
+          size: TraceHeaderSize,
+          order: ix.segy.byteOrder,
+          name: blockName,
+        )
     elif int(e.headerBytes) < SegdTraceHeaderSize + SegdBlockSize:
       b.error = "the trace has no Trace Header Extension #1"
     else:
-      b.blk = BlockRef(kind: if ix.segdRecords[e.record].isRev3: hbSegdExt1Rev3 else: hbSegdExt1,
-        offset: e.offset + SegdTraceHeaderSize, size: SegdBlockSize, order: boBig,
-        name: blockName)
+      b.blk = BlockRef(
+        kind: if ix.segdRecords[e.record].isRev3: hbSegdExt1Rev3 else: hbSegdExt1,
+        offset: e.offset + SegdTraceHeaderSize,
+        size: SegdBlockSize,
+        order: boBig,
+        name: blockName,
+      )
   else:
     b.error = "trace blocks are trace and ext1"
 
@@ -193,13 +216,23 @@ proc fileBlock(ix: TraceIndex, blockName: string, b: var FieldRef) =
       b.error = "the SEG-2 file-level block is file (file.<field or KEYWORD>)"
     else:
       # The fixed part and the pointers; the strings follow (see `seg2Strings`).
-      b.blk = BlockRef(kind: hbSeg2File, offset: 0,
-        size: Seg2FixedSize + int(ix.seg2.pointerBytes), order: ix.seg2.order, name: blockName)
+      b.blk = BlockRef(
+        kind: hbSeg2File,
+        offset: 0,
+        size: Seg2FixedSize + int(ix.seg2.pointerBytes),
+        order: ix.seg2.order,
+        name: blockName,
+      )
   elif ix.kind != skSegy or blockName != "binary":
     b.error = "the file-level block is the SEG-Y binary header (binary.<field>)"
   else:
-    b.blk = BlockRef(kind: hbSegyBinary, offset: int64(ix.segy.tapeLabel.len + TextHeaderSize),
-      size: BinaryHeaderSize, order: ix.segy.byteOrder, name: blockName)
+    b.blk = BlockRef(
+      kind: hbSegyBinary,
+      offset: int64(ix.segy.tapeLabel.len + TextHeaderSize),
+      size: BinaryHeaderSize,
+      order: ix.segy.byteOrder,
+      name: blockName,
+    )
 
 proc recordBlock(ix: TraceIndex, record: int, blockName: string, b: var FieldRef) =
   # Block `gh1`, or for Rev 1/2 `gh<N>` (N >= 3, a source header), of a SEG-D
@@ -207,32 +240,50 @@ proc recordBlock(ix: TraceIndex, record: int, blockName: string, b: var FieldRef
   if ix.kind != skSegd or record notin 0 ..< ix.segdRecords.len:
     b.error = "no SEG-D record " & $record
     return
-  template rec: untyped = ix.segdRecords[record]
+  template rec(): untyped =
+    ix.segdRecords[record]
+
   if blockName == "gh1":
-    b.blk = BlockRef(kind: hbSegdGh1, offset: rec.offset, size: SegdBlockSize, order: boBig,
-      name: blockName)
-  elif blockName.len in 3..6 and blockName.startsWith("gh") and
-      blockName[2..^1].allCharsInSet(Digits) and blockName[2] != '0':
-    let n = parseInt(blockName[2..^1])
+    b.blk = BlockRef(
+      kind: hbSegdGh1,
+      offset: rec.offset,
+      size: SegdBlockSize,
+      order: boBig,
+      name: blockName,
+    )
+  elif blockName.len in 3 .. 6 and blockName.startsWith("gh") and
+      blockName[2 ..^ 1].allCharsInSet(Digits) and blockName[2] != '0':
+    let n = parseInt(blockName[2 ..^ 1])
     if rec.isRev3 or rec.gh2.isNone:
-      b.error = "only Rev 1/2 records have source blocks gh3, gh4, ... (Rev 3 general " &
+      b.error =
+        "only Rev 1/2 records have source blocks gh3, gh4, ... (Rev 3 general " &
         "header blocks after GH#1 are not supported by name yet)"
     elif n < 3 or n - 3 >= rec.sourceHeaders.len:
       b.error = "the record has no general header #" & $n & " source block"
     else:
-      b.blk = BlockRef(kind: hbSegdGhN, offset: rec.offset + int64(SegdBlockSize) * int64(n - 1),
-        size: SegdBlockSize, order: boBig, name: blockName, sourceIndex: n - 3)
+      b.blk = BlockRef(
+        kind: hbSegdGhN,
+        offset: rec.offset + int64(SegdBlockSize) * int64(n - 1),
+        size: SegdBlockSize,
+        order: boBig,
+        name: blockName,
+        sourceIndex: n - 3,
+      )
   else:
     b.error = "SEG-D record blocks are gh1 and gh3, gh4, ..."
 
-proc locateBlock*(ix: TraceIndex, scope: HeaderScope, index: int,
-    blockName: string): FieldRef =
+proc locateBlock*(
+    ix: TraceIndex, scope: HeaderScope, index: int, blockName: string
+): FieldRef =
   ## Block `blockName` of the file, of record `index` or of
   ## trace `index`; `error` says why there is none.
   case scope
-  of hsFile: ix.fileBlock(blockName, result)
-  of hsRecord: ix.recordBlock(index, blockName, result)
-  of hsTrace: ix.traceBlock(index, blockName, result)
+  of hsFile:
+    ix.fileBlock(blockName, result)
+  of hsRecord:
+    ix.recordBlock(index, blockName, result)
+  of hsTrace:
+    ix.traceBlock(index, blockName, result)
 
 proc locate*(ix: TraceIndex, scope: HeaderScope, index: int, name: string): FieldRef =
   ## The block and field of `<block>.<field>` in `scope`
@@ -250,14 +301,20 @@ proc fieldValueOf*[F](f: F): Option[FieldValue] =
   ## A decoded layout field's value; none for raw byte arrays.
   when f is SomeInteger:
     when f is uint64:
-      some(if f > uint64(high(int64)): toFieldValue(float64(f)) else: toFieldValue(int64(f)))
+      some(
+        if f > uint64(high(int64)):
+          toFieldValue(float64(f))
+        else:
+          toFieldValue(int64(f))
+      )
     else:
       some(toFieldValue(int64(f)))
   elif f is SomeFloat:
     some(toFieldValue(float64(f)))
   elif f is array and typeof(f[0]) is char:
     var s = newString(f.len)
-    for k, c in f: s[k] = c
+    for k, c in f:
+      s[k] = c
     some(toFieldValue(s))
   else:
     none(FieldValue)
@@ -267,46 +324,66 @@ proc layoutField*[T](h: T, name: string): Option[FieldValue] =
   ## has no such field (raw byte fields included).
   for n, f in fieldPairs(h):
     when isLayoutField(f):
-      if n == name: return fieldValueOf(f)
+      if n == name:
+        return fieldValueOf(f)
   none(FieldValue)
 
 proc checkBlock(f: SeismicFile, b: BlockRef): string =
   # Why the located block cannot be read; empty when it can.
-  if f.unsafeMemory == nil: "the file is closed"
-  elif b.offset < 0 or b.offset + b.size > f.mappedSize: "the header lies outside the file"
-  else: ""
+  if f.unsafeMemory == nil:
+    "the file is closed"
+  elif b.offset < 0 or b.offset + b.size > f.mappedSize:
+    "the header lies outside the file"
+  else:
+    ""
 
 proc blockStrings*(f: SeismicFile, b: BlockRef): seq[Seg2String] =
   ## The keyword strings of a located SEG-2 block (checked by `checkBlock`).
-  if b.kind == hbSeg2File: result = f.index.seg2.strings
+  if b.kind == hbSeg2File:
+    result = f.index.seg2.strings
   else:
     let a = int(b.offset)
     f.withHeld(b.offset, b.offset + b.size):
-      result = blockStrings(f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1),
-        a + Seg2FixedSize, a + b.size, f.index.seg2)
+      result = blockStrings(
+        f.unsafeMemory.toOpenArray(0, int(f.mappedSize) - 1),
+        a + Seg2FixedSize,
+        a + b.size,
+        f.index.seg2,
+      )
 
-proc readField(f: SeismicFile, b: BlockRef, field: string, bytes: openArray[byte],
-    fromMap: bool): FieldRead =
+proc readField(
+    f: SeismicFile, b: BlockRef, field: string, bytes: openArray[byte], fromMap: bool
+): FieldRead =
   let err = f.checkBlock(b)
-  if err.len > 0: return FieldRead(error: err)
+  if err.len > 0:
+    return FieldRead(error: err)
   let a = int(b.offset)
   var v = none(FieldValue)
   withBlockType(b.kind):
     var h: BlockT
     if fromMap:
       f.withHeld(b.offset, b.offset + b.size):
-        decodeFields(h, f.unsafeMemory.toOpenArray(a, a + b.size - 1), firstByte, b.order)
-    else: decodeFields(h, bytes, firstByte, b.order)
+        decodeFields(
+          h, f.unsafeMemory.toOpenArray(a, a + b.size - 1), firstByte, b.order
+        )
+    else:
+      decodeFields(h, bytes, firstByte, b.order)
     v = layoutField(h, field)
   if v.isNone and b.kind in {hbSeg2File, hbSeg2Trace}:
     let strs = f.blockStrings(b)
     let i = strs.find(field)
-    if i >= 0: v = some(toFieldValue(strs[i].value))
+    if i >= 0:
+      v = some(toFieldValue(strs[i].value))
     else:
-      return FieldRead(error: "is neither a fixed field of the " & $b.kind &
-        " block nor a keyword string it holds")
-  if v.isSome: FieldRead(value: v.get)
-  else: FieldRead(error: "is not a field of " & $b.kind)
+      return FieldRead(
+        error:
+          "is neither a fixed field of the " & $b.kind &
+          " block nor a keyword string it holds"
+      )
+  if v.isSome:
+    FieldRead(value: v.get)
+  else:
+    FieldRead(error: "is not a field of " & $b.kind)
 
 proc readField*(f: SeismicFile, b: BlockRef, field: string): FieldRead =
   ## Reads `field` of the located block from the mapped bytes;
@@ -314,13 +391,17 @@ proc readField*(f: SeismicFile, b: BlockRef, field: string): FieldRead =
   ## as fields.
   f.readField(b, field, [], fromMap = true)
 
-proc readField*(f: SeismicFile, b: BlockRef, field: string, bytes: openArray[byte]): FieldRead =
+proc readField*(
+    f: SeismicFile, b: BlockRef, field: string, bytes: openArray[byte]
+): FieldRead =
   ## As above, decoding the block from `bytes` (its `b.size`
   ## bytes as edited so far, `HeaderEditor`) instead of the map; SEG-2 keyword
   ## strings still come from the map.
   f.readField(b, field, bytes, fromMap = false)
 
-proc readFields*(f: SeismicFile, b: BlockRef, values: var seq[Option[FieldValue]]): string =
+proc readFields*(
+    f: SeismicFile, b: BlockRef, values: var seq[Option[FieldValue]]
+): string =
   ## Decodes the located block once: `values` gets the value of
   ## each of `fieldNames(b.kind)`, in that order (none where `readField` would
   ## fail). Returns why the block cannot be read (`values` is then empty), or "".
@@ -334,29 +415,37 @@ proc readFields*(f: SeismicFile, b: BlockRef, values: var seq[Option[FieldValue]
       f.withHeld(b.offset, b.offset + b.size):
         decodeFields(h, mem.toOpenArray(a, a + b.size - 1), firstByte, b.order)
       for x in fields(h):
-        when isNamedField(x): values.add fieldValueOf(x)
+        when isNamedField(x):
+          values.add fieldValueOf(x)
 
 # ---------------------------------------------------------------- setting --
 
 const
-  segyBinaryStructural = ["samplesPerTrace", "formatCode", "extSamplesPerTrace",
-    "byteOrderMarker", "segyMajor", "segyMinor", "fixedLengthTraces", "numExtTextHeaders",
-    "maxAddlTraceHeaders", "numTraces", "firstTraceOffset", "numTrailerRecords"]
+  segyBinaryStructural = [
+    "samplesPerTrace", "formatCode", "extSamplesPerTrace", "byteOrderMarker",
+    "segyMajor", "segyMinor", "fixedLengthTraces", "numExtTextHeaders",
+    "maxAddlTraceHeaders", "numTraces", "firstTraceOffset", "numTrailerRecords",
+  ]
   segyTraceStructural = ["numSamples"]
-  segyExt1Structural = ["numAddlTraceHeaders", "extNumSamples", "lastTraceFlag", "headerName"]
-  segdTraceStructural = ["scanTypeNumber", "channelSetNumber", "extChannelSetNumber",
-    "traceHeaderExtensions"]
+  segyExt1Structural =
+    ["numAddlTraceHeaders", "extNumSamples", "lastTraceFlag", "headerName"]
+  segdTraceStructural = [
+    "scanTypeNumber", "channelSetNumber", "extChannelSetNumber", "traceHeaderExtensions"
+  ]
   segdExt1Structural = ["samplesPerTrace", "numSamples", "blockType"]
-  segdGh1Structural = ["formatCode", "additionalGhBlocks", "baseScanInterval16", "recordLength",
-    "scanTypesPerRecord", "channelSetsPerScanType", "skewBlocks", "extendedHeaderBlocks",
-    "externalHeaderBlocks"]
+  segdGh1Structural = [
+    "formatCode", "additionalGhBlocks", "baseScanInterval16", "recordLength",
+    "scanTypesPerRecord", "channelSetsPerScanType", "skewBlocks",
+    "extendedHeaderBlocks", "externalHeaderBlocks",
+  ]
   segdGhNStructural = ["blockNumber"]
 
 proc assign[F](f: var F, v: FieldValue, err: var string): bool =
   when F is SomeInteger:
     var i: int64
     case v.kind
-    of fvInt: i = v.intVal
+    of fvInt:
+      i = v.intVal
     of fvFloat:
       if not (v.floatVal == trunc(v.floatVal) and abs(v.floatVal) < 9.2e18):
         err = $v & " is not an integer"
@@ -378,8 +467,10 @@ proc assign[F](f: var F, v: FieldValue, err: var string): bool =
   elif F is SomeFloat:
     var x: float64
     case v.kind
-    of fvInt: x = float64(v.intVal)
-    of fvFloat: x = v.floatVal
+    of fvInt:
+      x = float64(v.intVal)
+    of fvFloat:
+      x = v.floatVal
     of fvText:
       err = "expects a number"
       return false
@@ -394,7 +485,8 @@ proc assign[F](f: var F, v: FieldValue, err: var string): bool =
     if v.kind != fvText or v.text.len > f.len:
       err = "expects text of at most " & $f.len & " characters"
       return false
-    for k in 0..<f.len: f[k] = (if k < v.text.len: v.text[k] else: ' ')
+    for k in 0 ..< f.len:
+      f[k] = (if k < v.text.len: v.text[k] else: ' ')
     true
   else:
     err = "raw bytes cannot be edited as a field"
@@ -417,14 +509,23 @@ func structural*(k: HeaderBlock): seq[string] =
   ## The fields of block kind `k` that size the file's structure: an edit or
   ## an override of them is refused.
   case k
-  of hbSegyBinary: @segyBinaryStructural
-  of hbSegyTrace: @segyTraceStructural
-  of hbSegyExt1: @segyExt1Structural
-  of hbSegdTrace: @segdTraceStructural
-  of hbSegdExt1, hbSegdExt1Rev3: @segdExt1Structural
-  of hbSegdGh1: @segdGh1Structural
-  of hbSegdGhN: @segdGhNStructural
-  of hbSegdTimestamp: @["blockType"]
-  of hbSeg2File, hbSeg2Trace: @[] # every SEG-2 edit is refused (`editBlock`)
-  else: @[] # not reachable by name (listings only)
-
+  of hbSegyBinary:
+    @segyBinaryStructural
+  of hbSegyTrace:
+    @segyTraceStructural
+  of hbSegyExt1:
+    @segyExt1Structural
+  of hbSegdTrace:
+    @segdTraceStructural
+  of hbSegdExt1, hbSegdExt1Rev3:
+    @segdExt1Structural
+  of hbSegdGh1:
+    @segdGh1Structural
+  of hbSegdGhN:
+    @segdGhNStructural
+  of hbSegdTimestamp:
+    @["blockType"]
+  of hbSeg2File, hbSeg2Trace:
+    @[] # every SEG-2 edit is refused (`editBlock`)
+  else:
+    @[] # not reachable by name (listings only)

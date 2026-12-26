@@ -8,7 +8,8 @@ proc main*() =
   ## Checks that inputFiles selects seismic files in directory walk order.
   block mixedFiles:
     let dir = scratchDir("parseseg_tinputfiles")
-    defer: removeDir(dir)
+    defer:
+      removeDir(dir)
     var demos: seq[string] = @[]
     for source in walkFiles(demoDir() / "*"):
       let path = dir / source.extractFilename
@@ -20,11 +21,13 @@ proc main*() =
     writeFile(dir / "notes.sgy", "notes\n")
 
     let expected = toSeq(walkFiles(dir / "*")).filterIt(it in demos)
-    doAssert inputFiles(dir) == expected, "only the four demo files should remain in walk order"
+    doAssert inputFiles(dir) == expected,
+      "only the four demo files should remain in walk order"
 
   block namedSample:
     let dir = scratchDir("parseseg_tinputfiles_sample")
-    defer: removeDir(dir)
+    defer:
+      removeDir(dir)
     let path = dir / sampleNames[0]
     writeFile(path, "notes\n")
     doAssert inputFiles(dir) == @[path],

@@ -18,9 +18,11 @@ import ./utils/testutils
 import parseSEG/io/memsink
 from parseSEG/model/traceindex import unsafeMemory, mappedSize
 
-proc bytesOf(path: string): seq[byte] = readFile(path).toBytes
+proc bytesOf(path: string): seq[byte] =
+  readFile(path).toBytes
 
-proc same(a, b: float64): bool = (a.isNaN and b.isNaN) or a == b
+proc same(a, b: float64): bool =
+  (a.isNaN and b.isNaN) or a == b
 
 template expect(part: string, body: untyped) =
   try:
@@ -45,8 +47,16 @@ proc shots(n: int, varying = false, gather = false): seq[Shot] =
     k.intervalUs = 2000
     # A shot record has one source, a receiver gather one receiver.
     let rec = float64(1 + i div 2)
-    let src = if gather: float64(i) else: rec
-    let rcv = if gather: rec else: float64(i)
+    let src =
+      if gather:
+        float64(i)
+      else:
+        rec
+    let rcv =
+      if gather:
+        rec
+      else:
+        float64(i)
     k.srcLine = 1
     k.srcPoint = 100.5 + src
     k.srcIndex = 1
@@ -58,29 +68,55 @@ proc shots(n: int, varying = false, gather = false): seq[Shot] =
     k.rcvX = 501_000 + 25 * rcv
     k.rcvY = 6_001_000
     k.status = tsLive
-    var s = Shot(keys: k, row: newSeq[float32](if varying: 8 + i * 4 else: 16))
-    for j in 0 ..< s.row.len: s.row[j] = float32(r.rand(2.0) - 1.0)
+    var s = Shot(
+      keys: k,
+      row: newSeq[float32](
+        if varying:
+          8 + i * 4
+        else:
+          16
+      ),
+    )
+    for j in 0 ..< s.row.len:
+      s.row[j] = float32(r.rand(2.0) - 1.0)
     result.add s
 
 proc writeAll(w: var SeismicWriter, ss: openArray[Shot]) =
-  for s in ss: w.writeTrace(s.keys, s.row)
+  for s in ss:
+    w.writeTrace(s.keys, s.row)
 
-proc segyOptions(major, minor: int, order: ByteOrder, fmt: SegyTargetFormat): SegyOutputOptions =
-  SegyOutputOptions(revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
-    byteOrder: order, format: fmt, text: @["IN MEMORY", "LINE 3"], traceSorting: 1,
-    measurementSystem: 1)
+proc segyOptions(
+    major, minor: int, order: ByteOrder, fmt: SegyTargetFormat
+): SegyOutputOptions =
+  SegyOutputOptions(
+    revision: SegyRevision(major: uint8(major), minor: uint8(minor)),
+    byteOrder: order,
+    format: fmt,
+    text: @["IN MEMORY", "LINE 3"],
+    traceSorting: 1,
+    measurementSystem: 1,
+  )
 
 proc segdOptions(minor: int, fmt: SegdSampleFormat, gather = false): SegdOutputOptions =
-  SegdOutputOptions(revision: SegdRevision(major: 3, minor: uint8(minor)), format: fmt,
-    sampleIntervalUs: 2000, numSamples: 16, time: 1_709_273_228.0, receiverGather: gather)
+  SegdOutputOptions(
+    revision: SegdRevision(major: 3, minor: uint8(minor)),
+    format: fmt,
+    sampleIntervalUs: 2000,
+    numSamples: 16,
+    time: 1_709_273_228.0,
+    receiverGather: gather,
+  )
 
 proc identical(a: seq[byte], path: string, what: string) =
   let b = bytesOf(path)
-  doAssert a.len == b.len, what & ": " & $a.len & " bytes in memory, " & $b.len & " on disk"
+  doAssert a.len == b.len,
+    what & ": " & $a.len & " bytes in memory, " & $b.len & " on disk"
   for i in 0 ..< a.len:
     doAssert a[i] == b[i], what & ": byte " & $i & " differs"
 
-proc segyBoth(tmp: string, o: SegyOutputOptions, ss: openArray[Shot], what: string): seq[byte] =
+proc segyBoth(
+    tmp: string, o: SegyOutputOptions, ss: openArray[Shot], what: string
+): seq[byte] =
   var d = openSeismicWriter(tmp / "d.sgy", o)
   d.writeAll ss
   discard d.close()
@@ -91,7 +127,9 @@ proc segyBoth(tmp: string, o: SegyOutputOptions, ss: openArray[Shot], what: stri
   result = m.finishBytes()
   identical(result, tmp / "d.sgy", what)
 
-proc segdBoth(tmp: string, o: SegdOutputOptions, ss: openArray[Shot], what: string): seq[byte] =
+proc segdBoth(
+    tmp: string, o: SegdOutputOptions, ss: openArray[Shot], what: string
+): seq[byte] =
   var d = openSeismicWriter(tmp / "d.sgd", o)
   d.writeAll ss
   discard d.close()
@@ -128,8 +166,9 @@ proc roundTrip(b: sink seq[byte], ss: openArray[Shot], segd: bool) =
     let k = f.traceKeys(i)
     doAssert k.intervalUs == s.keys.intervalUs
     doAssert same(k.rcvX, s.keys.rcvX) and same(k.srcX, s.keys.srcX), $i
-    let y = f.readTraces(i..i)
-    for j in 0 ..< s.row.len: doAssert y[0, j] == s.row[j]
+    let y = f.readTraces(i .. i)
+    for j in 0 ..< s.row.len:
+      doAssert y[0, j] == s.row[j]
   f.close()
 
 # -------------------------------------------------------- same answers --
@@ -138,31 +177,42 @@ proc samplesText(t: Tensor[float32]): string =
   # The shape and every sample's bits. `$` of a tensor lays out a table: under
   # AddressSanitizer that took over 20 minutes for one demo file.
   result = $t.shape & " "
-  for v in t: result.add toHex(cast[uint32](v))
+  for v in t:
+    result.add toHex(cast[uint32](v))
 
 proc digest(f: SeismicFile): string =
   # Everything the viewer reads from an open file, as one text.
   result.add $f.len & " " & $f.kind & " " & $f.recordCount & " " & $f.maxSamples & "\n"
   result.add $f.log & "\n"
-  for e in f.index.entries: result.add $e & "\n"
-  if f.kind == skSegy: result.add f.textHeader & "\n" & $f.extendedTextHeaders & "\n"
+  for e in f.index.entries:
+    result.add $e & "\n"
+  if f.kind == skSegy:
+    result.add f.textHeader & "\n" & $f.extendedTextHeaders & "\n"
   result.add $f.summary & "\n" & $f.channelSets & "\n" & $f.crsText & "\n"
   result.add $f.gathers & "\n"
   if f.kind != skSeg2:
-    for r in 0 ..< f.recordCount: result.add $f.recordHeaders(r) & "\n"
+    for r in 0 ..< f.recordCount:
+      result.add $f.recordHeaders(r) & "\n"
     result.add $f.fileHeaders & "\n"
   var log: DiagLog
   let n = min(f.len, 50)
   for i in 0 ..< n:
-    result.add $f.traceKeys(i) & " " & $f.startTimeMs(i) & " " & $f.traceOrientation(i) & "\n"
-    if f.kind != skSeg2: result.add $f.traceHeaders(i) & "\n"
-    if f.kind == skSeg2: result.add $f.seg2Trace(i) & "\n"
+    result.add $f.traceKeys(i) & " " & $f.startTimeMs(i) & " " & $f.traceOrientation(i) &
+      "\n"
+    if f.kind != skSeg2:
+      result.add $f.traceHeaders(i) & "\n"
+    if f.kind == skSeg2:
+      result.add $f.seg2Trace(i) & "\n"
   if f.len > 0:
     result.add $f.traceStatics(0 ..< n) & "\n"
-    let column = case f.kind
-      of skSegy: "trace.sourceX"
-      of skSeg2: "trace.CHANNEL_NUMBER"
-      else: "trace." & fieldNames(hbSegdTrace)[1]
+    let column =
+      case f.kind
+      of skSegy:
+        "trace.sourceX"
+      of skSeg2:
+        "trace.CHANNEL_NUMBER"
+      else:
+        "trace." & fieldNames(hbSegdTrace)[1]
     result.add $f.sortTraces([column]) & "\n"
     result.add $f.traceFieldColumn(column, 0 ..< n) & "\n"
   let x = f.readTraces(0 ..< f.len, log)
@@ -170,20 +220,24 @@ proc digest(f: SeismicFile): string =
   let sel = @[f.len - 1, 0, min(1, f.len - 1)]
   result.add f.readTraces(sel, log).samplesText & "\n"
   result.add f.readTraces(0 ..< f.len, 2 .. 9, log).samplesText & "\n"
-  result.add $f.copyBytes(0, 64) & " " & $f.copyBytes(int64(f.mappedSize) - 10, 10) & "\n"
+  result.add $f.copyBytes(0, 64) & " " & $f.copyBytes(int64(f.mappedSize) - 10, 10) &
+    "\n"
   # Prefetch.
   var p = newPrefetcher[float32](f, 0 ..< f.len, 3)
-  for c in p.chunks: result.add c.samples.samplesText & "\n"
+  for c in p.chunks:
+    result.add c.samples.samplesText & "\n"
   discard p.close()
 
 proc sameAnswers(path: string, tmp: string) =
   var d = openSeismic(path, keys = true)
   var m = openSeismicBytes(bytesOf(path), path, keys = true)
   doAssert not d.inMemory and m.inMemory
-  doAssert m.access == faMapped and not m.cutShort and not m.readFailed and not m.fromCache
+  doAssert m.access == faMapped and not m.cutShort and not m.readFailed and
+    not m.fromCache
   let a = digest(d)
   let b = digest(m)
-  doAssert a == b, path & ": a file in memory answers differently from the same file on disk"
+  doAssert a == b,
+    path & ": a file in memory answers differently from the same file on disk"
   # Without keys, with every verify mode.
   var m2 = openSeismicBytes(bytesOf(path), "x", opts = OpenOptions(verify: vfFull))
   var d2 = openSeismic(path, opts = OpenOptions(verify: vfFull))
@@ -217,7 +271,8 @@ proc work(j: ptr Job) {.thread.} =
     discard p[].readTracesInto(a ..< a + 4, t, log)
     {.cast(gcsafe).}:
       p[].traceKeysInto(a ..< a + 4, keys)
-      if keys[0].rcvX != 501_000 + 25 * float64(a): j.bad = true
+      if keys[0].rcvX != 501_000 + 25 * float64(a):
+        j.bad = true
     j.sum += float64(t[0, 0])
 
 # ---------------------------------------------------------------- main --
@@ -233,8 +288,7 @@ proc main*() =
           discard segyBoth(tmp, o, shots(7, varying), $o.revision & " " & $fmt)
       if major == 2:
         for order in [boLittle, boPairSwapped]:
-          discard segyBoth(tmp, segyOptions(major, minor, order, st5), shots(5),
-            $order)
+          discard segyBoth(tmp, segyOptions(major, minor, order, st5), shots(5), $order)
     # More than 65535 samples need Rev 2's extended count in the binary header.
     var big = shots(2)
     big[1].row = newSeq[float32](70_000)
@@ -242,11 +296,16 @@ proc main*() =
 
   block segd_bytes_equal_files:
     for minor in [0, 1]:
-      for fmt in [sd8058, sd8036, sd8038, sd8048, sd8080, sd8022, sd8024, sd8015, sd8042,
-          sd8044]:
+      for fmt in [
+        sd8058, sd8036, sd8038, sd8048, sd8080, sd8022, sd8024, sd8015, sd8042, sd8044
+      ]:
         for gather in [false, true]:
-          discard segdBoth(tmp, segdOptions(minor, fmt, gather), shots(7, gather = gather),
-            "3." & $minor & " " & $fmt & " " & $gather)
+          discard segdBoth(
+            tmp,
+            segdOptions(minor, fmt, gather),
+            shots(7, gather = gather),
+            "3." & $minor & " " & $fmt & " " & $gather,
+          )
     for fmt in [sd9058, sd9036, sd9038, sd9080]:
       discard segdBoth(tmp, segdOptions(1, fmt), shots(6), "3.1 " & $fmt)
 
@@ -313,12 +372,15 @@ proc main*() =
     var b = bytesOf(demoDir() / "survey.sgy")
     var f = openSeismicBytes(b, "mem.sgy")
     doAssert b.len > 0 # used again below: the open got a copy, not the caller's buffer
-    expect("lives in memory"): f.saveIndex(tmp / "x.idx")
-    expect("lives in memory"): discard openEditor(f)
+    expect("lives in memory"):
+      f.saveIndex(tmp / "x.idx")
+    expect("lives in memory"):
+      discard openEditor(f)
     # Before any disk access: a journal path that is a real file is not looked at.
     writeFile(tmp / "real.sgy", "x")
     var f2 = openSeismicBytes(b, tmp / "real.sgy")
-    expect("lives in memory"): discard openEditor(f2, journalPath = tmp / "real.sgy")
+    expect("lives in memory"):
+      discard openEditor(f2, journalPath = tmp / "real.sgy")
     doAssert not fileExists(tmp / "real.sgy.edits.nif")
     doAssert not fileExists(tmp / "x.idx")
     # An index cache is not read: the walk is made, and says why.
@@ -332,22 +394,30 @@ proc main*() =
     discard w.close()
     # SEG-2 is not written to memory; a closed writer, the wrong finish.
     var l2 = openSeismic(demoDir() / "line.sg2")
-    expect("SEG-2 cannot be written to memory"): discard openSeismicWriterBytes(l2)
+    expect("SEG-2 cannot be written to memory"):
+      discard openSeismicWriterBytes(l2)
     var wf2 = openSeismicWriter(tmp / "wf2.sgy", SegyOutputOptions())
     wf2.writeTrace(shots(1)[0].keys, shots(1)[0].row)
-    expect("with close"): discard wf2.finishBytes()
+    expect("with close"):
+      discard wf2.finishBytes()
     discard wf2.close()
     var wm = openSeismicWriterBytes(SegyOutputOptions())
-    expect("with finishBytes"): discard wm.close()
+    expect("with finishBytes"):
+      discard wm.close()
     wm.writeTrace(shots(1)[0].keys, shots(1)[0].row)
     discard wm.finishBytes()
-    expect("closed"): discard wm.finishBytes()
+    expect("closed"):
+      discard wm.finishBytes()
     # The file writer's own refusals stand.
-    expect("38 lines"): discard openSeismicWriterBytes(SegyOutputOptions(text: newSeq[string](39)))
-    expect("Rev 2"): discard openSeismicWriterBytes(SegyOutputOptions(
-      revision: SegyRevision(major: 1), byteOrder: boLittle))
+    expect("38 lines"):
+      discard openSeismicWriterBytes(SegyOutputOptions(text: newSeq[string](39)))
+    expect("Rev 2"):
+      discard openSeismicWriterBytes(
+        SegyOutputOptions(revision: SegyRevision(major: 1), byteOrder: boLittle)
+      )
     var nw = openSeismicWriterBytes(segdOptions(0, sd8058))
-    expect("no traces"): discard nw.finishBytes()
+    expect("no traces"):
+      discard nw.finishBytes()
 
   block many_threads:
     let ss = shots(40)
@@ -359,7 +429,8 @@ proc main*() =
     for i in 0 ..< th.len:
       jobs[i].f = addr f
       createThread(th[i], work, addr jobs[i])
-    for i in 0 ..< th.len: joinThread(th[i])
+    for i in 0 ..< th.len:
+      joinThread(th[i])
     for i in 0 ..< th.len:
       doAssert not jobs[i].bad
       doAssert jobs[i].sum == jobs[0].sum
@@ -367,7 +438,8 @@ proc main*() =
     var p = newPrefetcher[float32](f, 0 ..< f.len, 8)
     f.close()
     var n = 0
-    for c in p.chunks: n += c.count
+    for c in p.chunks:
+      n += c.count
     doAssert n == ss.len
     discard p.close()
 
@@ -377,18 +449,26 @@ proc main*() =
     let sink = openMemSink("p")
     sink.writeRecord([byte 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
     sink.patch(8, [byte 0, 0])
-    doAssertRaises(IndexDefect): sink.patch(9, [byte 0, 0])
-    doAssertRaises(IndexDefect): sink.patch(high(int), [byte 0])
-    doAssertRaises(IndexDefect): sink.patch(high(int) - 1, [byte 0, 0, 0])
-    doAssertRaises(IndexDefect): sink.patch(-1, [byte 0])
+    doAssertRaises(IndexDefect):
+      sink.patch(9, [byte 0, 0])
+    doAssertRaises(IndexDefect):
+      sink.patch(high(int), [byte 0])
+    doAssertRaises(IndexDefect):
+      sink.patch(high(int) - 1, [byte 0, 0, 0])
+    doAssertRaises(IndexDefect):
+      sink.patch(-1, [byte 0])
     doAssert sink.takeBytes() == @[byte 1, 2, 3, 4, 5, 6, 7, 8, 0, 0]
 
   block hostile:
     # Truncated, damaged and random bytes: the library's errors and
     # diagnostics, never a Defect (an uncaught one fails this test).
     var r = initRand(5)
-    var sources = @[bytesOf(demoDir() / "survey.sgy"), bytesOf(demoDir() / "shot.sgd"),
-      bytesOf(demoDir() / "record.sgd"), bytesOf(demoDir() / "line.sg2")]
+    var sources = @[
+      bytesOf(demoDir() / "survey.sgy"),
+      bytesOf(demoDir() / "shot.sgd"),
+      bytesOf(demoDir() / "record.sgd"),
+      bytesOf(demoDir() / "line.sg2"),
+    ]
     proc touch(b: seq[byte]) =
       try:
         var f = openSeismicBytes(b, "hostile", keys = r.rand(1) == 1)
@@ -399,23 +479,31 @@ proc main*() =
             discard f.traceKeys(0)
             discard f.summary
             discard f.gathers
-        except CatchableError: discard
+        except CatchableError:
+          discard
         f.close()
-      except CatchableError: discard
+      except CatchableError:
+        discard
+
     for s in sources:
-      for cut in [0, 1, 10, 100, 3199, 3200, 3201, 3600, 3601, 3700, s.len div 2,
-          s.len - 1]:
-        if cut <= s.len: touch(s[0 ..< cut])
+      for cut in [
+        0, 1, 10, 100, 3199, 3200, 3201, 3600, 3601, 3700, s.len div 2, s.len - 1
+      ]:
+        if cut <= s.len:
+          touch(s[0 ..< cut])
       for i in 0 ..< 40:
         var d = s[0 ..< min(s.len, 4000)]
-        for _ in 0 ..< 1 + r.rand(8): d[r.rand(d.len - 1)] = byte(r.rand(255))
+        for _ in 0 ..< 1 + r.rand(8):
+          d[r.rand(d.len - 1)] = byte(r.rand(255))
         touch d
     for i in 0 ..< 40:
       var g = newSeq[byte](r.rand(5000))
-      for x in g.mitems: x = byte(r.rand(255))
+      for x in g.mitems:
+        x = byte(r.rand(255))
       touch g
     var empty = openSeismicBytes(newSeq[byte](), "empty")
     doAssert empty.len == 0 and empty.kind == skUnknown and empty.log.isFatal
     empty.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

@@ -69,12 +69,17 @@ proc buildsContainer(text: string): bool =
 
 proc names(text, name: string): bool =
   ## Matches a whole name in Markdown prose, including before a sentence-ending period.
-  const boundaries = Whitespace + {'`', '\'', '"', '(', ')', '[', ']', '<', '>', ',', ':',
-    ';', '!', '?', '*'}
+  const boundaries =
+    Whitespace +
+    {'`', '\'', '"', '(', ')', '[', ']', '<', '>', ',', ':', ';', '!', '?', '*'}
   var at = text.find(name)
   while at >= 0:
     let stop = at + name.len
-    let after = if stop < text.len and text[stop] == '.': stop + 1 else: stop
+    let after =
+      if stop < text.len and text[stop] == '.':
+        stop + 1
+      else:
+        stop
     if (at == 0 or text[at - 1] in boundaries) and
         (after == text.len or text[after] in boundaries):
       return true
@@ -112,28 +117,32 @@ proc main*() =
     "apt or options after install hide the package"
   doAssert installed("apt-get install -o APT::Install-Recommends=false git") == @["git"],
     "an apt option value was counted as a package"
-  doAssert installed("apt-get install git # libfoo-dev && apt install libbar-dev") == @["git"],
-    "a trailing comment contributes packages"
+  doAssert installed("apt-get install git # libfoo-dev && apt install libbar-dev") ==
+    @["git"], "a trailing comment contributes packages"
   doAssert installed("# sudo apt-get install libfoo-dev").len == 0,
     "a commented-out install contributes packages"
-  doAssert installed("apt-get install git | tee log; apt update; install -m 755 foo bar" &
-    " && apt install curl && echo done") == @["git", "curl"],
-    "commands outside apt install contribute packages"
+  doAssert installed(
+    "apt-get install git | tee log; apt update; install -m 755 foo bar" &
+      " && apt install curl && echo done"
+  ) == @["git", "curl"], "commands outside apt install contribute packages"
   doAssert installed("apt install libfoo-dev # container: not needed").len == 0,
     "a container exemption was ignored"
-  doAssert buildsContainer("- run: docker build -t parseseg-dev \\\n  './contrib/devcontainer'"),
-    "a continued docker build was missed"
+  doAssert buildsContainer(
+    "- run: docker build -t parseseg-dev \\\n  './contrib/devcontainer'"
+  ), "a continued docker build was missed"
   doAssert not buildsContainer("run: docker build -t dev contrib/devcontainer-old"),
     "a Docker context with a suffix was accepted"
   doAssert not buildsContainer("run: echo docker build contrib/devcontainer") and
     not buildsContainer("run: docker run contrib/devcontainer") and
-    not buildsContainer("run: docker"), "a different command was accepted as docker build"
-  doAssert names("Use Nim 2.4.0.", "Nim 2.4.0"), "a full version before a period was missed"
+    not buildsContainer("run: docker"),
+    "a different command was accepted as docker build"
+  doAssert names("Use Nim 2.4.0.", "Nim 2.4.0"),
+    "a full version before a period was missed"
   doAssert not names("Nim 2.4.0-rc1 or Nim 2.4.0.1", "Nim 2.4.0"),
     "a longer version was accepted"
-  doAssert not names("contrib/devcontainer-old or other/contrib/devcontainer",
-      "contrib/devcontainer"),
-    "a different README folder was accepted"
+  doAssert not names(
+    "contrib/devcontainer-old or other/contrib/devcontainer", "contrib/devcontainer"
+  ), "a different README folder was accepted"
 
   let root = currentSourcePath().parentDir.parentDir
   let folder = root / "contrib" / "devcontainer"

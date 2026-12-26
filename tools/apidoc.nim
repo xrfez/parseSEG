@@ -233,14 +233,19 @@ proc anchor(module: string): string =
   ## The name a repository page gives the heading of a module's section.
   module.toLowerAscii.replace("/", "")
 
-proc section(title, about: string, source: seq[string], entries: seq[JsonNode]): string =
+proc section(
+    title, about: string, source: seq[string], entries: seq[JsonNode]
+): string =
   if entries.len == 0:
     return
   result = "\n## " & title & "\n"
   case title
-  of LinuxTapeModule: result.add "\nAvailable on Linux.\n"
-  of WindowsTapeModule: result.add "\nAvailable on Windows.\n"
-  else: discard
+  of LinuxTapeModule:
+    result.add "\nAvailable on Linux.\n"
+  of WindowsTapeModule:
+    result.add "\nAvailable on Windows.\n"
+  else:
+    discard
   if about.len > 0:
     result.add "\n" & about & "\n"
   for entry in entries:
@@ -256,11 +261,19 @@ proc section(title, about: string, source: seq[string], entries: seq[JsonNode]):
 
 proc jsonDocs(root, scratch, target: string, args: openArray[string]) =
   let (output, code) = execCmdEx(
-    quoteShellCommand(@[
-      getCurrentCompilerExe(), "jsondoc", "--os:" & target, "--cpu:amd64",
-      "--docCmd:skip", "--hints:off", "--warnings:off",
-      "--nimcache:" & scratch / "cache", "--outdir:" & scratch / "json",
-    ] & @args),
+    quoteShellCommand(
+      @[
+        getCurrentCompilerExe(),
+        "jsondoc",
+        "--os:" & target,
+        "--cpu:amd64",
+        "--docCmd:skip",
+        "--hints:off",
+        "--warnings:off",
+        "--nimcache:" & scratch / "cache",
+        "--outdir:" & scratch / "json",
+      ] & @args
+    ),
     workingDir = root,
   )
   doAssert code == 0, "nim jsondoc failed:\n" & output

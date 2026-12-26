@@ -34,22 +34,21 @@ type
     record*: int = -1 ## Record (SEG-D shot record, or SEG-Y file) index.
     channelSet*: int = -1 ## SEG-D channel set index within the scan type.
     trace*: int = -1 ## Trace index within the record.
-    blockIndex*: int = -1 ## Header block index (e.g. general header N, trace header extension N).
+    blockIndex*: int = -1
+      ## Header block index (e.g. general header N, trace header extension N).
     field*: string ## Header field name, e.g. "GH1.formatCode".
     column*, lastColumn*: int
       ## The columns of a text record the problem is in, 1-based and
       ## inclusive (an SPS field); 0 when not known.
 
-  Diagnostic* = object
-    ## One problem found while reading or writing.
+  Diagnostic* = object ## One problem found while reading or writing.
     severity*: Severity ## How bad it is.
-    code*: DiagCode     ## The kind of problem.
+    code*: DiagCode ## The kind of problem.
     offset*: int64 = -1 ## Absolute byte offset in the file or stream; -1 if unknown.
-    loc*: Location      ## Where it is.
-    msg*: string        ## What is wrong, in words.
+    loc*: Location ## Where it is.
+    msg*: string ## What is wrong, in words.
 
-  DiagLog* = object
-    ## Ordered list of diagnostics with per-severity counts.
+  DiagLog* = object ## Ordered list of diagnostics with per-severity counts.
     entries: seq[Diagnostic]
     counts: array[Severity, int]
 
@@ -57,41 +56,58 @@ func `$`*(loc: Location): string =
   ## Human-readable location such as `record 0, trace 3, field GH1.format`
   ## or `record 1204, columns 47-55, field R.easting`.
   result = loc.file
-  template part(name: string; value: int) =
+  template part(name: string, value: int) =
     if value >= 0:
-      if result.len > 0: result.add ", "
+      if result.len > 0:
+        result.add ", "
       result.add name & " " & $value
+
   part "record", loc.record
   part "channel set", loc.channelSet
   part "trace", loc.trace
   part "block", loc.blockIndex
   if loc.column > 0:
-    if result.len > 0: result.add ", "
-    result.add(if loc.lastColumn > loc.column: "columns " & $loc.column & "-" & $loc.lastColumn
-               else: "column " & $loc.column)
+    if result.len > 0:
+      result.add ", "
+    result.add(
+      if loc.lastColumn > loc.column:
+        "columns " & $loc.column & "-" & $loc.lastColumn
+      else:
+        "column " & $loc.column
+    )
   if loc.field.len > 0:
-    if result.len > 0: result.add ", "
+    if result.len > 0:
+      result.add ", "
     result.add "field " & loc.field
 
 func `$`*(d: Diagnostic): string =
   ## One-line form: `warning badValue @4340 [record 0, trace 3]: message`.
   result = $d.severity & " " & $d.code
-  if d.offset >= 0: result.add " @" & $d.offset
+  if d.offset >= 0:
+    result.add " @" & $d.offset
   let loc = $d.loc
-  if loc.len > 0: result.add " [" & loc & "]"
+  if loc.len > 0:
+    result.add " [" & loc & "]"
   result.add ": " & d.msg
 
-proc add*(log: var DiagLog; d: sink Diagnostic) =
+proc add*(log: var DiagLog, d: sink Diagnostic) =
   ## Appends `d` to the log.
   inc log.counts[d.severity]
   log.entries.add d
 
-proc add*(log: var DiagLog; other: DiagLog) =
+proc add*(log: var DiagLog, other: DiagLog) =
   ## Appends every entry of `other`, in order.
-  for d in other.entries: log.add d
+  for d in other.entries:
+    log.add d
 
-proc report*(log: var DiagLog; severity: Severity; code: DiagCode; msg: string;
-    offset: int64 = -1; loc = Location()) =
+proc report*(
+    log: var DiagLog,
+    severity: Severity,
+    code: DiagCode,
+    msg: string,
+    offset: int64 = -1,
+    loc = Location(),
+) =
   ## Appends a new diagnostic built from the arguments.
   log.add Diagnostic(severity: severity, code: code, offset: offset, loc: loc, msg: msg)
 
@@ -99,20 +115,22 @@ func len*(log: DiagLog): int {.inline.} =
   ## The number of diagnostics.
   log.entries.len
 
-func `[]`*(log: DiagLog; i: int): lent Diagnostic {.inline.} =
+func `[]`*(log: DiagLog, i: int): lent Diagnostic {.inline.} =
   ## Diagnostic `i`, oldest first. As for a `seq`, an `i` outside
   ## `0 ..< len` is a bug (`IndexDefect`; unchecked under `-d:danger`).
   log.entries[i]
 
 iterator items*(log: DiagLog): lent Diagnostic =
   ## Yields the diagnostics, oldest first.
-  for d in log.entries: yield d
+  for d in log.entries:
+    yield d
 
 iterator pairs*(log: DiagLog): (int, lent Diagnostic) =
   ## Yields `(index, diagnostic)` pairs, oldest first.
-  for i, d in log.entries: yield (i, d)
+  for i, d in log.entries:
+    yield (i, d)
 
-func count*(log: DiagLog; severity: Severity): int {.inline.} =
+func count*(log: DiagLog, severity: Severity): int {.inline.} =
   ## Number of entries with exactly `severity`.
   log.counts[severity]
 
@@ -126,28 +144,39 @@ func isFatal*(log: DiagLog): bool {.inline.} =
 
 # ---------------------------------------------------------------- boundary --
 
-proc recordException*(log: var DiagLog; loc: Location; e: ref CatchableError;
-    fatal = false) =
+proc recordException*(
+    log: var DiagLog, loc: Location, e: ref CatchableError, fatal = false
+) =
   ## Converts a caught exception into a diagnostic. Truncation, unlocatable
   ## data and I/O failures are fatal; format violations are errors; anything
   ## else is an internal error. With `fatal`, for a failure that ends the
   ## operation, the entry is fatal whatever was raised.
-  let offset = if e of SegError: (ref SegError)(e).offset else: -1'i64
+  let offset =
+    if e of SegError:
+      (ref SegError)(e).offset
+    else:
+      -1'i64
   let (severity, code) =
-    if e of SegTruncatedError: (sevFatal, dcTruncated)
+    if e of SegTruncatedError:
+      (sevFatal, dcTruncated)
     elif e of SegUnlocatableError:
       (sevFatal, (ref SegUnlocatableError)(e).diagCode)
-    elif e of SegFormatError: (sevError, dcBadValue)
-    elif e of IOError or e of OSError: (sevFatal, dcIo)
-    else: (sevError, dcInternal)
+    elif e of SegFormatError:
+      (sevError, dcBadValue)
+    elif e of IOError or e of OSError:
+      (sevFatal, dcIo)
+    else:
+      (sevError, dcInternal)
   log.report(if fatal: sevFatal else: severity, code, e.msg, offset, loc)
 
-proc raiseUnlocatable*(code: DiagCode, msg: string, offset: int64 = -1) {.noinline, noreturn.} =
+proc raiseUnlocatable*(
+    code: DiagCode, msg: string, offset: int64 = -1
+) {.noinline, noreturn.} =
   ## Raises `SegUnlocatableError`: the reader cannot locate the rest of the
   ## data and stops; `tryRecord` logs it as `fatal` with `code`.
   raise (ref SegUnlocatableError)(msg: msg, offset: offset, diagCode: code)
 
-template tryRecord*(log: var DiagLog; loc: Location; body: untyped): bool =
+template tryRecord*(log: var DiagLog, loc: Location, body: untyped): bool =
   ## Runs `body`; if it raises a `CatchableError`, records it in `log` (see
   ## `recordException`) and evaluates to false. Evaluates to true on success.
   ## Use at the record/trace boundary so one bad part never aborts the read;
@@ -162,7 +191,7 @@ template tryRecord*(log: var DiagLog; loc: Location; body: untyped): bool =
       recordException(log, loc, e)
     ok
 
-template tryRecordFatal*(log: var DiagLog; loc: Location; body: untyped): bool =
+template tryRecordFatal*(log: var DiagLog, loc: Location, body: untyped): bool =
   ## `tryRecord` for a boundary where a failure ends the read: whatever
   ## `body` raises is recorded as `fatal` (`recordException` with `fatal`),
   ## so a read that stopped early always has `isFatal`. Stop reading when it
@@ -190,9 +219,13 @@ proc toNif*(log: DiagLog): string =
   result = newStringOfCap(64 + 96 * log.len)
   result.add "(.nif27)\n(.vendor " & nifString(NifVendor) & ")\n(diagnostics"
   template child(tag: string, value: int64) =
-    if value >= 0: result.add "\n  (" & tag & " " & $value & ")"
+    if value >= 0:
+      result.add "\n  (" & tag & " " & $value & ")"
+
   template child(tag: string, value: string) =
-    if value.len > 0: result.add "\n  (" & tag & " " & nifString(value) & ")"
+    if value.len > 0:
+      result.add "\n  (" & tag & " " & nifString(value) & ")"
+
   for d in log.entries:
     result.add "\n (diag " & $d.severity & " " & $d.code & " " & nifString(d.msg)
     child "file", d.loc.file
@@ -208,24 +241,26 @@ proc toNif*(log: DiagLog): string =
     result.add ')'
   result.add ')'
 
-proc writeNif*(log: DiagLog; filename: string) =
+proc writeNif*(log: DiagLog, filename: string) =
   ## Writes `log` as a NIF file. Raises `IOError` if the file cannot be
   ## written, the final flush included, which leaves it incomplete.
   writeFileChecked(filename, log.toNif)
 
-proc enumIdent[T: enum](n: var NifIn; what: string): T =
+proc enumIdent[T: enum](n: var NifIn, what: string): T =
   let t = n.next
-  if t.kind != ntIdent: n.docError("expected " & what)
+  if t.kind != ntIdent:
+    n.docError("expected " & what)
   try:
     result = parseEnum[T](t.s)
   except ValueError:
     n.docError("unknown " & what & " '" & t.s & "'")
 
-proc index(n: var NifIn; tag: string): int =
+proc index(n: var NifIn, tag: string): int =
   # The integer of a location child; one that does not fit `int` (a 32-bit
   # build) is malformed, not a `RangeDefect`.
   let v = n.expectInt("an integer in (" & tag)
-  if v < int64(low(int)) or v > int64(high(int)): n.docError("(" & tag & " is out of range")
+  if v < int64(low(int)) or v > int64(high(int)):
+    n.docError("(" & tag & " is out of range")
   int(v)
 
 proc parseDiag(n: var NifIn): Diagnostic =
@@ -237,22 +272,35 @@ proc parseDiag(n: var NifIn): Diagnostic =
   while not done:
     let t = n.next
     case t.kind
-    of ntClose: done = true
-    of ntStr: result.msg = t.s
+    of ntClose:
+      done = true
+    of ntStr:
+      result.msg = t.s
     of ntOpen:
       case t.s
-      of "file": result.loc.file = n.expectStr("a string in (file")
-      of "field": result.loc.field = n.expectStr("a string in (field")
-      of "offset": result.offset = n.expectInt("an integer in (offset")
-      of "record": result.loc.record = n.index(t.s)
-      of "channelSet": result.loc.channelSet = n.index(t.s)
-      of "trace": result.loc.trace = n.index(t.s)
-      of "blockIndex": result.loc.blockIndex = n.index(t.s)
-      of "column": result.loc.column = n.index(t.s)
-      of "lastColumn": result.loc.lastColumn = n.index(t.s)
-      else: n.docError("unknown tag (" & t.s)
+      of "file":
+        result.loc.file = n.expectStr("a string in (file")
+      of "field":
+        result.loc.field = n.expectStr("a string in (field")
+      of "offset":
+        result.offset = n.expectInt("an integer in (offset")
+      of "record":
+        result.loc.record = n.index(t.s)
+      of "channelSet":
+        result.loc.channelSet = n.index(t.s)
+      of "trace":
+        result.loc.trace = n.index(t.s)
+      of "blockIndex":
+        result.loc.blockIndex = n.index(t.s)
+      of "column":
+        result.loc.column = n.index(t.s)
+      of "lastColumn":
+        result.loc.lastColumn = n.index(t.s)
+      else:
+        n.docError("unknown tag (" & t.s)
       n.expectClose("(" & t.s)
-    else: n.docError("unexpected token in (diag")
+    else:
+      n.docError("unexpected token in (diag")
 
 proc parseDiagnostics*(nif: string): DiagLog =
   ## Parses a NIF document written by `toNif`. Raises `SegFormatError` if it
@@ -264,13 +312,17 @@ proc parseDiagnostics*(nif: string): DiagLog =
   while t.kind == ntOpen and t.s.startsWith("."): # directives: (.nif27), (.vendor ...)
     n.skipTree(1)
     t = n.next
-  if t.kind != ntOpen or t.s != "diagnostics": n.docError("expected (diagnostics")
+  if t.kind != ntOpen or t.s != "diagnostics":
+    n.docError("expected (diagnostics")
   var done = false
   while not done:
     t = n.next
-    if t.kind == ntClose: done = true
-    elif t.kind == ntOpen and t.s == "diag": result.add parseDiag(n)
-    else: n.docError("expected (diag or ')'")
+    if t.kind == ntClose:
+      done = true
+    elif t.kind == ntOpen and t.s == "diag":
+      result.add parseDiag(n)
+    else:
+      n.docError("expected (diag or ')'")
 
 proc readDiagnostics*(filename: string): DiagLog =
   ## Reads a NIF diagnostics file. Raises `IOError` if it cannot be read and

@@ -71,7 +71,7 @@ privateAccess(Coordinates) # `codeId`: a receiver row's point code
 type
   RelationDomain* = enum
     ## The domain of a relation record.
-    rdSource = "source"     ## X: a source's field record; channels → receivers.
+    rdSource = "source" ## X: a source's field record; channels → receivers.
     rdReceiver = "receiver" ## O: a receiver's gather; traces → sources.
 
   Run = object
@@ -121,7 +121,8 @@ type
     fixed*: StationKey ## X: the record's source; O: the gather's receiver.
     line*: float64 ## The line of the run's stations (X: receivers; O: sources).
     firstPoint*, lastPoint*: float64 ## The points of the first and the last station.
-    pointStep*: float64 ## Point increment per station: negative when descending, 0 for one.
+    pointStep*: float64
+      ## Point increment per station: negative when descending, 0 for one.
     index*: int16 ## The point index of the run's stations.
 
   StationRecord = object
@@ -154,15 +155,15 @@ type
     ## Record order, the common case, never moves anything.
     runs: seq[Run]
     records: Table[int64, RecordRuns]
-    fixed: seq[StationKey] # the runs' fixed stations, one entry per change from run to run
+    fixed: seq[StationKey]
+      # the runs' fixed stations, one entry per change from run to run
     held, gaps: int # runs held, and slots left behind by records moved
     byStation: Table[StationKey, seq[StationRecord]]
       # (line, point, index 0) of a run's fixed station → its records
     lastStation: (StationKey, StationRecord) # the entry `byStation` was given last
     hasLastStation: bool
 
-  CodedRow = object
-    ## One receiver row of a station with several point codes.
+  CodedRow = object ## One receiver row of a station with several point codes.
     codeId: uint32 # into `SurveyGeometry.codeNames`
     c: Coordinates
 
@@ -222,21 +223,20 @@ type
 
   JoinMatch* = enum
     ## How `joinStations` matched a trace (see the module documentation).
-    jmStations = "by stations"      ## Both stations were in the header.
-    jmSource = "via the source"     ## Receiver from the X records of the source station.
+    jmStations = "by stations" ## Both stations were in the header.
+    jmSource = "via the source" ## Receiver from the X records of the source station.
     jmReceiver = "via the receiver" ## Source from the O gathers of the receiver station.
-    jmRecord = "by record number"   ## Record and channel (no station, or checked by one).
-    jmAmbiguous = "ambiguous"       ## The station's records disagree on the channel.
+    jmRecord = "by record number" ## Record and channel (no station, or checked by one).
+    jmAmbiguous = "ambiguous" ## The station's records disagree on the channel.
     jmConflict = "conflicting"
       ## The relation contradicts a header station, or the line or point the
       ## header has of one.
     jmUnmatched = "unmatched" ## No relation found.
     jmAuxiliary = "auxiliary" ## Not seismic: left alone.
 
-  JoinStats* = object
-    ## What `applySurvey` did to a file's traces.
-    traces*: int                    ## Traces seen.
-    changed*: int                   ## Traces whose keys changed.
+  JoinStats* = object ## What `applySurvey` did to a file's traces.
+    traces*: int ## Traces seen.
+    changed*: int ## Traces whose keys changed.
     matches*: array[JoinMatch, int] ## Traces by how they matched.
     noSourceXy*, noReceiverXy*: int
       ## Seismic traces left without source / receiver coordinates (a
@@ -248,7 +248,6 @@ func log*(g: SurveyGeometry): lent DiagLog {.inline.} =
   ## derives those warnings from the rows finally held. A join does not
   ## append. A copy has its own log.
   g.logStore
-
 
 func relationCount*(g: SurveyGeometry, domain = rdSource): int {.inline.} =
   ## The number of relation runs (X records, or O records) loaded.
@@ -265,10 +264,13 @@ proc reserveRelations*(g: var SurveyGeometry, runs: int, domain = rdSource) =
   ## Nim's allocator the memory of the copies stays with the program: a
   ## viewer reading an X file of 3 million records held about three times
   ## what it kept). `addSps(g, path)` reserves for the file's records itself.
-  template s: untyped = g.runs[domain]
+  template s(): untyped =
+    g.runs[domain]
+
   if runs > 0 and s.runs.len + runs > s.runs.capacity:
     var room = newSeqOfCap[Run](s.runs.len + runs)
-    for r in s.runs: room.add r
+    for r in s.runs:
+      room.add r
     s.runs = move room
 
 func initSurveyGeometry*(): SurveyGeometry =
@@ -283,37 +285,46 @@ func receiverCount*(g: SurveyGeometry): int {.inline.} =
   ## Receiver stations held.
   g.table.receivers.len
 
-proc addSource*(g: var SurveyGeometry, line, point: float64, index: int16, x, y: float64,
-    z = NaN) {.inline.} =
+proc addSource*(
+    g: var SurveyGeometry, line, point: float64, index: int16, x, y: float64, z = NaN
+) {.inline.} =
   ## Adds or replaces a source station; index 0 matches any point index.
   g.table.addSource(line, point, index, x, y, z)
 
-proc addReceiver*(g: var SurveyGeometry, line, point: float64, index: int16, x, y: float64,
-    z = NaN) =
+proc addReceiver*(
+    g: var SurveyGeometry, line, point: float64, index: int16, x, y: float64, z = NaN
+) =
   ## Adds or replaces a receiver station; index 0 matches any point index.
   ## The station's rows from SPS, and their point codes, are dropped: this
   ## coordinate is the one `applySurvey` uses.
   g.table.addReceiver(line, point, index, x, y, z)
-  if g.several.len > 0: g.several.del(stationKey(line, point, index))
+  if g.several.len > 0:
+    g.several.del(stationKey(line, point, index))
 
 proc mapLine*(g: var SurveyGeometry, name: string, line: float64) =
   ## Maps a text line name (SPS 1.0, P1) to a line number, for the files
   ## added later. Raises `ValueError` for an empty name or a NaN line.
-  if name.strip.len == 0: raise newException(ValueError, "empty line name")
-  if line.isNaN: raise newException(ValueError, "line number is NaN")
+  if name.strip.len == 0:
+    raise newException(ValueError, "empty line name")
+  if line.isNaN:
+    raise newException(ValueError, "line number is NaN")
   g.lineNames[name.strip] = line
 
 proc resolveLine*(g: SurveyGeometry, name: string, numeric: float64): Option[float64] =
   ## The numeric line of a line field: its value when numeric, else the
   ## `lineNames` map, else (with `trailingDigits`) the trailing digits; none
   ## when none applies.
-  if not numeric.isNaN: return some(numeric)
+  if not numeric.isNaN:
+    return some(numeric)
   let key = name.strip
-  if key in g.lineNames: return some(g.lineNames[key])
+  if key in g.lineNames:
+    return some(g.lineNames[key])
   if g.trailingDigits:
     var i = key.len
-    while i > 0 and key[i - 1] in Digits: dec i
-    if i < key.len: return some(parseFloat(key[i..^1]))
+    while i > 0 and key[i - 1] in Digits:
+      dec i
+    if i < key.len:
+      return some(parseFloat(key[i ..^ 1]))
   none(float64)
 
 func idx(i: int): int16 {.inline.} =
@@ -324,30 +335,61 @@ func idx(i: int): int16 {.inline.} =
 proc note(g: var SurveyGeometry, sev: Severity, file, msg: string, record = -1) =
   g.logStore.report(sev, dcBadValue, msg, loc = Location(file: file, record: record))
 
-template noteCapped(g: var SurveyGeometry, cap: var RepeatCap, kind: string, sev: Severity,
-    file, msg: string, record = -1) =
+template noteCapped(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    kind: string,
+    sev: Severity,
+    file, msg: string,
+    record = -1,
+) =
   # `note` for the first few problems of `kind` in one file (`msg` is built
   # only for those); `cap.summarize` counts the rest.
-  if cap.admit(dcBadValue, kind): g.note(sev, file, msg, record)
+  if cap.admit(dcBadValue, kind):
+    g.note(sev, file, msg, record)
 
 func sameCoordinates(a, b: Coordinates): bool =
-  func same(x, y: float64): bool {.inline.} = x == y or (x.isNaN and y.isNaN)
+  func same(x, y: float64): bool {.inline.} =
+    x == y or (x.isNaN and y.isNaN)
   same(a.x, b.x) and same(a.y, b.y) and same(a.z, b.z)
 
-func stationsOf(t: var GeometryTable, kind: SpsPointKind): var Table[StationKey, Coordinates] =
-  if kind == pkSource: return t.sources
+func stationsOf(
+    t: var GeometryTable, kind: SpsPointKind
+): var Table[StationKey, Coordinates] =
+  if kind == pkSource:
+    return t.sources
   t.receivers
 
-proc noteAgain(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, file: string,
-    record: int, key: StationKey, same: bool) =
-  let what = (if kind == pkSource: "source " else: "receiver ") & $key.line & "/" &
-    $key.point & "/" & $key.index
+proc noteAgain(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    kind: SpsPointKind,
+    file: string,
+    record: int,
+    key: StationKey,
+    same: bool,
+) =
+  let what =
+    (if kind == pkSource: "source " else: "receiver ") & $key.line & "/" & $key.point &
+    "/" & $key.index
   if same:
-    g.noteCapped(cap, "again", sevInfo, file, what & " is given again with the same " &
-      "coordinates", record)
+    g.noteCapped(
+      cap,
+      "again",
+      sevInfo,
+      file,
+      what & " is given again with the same " & "coordinates",
+      record,
+    )
   else:
-    g.noteCapped(cap, "moved", sevWarning, file, what & " is given again with other " &
-      "coordinates; the later ones are used", record)
+    g.noteCapped(
+      cap,
+      "moved",
+      sevWarning,
+      file,
+      what & " is given again with other " & "coordinates; the later ones are used",
+      record,
+    )
 
 const SeveralCodes = high(uint32) ## `codeId` of a station in `SurveyGeometry.several`.
 
@@ -358,16 +400,26 @@ func isMarker(code: string): bool =
 
 func letterOf(g: SurveyGeometry, id: uint32): char =
   # The class letter of a point code, upper case; '\0' for an empty code.
-  template code: untyped = g.codeNames[int(id) - 1]
-  if code.len > 0: code[0].toUpperAscii else: '\0'
+  template code(): untyped =
+    g.codeNames[int(id) - 1]
+
+  if code.len > 0:
+    code[0].toUpperAscii
+  else:
+    '\0'
 
 proc codeIdOf(g: var SurveyGeometry, code: string): uint32 =
   # The id of a point code, added when new. A file holds a few distinct
   # codes: they are compared before the table is asked.
   const Scanned = 8
   for i in 0 ..< min(g.codeNames.len, Scanned):
-    if g.codeNames[i] == code: return uint32(i + 1)
-  result = if g.codeNames.len > Scanned: g.codeIds.getOrDefault(code) else: 0'u32
+    if g.codeNames[i] == code:
+      return uint32(i + 1)
+  result =
+    if g.codeNames.len > Scanned:
+      g.codeIds.getOrDefault(code)
+    else:
+      0'u32
   if result == 0:
     doAssert g.codeNames.len < int(SeveralCodes) - 1, "too many point codes"
     g.codeNames.add code
@@ -383,22 +435,27 @@ proc decide(g: SurveyGeometry, s: var CodedStation) =
   var last: array[3, int32] = [-1'i32, -1, -1] # H, G, R
   var repeated = false
   for i, row in s.rows:
-    let slot = case g.letterOf(row.codeId)
+    let slot =
+      case g.letterOf(row.codeId)
       of 'H': 0
       of 'G': 1
       of 'R': 2
       else: -1
     if slot >= 0:
-      if last[slot] >= 0: repeated = true
+      if last[slot] >= 0:
+        repeated = true
       last[slot] = int32(i)
   let later = int32(s.rows.high)
   var fell = false
   template firstOf(a, b: int32): int32 =
-    if a >= 0: a
-    elif b >= 0: b
+    if a >= 0:
+      a
+    elif b >= 0:
+      b
     else:
       fell = true
       later
+
   s.pick[scHydrophone] = firstOf(last[0], -1'i32)
   s.pick[scGeophone] = firstOf(last[1], last[2])
   s.pick[scOther] = firstOf(last[2], last[1])
@@ -407,11 +464,19 @@ proc decide(g: SurveyGeometry, s: var CodedStation) =
 
 func findCode(rows: openArray[CodedRow], id: uint32): int =
   for i, row in rows:
-    if row.codeId == id: return i
+    if row.codeId == id:
+      return i
   -1
 
-proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, record: int,
-    key: StationKey, code: string, c: Coordinates) =
+proc addReceiverRow(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    file: string,
+    record: int,
+    key: StationKey,
+    code: string,
+    c: Coordinates,
+) =
   # A station with one point code is its table row, holding the code's id. A
   # different code is kept beside it: the station's rows move to `several`.
   # The same code again replaces that row (later coordinates, and the row
@@ -422,7 +487,8 @@ proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, rec
   let id = g.codeIdOf(code)
   var row = c
   row.codeId = id
-  if not g.table.receivers.hasKeyOrPut(key, row): return # a new station, looked up once
+  if not g.table.receivers.hasKeyOrPut(key, row):
+    return # a new station, looked up once
   var known = true
   var same = false
   g.table.receivers.withValue(key, held):
@@ -442,7 +508,9 @@ proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, rec
     elif old != 0 and old != SeveralCodes and old != id and not isMarker(code) and
         not isMarker(g.codeNames[int(old) - 1]):
       known = false
-      var s = CodedStation(rows: @[CodedRow(codeId: old, c: held[]), CodedRow(codeId: id, c: c)])
+      var s = CodedStation(
+        rows: @[CodedRow(codeId: old, c: held[]), CodedRow(codeId: id, c: c)]
+      )
       g.decide(s)
       g.several[key] = s
       held[] = row
@@ -451,10 +519,14 @@ proc addReceiverRow(g: var SurveyGeometry, cap: var RepeatCap, file: string, rec
       # The same code, a marker, or a row without a code: the station is replaced.
       same = sameCoordinates(held[], c)
       held[] = row
-      if g.several.len > 0: g.several.del(key)
-  if known: g.noteAgain(cap, pkReceiver, file, record, key, same)
+      if g.several.len > 0:
+        g.several.del(key)
+  if known:
+    g.noteAgain(cap, pkReceiver, file, record, key, same)
 
-func otherPosition(g: SurveyGeometry, key: StationKey, c: Coordinates): Option[Coordinates] =
+func otherPosition(
+    g: SurveyGeometry, key: StationKey, c: Coordinates
+): Option[Coordinates] =
   # Where a file puts receiver `key`, when that is not the position `c`: of
   # several rows the first that differs. A z that only one of the two has is
   # no difference. A station written by hand has no code ID.
@@ -465,29 +537,58 @@ func otherPosition(g: SurveyGeometry, key: StationKey, c: Coordinates): Option[C
     if held.codeId == SeveralCodes:
       g.several.withValue(key, s):
         for row in s.rows:
-          if row.c.differs(c): return some(row.c)
+          if row.c.differs(c):
+            return some(row.c)
     elif held.codeId != 0 and held.differs(c):
       result = some(held)
 
 func splitText(key: StationKey, at0, at1: Coordinates): string =
-  func text(c: Coordinates): string = "(" & $c.x & ", " & $c.y & ", " & $c.z & ")"
-  "receiver " & $key.line & "/" & $key.point & " has two positions: index 0 at " & at0.text &
-    ", index 1 at " & at1.text & "; a trace takes the one of its own index"
+  func text(c: Coordinates): string =
+    "(" & $c.x & ", " & $c.y & ", " & $c.z & ")"
+  "receiver " & $key.line & "/" & $key.point & " has two positions: index 0 at " &
+    at0.text & ", index 1 at " & at1.text & "; a trace takes the one of its own index"
 
-proc noteSplitReceiver(g: var SurveyGeometry, cap: var RepeatCap, file: string, record: int,
-    key: StationKey, c: Coordinates, fromP1: bool) =
+proc noteSplitReceiver(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    file: string,
+    record: int,
+    key: StationKey,
+    c: Coordinates,
+    fromP1: bool,
+) =
   # A blank P1 reshoot code is index 0, a blank SPS index is 1: one point of
   # both is two stations.
   let otherIndex = if fromP1: 1'i16 else: 0'i16
   if key.index == 1 - otherIndex:
     let other = g.otherPosition(
-      StationKey(line: key.line, point: key.point, index: otherIndex), c)
+      StationKey(line: key.line, point: key.point, index: otherIndex), c
+    )
     if other.isSome:
-      g.noteCapped(cap, "split receiver", sevWarning, file,
-        if fromP1: splitText(key, c, other.get) else: splitText(key, other.get, c), record)
+      g.noteCapped(
+        cap,
+        "split receiver",
+        sevWarning,
+        file,
+        if fromP1:
+          splitText(key, c, other.get)
+        else:
+          splitText(key, other.get, c),
+        record,
+      )
 
-proc addStation(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, file: string,
-    record: int, line, point: float64, index: int16, c: Coordinates, code = "", fromP1 = false) =
+proc addStation(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    kind: SpsPointKind,
+    file: string,
+    record: int,
+    line, point: float64,
+    index: int16,
+    c: Coordinates,
+    code = "",
+    fromP1 = false,
+) =
   # Adds or replaces a station. One given before is reported: the later
   # coordinates are used, and nothing else would say that two records name
   # one station. A receiver with another point code is kept beside it.
@@ -495,11 +596,14 @@ proc addStation(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, f
   if kind == pkReceiver:
     # The other index is looked up only when the other format gave one.
     let otherLoaded = if fromP1: g.spsIndex1 else: g.p1Index0
-    if otherLoaded: g.noteSplitReceiver(cap, file, record, key, c, fromP1)
+    if otherLoaded:
+      g.noteSplitReceiver(cap, file, record, key, c, fromP1)
     g.addReceiverRow(cap, file, record, key, code, c)
     if fromP1:
-      if index == 0: g.p1Index0 = true
-    elif index == 1: g.spsIndex1 = true
+      if index == 0:
+        g.p1Index0 = true
+    elif index == 1:
+      g.spsIndex1 = true
     return
   var known = false
   var same = false
@@ -509,24 +613,39 @@ proc addStation(g: var SurveyGeometry, cap: var RepeatCap, kind: SpsPointKind, f
     held[] = c
   do:
     g.table.stationsOf(kind)[key] = c
-  if known: g.noteAgain(cap, kind, file, record, key, same)
+  if known:
+    g.noteAgain(cap, kind, file, record, key, same)
 
 func lineText(name: string, line: float64): string =
   # A line as a message names it: its text, or (read without names,
   # `SpsOptions.keepNames`) its number.
-  if name.len > 0: name
-  elif line == trunc(line) and abs(line) < 1e15: $int64(line)
-  else: $line
+  if name.len > 0:
+    name
+  elif line == trunc(line) and abs(line) < 1e15:
+    $int64(line)
+  else:
+    $line
 
-proc lineOf(g: var SurveyGeometry, unresolved: var HashSet[string], file, name: string,
-    v: float64, rec = -1): Option[float64] =
+proc lineOf(
+    g: var SurveyGeometry,
+    unresolved: var HashSet[string],
+    file, name: string,
+    v: float64,
+    rec = -1,
+): Option[float64] =
   # `resolveLine`, with one warning per unresolved line name.
   result = g.resolveLine(name, v)
   if result.isNone and not unresolved.containsOrIncl(name):
-    g.note(sevWarning, file, "line '" & name & "' is not a number and has no mapping; " &
-      "its records are skipped (use a line name map)", rec)
+    g.note(
+      sevWarning,
+      file,
+      "line '" & name & "' is not a number and has no mapping; " &
+        "its records are skipped (use a line name map)",
+      rec,
+    )
 
-func `==`(a, b: StationRecord): bool = a.index == b.index and a.record == b.record
+func `==`(a, b: StationRecord): bool =
+  a.index == b.index and a.record == b.record
 
 func anyIndex(k: StationKey): StationKey {.inline.} =
   StationKey(line: k.line, point: k.point, index: 0)
@@ -534,7 +653,8 @@ func anyIndex(k: StationKey): StationKey {.inline.} =
 func sameStation*(a, b: StationKey): bool =
   ## Same line and point (to 1/100), and the same point index unless either
   ## is 0 (unknown: SEG-D headers often leave it 0 where survey files write 1).
-  let (x, y) = (stationKey(a.line, a.point, a.index), stationKey(b.line, b.point, b.index))
+  let (x, y) =
+    (stationKey(a.line, a.point, a.index), stationKey(b.line, b.point, b.index))
   x.line == y.line and x.point == y.point and
     (x.index == 0 or y.index == 0 or x.index == y.index)
 
@@ -543,7 +663,10 @@ func lastChannel(run: Run, multi: bool): int64 {.inline.} =
   # does not end on a station (`toChannel - fromChannel` not a multiple of
   # the increment) relates no channel after it.
   let last = run.fromChannel + (run.toChannel - run.fromChannel) div run.step * run.step
-  if multi: last + run.step - 1 else: last
+  if multi:
+    last + run.step - 1
+  else:
+    last
 
 func covers(run: Run, channel: int64, multi: bool): bool {.inline.} =
   channel >= run.fromChannel and channel <= run.lastChannel(multi) and
@@ -551,20 +674,31 @@ func covers(run: Run, channel: int64, multi: bool): bool {.inline.} =
 
 func pointAt(first, last: float64, i, n: int64): float64 {.inline.} =
   # The point of station `i` of a run of `n + 1` evenly spaced stations.
-  if n == 0: first else: first + float64(i) * (last - first) / float64(n)
+  if n == 0:
+    first
+  else:
+    first + float64(i) * (last - first) / float64(n)
 
-func fixedOf(s: RunStore, run: Run): StationKey {.inline.} = s.fixed[run.fixed]
+func fixedOf(s: RunStore, run: Run): StationKey {.inline.} =
+  s.fixed[run.fixed]
 
-func at(s: RunStore, run: Run, channel: int64, multi: bool,
-    domain: RelationDomain): StationRelation =
+func at(
+    s: RunStore, run: Run, channel: int64, multi: bool, domain: RelationDomain
+): StationRelation =
   ## The relation of a channel `run` covers.
   let d = channel - run.fromChannel
   let i = d div run.step
   let n = (run.toChannel - run.fromChannel) div run.step
   let moving = stationKey(run.line, pointAt(run.first, run.last, i, n), run.index)
-  result.component = if multi and run.step > 1: int(d mod run.step) + 1 else: 0
-  if domain == rdSource: (result.source, result.receiver) = (s.fixedOf(run), moving)
-  else: (result.source, result.receiver) = (moving, s.fixedOf(run))
+  result.component =
+    if multi and run.step > 1:
+      int(d mod run.step) + 1
+    else:
+      0
+  if domain == rdSource:
+    (result.source, result.receiver) = (s.fixedOf(run), moving)
+  else:
+    (result.source, result.receiver) = (moving, s.fixedOf(run))
 
 func sameRelation(a, b: StationRelation): bool =
   a.source == b.source and a.receiver == b.receiver and a.component == b.component
@@ -591,7 +725,7 @@ type
   OverlapCheck = object
     found: Overlap
     compared: int ## Earlier runs compared with the new one.
-    skipped: int  ## Earlier runs past `OverlapScanLimit`: not compared.
+    skipped: int ## Earlier runs past `OverlapScanLimit`: not compared.
 
 func overlaps(s: RunStore, runs: openArray[Run], run: Run): OverlapCheck =
   # Compares `run` with the first `OverlapScanLimit` of `runs`: the earliest,
@@ -600,7 +734,9 @@ func overlaps(s: RunStore, runs: openArray[Run], run: Run): OverlapCheck =
   var same, other = false
   let runLast = run.lastChannel(multi = false)
   for j in 0 ..< runs.len - result.skipped:
-    template o: untyped = runs[j]
+    template o(): untyped =
+      runs[j]
+
     inc result.compared
     let first = max(run.fromChannel, o.fromChannel)
     let last = min(runLast, o.lastChannel(multi = false))
@@ -611,16 +747,23 @@ func overlaps(s: RunStore, runs: openArray[Run], run: Run): OverlapCheck =
       # The new run's residues modulo the earlier step repeat after one period.
       let period = o.step div gcd(run.step, o.step)
       let count = min(lastStation - firstStation + 1, period)
-      for i in 0'i64..<count:
+      for i in 0'i64 ..< count:
         let channel = run.fromChannel + (firstStation + i) * run.step
         if (channel - o.fromChannel) mod o.step == 0:
-          if s.fixedOf(o) == s.fixedOf(run): same = true
-          else: other = true
+          if s.fixedOf(o) == s.fixedOf(run):
+            same = true
+          else:
+            other = true
           break
-  result.found = if same and other: olBoth
-    elif same: olSameFixed
-    elif other: olOther
-    else: olNone
+  result.found =
+    if same and other:
+      olBoth
+    elif same:
+      olSameFixed
+    elif other:
+      olOther
+    else:
+      olNone
 
 func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
   # The run that has `channel` (its place in the record): the first in file
@@ -628,27 +771,36 @@ func find(s: RunStore, rr: RecordRuns, channel: int64, multi: bool): int =
   result = -1
   if rr.scattered:
     for j, run in s.runsOf(rr):
-      if run.covers(channel, multi): return j
+      if run.covers(channel, multi):
+        return j
   else:
     # Ascending and disjoint: only the last run starting at or before the
     # channel can cover it.
     var (lo, hi) = (0, rr.count)
     while lo < hi:
       let mid = (lo + hi) shr 1
-      if s.runs[rr.first + mid].fromChannel <= channel: lo = mid + 1 else: hi = mid
-    if lo > 0 and s.runs[rr.first + lo - 1].covers(channel, multi): result = lo - 1
+      if s.runs[rr.first + mid].fromChannel <= channel:
+        lo = mid + 1
+      else:
+        hi = mid
+    if lo > 0 and s.runs[rr.first + lo - 1].covers(channel, multi):
+      result = lo - 1
 
-func owns(s: RunStore, rr: RecordRuns, j: int, channel: int64, multi: bool): bool {.inline.} =
+func owns(
+    s: RunStore, rr: RecordRuns, j: int, channel: int64, multi: bool
+): bool {.inline.} =
   # Run `j` of the record covers `channel`, and is of the fixed station of
   # the first run that does: a station listed twice under one record (a
   # reshoot after a counter reset) keeps every listing, and another station
   # never takes its channels.
   let run = s.runs[rr.first + j]
-  if not run.covers(channel, multi): return false
+  if not run.covers(channel, multi):
+    return false
   if rr.scattered:
     for o in 0 ..< j:
       let earlier = s.runs[rr.first + o]
-      if earlier.covers(channel, multi): return s.fixedOf(earlier) == s.fixedOf(run)
+      if earlier.covers(channel, multi):
+        return s.fixedOf(earlier) == s.fixedOf(run)
   true
 
 proc compact(s: var RunStore) =
@@ -656,13 +808,15 @@ proc compact(s: var RunStore) =
   # record's in the order they were, with its room. The list keeps its spare
   # capacity (`reserveRelations`).
   var order = newSeqOfCap[(int, int64)](s.records.len)
-  for record, rr in s.records: order.add (rr.first, record)
+  for record, rr in s.records:
+    order.add (rr.first, record)
   order.sort
   var runs = newSeqOfCap[Run](s.runs.capacity - s.gaps)
   for (_, record) in order:
     s.records.withValue(record, rr):
       let first = runs.len
-      for run in s.runsOf(rr[]): runs.add run
+      for run in s.runsOf(rr[]):
+        runs.add run
       runs.setLen(first + rr.room)
       rr.first = first
   s.runs = move runs
@@ -683,14 +837,21 @@ proc add(s: var RunStore, record: int64, run: sink Run): OverlapCheck =
       let old = rr.first
       rr.first = s.runs.len
       s.runs.setLen(rr.first + 2 * rr.count)
-      for i in 0 ..< rr.count: s.runs[rr.first + i] = s.runs[old + i]
+      for i in 0 ..< rr.count:
+        s.runs[rr.first + i] = s.runs[old + i]
       s.gaps += rr.room
       rr.room = 2 * rr.count
       moved = true
     let before = s.runs[rr.first + rr.count - 1]
     if not rr.scattered and run.fromChannel <= before.lastChannel(multi = true):
-      rr[] = RecordRuns(first: rr.first, count: rr.count, room: rr.room, scattered: true,
-        lowest: s.runs[rr.first].fromChannel, highest: before.lastChannel(multi = false))
+      rr[] = RecordRuns(
+        first: rr.first,
+        count: rr.count,
+        room: rr.room,
+        scattered: true,
+        lowest: s.runs[rr.first].fromChannel,
+        highest: before.lastChannel(multi = false),
+      )
     if rr.scattered:
       let last = run.lastChannel(multi = false)
       if run.fromChannel <= rr.highest and last >= rr.lowest:
@@ -709,32 +870,64 @@ proc add(s: var RunStore, record: int64, run: sink Run): OverlapCheck =
     inc rr.count
   do:
     let stations = (run.toChannel - run.fromChannel) div run.step + 1
-    s.records[record] = RecordRuns(first: s.runs.len, count: 1, room: 1,
-      scattered: false, channels: [stations, stations * run.step])
+    s.records[record] = RecordRuns(
+      first: s.runs.len,
+      count: 1,
+      room: 1,
+      scattered: false,
+      channels: [stations, stations * run.step],
+    )
     s.runs.add run
   inc s.held
-  if moved and s.gaps > s.held: s.compact()
+  if moved and s.gaps > s.held:
+    s.compact()
 
-proc addRelation(g: var SurveyGeometry, cap: var RepeatCap,
-    unchecked: var HashSet[(RelationDomain, int64)], domain: RelationDomain, file: string,
-    i: int, r: SpsRelation, fixedLine, line: float64) =
+proc addRelation(
+    g: var SurveyGeometry,
+    cap: var RepeatCap,
+    unchecked: var HashSet[(RelationDomain, int64)],
+    domain: RelationDomain,
+    file: string,
+    i: int,
+    r: SpsRelation,
+    fixedLine, line: float64,
+) =
   # In both domains the record's source columns hold the fixed station and
   # its receiver columns the run of moving stations. `unchecked`: the records
   # whose overlap check this file was told is not complete.
-  template s: untyped = g.runs[domain]
+  template s(): untyped =
+    g.runs[domain]
+
   let fixed = stationKey(fixedLine, r.srcPoint, idx(r.srcIndex))
-  if s.fixed.len == 0 or s.fixed[^1] != fixed: s.fixed.add fixed
-  let check = s.add(r.fieldRecord, Run(fromChannel: r.fromChannel, toChannel: r.toChannel,
-    step: r.channelIncrement, fixed: int32(s.fixed.high), line: line, first: r.fromReceiver,
-    last: r.toReceiver, index: idx(r.rcvIndex)))
-  template recordName: string =
+  if s.fixed.len == 0 or s.fixed[^1] != fixed:
+    s.fixed.add fixed
+  let check = s.add(
+    r.fieldRecord,
+    Run(
+      fromChannel: r.fromChannel,
+      toChannel: r.toChannel,
+      step: r.channelIncrement,
+      fixed: int32(s.fixed.high),
+      line: line,
+      first: r.fromReceiver,
+      last: r.toReceiver,
+      index: idx(r.rcvIndex),
+    ),
+  )
+  template recordName(): string =
     (if domain == rdSource: "field record " else: "gather ") & $r.fieldRecord
+
   if check.skipped > 0 and not unchecked.containsOrIncl((domain, r.fieldRecord)):
-    g.note(sevWarning, file, recordName & " has more than " &
-      insertSep($OverlapScanLimit, ',') & " rows, and their channels overlap or interleave: " &
-      "the check for overlaps is not complete there (a wrong record column is the usual cause)", i)
+    g.note(
+      sevWarning,
+      file,
+      recordName & " has more than " & insertSep($OverlapScanLimit, ',') &
+        " rows, and their channels overlap or interleave: " &
+        "the check for overlaps is not complete there (a wrong record column is the usual cause)",
+      i,
+    )
   if check.found != olNone:
-    template outcome: string =
+    template outcome(): string =
       case check.found
       of olSameFixed:
         # (a run not compared may be another station's)
@@ -745,15 +938,23 @@ proc addRelation(g: var SurveyGeometry, cap: var RepeatCap,
           "where another station has the channel, the earlier record wins"
       else:
         " overlap an earlier record (different tapes or line sequences?); the earlier one wins"
-    g.noteCapped(cap, $check.found, sevWarning, file, recordName & ": channels " &
-      $r.fromChannel & ".." & $r.toChannel & outcome, i)
+
+    g.noteCapped(
+      cap,
+      $check.found,
+      sevWarning,
+      file,
+      recordName & ": channels " & $r.fromChannel & ".." & $r.toChannel & outcome,
+      i,
+    )
   let entry = StationRecord(index: fixed.index, record: r.fieldRecord)
   let key = fixed.anyIndex
   if not s.hasLastStation or (key, entry) != s.lastStation:
     # (the runs of a record share it: it is looked up once)
     (s.lastStation, s.hasLastStation) = ((key, entry), true)
     s.byStation.withValue(key, records):
-      if entry notin records[]: records[].add entry
+      if entry notin records[]:
+        records[].add entry
     do:
       s.byStation[key] = @[entry]
 
@@ -795,40 +996,86 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
   var cap: RepeatCap
   # (by index: `pairs` of a seq gives each record as a copy, its strings too)
   for i in 0 ..< f.points.len:
-    template p: untyped = f.points[i]
+    template p(): untyped =
+      f.points[i]
+
     let l = g.lineOf(unresolved, f.name, p.lineName, p.line, i)
-    if l.isNone: discard
+    if l.isNone:
+      discard
     elif p.point.isNaN:
-      g.noteCapped(cap, "point", sevInfo, f.name, "point '" & p.pointName & "' on line " &
-        lineText(p.lineName, l.get) & " is not a number; skipped", i)
+      g.noteCapped(
+        cap,
+        "point",
+        sevInfo,
+        f.name,
+        "point '" & p.pointName & "' on line " & lineText(p.lineName, l.get) &
+          " is not a number; skipped",
+        i,
+      )
     elif p.easting.isNaN or p.northing.isNaN:
       discard # no coordinates: nothing to add
     else:
-      g.addStation(cap, p.kind, f.name, i, l.get, p.point, idx(p.index),
-        Coordinates(x: p.easting, y: p.northing, z: p.elevation), p.code)
+      g.addStation(
+        cap,
+        p.kind,
+        f.name,
+        i,
+        l.get,
+        p.point,
+        idx(p.index),
+        Coordinates(x: p.easting, y: p.northing, z: p.elevation),
+        p.code,
+      )
   for i in 0 ..< f.relations.len:
-    template r: untyped = f.relations[i]
+    template r(): untyped =
+      f.relations[i]
+
     let domain = if r.recordType == 'O': rdReceiver else: xDomain
-    if g.tape.len > 0 and r.fieldTape != g.tape: discard
+    if g.tape.len > 0 and r.fieldTape != g.tape:
+      discard
     elif r.fieldRecord == MissingInt or r.fromChannel == MissingInt or
-        r.toChannel == MissingInt or r.channelIncrement < 1 or r.toChannel < r.fromChannel:
-      g.noteCapped(cap, "range", sevWarning, f.name, r.recordType &
-        " record without a usable record or channel range; skipped", i)
+        r.toChannel == MissingInt or r.channelIncrement < 1 or
+        r.toChannel < r.fromChannel:
+      g.noteCapped(
+        cap,
+        "range",
+        sevWarning,
+        f.name,
+        r.recordType & " record without a usable record or channel range; skipped",
+        i,
+      )
     else:
       let sl = g.lineOf(unresolved, f.name, r.srcLineName, r.srcLine, i)
-      let rl = if sl.isSome: g.lineOf(unresolved, f.name, r.rcvLineName, r.rcvLine, i)
-               else: none(float64)
-      if rl.isNone: discard
+      let rl =
+        if sl.isSome:
+          g.lineOf(unresolved, f.name, r.rcvLineName, r.rcvLine, i)
+        else:
+          none(float64)
+      if rl.isNone:
+        discard
       elif r.srcPoint.isNaN or r.fromReceiver.isNaN or r.toReceiver.isNaN:
-        g.noteCapped(cap, "relpoint", sevWarning, f.name, r.recordType &
-          " record with a non-numeric point; skipped", i)
+        g.noteCapped(
+          cap,
+          "relpoint",
+          sevWarning,
+          f.name,
+          r.recordType & " record with a non-numeric point; skipped",
+          i,
+        )
       else:
         let partial = (r.toChannel - r.fromChannel) mod r.channelIncrement
         if partial != 0:
-          g.noteCapped(cap, "partial", sevWarning, f.name, r.recordType & " record " &
-            $r.fieldRecord & ": channel " & $r.toChannel & " is not the first of a " &
-            "station (channels from " & $r.fromChannel & " by " & $r.channelIncrement &
-            "); the run's last station starts at channel " & $(r.toChannel - partial), i)
+          g.noteCapped(
+            cap,
+            "partial",
+            sevWarning,
+            f.name,
+            r.recordType & " record " & $r.fieldRecord & ": channel " & $r.toChannel &
+              " is not the first of a " & "station (channels from " & $r.fromChannel &
+              " by " & $r.channelIncrement &
+              "); the run's last station starts at channel " & $(r.toChannel - partial),
+            i,
+          )
         g.addRelation(cap, unchecked, domain, f.name, i, r, sl.get, rl.get)
   let u = f.gridUnit
   if u.known:
@@ -836,9 +1083,14 @@ proc addSps*(g: var SurveyGeometry, f: SpsFile, xDomain = rdSource) =
       g.gridUnit = u
     elif u.measurementSystem != g.gridUnit.measurementSystem or
         abs(u.metres - g.gridUnit.metres) > 1e-9 * g.gridUnit.metres:
-      g.note(sevWarning, f.name, "grid units '" & u.name & "' (" & $u.metres &
-        " m) differ from the survey's '" & g.gridUnit.name & "' (" & $g.gridUnit.metres &
-        " m); the coordinates are taken as they are", -1)
+      g.note(
+        sevWarning,
+        f.name,
+        "grid units '" & u.name & "' (" & $u.metres & " m) differ from the survey's '" &
+          g.gridUnit.name & "' (" & $g.gridUnit.metres &
+          " m); the coordinates are taken as they are",
+        -1,
+      )
   cap.summarize(g.logStore, f.name)
 
 proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource) =
@@ -866,34 +1118,63 @@ proc addP1*(g: var SurveyGeometry, f: P1File, elevation = false, kind = pkSource
     if lf.format == pfP1:
       inc files
       for i, r in lf.records:
-        let numeric = if r.lineName.len == 0: NaN else: parseFortranFloat(r.lineName).get(NaN)
-        if r.lineName.len == 0 and r.point.isNaN: discard # a raw (non-P1) record
+        let numeric =
+          if r.lineName.len == 0:
+            NaN
+          else:
+            parseFortranFloat(r.lineName).get(NaN)
+        if r.lineName.len == 0 and r.point.isNaN:
+          discard # a raw (non-P1) record
         else:
           let l = g.lineOf(unresolved, f.name, r.lineName, numeric)
-          if l.isNone or r.point.isNaN or r.easting.isNaN or r.northing.isNaN: discard
+          if l.isNone or r.point.isNaN or r.easting.isNaN or r.northing.isNaN:
+            discard
           else:
-            let index = if r.reshoot in {'A'..'Z'}: int16(ord(r.reshoot) - ord('A') + 2)
-                        else: 0'i16
-            let c = Coordinates(x: r.easting, y: r.northing,
-              z: if elevation: r.depthOrElevation else: NaN)
+            let index =
+              if r.reshoot in {'A' .. 'Z'}:
+                int16(ord(r.reshoot) - ord('A') + 2)
+              else:
+                0'i16
+            let c = Coordinates(
+              x: r.easting, y: r.northing, z: if elevation: r.depthOrElevation else: NaN
+            )
             if kind == pkReceiver:
-              g.addStation(cap, kind, f.name, recordBase + i, l.get, r.point, index, c,
-                fromP1 = true)
+              g.addStation(
+                cap,
+                kind,
+                f.name,
+                recordBase + i,
+                l.get,
+                r.point,
+                index,
+                c,
+                fromP1 = true,
+              )
             else:
               g.table.addSource(l.get, r.point, index, c.x, c.y, c.z)
     recordBase += lf.records.len
   cap.summarize(g.logStore, f.name)
   if files > 1:
-    g.note(sevInfo, f.name, $files & " P1 logical files merged; each may have its own " &
-      "projection (see their headers)")
+    g.note(
+      sevInfo,
+      f.name,
+      $files & " P1 logical files merged; each may have its own " &
+        "projection (see their headers)",
+    )
 
 proc addLog(g: var SurveyGeometry, log: DiagLog) =
-  if log.isFatal: raise newException(IOError, log[log.len - 1].msg)
-  if log.len == 0: return
+  if log.isFatal:
+    raise newException(IOError, log[log.len - 1].msg)
+  if log.len == 0:
+    return
   g.logStore.add log
 
-proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
-    xDomain = relationDomainOf(path)) =
+proc addSps*(
+    g: var SurveyGeometry,
+    path: string,
+    opts = SpsOptions(),
+    xDomain = relationDomainOf(path),
+) =
   ## Reads the SPS file (Rev 1.0 or 2.1) at `path` and adds it; its
   ## diagnostics go to `g.log`. By default, `relationDomainOf` assigns `X`
   ## records in `.o`, `.o01` and `.ops` files to the receiver domain.
@@ -912,53 +1193,68 @@ proc addSps*(g: var SurveyGeometry, path: string, opts = SpsOptions(),
   for domain in RelationDomain:
     var n = 0
     for r in f.relations:
-      if (if r.recordType == 'O': rdReceiver else: xDomain) == domain: inc n
+      if (if r.recordType == 'O': rdReceiver else: xDomain) == domain:
+        inc n
     g.reserveRelations(n, domain)
   g.addSps(f, xDomain)
 
-proc addP1*(g: var SurveyGeometry, path: string, opts = P1Options(), elevation = false,
-    kind = pkSource) =
+proc addP1*(
+    g: var SurveyGeometry,
+    path: string,
+    opts = P1Options(),
+    elevation = false,
+    kind = pkSource,
+) =
   ## Reads the SEG P1 file at `path` (`readP1` with `opts`: the implicit
   ## decimals of the grid and depth/elevation fields, which the file's header
   ## gives, and the angle unit) and adds its points as stations of `kind`
   ## (the file does not say which they are; see the `P1File` overload); with
   ## `elevation`, columns 62-66 are z. Raises `IOError` if the file cannot be read,
   ## `ValueError` for decimals outside 0..8.
-  if opts.gridDecimals notin 0..8 or opts.depthDecimals notin 0..8:
+  if opts.gridDecimals notin 0 .. 8 or opts.depthDecimals notin 0 .. 8:
     raise newException(ValueError, "decimals must be 0..8")
   let f = readP1(path, opts)
   g.addLog(f.log)
   g.addP1(f, elevation, kind)
 
-proc relation*(g: SurveyGeometry, record, channel: int64,
-    domain = rdSource): Option[StationRelation] =
+proc relation*(
+    g: SurveyGeometry, record, channel: int64, domain = rdSource
+): Option[StationRelation] =
   ## The stations channel `channel` of field record `record` (X, `rdSource`)
   ## or trace `channel` of gather `record` (O, `rdReceiver`) was recorded
   ## from; none if no run covers it. A binary search of the record's runs
   ## when they ascend without overlap (`relationsDisjoint`), else a scan in
   ## file order (the first run covering the channel has it).
-  template s: untyped = g.runs[domain]
+  template s(): untyped =
+    g.runs[domain]
+
   s.records.withValue(record, rr):
     let j = s.find(rr, channel, g.multiComponent)
-    if j >= 0: return some(s.at(s.runs[rr.first + j], channel, g.multiComponent, domain))
+    if j >= 0:
+      return some(s.at(s.runs[rr.first + j], channel, g.multiComponent, domain))
   none(StationRelation)
 
 iterator records*(g: SurveyGeometry, domain = rdSource): int64 =
   ## The field records (X) or gathers (O) that have relations, ascending.
   var all = newSeqOfCap[int64](g.runs[domain].records.len)
-  for r in g.runs[domain].records.keys: all.add r
+  for r in g.runs[domain].records.keys:
+    all.add r
   all.sort
-  for r in all: yield r
+  for r in all:
+    yield r
 
-iterator relations*(g: SurveyGeometry, record: int64,
-    domain = rdSource): tuple[channel: int64, relation: StationRelation] =
+iterator relations*(
+    g: SurveyGeometry, record: int64, domain = rdSource
+): tuple[channel: int64, relation: StationRelation] =
   ## Every channel of `record` with its stations, run by run in file order.
   ## A channel several runs cover belongs to the fixed station (the source
   ## in X) of the earliest of them, as in `relation`: another station's runs
   ## never yield it, and each run of that station does (a station listed
   ## twice under the record, as after a counter reset, keeps both spreads).
   ## `relationRuns` gives the same run by run, without the per-channel work.
-  template s: untyped = g.runs[domain]
+  template s(): untyped =
+    g.runs[domain]
+
   if record in s.records:
     let rr = s.records[record]
     let multi = g.multiComponent
@@ -966,7 +1262,8 @@ iterator relations*(g: SurveyGeometry, record: int64,
       let run = s.runs[rr.first + j]
       var c = run.fromChannel
       while c <= run.lastChannel(multi):
-        if s.owns(rr, j, c, multi): yield (c, s.at(run, c, multi, domain))
+        if s.owns(rr, j, c, multi):
+          yield (c, s.at(run, c, multi, domain))
         inc c
 
 func relationsDisjoint*(g: SurveyGeometry, record: int64, domain = rdSource): bool =
@@ -982,10 +1279,15 @@ func station*(run: RelationRun, i: int): StationKey =
   ## Station `i` (0-based, below `run.stations`) of the run: exactly the
   ## station `relations` gives for its channels (line and point rounded as
   ## `stationKey` does).
-  stationKey(run.line, pointAt(run.firstPoint, run.lastPoint, int64(i),
-    int64(run.stations - 1)), run.index)
+  stationKey(
+    run.line,
+    pointAt(run.firstPoint, run.lastPoint, int64(i), int64(run.stations - 1)),
+    run.index,
+  )
 
-iterator relationRuns*(g: SurveyGeometry, record: int64, domain = rdSource): RelationRun =
+iterator relationRuns*(
+    g: SurveyGeometry, record: int64, domain = rdSource
+): RelationRun =
   ## The relation runs of field record `record` (X, `rdSource`) or gather
   ## `record` (O, `rdReceiver`), in file order; nothing for a record without
   ## relations. One run is one X or O record of the survey file: a range of
@@ -996,7 +1298,9 @@ iterator relationRuns*(g: SurveyGeometry, record: int64, domain = rdSource): Rel
   ## Runs are yielded as the file gives them. When `relationsDisjoint` is
   ## false for the record, two runs may cover the same channel; use
   ## `relations` for such a record if that matters.
-  template s: untyped = g.runs[domain]
+  template s(): untyped =
+    g.runs[domain]
+
   if record in s.records:
     let rr = s.records[record]
     let multi = g.multiComponent
@@ -1004,13 +1308,19 @@ iterator relationRuns*(g: SurveyGeometry, record: int64, domain = rdSource): Rel
       let run = s.runs[rr.first + j]
       let n = (run.toChannel - run.fromChannel) div run.step
       let components = if multi: run.step else: 1'i64
-      yield RelationRun(fromChannel: run.fromChannel,
+      yield RelationRun(
+        fromChannel: run.fromChannel,
         toChannel: run.fromChannel + n * run.step + components - 1,
-        channelStep: run.step, stations: int(n) + 1, components: int(components),
-        fixed: s.fixedOf(run), line: run.line,
-        firstPoint: run.first, lastPoint: run.last,
+        channelStep: run.step,
+        stations: int(n) + 1,
+        components: int(components),
+        fixed: s.fixedOf(run),
+        line: run.line,
+        firstPoint: run.first,
+        lastPoint: run.last,
         pointStep: (if n == 0: 0.0 else: (run.last - run.first) / float64(n)),
-        index: run.index)
+        index: run.index,
+      )
 
 proc expectedChannels*(g: SurveyGeometry, record: int64, domain = rdSource): int =
   ## The number of channels (X) or traces (O) `record` has relations for,
@@ -1018,7 +1328,8 @@ proc expectedChannels*(g: SurveyGeometry, record: int64, domain = rdSource): int
   ## under the record counts once for each listing.
   g.runs[domain].records.withValue(record, rr):
     if rr.scattered:
-      for _ in g.relations(record, domain): inc result
+      for _ in g.relations(record, domain):
+        inc result
     else:
       result = int(rr.channels[g.multiComponent])
 
@@ -1030,46 +1341,73 @@ proc recordsAt*(g: SurveyGeometry, station: StationKey, domain = rdSource): seq[
   g.runs[domain].byStation.withValue(key, records):
     for e in records:
       if station.index == 0 or e.index == 0 or e.index == station.index:
-        if e.record notin result: result.add e.record
+        if e.record notin result:
+          result.add e.record
   result.sort
 
-proc channelOf*(g: SurveyGeometry, record: int64, station: StationKey,
-    domain = rdSource): Option[int64] =
+proc channelOf*(
+    g: SurveyGeometry, record: int64, station: StationKey, domain = rdSource
+): Option[int64] =
   ## The channel of field record `record` recorded at receiver `station`
   ## (X), or the trace of gather `record` from source `station` (O); the
   ## first component's channel for multi-component runs. None if the record
   ## does not list the station.
-  template s: untyped = g.runs[domain]
-  if record notin s.records: return none(int64)
+  template s(): untyped =
+    g.runs[domain]
+
+  if record notin s.records:
+    return none(int64)
   let st = stationKey(station.line, station.point, station.index)
   for run in s.runsOf(s.records[record]):
-    if run.line == st.line and (st.index == 0 or run.index == 0 or st.index == run.index):
+    if run.line == st.line and (
+      st.index == 0 or run.index == 0 or st.index == run.index
+    ):
       let n = (run.toChannel - run.fromChannel) div run.step
-      let i = if n == 0: 0'i64
-              elif run.last == run.first: -1'i64
-              else: int64(round((st.point - run.first) / (run.last - run.first) * float64(n)))
+      let i =
+        if n == 0:
+          0'i64
+        elif run.last == run.first:
+          -1'i64
+        else:
+          int64(round((st.point - run.first) / (run.last - run.first) * float64(n)))
       if i in 0'i64 .. n:
-        let p = if n == 0: run.first
-                else: run.first + float64(i) * (run.last - run.first) / float64(n)
+        let p =
+          if n == 0:
+            run.first
+          else:
+            run.first + float64(i) * (run.last - run.first) / float64(n)
         if stationKey(run.line, p, run.index).point == st.point:
           let c = run.fromChannel + i * run.step
           let won = g.relation(record, c, domain) # an earlier run may cover `c`
-          if won.isSome and sameRelation(won.get, s.at(run, c, g.multiComponent, domain)):
+          if won.isSome and sameRelation(
+            won.get, s.at(run, c, g.multiComponent, domain)
+          ):
             return some(c)
   none(int64)
 
-type ViaStation = enum vsNone, vsFound, vsAmbiguous
+type ViaStation = enum
+  vsNone
+  vsFound
+  vsAmbiguous
 
-proc viaStation(g: SurveyGeometry, domain: RelationDomain, station: StationKey,
-    record: float64, channel: int64, rel: var StationRelation): ViaStation =
+proc viaStation(
+    g: SurveyGeometry,
+    domain: RelationDomain,
+    station: StationKey,
+    record: float64,
+    channel: int64,
+    rel: var StationRelation,
+): ViaStation =
   ## The relation of `channel` in the records of `station`: the record equal
   ## to the trace's record number when it is one of them, else the one
   ## relation all of them agree on.
   let recs = g.recordsAt(station, domain)
-  if recs.len == 0: return vsNone
+  if recs.len == 0:
+    return vsNone
   if not record.isNaN and int64(record) in recs:
     let r = g.relation(int64(record), channel, domain)
-    if r.isNone: return vsNone
+    if r.isNone:
+      return vsNone
     rel = r.get
     return vsFound
   result = vsNone
@@ -1079,19 +1417,23 @@ proc viaStation(g: SurveyGeometry, domain: RelationDomain, station: StationKey,
       if result == vsNone:
         rel = r.get
         result = vsFound
-      elif not sameRelation(rel, r.get): return vsAmbiguous
+      elif not sameRelation(rel, r.get):
+        return vsAmbiguous
 
 func partAgrees(header, relation: float64): bool {.inline.} =
   # A line or point the header has agrees with the relation's when it is the
   # same to 1/100 (`stationKey`) or the relation's as a whole number: an
   # integer field (the SEG-Y energy source point) holds 99.5 as 100.
-  header.isNaN or round(header * 100) == round(relation * 100) or header == round(relation)
+  header.isNaN or round(header * 100) == round(relation * 100) or
+    header == round(relation)
 
 func contradicts(line, point: float64, index: int16, st: StationKey): bool =
   # The parts the header has of a station it does not know whole (a line or
   # a point, a point index other than 0) against the relation's station.
-  not (partAgrees(line, st.line) and partAgrees(point, st.point) and
-    (index == 0 or st.index == 0 or index == st.index))
+  not (
+    partAgrees(line, st.line) and partAgrees(point, st.point) and
+    (index == 0 or st.index == 0 or index == st.index)
+  )
 
 proc joinStations*(k: var TraceKeys, g: SurveyGeometry): JoinMatch =
   ## Fills the source and receiver stations (line, point, index) and the
@@ -1100,81 +1442,109 @@ proc joinStations*(k: var TraceKeys, g: SurveyGeometry): JoinMatch =
   ## relation that contradicts the line or the point a header has of a
   ## station is a conflict and fills nothing. Auxiliary traces are left
   ## alone.
-  if k.status == tsAuxiliary: return jmAuxiliary
+  if k.status == tsAuxiliary:
+    return jmAuxiliary
   let hasSrc = not (k.srcLine.isNaN or k.srcPoint.isNaN)
   let hasRcv = not (k.rcvLine.isNaN or k.rcvPoint.isNaN)
-  if hasSrc and hasRcv: return jmStations
-  if k.channel.isNaN: return jmUnmatched
+  if hasSrc and hasRcv:
+    return jmStations
+  if k.channel.isNaN:
+    return jmUnmatched
   let channel = int64(k.channel)
   var rel: StationRelation
   if hasSrc:
-    case g.viaStation(rdSource, stationKey(k.srcLine, k.srcPoint, k.srcIndex), k.record,
-        channel, rel)
-    of vsNone: return jmUnmatched
-    of vsAmbiguous: return jmAmbiguous
-    of vsFound: result = jmSource
+    case g.viaStation(
+      rdSource, stationKey(k.srcLine, k.srcPoint, k.srcIndex), k.record, channel, rel
+    )
+    of vsNone:
+      return jmUnmatched
+    of vsAmbiguous:
+      return jmAmbiguous
+    of vsFound:
+      result = jmSource
   elif hasRcv:
     let st = stationKey(k.rcvLine, k.rcvPoint, k.rcvIndex)
     case g.viaStation(rdReceiver, st, k.record, channel, rel)
-    of vsAmbiguous: return jmAmbiguous
-    of vsFound: result = jmReceiver
+    of vsAmbiguous:
+      return jmAmbiguous
+    of vsFound:
+      result = jmReceiver
     of vsNone:
-      let r = if k.record.isNaN: none(StationRelation)
-              else: g.relation(int64(k.record), channel)
-      if r.isNone: return jmUnmatched
-      if not sameStation(r.get.receiver, st): return jmConflict
+      let r =
+        if k.record.isNaN:
+          none(StationRelation)
+        else:
+          g.relation(int64(k.record), channel)
+      if r.isNone:
+        return jmUnmatched
+      if not sameStation(r.get.receiver, st):
+        return jmConflict
       rel = r.get
       result = jmRecord
   else:
-    if k.record.isNaN: return jmUnmatched
+    if k.record.isNaN:
+      return jmUnmatched
     var r = g.relation(int64(k.record), channel)
-    if r.isNone: r = g.relation(int64(k.record), channel, rdReceiver)
-    if r.isNone: return jmUnmatched
+    if r.isNone:
+      r = g.relation(int64(k.record), channel, rdReceiver)
+    if r.isNone:
+      return jmUnmatched
     rel = r.get
     result = jmRecord
   if (not hasSrc and contradicts(k.srcLine, k.srcPoint, k.srcIndex, rel.source)) or
       (not hasRcv and contradicts(k.rcvLine, k.rcvPoint, k.rcvIndex, rel.receiver)):
     return jmConflict
   if not hasSrc:
-    (k.srcLine, k.srcPoint, k.srcIndex) = (rel.source.line, rel.source.point, rel.source.index)
+    (k.srcLine, k.srcPoint, k.srcIndex) =
+      (rel.source.line, rel.source.point, rel.source.index)
   if not hasRcv:
     (k.rcvLine, k.rcvPoint, k.rcvIndex) =
       (rel.receiver.line, rel.receiver.point, rel.receiver.index)
   if rel.component > 0 and k.component == 0:
     k.component = uint8(min(rel.component, 255))
 
-func rowOf(g: SurveyGeometry, line, point: float64, index: int16, key: var StationKey):
-    uint32 =
+func rowOf(
+    g: SurveyGeometry, line, point: float64, index: int16, key: var StationKey
+): uint32 =
   # The point code id of the table row `applyGeometry` takes for a station
   # (the rules of `keys.lookup`: exact, then index 0, and a trace with index
   # 0 also tries index 1), its key in `key`; 0 when there is none or the row
   # has no code. An exact key is never passed over for a coded row at
   # another index.
-  if line.isNaN or point.isNaN: return 0
-  let keys = [stationKey(line, point, index), stationKey(line, point, 0),
-    stationKey(line, point, 1)]
+  if line.isNaN or point.isNaN:
+    return 0
+  let keys = [
+    stationKey(line, point, index),
+    stationKey(line, point, 0),
+    stationKey(line, point, 1),
+  ]
   for i in 0 .. (if index == 0: 2 else: 1):
     g.table.receivers.withValue(keys[i], c):
       key = keys[i]
       return c.codeId
   0
 
-proc applyReceiverChoice(stations: SurveyGeometry, k: var TraceKeys, overwrite: bool,
-    before: TraceKeys) =
+proc applyReceiverChoice(
+    stations: SurveyGeometry, k: var TraceKeys, overwrite: bool, before: TraceKeys
+) =
   # Class-aware receiver coordinates, after `applyGeometry` took the last
   # loaded row. Reads the choice made at load. Does not log and does not
   # mutate `stations`. A station with one code: the table row was right.
-  if stations.several.len == 0 or (not overwrite and before.hasReceiverXY): return
+  if stations.several.len == 0 or (not overwrite and before.hasReceiverXY):
+    return
   var key: StationKey
-  if stations.rowOf(k.rcvLine, k.rcvPoint, k.rcvIndex, key) != SeveralCodes: return
+  if stations.rowOf(k.rcvLine, k.rcvPoint, k.rcvIndex, key) != SeveralCodes:
+    return
   stations.several.withValue(key, s):
     let c = s.rows[s.pick[k.sensorClass]].c
     let xySame = k.rcvX == c.x and k.rcvY == c.y
     let zSame = c.z.isNaN or k.rcvZ == c.z
     (k.rcvX, k.rcvY) = (c.x, c.y)
-    if not c.z.isNaN: k.rcvZ = c.z
+    if not c.z.isNaN:
+      k.rcvZ = c.z
     if not (xySame and zSame):
-      if overwrite or before.offset.isNaN or before.offset == 0: k.offset = NaN
+      if overwrite or before.offset.isNaN or before.offset == 0:
+        k.offset = NaN
       if overwrite or before.cmpX.isNaN or before.cmpY.isNaN:
         k.cmpX = NaN
         k.cmpY = NaN
@@ -1190,7 +1560,8 @@ func receiverPointCode*(g: SurveyGeometry, k: TraceKeys, overwrite = false): str
   ## `R*` else the last `G*`. Unknown, or none of those rows, is the later
   ## row (two rows of one letter use the later one). The choice was made
   ## when the rows were loaded.
-  if k.status == tsAuxiliary or (not overwrite and k.hasReceiverXY): return ""
+  if k.status == tsAuxiliary or (not overwrite and k.hasReceiverXY):
+    return ""
   var key: StationKey
   let id = g.rowOf(k.rcvLine, k.rcvPoint, k.rcvIndex, key)
   result = ""
@@ -1202,17 +1573,21 @@ func receiverPointCode*(g: SurveyGeometry, k: TraceKeys, overwrite = false): str
 
 func cmpStations(a, b: StationKey): int =
   result = cmp(a.line, b.line)
-  if result == 0: result = cmp(a.point, b.point)
-  if result == 0: result = cmp(a.index, b.index)
+  if result == 0:
+    result = cmp(a.point, b.point)
+  if result == 0:
+    result = cmp(a.index, b.index)
 
 func pointCodeWarning(g: SurveyGeometry, key: StationKey, s: CodedStation): string =
   # "receiver L/P/I has several point codes (G1, G2, H1): hydrophone H1,
   # geophone G2, other G2, unknown H1": the codes sorted, then the row each
   # class gets, in that fixed order.
   var codes = newSeqOfCap[string](s.rows.len)
-  for row in s.rows: codes.add g.codeNames[int(row.codeId) - 1]
+  for row in s.rows:
+    codes.add g.codeNames[int(row.codeId) - 1]
   codes.sort()
-  result = "receiver " & $key.line & "/" & $key.point & "/" & $key.index &
+  result =
+    "receiver " & $key.line & "/" & $key.point & "/" & $key.index &
     " has several point codes (" & codes.join(", ") & "):"
   for i, class in [scHydrophone, scGeophone, scOther, scUnknown]:
     result.add (if i > 0: ", " else: " ") & $class & " " &
@@ -1245,8 +1620,12 @@ func pointCodeWarnings*(g: SurveyGeometry): DiagLog {.raises: [].} =
         result.report(sevWarning, dcBadValue, g.pointCodeWarning(key, s))
   cap.summarize(result, "")
 
-proc join(k: var TraceKeys, stations, relations: SurveyGeometry, overwrite: bool,
-    match: var JoinMatch): set[JoinGroup] =
+proc join(
+    k: var TraceKeys,
+    stations, relations: SurveyGeometry,
+    overwrite: bool,
+    match: var JoinMatch,
+): set[JoinGroup] =
   # `applySurvey` on one trace: how it matched, and the groups of values
   # that are not what they were (none for a trace that already holds the
   # survey's values, also with `overwrite`).
@@ -1270,8 +1649,9 @@ proc applySurvey*(k: var TraceKeys, g: SurveyGeometry, overwrite = false): bool 
   var match: JoinMatch
   k.join(g, g, overwrite, match) != {}
 
-proc applySurvey*(k: var TraceKeys, stations, relations: SurveyGeometry,
-    overwrite = false): bool =
+proc applySurvey*(
+    k: var TraceKeys, stations, relations: SurveyGeometry, overwrite = false
+): bool =
   ## `applySurvey` with the stations' coordinates of one geometry and the
   ## relations (and `multiComponent`) of another: a survey whose relation
   ## file is held already (a viewer's map keeps it) is joined without reading
@@ -1281,8 +1661,12 @@ proc applySurvey*(k: var TraceKeys, stations, relations: SurveyGeometry,
   var match: JoinMatch
   k.join(stations, relations, overwrite, match) != {}
 
-proc applySurvey*(ix: var TraceIndex, stations, relations: SurveyGeometry,
-    stats: var JoinStats, overwrite = false): int =
+proc applySurvey*(
+    ix: var TraceIndex,
+    stations, relations: SurveyGeometry,
+    stats: var JoinStats,
+    overwrite = false,
+): int =
   ## `applySurvey` on every trace, with the stations of `stations` and the
   ## relations of `relations` (see `applySurvey` of trace keys); returns the
   ## traces changed, and how they matched in `stats`. A join that changes no
@@ -1298,15 +1682,18 @@ proc applySurvey*(ix: var TraceIndex, stations, relations: SurveyGeometry,
       ix.markJoined(i, groups)
     inc stats.matches[match]
     if match != jmAuxiliary:
-      if not k.hasSourceXY: inc stats.noSourceXy
-      if not k.hasReceiverXY: inc stats.noReceiverXy
+      if not k.hasSourceXY:
+        inc stats.noSourceXy
+      if not k.hasReceiverXY:
+        inc stats.noReceiverXy
   stats.changed = result
   if result > 0:
     ix.joined = true # only now: an index no join changed is still the file's own
     inc ix.keysRevision
 
-proc applySurvey*(ix: var TraceIndex, g: SurveyGeometry, stats: var JoinStats,
-    overwrite = false): int =
+proc applySurvey*(
+    ix: var TraceIndex, g: SurveyGeometry, stats: var JoinStats, overwrite = false
+): int =
   ## `applySurvey` on every trace; returns the traces changed, and how they
   ## matched in `stats`. A join that changes no trace leaves the index as it
   ## was (`keysRevision`, `joined`). Raises `ValueError` for an index built
@@ -1319,16 +1706,18 @@ proc applySurvey*(ix: var TraceIndex, g: SurveyGeometry, overwrite = false): int
   var stats: JoinStats
   ix.applySurvey(g, stats, overwrite)
 
-proc applySurvey*(ix: var TraceIndex, stations, relations: SurveyGeometry,
-    overwrite = false): int =
+proc applySurvey*(
+    ix: var TraceIndex, stations, relations: SurveyGeometry, overwrite = false
+): int =
   ## `applySurvey` on every trace with the stations of `stations` and the
   ## relations of `relations`; returns the traces changed. Raises
   ## `ValueError` for an index built without `keys = true`.
   var stats: JoinStats
   ix.applySurvey(stations, relations, stats, overwrite)
 
-proc applySurvey*(f: var SeismicFile, g: SurveyGeometry, stats: var JoinStats,
-    overwrite = false): int =
+proc applySurvey*(
+    f: var SeismicFile, g: SurveyGeometry, stats: var JoinStats, overwrite = false
+): int =
   ## Fills the trace keys from the survey, in memory only: the file does not
   ## change. Returns the traces changed, and how they matched in `stats`.
   ## Raises `ValueError` for a file opened without `keys = true`.
@@ -1340,16 +1729,21 @@ proc applySurvey*(f: var SeismicFile, g: SurveyGeometry, overwrite = false): int
   ## without `keys = true`.
   f.mindex.applySurvey(g, overwrite)
 
-proc applySurvey*(f: var SeismicFile, stations, relations: SurveyGeometry,
-    stats: var JoinStats, overwrite = false): int =
+proc applySurvey*(
+    f: var SeismicFile,
+    stations, relations: SurveyGeometry,
+    stats: var JoinStats,
+    overwrite = false,
+): int =
   ## `applySurvey` with the stations' coordinates of `stations` and the
   ## relations (and `multiComponent`) of `relations`: a survey whose
   ## relation file is held already is joined without reading it again. The
   ## same as one geometry holding both. In memory only.
   f.mindex.applySurvey(stations, relations, stats, overwrite)
 
-proc applySurvey*(f: var SeismicFile, stations, relations: SurveyGeometry,
-    overwrite = false): int =
+proc applySurvey*(
+    f: var SeismicFile, stations, relations: SurveyGeometry, overwrite = false
+): int =
   ## `applySurvey` with the stations' coordinates of `stations` and the
   ## relations of `relations`, in memory only; returns the traces changed.
   ## Raises `ValueError` for a file opened without `keys = true`.
@@ -1359,22 +1753,32 @@ func `$`*(s: JoinStats): string =
   ## One line: traces, changed, the matches that occurred, missing coordinates.
   result = $s.traces & " traces, " & $s.changed & " changed"
   for m in JoinMatch:
-    if s.matches[m] > 0: result.add "; " & $m & " " & $s.matches[m]
-  if s.noSourceXy > 0: result.add "; " & $s.noSourceXy & " without source X/Y"
-  if s.noReceiverXy > 0: result.add "; " & $s.noReceiverXy & " without receiver X/Y"
+    if s.matches[m] > 0:
+      result.add "; " & $m & " " & $s.matches[m]
+  if s.noSourceXy > 0:
+    result.add "; " & $s.noSourceXy & " without source X/Y"
+  if s.noReceiverXy > 0:
+    result.add "; " & $s.noReceiverXy & " without receiver X/Y"
 
-proc applySurvey*(k: var TraceKeys, g: SurveyGeometry, fields: GeometryFields,
-    overwrite = false): bool =
+proc applySurvey*(
+    k: var TraceKeys, g: SurveyGeometry, fields: GeometryFields, overwrite = false
+): bool =
   ## `applySurvey`, keeping only the joined values `fields` selects (the
   ## others stay as they were). True if anything changed.
   var j = k
-  if not j.applySurvey(g, overwrite): return false
+  if not j.applySurvey(g, overwrite):
+    return false
   let before = k
-  if fields.sourceXy: (k.srcX, k.srcY) = (j.srcX, j.srcY)
-  if fields.receiverXy: (k.rcvX, k.rcvY) = (j.rcvX, j.rcvY)
-  if fields.elevations: (k.srcZ, k.rcvZ) = (j.srcZ, j.rcvZ)
-  if fields.midpoints: (k.cmpX, k.cmpY) = (j.cmpX, j.cmpY)
-  if fields.offsets: k.offset = j.offset
+  if fields.sourceXy:
+    (k.srcX, k.srcY) = (j.srcX, j.srcY)
+  if fields.receiverXy:
+    (k.rcvX, k.rcvY) = (j.rcvX, j.rcvY)
+  if fields.elevations:
+    (k.srcZ, k.rcvZ) = (j.srcZ, j.rcvZ)
+  if fields.midpoints:
+    (k.cmpX, k.cmpY) = (j.cmpX, j.cmpY)
+  if fields.offsets:
+    k.offset = j.offset
   if fields.stations:
     (k.srcLine, k.srcPoint, k.srcIndex) = (j.srcLine, j.srcPoint, j.srcIndex)
     (k.rcvLine, k.rcvPoint, k.rcvIndex) = (j.rcvLine, j.rcvPoint, j.rcvIndex)
@@ -1388,17 +1792,24 @@ type SourceAt = object
   index: int16
 
 func `<`(a, b: SourceAt): bool =
-  if a.line != b.line: a.line < b.line
-  elif a.point != b.point: a.point < b.point
-  else: a.index < b.index
+  if a.line != b.line:
+    a.line < b.line
+  elif a.point != b.point:
+    a.point < b.point
+  else:
+    a.index < b.index
 
 func stationLess(a, b: StationKey): int =
-  if a.line != b.line: cmp(a.line, b.line)
-  elif a.point != b.point: cmp(a.point, b.point)
-  else: cmp(a.index, b.index)
+  if a.line != b.line:
+    cmp(a.line, b.line)
+  elif a.point != b.point:
+    cmp(a.point, b.point)
+  else:
+    cmp(a.index, b.index)
 
-proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
-    recordType = 'O'): seq[SpsRelation] =
+proc receiverRelations*(
+    g: SurveyGeometry, firstGather = 1'i64, recordType = 'O'
+): seq[SpsRelation] =
   ## The receiver-domain (O) records of the X relations: one gather per
   ## receiver station, numbered from `firstGather` in receiver line, point
   ## order; its traces 1..n are the sources that recorded it, by source
@@ -1416,12 +1827,16 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
     raise newException(ValueError, "record type must be 'X' or 'O'")
   let multi = g.multiComponent
   # X runs by receiver line: (record, run).
-  template s: untyped = g.runs[rdSource]
+  template s(): untyped =
+    g.runs[rdSource]
+
   var byLine: Table[float64, seq[(int64, int)]]
   for rec, rr in s.records:
-    for j, run in s.runsOf(rr): byLine.mgetOrPut(run.line, @[]).add (rec, j)
+    for j, run in s.runsOf(rr):
+      byLine.mgetOrPut(run.line, @[]).add (rec, j)
   var lines = newSeqOfCap[float64](byLine.len)
-  for l in byLine.keys: lines.add l
+  for l in byLine.keys:
+    lines.add l
   lines.sort
   var gather = firstGather
   for line in lines:
@@ -1434,15 +1849,20 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
         if s.owns(rr, j, c, multi):
           let rel = s.at(run, c, multi, rdSource)
           if rel.component <= 1:
-            at.mgetOrPut(rel.receiver, @[]).add SourceAt(line: rel.source.line,
-              point: rel.source.point, index: rel.source.index)
+            at.mgetOrPut(rel.receiver, @[]).add SourceAt(
+              line: rel.source.line, point: rel.source.point, index: rel.source.index
+            )
         inc c
     var stations = newSeqOfCap[StationKey](at.len)
-    for k in at.keys: stations.add k
+    for k in at.keys:
+      stations.add k
     stations.sort(stationLess)
     for st in stations:
       var srcs = at[st]
-      srcs.sort(proc (a, b: SourceAt): int = (if a < b: -1 elif b < a: 1 else: 0))
+      srcs.sort(
+        proc(a, b: SourceAt): int =
+          (if a < b: -1 elif b < a: 1 else: 0)
+      )
       # Each source's first occurrence, then its repeats (pass by pass), so a
       # repeated shot does not cut its line's run in two.
       var passes: seq[SourceAt]
@@ -1450,8 +1870,10 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
       while rest.len > 0:
         var later: seq[SourceAt]
         for j, a in rest:
-          if j > 0 and not (rest[j - 1] < a): later.add a
-          else: passes.add a
+          if j > 0 and not (rest[j - 1] < a):
+            later.add a
+          else:
+            passes.add a
         rest = later
       srcs = passes
       var trace = 1'i64
@@ -1464,7 +1886,8 @@ proc receiverRelations*(g: SurveyGeometry, firstGather = 1'i64,
           j = i + 1
           while j + 1 < srcs.len and srcs[j + 1].line == srcs[i].line and
               srcs[j + 1].index == srcs[i].index and
-              abs(srcs[j + 1].point - srcs[j].point - step) < 0.005:
+              abs(srcs[j + 1].point - srcs[j].point - step) < 0.005
+          :
             inc j
         var r = initSpsRelation()
         r.recordType = recordType

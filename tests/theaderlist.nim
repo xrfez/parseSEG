@@ -15,11 +15,13 @@ const
 proc blocksOf(l: openArray[HeaderRow]): seq[string] =
   ## The block names in listing order, once each.
   for r in l:
-    if result.len == 0 or result[^1] != r.blockName: result.add r.blockName
+    if result.len == 0 or result[^1] != r.blockName:
+      result.add r.blockName
 
 proc row(l: openArray[HeaderRow], name: string): HeaderRow =
   for r in l:
-    if r.blockName & "." & r.field == name: return r
+    if r.blockName & "." & r.field == name:
+      return r
   raiseAssert "no row " & name
 
 proc checkTiling(l: openArray[HeaderRow]) =
@@ -27,7 +29,8 @@ proc checkTiling(l: openArray[HeaderRow]) =
   var lastEnd = -1'i64
   var lastBlock = ""
   for r in l:
-    doAssert r.offset >= r.blockOffset and r.offset + r.size <= r.blockOffset + r.blockSize, $r
+    doAssert r.offset >= r.blockOffset and
+      r.offset + r.size <= r.blockOffset + r.blockSize, $r
     doAssert r.size > 0 and r.blockSize > 0
     if r.blockName != lastBlock:
       doAssert r.blockOffset >= lastEnd, r.blockName
@@ -45,7 +48,8 @@ proc main*() =
     doAssert t.blocksOf[0 .. 1] == @["trace", "ext1"]
     checkTiling(t)
     let fileNumber = t.row("trace.fileNumber")
-    doAssert fileNumber.kind == hbSegdTrace and fileNumber.offset == e.offset and fileNumber.size == 2
+    doAssert fileNumber.kind == hbSegdTrace and fileNumber.offset == e.offset and
+      fileNumber.size == 2
     doAssert fileNumber.blockOffset == e.offset and fileNumber.blockSize == 20
     let rl = t.row("ext1.receiverLineNumber")
     doAssert rl.kind == hbSegdExt1 and rl.offset == e.offset + 20 and rl.size == 3
@@ -58,7 +62,8 @@ proc main*() =
     # Extensions after #1: raw rows.
     for r in t:
       if r.blockName.startsWith("ext") and r.blockName != "ext1":
-        doAssert r.kind == hbRaw and r.field == "" and r.value.text == "traceHeaderExtension"
+        doAssert r.kind == hbRaw and r.field == "" and
+          r.value.text == "traceHeaderExtension"
         doAssert r.blockSize == 32
     let rec = f.recordHeaders(0)
     checkTiling(rec)
@@ -71,7 +76,8 @@ proc main*() =
     doAssert rec.row("gh3.sourcePointNumber").value == toFieldValue(99.5)
     doAssert rec.row("gh3.sourcePointNumber").blockOffset == r0 + 64
     let cs = rec.row("st1cs1.channelSetNumber")
-    doAssert cs.kind == hbSegdChannelSet and cs.value == toFieldValue(1) and cs.blockOffset == r0 + 96
+    doAssert cs.kind == hbSegdChannelSet and cs.value == toFieldValue(1) and
+      cs.blockOffset == r0 + 96
     # BCD nibble fields: the bytes their nibbles touch (julianDay: bytes 12L-13).
     let jd = rec.row("gh1.julianDay")
     doAssert jd.offset == r0 + 11 and jd.size == 2
@@ -82,9 +88,12 @@ proc main*() =
     # A hex pane: the block's bytes.
     doAssert f.copyBytes(cs.blockOffset, cs.blockSize).len == 32
     doAssert readFile(s63) == before # listing never writes
-    doAssertRaises(ValueError): discard f.traceHeaders(1)
-    doAssertRaises(ValueError): discard f.recordHeaders(1)
-    doAssertRaises(ValueError): discard f.traceHeaders(-1)
+    doAssertRaises(ValueError):
+      discard f.traceHeaders(1)
+    doAssertRaises(ValueError):
+      discard f.recordHeaders(1)
+    doAssertRaises(ValueError):
+      discard f.traceHeaders(-1)
 
   sampleBlock segd_rev3_blocks:
     let f = openSeismic(inova, keys = true)
@@ -97,7 +106,8 @@ proc main*() =
       if r.blockName in ["trace", "ext1"]:
         doAssert f.traceField(3, r.blockName & "." & r.field) == r.value, r.field
       elif r.kind == hbRaw:
-        doAssert r.value.text == "userDefined" and r.blockSize == 32 # INOVA's 0xB0-0xB8 blocks
+        doAssert r.value.text == "userDefined" and r.blockSize == 32
+          # INOVA's 0xB0-0xB8 blocks
     # A Position block (0x50-0x52) counts as three extensions: ext2 to ext4.
     doAssert t.row("ext2.tuple1Coord1").kind == hbSegdPosition and "ext3" notin blocks
     doAssert blocks[^1] == "ext" & $(int(f.traceEntry(3).headerBytes - 20) div 32)
@@ -117,10 +127,12 @@ proc main*() =
     let src = rec.row("gh17.sourceLineNumber")
     doAssert src.kind == hbSegdSourceDescription
     doAssert src.value.toFloat == f.traceKeys(3).srcLine
-    for k in 1..4:
+    for k in 1 .. 4:
       let c = rec.row("st1cs" & $k & ".channelSetNumber")
-      doAssert c.kind == hbSegdChannelSetRev3 and c.value == toFieldValue(k) and c.blockSize == 96
-    doAssert fieldNames(hbSegdPosition)[0] == "timeOfPosition" and fieldNames(hbRaw).len == 0
+      doAssert c.kind == hbSegdChannelSetRev3 and c.value == toFieldValue(k) and
+        c.blockSize == 96
+    doAssert fieldNames(hbSegdPosition)[0] == "timeOfPosition" and
+      fieldNames(hbRaw).len == 0
 
   sampleBlock segy_file_and_trace:
     let f = openSeismic(inglewood)
@@ -139,25 +151,31 @@ proc main*() =
     let t = f.traceHeaders(5)
     doAssert t.blocksOf == @["trace"]
     let sx = t.row("trace.sourceX")
-    doAssert sx.value == toFieldValue(1704188) and sx.offset == f.traceEntry(5).offset + 72 and
-      sx.size == 4
+    doAssert sx.value == toFieldValue(1704188) and
+      sx.offset == f.traceEntry(5).offset + 72 and sx.size == 4
     doAssert t.len == fieldNames(hbSegyTrace).len
     doAssert f.recordHeaders(0).len == 0 # SEG-Y has no record headers
-    doAssertRaises(ValueError): discard f.recordHeaders(1)
+    doAssertRaises(ValueError):
+      discard f.recordHeaders(1)
 
   sampleBlock segy_extensions:
     # Ext1 plus one proprietary 240-byte header per trace.
     var d = readSegy(inglewood)
-    var file = SegyFile(text: d.file.text, binary: d.file.binary, byteOrder: boBig,
-      format: d.file.format, extended: initExtendedTextHeader(),
-      trailer: initExtendedTextHeader())
+    var file = SegyFile(
+      text: d.file.text,
+      binary: d.file.binary,
+      byteOrder: boBig,
+      format: d.file.format,
+      extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader(),
+    )
     file.binary.numExtTextHeaders = 0
     file.binary.maxAddlTraceHeaders = 2
     let path = tmp / "ext2.sgy"
     block write:
       let sink = openDiskSink(path)
       var w = openSegyWriter(sink, file, initSegyWriteOptions(file, lenient = true))
-      for k in 0..<2:
+      for k in 0 ..< 2:
         var t = d.traces[k]
         t.hasExt1 = true
         t.ext1 = initTraceHeaderExt1()
@@ -173,17 +191,21 @@ proc main*() =
     checkTiling(t)
     doAssert t.blocksOf == @["trace", "ext1", "ext2"]
     doAssert t.row("ext1.nanoseconds").value == toFieldValue(7)
-    doAssert t.row("ext2.").value.text == "proprietary" and t.row("ext2.").blockSize == 240
+    doAssert t.row("ext2.").value.text == "proprietary" and
+      t.row("ext2.").blockSize == 240
     f.close()
-    doAssertRaises(ValueError): discard f.traceHeaders(0)
-    doAssertRaises(ValueError): discard f.fileHeaders
+    doAssertRaises(ValueError):
+      discard f.traceHeaders(0)
+    doAssertRaises(ValueError):
+      discard f.fileHeaders
 
   block unknown_file:
     let junk = tmp / "junk.bin"
     writeFile(junk, repeat('\0', 5000))
     let f = openSeismic(junk)
     doAssert f.fileHeaders.len == 0
-    doAssertRaises(ValueError): discard f.recordHeaders(0)
+    doAssertRaises(ValueError):
+      discard f.recordHeaders(0)
 
   sampleBlock header_patch_round_trip:
     # A viewer's edits, saved as a patch and applied by an explicit import.
@@ -193,7 +215,8 @@ proc main*() =
     p.add initHeaderChange(hsTrace, 5, "trace.groupX", toFieldValue(3))
     p.add initHeaderChange(hsFile, 0, "binary.jobId", toFieldValue(7))
     p.add initHeaderChange(hsTrace, 0, "trace.headerName", toFieldValue("A\"B"))
-    p.add initHeaderChange(hsTrace, 5, "trace.sourceX", toFieldValue(1_700_001)) # the last change wins
+    p.add initHeaderChange(hsTrace, 5, "trace.sourceX", toFieldValue(1_700_001))
+      # the last change wins
     doAssert p.len == 5
     let patch = tmp / "viewer.nif"
     writeHeaderPatch(p, patch)
@@ -215,24 +238,34 @@ proc main*() =
     doAssert g.traceField(0, "trace.headerName").text.startsWith("A\"B")
     doAssert readFile(inglewood) == before
     # Floats and the special values survive the NIF form.
-    let q = [initHeaderChange(hsRecord, 0, "gh3.sourcePointNumber", toFieldValue(12.25)),
-      initHeaderChange(hsTrace, 0, "trace.firstTimingWord", toFieldValue(NaN))]
+    let q = [
+      initHeaderChange(hsRecord, 0, "gh3.sourcePointNumber", toFieldValue(12.25)),
+      initHeaderChange(hsTrace, 0, "trace.firstTimingWord", toFieldValue(NaN)),
+    ]
     writeHeaderPatch(q, tmp / "floats.nif")
     let ft = readFile(tmp / "floats.nif")
     doAssert "(record 0 (block gh3 (f sourcePointNumber 12.25)))" in ft and "(nan)" in ft
     # Malformed names and indices are refused, and nothing is written.
     for name in ["trace", "trace.", ".x", "a.b.c", "trace.so urce", "1x.y", "x.(y)"]:
-      doAssertRaises(ValueError): discard initHeaderChange(hsTrace, 0, name, toFieldValue(1))
-    doAssertRaises(ValueError): discard initHeaderChange(hsTrace, -1, "trace.sourceX", toFieldValue(1))
-    doAssertRaises(ValueError): discard initHeaderChange(hsFile, 1, "binary.jobId", toFieldValue(1))
+      doAssertRaises(ValueError):
+        discard initHeaderChange(hsTrace, 0, name, toFieldValue(1))
     doAssertRaises(ValueError):
-      writeHeaderPatch([HeaderChange(scope: hsTrace, index: 0, name: "bogus")], tmp / "bad.nif")
+      discard initHeaderChange(hsTrace, -1, "trace.sourceX", toFieldValue(1))
+    doAssertRaises(ValueError):
+      discard initHeaderChange(hsFile, 1, "binary.jobId", toFieldValue(1))
+    doAssertRaises(ValueError):
+      writeHeaderPatch(
+        [HeaderChange(scope: hsTrace, index: 0, name: "bogus")], tmp / "bad.nif"
+      )
     doAssert not fileExists(tmp / "bad.nif")
-    doAssertRaises(IOError): writeHeaderPatch(p, tmp / "no-such-dir" / "x.nif")
+    doAssertRaises(IOError):
+      writeHeaderPatch(p, tmp / "no-such-dir" / "x.nif")
     # A patch to a block the editor cannot reach is refused by the import,
     # with the reason in its log.
-    writeHeaderPatch([initHeaderChange(hsRecord, 0, "gh2.extFileNumber", toFieldValue(5))],
-      tmp / "gh2.nif")
+    writeHeaderPatch(
+      [initHeaderChange(hsRecord, 0, "gh2.extFileNumber", toFieldValue(5))],
+      tmp / "gh2.nif",
+    )
     let r2 = importHeaders(s63, tmp / "gh2.nif", ImportOptions(dryRun: true))
     doAssert r2.applied == 0 and r2.log.hasErrors
 
@@ -242,9 +275,11 @@ proc main*() =
       let f = openSeismic(big)
       let t = f.traceHeaders(2000)
       checkTiling(t)
-      doAssert t.row("trace.traceNumber").value == f.traceField(2000, "trace.traceNumber")
+      doAssert t.row("trace.traceNumber").value ==
+        f.traceField(2000, "trace.traceNumber")
       checkTiling(f.recordHeaders(0))
 
   echo "theaderlist: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

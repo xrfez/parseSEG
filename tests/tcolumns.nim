@@ -12,15 +12,18 @@ import ./utils/testutils
 
 var tmp: typeof(scratchDir("parseseg_tcolumns"))
 
-proc sameFloat(a, b: float64): bool = a == b or (a.isNaN and b.isNaN)
+proc sameFloat(a, b: float64): bool =
+  a == b or (a.isNaN and b.isNaN)
 
 proc sameKeys(a, b: TraceKeys): bool =
   result = true
   for x, y in fields(a, b):
     when x is float64:
-      if not sameFloat(x, y): return false
+      if not sameFloat(x, y):
+        return false
     else:
-      if x != y: return false
+      if x != y:
+        return false
 
 proc convert(src, name: string, o: ConvertOptions): string =
   result = tmp / name
@@ -28,13 +31,17 @@ proc convert(src, name: string, o: ConvertOptions): string =
   doAssert not log.isFatal, name & ": " & $log
 
 proc fixtures(): seq[string] =
-  for n in inputFiles(): result.add n
+  for n in inputFiles():
+    result.add n
   let inova = sampleOr("inova_rev30_5traces.sgd")
   let d63 = sampleOr("63.sgd")
   let bo = sampleOr("BO_3D-Inglewood_rev21_v7.sgy")
-  result.add convert(inova, "inova.sgy", ConvertOptions()) # Ext1, PSEGD001, Layout stanza
+  result.add convert(inova, "inova.sgy", ConvertOptions())
+    # Ext1, PSEGD001, Layout stanza
   result.add convert(d63, "d63le.sgy", ConvertOptions(byteOrder: boLittle))
-  result.add convert(bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1)))
+  result.add convert(
+    bo, "bo_rev1.sgy", ConvertOptions(revision: SegyRevision(major: 1))
+  )
   var r3 = ConvertOptions(target: skSegd)
   r3.segd.revision = SegdRevision(major: 3, minor: 0)
   result.add convert(d63, "d63_rev3.sgd", r3)
@@ -49,7 +56,8 @@ proc traceKinds(f: SeismicFile): seq[(string, HeaderBlock)] =
   for i in 0 ..< f.len:
     for b in ["trace", "ext1"]:
       let k = f.blockKind(hsTrace, i, b)
-      if k.isSome and (b, k.get) notin result: result.add (b, k.get)
+      if k.isSome and (b, k.get) notin result:
+        result.add (b, k.get)
 
 proc main*() =
   tmp = scratchDir("parseseg_tcolumns")
@@ -65,11 +73,12 @@ proc main*() =
       let all = b.traceKeys(0 ..< n)
       doAssert all.len == n
       for i in 0 ..< n:
-        doAssert sameKeys(all[i], a.traceKeys(i)), p & " trace " & $i & "\n" & $all[i] & "\n" &
-          $a.traceKeys(i)
+        doAssert sameKeys(all[i], a.traceKeys(i)),
+          p & " trace " & $i & "\n" & $all[i] & "\n" & $a.traceKeys(i)
       # list order, repeats and the copy path of a keyed file
       var sel: seq[int]
-      for i in countdown(n - 1, 0, max(1, n div 7)): sel.add i
+      for i in countdown(n - 1, 0, max(1, n div 7)):
+        sel.add i
       sel.add 0
       var dst = newSeq[TraceKeys](sel.len)
       b.traceKeysInto(sel, dst)
@@ -90,14 +99,15 @@ proc main*() =
           let name = b & "." & field
           let v0 = f.findTraceField(0, name)
           if v0.isSome and v0.get.kind == fvText:
-            doAssertRaises(ValueError): discard f.traceFieldColumn(name, 0 ..< n)
+            doAssertRaises(ValueError):
+              discard f.traceFieldColumn(name, 0 ..< n)
           else:
             let col = f.traceFieldColumn(name, 0 ..< n)
             for i in 0 ..< n:
               let v = f.findTraceField(i, name)
               let want = if v.isSome: v.get.toFloat else: NaN
-              doAssert sameFloat(col[i], want), p & " " & name & " trace " & $i & ": " &
-                $col[i] & " != " & $want
+              doAssert sameFloat(col[i], want),
+                p & " " & name & " trace " & $i & ": " & $col[i] & " != " & $want
             inc checked
       doAssert checked >= 5, p
       # the list form, into a reused buffer
@@ -131,27 +141,43 @@ proc main*() =
 
   block errors:
     var f = openSeismic(sampleOr("inova_rev30_5traces.sgd"))
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.noSuchField", [0])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("ext1.noSuchField", [0])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("gh1.formatCode", [0])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("traceNumber", [0])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.raw", [0])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.traceNumber", [0, 5])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.traceNumber", [-1])
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.traceNumber", 0..5)
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.noSuchField", [0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("ext1.noSuchField", [0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("gh1.formatCode", [0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("traceNumber", [0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.raw", [0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.traceNumber", [0, 5])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.traceNumber", [-1])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.traceNumber", 0 .. 5)
     var short = newSeq[float64](1)
-    doAssertRaises(ValueError): f.traceFieldColumnInto("trace.traceNumber", [0, 1], short)
-    doAssertRaises(ValueError): discard f.traceKeys([5])
-    doAssertRaises(ValueError): discard f.traceKeys(3..5)
+    doAssertRaises(ValueError):
+      f.traceFieldColumnInto("trace.traceNumber", [0, 1], short)
+    doAssertRaises(ValueError):
+      discard f.traceKeys([5])
+    doAssertRaises(ValueError):
+      discard f.traceKeys(3 .. 5)
     var k1 = newSeq[TraceKeys](1)
-    doAssertRaises(ValueError): f.traceKeysInto([0, 1], k1)
+    doAssertRaises(ValueError):
+      f.traceKeysInto([0, 1], k1)
     doAssert f.traceFieldColumn("trace.traceNumber", 5 ..< 5).len == 0
     f.close()
-    doAssertRaises(ValueError): discard f.traceFieldColumn("trace.traceNumber", [0])
-    doAssertRaises(ValueError): discard f.traceKeys([0])
+    doAssertRaises(ValueError):
+      discard f.traceFieldColumn("trace.traceNumber", [0])
+    doAssertRaises(ValueError):
+      discard f.traceKeys([0])
     var y = openSeismic(sampleOr("BO_3D-Inglewood_rev21_v7.sgy"))
-    doAssertRaises(ValueError): discard y.traceFieldColumn("ext1.headerName", [0]) # text
-    doAssertRaises(ValueError): discard y.traceFieldColumn("binary.formatCode", [0])
+    doAssertRaises(ValueError):
+      discard y.traceFieldColumn("ext1.headerName", [0]) # text
+    doAssertRaises(ValueError):
+      discard y.traceFieldColumn("binary.formatCode", [0])
     y.close()
 
   block shared_reads_from_threads:
@@ -166,14 +192,18 @@ proc main*() =
         let a = i mod 190
         p[].traceFieldColumnInto("trace.sourceX", a ..< a + 10, col)
         p[].traceKeysInto(a ..< a + 10, ks)
+
     var th: array[6, Thread[ptr SeismicFile]]
-    for i in 0 ..< th.len: createThread(th[i], work, addr f)
+    for i in 0 ..< th.len:
+      createThread(th[i], work, addr f)
     joinThreads(th)
     doAssert f.traceFieldColumn("trace.sourceX", 0 ..< f.len) == want
     let again = f.traceKeys(0 ..< f.len)
-    for i in 0 ..< f.len: doAssert sameKeys(again[i], wantKeys[i])
+    for i in 0 ..< f.len:
+      doAssert sameKeys(again[i], wantKeys[i])
     f.close()
 
   echo "tcolumns: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

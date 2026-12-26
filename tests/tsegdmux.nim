@@ -15,7 +15,8 @@
 import std/[assertions, atomics, os, math, options, strutils]
 when defined(posix):
   import std/random
-  from parseSEG/private/sharedfile {.all.} as names import nil # its random state, to repeat names
+  from parseSEG/private/sharedfile {.all.} as names import
+    nil # its random state, to repeat names
 
 import parseSEG/common/[diagnostics, endians, errors]
 
@@ -46,44 +47,65 @@ type
   MuxSpec = object
     code: int
     sets: seq[seq[MuxSet]] ## Channel sets per scan type.
-    scans: seq[int]        ## Scans per scan type.
-    window: seq[int]       ## Scans the channel set windows announce (default: `scans`).
-    bsi16: int             ## Base scan interval in 1/16 ms.
-    bytesPerScan: int      ## GH#1 bytes 20-22; -1 = computed.
-    twiFrom: int           ## First scan with TWI = 1; -1 = never.
-    dpToggles: bool        ## Toggle DP at each new scan type.
-    cutLastScan: int       ## Bytes cut off the last scan.
+    scans: seq[int] ## Scans per scan type.
+    window: seq[int] ## Scans the channel set windows announce (default: `scans`).
+    bsi16: int ## Base scan interval in 1/16 ms.
+    bytesPerScan: int ## GH#1 bytes 20-22; -1 = computed.
+    twiFrom: int ## First scan with TWI = 1; -1 = never.
+    dpToggles: bool ## Toggle DP at each new scan type.
+    cutLastScan: int ## Bytes cut off the last scan.
 
 func initSpec(code: int, sets: seq[seq[MuxSet]], scans: seq[int]): MuxSpec =
-  MuxSpec(code: code, sets: sets, scans: scans, window: scans, bsi16: 32, bytesPerScan: -1,
-    twiFrom: 2, dpToggles: true)
+  MuxSpec(
+    code: code,
+    sets: sets,
+    scans: scans,
+    window: scans,
+    bsi16: 32,
+    bytesPerScan: -1,
+    twiFrom: 2,
+    dpToggles: true,
+  )
 
-func bsiMs(s: MuxSpec): float64 = float64(s.bsi16) / 16
+func bsiMs(s: MuxSpec): float64 =
+  float64(s.bsi16) / 16
 
-func exponent0015(st, cs, ch, j: int): int = (st + 2 * cs + ch + j) mod 16
+func exponent0015(st, cs, ch, j: int): int =
+  (st + 2 * cs + ch + j) mod 16
 
 func fraction0015(st, cs, ch, j: int): int =
   ## A 14-bit one's complement fraction (as a signed integer), both signs.
   let m = (st * 977 + cs * 331 + ch * 97 + j * 1013) mod 16383
-  if (ch + j) mod 2 == 1: -m else: m
+  if (ch + j) mod 2 == 1:
+    -m
+  else:
+    m
 
 func value0015(st, cs, ch, j: int): float64 =
   ## What a 0015 sample is worth: S.Q × 2^C, hand-computed from the spec.
-  float64(fraction0015(st, cs, ch, j)) / 16384.0 * float64(1 shl exponent0015(st, cs, ch, j))
+  float64(fraction0015(st, cs, ch, j)) / 16384.0 *
+    float64(1 shl exponent0015(st, cs, ch, j))
 
 func word0015(m: int): uint16 =
   ## Sign and 14-bit one's complement fraction, LSB 0 (`segd_rev0.md` §5.1).
-  if m >= 0: uint16(m shl 1) else: uint16(0x8000 or (((-m) xor 0x3FFF) shl 1))
+  if m >= 0:
+    uint16(m shl 1)
+  else:
+    uint16(0x8000 or (((-m) xor 0x3FFF) shl 1))
 
 func valueOf(code, st, cs, ch, j: int): float64 =
   ## The value a channel's sample holds, exact in every format but 0022/0042.
   let x = float64((st * 31 + cs * 17 + ch * 7 + j * 3) mod 41 - 20)
   case code
-  of 22, 42: x / 4
-  of 36, 38: x * 1000 + float64(ch)
-  else: x / 8
+  of 22, 42:
+    x / 4
+  of 36, 38:
+    x * 1000 + float64(ch)
+  else:
+    x / 8
 
-func twinOf(code: int): SegdSampleFormat = toSegdFormat(8000 + code).get
+func twinOf(code: int): SegdSampleFormat =
+  toSegdFormat(8000 + code).get
 
 proc sampleBytes(code, st, cs, ch, j: int): seq[byte] =
   ## One sample in the twin's bytes, which are the multiplexed bytes too.
@@ -98,12 +120,15 @@ func bcd6(n: int): array[3, byte] =
 
 func layoutBytes(s: MuxSpec, st: int): int =
   result = ScanHeaderSize
-  for c in s.sets[st]: result += (1 shl c.subExp) * muxBytes(s.code, c.channels)
+  for c in s.sets[st]:
+    result += (1 shl c.subExp) * muxBytes(s.code, c.channels)
 
 func samplesPerScan(s: MuxSpec, st: int): int =
-  for c in s.sets[st]: result += (1 shl c.subExp) * c.channels
+  for c in s.sets[st]:
+    result += (1 shl c.subExp) * c.channels
 
-func skewByte(st, i: int): byte = byte((st * 50 + i * 3 + 1) mod 256)
+func skewByte(st, i: int): byte =
+  byte((st * 50 + i * 3 + 1) mod 256)
 
 func scanTiming(s: MuxSpec, scan: int): array[3, byte] =
   let t = uint32(round(float64(scan) * s.bsiMs * 256))
@@ -113,54 +138,84 @@ proc headerBlock(s: MuxSpec): seq[byte] =
   let nST = s.sets.len
   let nCS = s.sets[0].len
   let nSK = (s.samplesPerScan(0) + 31) div 32
-  let b = if s.bytesPerScan >= 0: s.bytesPerScan else: s.layoutBytes(0)
-  let g = SegdGeneralHeader1(fileNumber: 12, formatCode: s.code, year: 85, julianDay: 123,
-    hour: 10, minute: 20, second: 30, manufacturerCode: 9, baseScanInterval16: uint8(s.bsi16),
-    unused20: bcd6(b), recordType: 8, recordLength: 1, scanTypesPerRecord: nST,
-    channelSetsPerScanType: nCS, skewBlocks: nSK)
+  let b =
+    if s.bytesPerScan >= 0:
+      s.bytesPerScan
+    else:
+      s.layoutBytes(0)
+  let g = SegdGeneralHeader1(
+    fileNumber: 12,
+    formatCode: s.code,
+    year: 85,
+    julianDay: 123,
+    hour: 10,
+    minute: 20,
+    second: 30,
+    manufacturerCode: 9,
+    baseScanInterval16: uint8(s.bsi16),
+    unused20: bcd6(b),
+    recordType: 8,
+    recordLength: 1,
+    scanTypesPerRecord: nST,
+    channelSetsPerScanType: nCS,
+    skewBlocks: nSK,
+  )
   result.add g.encoded
   var firstScan = 0
-  for st in 0..<nST:
+  for st in 0 ..< nST:
     let tf = int(round(float64(firstScan) * s.bsiMs / 2))
     for cs, c in s.sets[st]:
       let te = tf + int(round(float64(s.window[st]) * s.bsiMs / 2))
-      let d = SegdChannelSetDescriptor(scanTypeNumber: st + 1, channelSetNumber: cs + 1,
-        startTime: uint16(tf), endTime: uint16(te), channelCount: c.channels,
-        channelType: c.channelType, subscanExponent: c.subExp, gainControl: 3)
+      let d = SegdChannelSetDescriptor(
+        scanTypeNumber: st + 1,
+        channelSetNumber: cs + 1,
+        startTime: uint16(tf),
+        endTime: uint16(te),
+        channelCount: c.channels,
+        channelType: c.channelType,
+        subscanExponent: c.subExp,
+        gainControl: 3,
+      )
       result.add d.encoded
-    for i in 0 ..< 32 * nSK: result.add skewByte(st, i)
+    for i in 0 ..< 32 * nSK:
+      result.add skewByte(st, i)
     firstScan += s.scans[st]
 
 proc scanBytes(s: MuxSpec, st, scan, absScan: int): seq[byte] =
   ## Scan `scan` of scan type `st` (`absScan` within the record).
   var flags = 0x01'u8
-  if s.twiFrom >= 0 and absScan >= s.twiFrom: flags = flags or 0x40
-  if s.dpToggles and st mod 2 == 1: flags = flags or 0x10
+  if s.twiFrom >= 0 and absScan >= s.twiFrom:
+    flags = flags or 0x40
+  if s.dpToggles and st mod 2 == 1:
+    flags = flags or 0x10
   result = @[0xFF'u8, 0xFF, 0xFF, flags]
   result.add s.scanTiming(absScan)
   result.add 0
   for cs, c in s.sets[st]:
     let sub = 1 shl c.subExp
-    for k in 0..<sub:
+    for k in 0 ..< sub:
       let j = scan * sub + k
       if s.code == 15:
         for g in 0 ..< (c.channels + 3) div 4:
           var e: array[4, int]
           var w: array[4, uint16]
-          for p in 0..3:
+          for p in 0 .. 3:
             let ch = 4 * g + p
             if ch < c.channels:
               e[p] = exponent0015(st, cs, ch, j)
               w[p] = word0015(fraction0015(st, cs, ch, j))
           result.add byte((e[0] shl 4) or e[1])
           result.add byte((e[2] shl 4) or e[3])
-          for p in 0..3:
+          for p in 0 .. 3:
             result.add byte(w[p] shr 8)
             result.add byte(w[p] and 0xFF)
       else:
-        for ch in 0..<c.channels: result.add sampleBytes(s.code, st, cs, ch, j)
+        for ch in 0 ..< c.channels:
+          result.add sampleBytes(s.code, st, cs, ch, j)
   let b = if s.bytesPerScan > 0: s.bytesPerScan else: result.len
-  while result.len < b: result.add 0xEE # unused tail of a scan
+  while result.len < b:
+    result.add 0xEE
+    # unused tail of a scan
 
 proc muxRecord(s: MuxSpec): seq[byte] =
   ## A whole multiplexed record: header block, then every scan.
@@ -174,7 +229,8 @@ proc muxRecord(s: MuxSpec): seq[byte] =
 
 proc expectedTraces(s: MuxSpec): int =
   for st in 0 ..< s.sets.len:
-    for c in s.sets[st]: result += c.channels
+    for c in s.sets[st]:
+      result += c.channels
 
 proc checkTraces(s: MuxSpec, d: SegdRecordData) =
   ## Every demultiplexed trace against the values the fixture wrote.
@@ -185,10 +241,11 @@ proc checkTraces(s: MuxSpec, d: SegdRecordData) =
     var first = 0
     for cs, c in s.sets[st]:
       let sub = 1 shl c.subExp
-      for ch in 0..<c.channels:
+      for ch in 0 ..< c.channels:
         let t = d.traces[i]
         doAssert t.scanType == st and t.channelSet == cs
-        doAssert t.header.scanTypeNumber == st + 1 and t.header.channelSetNumber == cs + 1
+        doAssert t.header.scanTypeNumber == st + 1 and
+          t.header.channelSetNumber == cs + 1
         doAssert t.header.traceNumber == ch + 1 and t.header.fileNumber == 12
         doAssert t.numSamples == s.scans[st] * sub
         let ft = s.scanTiming(firstScan)
@@ -198,12 +255,13 @@ proc checkTraces(s: MuxSpec, d: SegdRecordData) =
         if s.twiFrom >= 0:
           doAssert t.header.timeBreakWindow == float64(s.twiFrom) * s.bsiMs
         if s.code == 15:
-          for j in 0..<t.numSamples:
+          for j in 0 ..< t.numSamples:
             doAssert float64(d.samples[i, j]) == value0015(st, cs, ch, j),
               $(st, cs, ch, j) & " " & $d.samples[i, j]
         else:
           var want: seq[byte]
-          for j in 0..<t.numSamples: want.add sampleBytes(s.code, st, cs, ch, j)
+          for j in 0 ..< t.numSamples:
+            want.add sampleBytes(s.code, st, cs, ch, j)
           doAssert t.samples == want, "code " & $s.code & " " & $(st, cs, ch)
         inc i
       first += sub * c.channels
@@ -222,19 +280,24 @@ type
   OpenRace = object
     ## Threads that open two multiplexed files, half of them each, at the same instant.
     paths: array[2, string]
-    dir: string            ## Where the copies go.
-    arrived: Atomic[int]   ## Arrivals at a meeting point, of all threads and rounds.
-    wrong: Atomic[int]     ## Opens that gave other samples than the file's.
-    raised: Atomic[int]    ## Opens or reads that raised.
+    dir: string ## Where the copies go.
+    arrived: Atomic[int] ## Arrivals at a meeting point, of all threads and rounds.
+    wrong: Atomic[int] ## Opens that gave other samples than the file's.
+    raised: Atomic[int] ## Opens or reads that raised.
 
   Racer = tuple[race: ptr OpenRace, id: int]
 
 proc raceSpec(which: int): MuxSpec =
   # Four traces of eight samples both, as one channel set and as two, so the
   # files differ in the samples of the last two traces.
-  if which == 0: oneSet(15, channels = 4, scans = 8)
-  else: initSpec(15, @[@[MuxSet(channels: 2, channelType: 1),
-    MuxSet(channels: 2, channelType: 1)]], @[8])
+  if which == 0:
+    oneSet(15, channels = 4, scans = 8)
+  else:
+    initSpec(
+      15,
+      @[@[MuxSet(channels: 2, channelType: 1), MuxSet(channels: 2, channelType: 1)]],
+      @[8],
+    )
 
 proc repeatNames(seed: int) =
   # The temporary names this thread draws next are those of every thread that gave `seed`.
@@ -248,16 +311,24 @@ proc meet(race: ptr OpenRace, meeting: int) =
   var spins = 0
   while race.arrived.load < meeting * RaceThreads:
     inc spins
-    if spins > 10_000: sleep(0) else: cpuRelax()
+    if spins > 10_000:
+      sleep(0)
+    else:
+      cpuRelax()
 
 proc holdsItsOwn(f: SeismicFile, which: int): bool =
   result = f.len == 4
   if result:
-    let all = f.readTraces(0..3, T = float64)
-    for i in 0..3:
-      let (cs, ch) = if which == 0: (0, i) else: (i div 2, i mod 2)
-      for j in 0..7:
-        if all[i, j] != value0015(0, cs, ch, j): result = false
+    let all = f.readTraces(0 .. 3, T = float64)
+    for i in 0 .. 3:
+      let (cs, ch) =
+        if which == 0:
+          (0, i)
+        else:
+          (i div 2, i mod 2)
+      for j in 0 .. 7:
+        if all[i, j] != value0015(0, cs, ch, j):
+          result = false
 
 proc racer(r: Racer) {.thread.} =
   let which = r.id mod 2
@@ -272,14 +343,16 @@ proc racer(r: Racer) {.thread.} =
       discard r.race.raised.fetchAdd(1)
     r.race.meet(3 * round + 2) # every copy is written, and none is deleted yet
     try:
-      if f.demuxPath.len > 0 and not f.holdsItsOwn(which): discard r.race.wrong.fetchAdd(1)
+      if f.demuxPath.len > 0 and not f.holdsItsOwn(which):
+        discard r.race.wrong.fetchAdd(1)
     except CatchableError:
       discard r.race.raised.fetchAdd(1)
     f.close()
     r.race.meet(3 * round + 3)
 
 proc filesIn(dir: string): seq[string] =
-  for entry in walkDir(dir): result.add entry.path
+  for entry in walkDir(dir):
+    result.add entry.path
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdmux")
@@ -287,8 +360,12 @@ proc main*() =
   block compact_fixrec_label_before_multiplexed_record:
     const blockBytes = 1000
     let s = oneSet(15)
-    let label = SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
-      structure: "FIXREC", maxBlockSize: blockBytes)
+    let label = SegdStorageUnitLabel(
+      storageUnitSeqNum: "1",
+      revision: "SD2.0",
+      structure: "FIXREC",
+      maxBlockSize: blockBytes,
+    )
     var record = s.muxRecord()
     record.setLen(blockBytes)
     let path = tmp / "raw-mux.sgd"
@@ -302,16 +379,21 @@ proc main*() =
 
   block codes_and_layout:
     for c in [15, 22, 24, 36, 38, 42, 44, 48, 58]:
-      doAssert c.isMultiplexedCode and demuxFormat(c) == some(toSegdFormat(8000 + c).get)
+      doAssert c.isMultiplexedCode and demuxFormat(c) == some(
+        toSegdFormat(8000 + c).get
+      )
     for c in [0, 16, 200, 8015, 1015]:
       doAssert not c.isMultiplexedCode and demuxFormat(c).isNone
     # E2's example: 4 aux channels, 96 at the base interval, 12 at 4 subscans, 0015.
-    let ds = [SegdChannelSetDescriptor(channelCount: 4),
+    let ds = [
+      SegdChannelSetDescriptor(channelCount: 4),
       SegdChannelSetDescriptor(channelCount: 96),
-      SegdChannelSetDescriptor(channelCount: 12, subscanExponent: 2)]
+      SegdChannelSetDescriptor(channelCount: 12, subscanExponent: 2),
+    ]
     let l = muxLayout(15, ds)
     doAssert l.bytesPerScan == 378 # 8 + 148 × 2.5 [p.30]
-    doAssert l.channelSets[1].offset == 8 + 10 and l.channelSets[2].offset == 8 + 10 + 240
+    doAssert l.channelSets[1].offset == 8 + 10 and
+      l.channelSets[2].offset == 8 + 10 + 240
     doAssert l.channelSets[2].subscans == 4 and l.channelSets[2].subscanBytes == 30
     doAssert l.channelSets[2].firstSample == 100
     doAssert muxLayout(24, ds).bytesPerScan == 8 + 148 * 2
@@ -337,7 +419,7 @@ proc main*() =
     doAssert v[3] == 0
     # Demultiplexed to 8015, the 8015 decoder gives the same values.
     let cs = MuxChannelSet(offset: 0, channels: 4, subscans: 1, subscanBytes: 10)
-    for ch in 0..3:
+    for ch in 0 .. 3:
       var o = newSeq[byte](10)
       demuxChannel(15, g, 10, 1, cs, ch, o)
       var x: array[1, float64]
@@ -355,8 +437,16 @@ proc main*() =
   # ---------------------------------------------------------- the reader --
 
   block demux_0015_two_channel_sets_and_subscans:
-    var s = initSpec(15, @[@[MuxSet(channels: 4, channelType: 2),
-      MuxSet(channels: 8, subExp: 1, channelType: 1)]], @[8])
+    var s = initSpec(
+      15,
+      @[
+        @[
+          MuxSet(channels: 4, channelType: 2),
+          MuxSet(channels: 8, subExp: 1, channelType: 1),
+        ]
+      ],
+      @[8],
+    )
     writeBytes(tmp / "m15.sgd", s.muxRecord)
     let d = readSegd(tmp / "m15.sgd")
     doAssert d.log.problems == 0, $d.log
@@ -368,7 +458,8 @@ proc main*() =
     s.checkTraces(d.records[0])
     # A hand-computed sample: channel set 2, channel 3 (0-based 2), sample 5.
     doAssert d.records[0].samples[4 + 2, 5] == float32(value0015(0, 1, 2, 5))
-    doAssert value0015(0, 1, 2, 5) == -float64((331 + 2 * 97 + 5 * 1013) mod 16383) / 16384 * 512
+    doAssert value0015(0, 1, 2, 5) ==
+      -float64((331 + 2 * 97 + 5 * 1013) mod 16383) / 16384 * 512
     # Headers only: same traces, no samples.
     let h = readSegdHeaders(tmp / "m15.sgd")
     doAssert h.records[0].traces.len == 12 and h.records[0].traces[11].numSamples == 16
@@ -376,8 +467,16 @@ proc main*() =
 
   block every_multiplexed_code:
     for code in [22, 24, 36, 38, 42, 44, 48, 58]:
-      var s = initSpec(code, @[@[MuxSet(channels: 3, channelType: 1),
-        MuxSet(channels: 2, subExp: 2, channelType: 1)]], @[5])
+      var s = initSpec(
+        code,
+        @[
+          @[
+            MuxSet(channels: 3, channelType: 1),
+            MuxSet(channels: 2, subExp: 2, channelType: 1),
+          ]
+        ],
+        @[5],
+      )
       writeBytes(tmp / "mc.sgd", s.muxRecord)
       let d = readSegd(tmp / "mc.sgd")
       doAssert d.log.problems == 0, $code & " " & $d.log
@@ -389,8 +488,14 @@ proc main*() =
       doAssert d.records[0].samples[1, 2] == want[0], $code
 
   block two_scan_types_split_by_dp:
-    var s = initSpec(44, @[@[MuxSet(channels: 2, channelType: 1), MuxSet(channels: 3)],
-      @[MuxSet(channels: 2, subExp: 1, channelType: 1), MuxSet(channels: 0)]], @[4, 3])
+    var s = initSpec(
+      44,
+      @[
+        @[MuxSet(channels: 2, channelType: 1), MuxSet(channels: 3)],
+        @[MuxSet(channels: 2, subExp: 1, channelType: 1), MuxSet(channels: 0)],
+      ],
+      @[4, 3],
+    )
     s.twiFrom = 5
     # The second scan type needs fewer bytes per scan than the first; its
     # scans are padded to GH#1's bytes per scan.
@@ -398,8 +503,9 @@ proc main*() =
     writeBytes(tmp / "st2.sgd", s.muxRecord)
     let d = readSegd(tmp / "st2.sgd")
     doAssert d.records[0].traces.len == 7
-    doAssert d.log.has("scan type 2 has " & $s.layoutBytes(1) & " bytes per scan",
-      sevWarning), $d.log
+    doAssert d.log.has(
+      "scan type 2 has " & $s.layoutBytes(1) & " bytes per scan", sevWarning
+    ), $d.log
     s.checkTraces(d.records[0])
     doAssert d.records[0].traces[5].offset == s.headerBlock.len + 4 * s.bytesPerScan
     # Without DP toggles, the windows split the scan types (with a warning).
@@ -427,7 +533,7 @@ proc main*() =
     doAssert not r.multiplexed and r.gh1.formatCode == 8015 and r.gh1.bytesPerScan == 0
     doAssert r.scanTypes[0].descriptors[0].traceHeaderExtensions == 1
     doAssert c.records[0].traces[0].numSamples == 8
-    for i in 0..3:
+    for i in 0 .. 3:
       doAssert c.records[0].traces[i].samples == d.records[0].traces[i].samples
       doAssert c.records[0].traces[i].header.firstTimingWord == 0
       doAssert c.records[0].traces[i].header.timeBreakWindow == 4.0
@@ -455,7 +561,8 @@ proc main*() =
     var w = openSegdWriter(sink)
     let rec = demultiplexedRecord(d0.records[0].record)
     w.writeRecordHeaders(rec)
-    for t in d0.records[0].traces: w.writeTrace(t)
+    for t in d0.records[0].traces:
+      w.writeTrace(t)
     w.endRecord()
     w.close()
     sink.close()
@@ -514,19 +621,28 @@ proc main*() =
     # 8-byte start of scan and timing word went into a 3-byte slot
     # (IndexDefect, out of `openSeismic` too).
     proc bare(bytesPerScan: int, scans: int): seq[byte] =
-      let g = SegdGeneralHeader1(fileNumber: 1, formatCode: 15, year: 99, julianDay: 1,
-        manufacturerCode: 1, baseScanInterval16: 32, unused20: bcd6(bytesPerScan), recordType: 8,
-        recordLength: 1)
+      let g = SegdGeneralHeader1(
+        fileNumber: 1,
+        formatCode: 15,
+        year: 99,
+        julianDay: 1,
+        manufacturerCode: 1,
+        baseScanInterval16: 32,
+        unused20: bcd6(bytesPerScan),
+        recordType: 8,
+        recordLength: 1,
+      )
       result.add g.encoded
       for i in 0 ..< scans:
         result.add [0xFF'u8, 0xFF, 0xFF, 0x01, 0, 0, byte(i), 0]
+
     for bps in [1, 3, 7]:
       let path = tmp / ("stride" & $bps & ".sgd")
       writeBytes(path, bare(bps, 8))
       for headersOnly in [false, true]:
         let d = readSegd(path, headersOnly = headersOnly)
-        doAssert d.log.isFatal and d.log.has("bytes per scan is " & $bps & ", less than",
-          sevFatal), $d.log
+        doAssert d.log.isFatal and
+          d.log.has("bytes per scan is " & $bps & ", less than", sevFatal), $d.log
       var f = openSeismic(path)
       doAssert f.kind == skSegd and f.len == 0 and f.log.isFatal
       f.close()
@@ -540,30 +656,45 @@ proc main*() =
     writeBytes(tmp / "stride8.sgd", bare(8, 8))
     for headersOnly in [false, true]:
       let e = readSegd(tmp / "stride8.sgd", headersOnly = headersOnly)
-      doAssert not e.log.hasErrors and e.records.len == 1 and e.records[0].traces.len == 0, $e.log
+      doAssert not e.log.hasErrors and e.records.len == 1 and
+        e.records[0].traces.len == 0, $e.log
       doAssert e.records[0].record.multiplexed and e.log.has("0 scan types", sevWarning)
     var g = openSeismic(tmp / "stride8.sgd")
-    doAssert g.kind == skSegd and g.len == 0 and g.recordCount == 1 and not g.log.hasErrors, $g.log
+    doAssert g.kind == skSegd and g.len == 0 and g.recordCount == 1 and
+      not g.log.hasErrors, $g.log
     g.close()
 
   # ------------------------------------------------------- open and index --
 
   block open_seismic_demultiplexes_into_a_temp_copy:
-    var s = initSpec(15, @[@[MuxSet(channels: 4, channelType: 2),
-      MuxSet(channels: 8, subExp: 1, channelType: 1)]], @[8])
+    var s = initSpec(
+      15,
+      @[
+        @[
+          MuxSet(channels: 4, channelType: 2),
+          MuxSet(channels: 8, subExp: 1, channelType: 1),
+        ]
+      ],
+      @[8],
+    )
     let dir = tmp / "demux"
     createDir(dir)
     var f = openSeismic(tmp / "m15.sgd", keys = true, opts = OpenOptions(demuxDir: dir))
-    doAssert f.demuxPath.len > 0 and f.demuxPath.parentDir == dir and fileExists(f.demuxPath)
+    doAssert f.demuxPath.len > 0 and f.demuxPath.parentDir == dir and
+      fileExists(f.demuxPath)
     doAssert f.log.has("demultiplexed into the temporary copy", sevWarning), $f.log
     doAssert f.log.count(sevError) + f.log.count(sevFatal) == 0
     doAssert f.kind == skSegd and f.len == 12 and f.maxSamples == 16
     doAssert f.traceEntry(4).numSamples == 16 and f.traceEntry(4).channelType == 1
     doAssert f.traceEntry(0).channelType == 2
     # Range and list reads against the hand-computed values.
-    let all = f.readTraces(0..11, T = float64)
-    for i in 0..11:
-      let (cs, ch) = if i < 4: (0, i) else: (1, i - 4)
+    let all = f.readTraces(0 .. 11, T = float64)
+    for i in 0 .. 11:
+      let (cs, ch) =
+        if i < 4:
+          (0, i)
+        else:
+          (1, i - 4)
       for j in 0 ..< int(f.traceEntry(i).numSamples):
         doAssert all[i, j] == value0015(0, cs, ch, j)
     let sel = f.readTraces([9, 1], T = float64)
@@ -579,7 +710,7 @@ proc main*() =
     f.mindex.keys[6] = k
     # Keys on demand (14.3a) come from the demultiplexed copy's headers too.
     var plain = openSeismic(tmp / "m15.sgd", opts = OpenOptions(demuxDir: dir))
-    doAssert not plain.hasKeys and $plain.traceKeys(0..11) == $f.traceKeys(0..11)
+    doAssert not plain.hasKeys and $plain.traceKeys(0 .. 11) == $f.traceKeys(0 .. 11)
     plain.close()
     let copy = f.demuxPath
     f.close()
@@ -592,43 +723,51 @@ proc main*() =
     block:
       let h = openSeismic(tmp / "w.sgd", opts = OpenOptions(demuxDir: dir))
       doAssert h.len == 4 and fileExists(h.demuxPath)
-    for p in walkDir(dir): doAssert false, "left behind: " & p.path
+    for p in walkDir(dir):
+      doAssert false, "left behind: " & p.path
     # An index of the multiplexed file itself refuses range reads.
     let m = openMemFileSource(tmp / "m15.sgd")
     let ix = buildIndex(m, skSegd)
     m.close()
     doAssert ix.len == 12 and not ix.contiguous and ix.segdRecords[0].multiplexed
     # In-place edits refuse a multiplexed file.
-    doAssertRaises ValueError: discard openEditor(tmp / "m15.sgd")
-    doAssertRaises ValueError: discard openEditor(tmp / "m15.sgd", tmp / "j.nif")
+    doAssertRaises ValueError:
+      discard openEditor(tmp / "m15.sgd")
+    doAssertRaises ValueError:
+      discard openEditor(tmp / "m15.sgd", tmp / "j.nif")
     doAssert not fileExists(tmp / "j.nif")
     # So does an editor made from the open file (its demultiplexed copy) (14.3c).
-    doAssertRaises ValueError: discard openEditor(openSeismic(tmp / "m15.sgd"), tmp / "j.nif")
+    doAssertRaises ValueError:
+      discard openEditor(openSeismic(tmp / "m15.sgd"), tmp / "j.nif")
     doAssert not fileExists(tmp / "j.nif")
     # Survey geometry: in place is refused like any edit; a copy is written
     # demultiplexed (10.5).
-    let geo = copyWithGeometry(tmp / "m15.sgd", tmp / "m15geo.sgd", initSurveyGeometry()).log
+    let geo =
+      copyWithGeometry(tmp / "m15.sgd", tmp / "m15geo.sgd", initSurveyGeometry()).log
     doAssert not geo.isFatal and geo.has("geometry written: 0 traces", sevInfo)
     var gf = openSeismic(tmp / "m15geo.sgd")
-    doAssert gf.demuxPath.len == 0 and gf.len == 12 and not gf.index.segdRecords[0].multiplexed
+    doAssert gf.demuxPath.len == 0 and gf.len == 12 and
+      not gf.index.segdRecords[0].multiplexed
     gf.close()
 
   block opens_at_one_instant_have_a_copy_each:
     let race = createShared(OpenRace)
     race.dir = tmp / "race"
     createDir(race.dir)
-    for which in 0..1:
+    for which in 0 .. 1:
       race.paths[which] = tmp / ("race" & $which & ".sgd")
       writeBytes(race.paths[which], raceSpec(which).muxRecord)
     var threads: array[RaceThreads, Thread[Racer]]
-    for id in 0 ..< RaceThreads: createThread(threads[id], racer, (race, id))
+    for id in 0 ..< RaceThreads:
+      createThread(threads[id], racer, (race, id))
     joinThreads(threads)
     let (wrong, raised) = (race.wrong.load, race.raised.load)
     let left = filesIn(race.dir)
     reset(race[])
     deallocShared(race)
-    doAssert wrong == 0 and raised == 0, $wrong & " opens gave another file's samples, " &
-      $raised & " raised, of " & $(RaceThreads * RaceRounds)
+    doAssert wrong == 0 and raised == 0,
+      $wrong & " opens gave another file's samples, " & $raised & " raised, of " &
+        $(RaceThreads * RaceRounds)
     doAssert left.len == 0, "left behind: " & $left
 
   when defined(posix):
@@ -654,14 +793,18 @@ proc main*() =
     let dir = tmp / "failed"
     createDir(dir)
     var sawCopy = false
-    let hook: Progress = proc (walked, total: int64): bool =
+    let hook: Progress = proc(walked, total: int64): bool =
       # Cancels the walk of the copy, not the first one, of the file itself.
       try:
-        if filesIn(dir).len > 0: sawCopy = true
-      except OSError: doAssert false
+        if filesIn(dir).len > 0:
+          sawCopy = true
+      except OSError:
+        doAssert false
       not sawCopy
     doAssertRaises(SegCancelledError):
-      discard openSeismic(tmp / "race0.sgd", progress = hook, opts = OpenOptions(demuxDir: dir))
+      discard openSeismic(
+        tmp / "race0.sgd", progress = hook, opts = OpenOptions(demuxDir: dir)
+      )
     doAssert sawCopy
     doAssert filesIn(dir).len == 0, "left behind: " & $filesIn(dir)
 
@@ -678,20 +821,30 @@ proc main*() =
       block:
         let f = openSeismic(tmp / "race0.sgd")
         doAssert sameFile(f.demuxPath.parentDir, dir) and f.holdsItsOwn(0), f.demuxPath
-      doAssertRaises(ValueError): discard openEditor(tmp / "race0.sgd")
-      doAssert not copyWithGeometry(tmp / "race0.sgd", tmp / "race0geo.sgd",
-        initSurveyGeometry()).log.isFatal
-      doAssert not convertSegdRevision(tmp / "race0.sgd", tmp / "race0_21.sgd",
-        SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1))).isFatal
+      doAssertRaises(ValueError):
+        discard openEditor(tmp / "race0.sgd")
+      doAssert not copyWithGeometry(
+        tmp / "race0.sgd", tmp / "race0geo.sgd", initSurveyGeometry()
+      ).log.isFatal
+      doAssert not convertSegdRevision(
+        tmp / "race0.sgd",
+        tmp / "race0_21.sgd",
+        SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1)),
+      ).isFatal
       doAssert filesIn(dir).len == 0, "left behind: " & $filesIn(dir)
     finally:
-      if hadOne: putEnv(variable, before) else: delEnv(variable)
+      if hadOne:
+        putEnv(variable, before)
+      else:
+        delEnv(variable)
 
   block a_folder_that_takes_no_copy_is_named:
     let dir = tmp / "no such folder"
     var msg = ""
-    try: discard openSeismic(tmp / "race0.sgd", opts = OpenOptions(demuxDir: dir))
-    except IOError as e: msg = e.msg
+    try:
+      discard openSeismic(tmp / "race0.sgd", opts = OpenOptions(demuxDir: dir))
+    except IOError as e:
+      msg = e.msg
     doAssert "temporary file in the folder " & dir & ":" in msg, msg
     doAssert not dirExists(dir)
 
@@ -702,12 +855,15 @@ proc main*() =
       let path = tmp / "short-mux.sgd"
       copyFile(tmp / "m15.sgd", path)
       let size = getFileSize(path)
-      let hook: Progress = proc (walked, total: int64): bool =
+      let hook: Progress = proc(walked, total: int64): bool =
         if walked == size:
-          try: writeFile(path, "")
-          except IOError: doAssert false
+          try:
+            writeFile(path, "")
+          except IOError:
+            doAssert false
         true
-      doAssertRaises(IOError): discard openSeismic(path, progress = hook)
+      doAssertRaises(IOError):
+        discard openSeismic(path, progress = hook)
 
   block dead_trace_edit_codes_reach_the_demultiplexed_copy:
     # A multiplexed record's traces have no trace edit code (0). The file holds a
@@ -727,7 +883,9 @@ proc main*() =
     let p = tmp / "mixed.sgd"
     writeBytes(p, mux & sink.takeBytes())
     var reg: VendorRegistry
-    reg.addMap loadVendorMap("(vendormap \"m\" (match (manufacturer 9)) (deadTraceEdit 3))")
+    reg.addMap loadVendorMap(
+      "(vendormap \"m\" (match (manufacturer 9)) (deadTraceEdit 3))"
+    )
     for (vendors, last) in [(reg, tsDead), (VendorRegistry(), tsLive)]:
       var f = openSeismic(p, keys = true, opts = OpenOptions(vendors: vendors))
       doAssert f.demuxPath.len > 0 and f.len == 6, $f.log
@@ -740,20 +898,26 @@ proc main*() =
     let cache = tmp / "m15.pidx"
     var f = openSeismic(tmp / "m15.sgd", opts = OpenOptions(cache: cache))
     doAssert not f.fromCache and f.log.has("was not used", sevInfo), $f.log
-    doAssertRaises(ValueError): f.saveIndex(cache)
+    doAssertRaises(ValueError):
+      f.saveIndex(cache)
     doAssert not fileExists(cache)
     f.close()
 
   block conversions_read_demultiplexed_traces:
     # Revision conversion and SEG-Y conversion go through the reader.
-    let log = convertSegdRevision(tmp / "m15.sgd", tmp / "m15_21.sgd",
-      SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1)))
+    let log = convertSegdRevision(
+      tmp / "m15.sgd",
+      tmp / "m15_21.sgd",
+      SegdConvertOptions(revision: SegdRevision(major: 2, minor: 1)),
+    )
     doAssert not log.isFatal and log.count(sevError) == 0, $log
     let a = readSegd(tmp / "m15.sgd")
     let b = readSegd(tmp / "m15_21.sgd")
-    doAssert b.records[0].record.gh1.formatCode == 8015 and not b.records[0].record.multiplexed
+    doAssert b.records[0].record.gh1.formatCode == 8015 and
+      not b.records[0].record.multiplexed
     doAssert b.records[0].samples == a.records[0].samples
 
   echo "tsegdmux: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

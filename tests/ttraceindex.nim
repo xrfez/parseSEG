@@ -9,8 +9,8 @@ import std/[assertions, os, strutils]
 when defined(posix):
   import std/posix
 
-from parseSEG import finishBytes, headerKeysInto, openSeismicWriterBytes,
-  SegyOutputOptions, writeTrace
+from parseSEG import
+  finishBytes, headerKeysInto, openSeismicWriterBytes, SegyOutputOptions, writeTrace
 
 import parseSEG/common/errors
 
@@ -30,25 +30,31 @@ const
 
 proc segdToTape(d: SegdData, path: string) =
   let sink = openTapeImageSink(path)
-  try: doAssert writeSegd(sink, d).len == 0
-  finally: sink.close()
+  try:
+    doAssert writeSegd(sink, d).len == 0
+  finally:
+    sink.close()
 
 proc segyToTape(d: SegyData, path: string) =
   let sink = openTapeImageSink(path)
   var w = openSegyWriter(sink, d.file, initSegyWriteOptions(d.file))
-  for t in d.traces: w.writeTrace(t)
+  for t in d.traces:
+    w.writeTrace(t)
   w.close()
   sink.close()
 
 proc indexOf(src: RecordSource, kind: SeismicKind): TraceIndex =
-  try: result = buildIndex(src, kind)
-  finally: src.close()
+  try:
+    result = buildIndex(src, kind)
+  finally:
+    src.close()
 
 proc headerKeysSegy(x: float64): seq[byte] =
   var w = openSeismicWriterBytes(SegyOutputOptions())
-  for i in 0..1:
+  for i in 0 .. 1:
     var k = initTraceKeys()
-    (k.record, k.channel, k.intervalUs, k.status) = (1.0, float64(i + 1), 2000.0, tsLive)
+    (k.record, k.channel, k.intervalUs, k.status) =
+      (1.0, float64(i + 1), 2000.0, tsLive)
     (k.srcX, k.srcY) = (x + float64(i), 2000.0)
     w.writeTrace(k, [1'f32, 2])
   w.finishBytes()
@@ -57,18 +63,21 @@ type CountingSource = ref object of RecordSource
   inner: RecordSource
   copied, seeked: int64
 
-method readRecordImpl(s: CountingSource; buf: var seq[byte]; maxLen: int): RecordKind {.
-    raises: [CatchableError].} =
+method readRecordImpl(
+    s: CountingSource, buf: var seq[byte], maxLen: int
+): RecordKind {.raises: [CatchableError].} =
   result = s.inner.readRecord(buf, maxLen)
   s.copied += buf.len
   s.dataOffset = s.inner.dataOffset
   s.offset = s.inner.offset
 
-method hasRecordBoundaries(s: CountingSource): bool {.raises: [].} = s.inner.hasRecordBoundaries
+method hasRecordBoundaries(s: CountingSource): bool {.raises: [].} =
+  s.inner.hasRecordBoundaries
 
-method seekForward(s: CountingSource; n: int64): int64 {.raises: [CatchableError].} =
+method seekForward(s: CountingSource, n: int64): int64 {.raises: [CatchableError].} =
   result = s.inner.seekForward(n)
-  if result > 0: s.seeked += result
+  if result > 0:
+    s.seeked += result
   s.offset = s.inner.offset
 
 proc main*() =
@@ -86,11 +95,12 @@ proc main*() =
       f.headerKeysInto([1, 0, 1], dst)
       doAssert dst[0].srcX == 1001 and dst[1].srcX == 1000 and dst[2].srcX == 1001,
         "header keys in list order with " & $access
-      f.headerKeysInto(0..1, dst.toOpenArray(0, 1))
+      f.headerKeysInto(0 .. 1, dst.toOpenArray(0, 1))
       doAssert dst[0].srcX == 1000 and dst[1].srcX == 1001,
         "header keys in slice order with " & $access
-      f.traceKeysInto(0..1, dst.toOpenArray(0, 1))
-      doAssert dst[0].srcX == 3000 and dst[1].srcX == 3001, "stored keys are still visible"
+      f.traceKeysInto(0 .. 1, dst.toOpenArray(0, 1))
+      doAssert dst[0].srcX == 3000 and dst[1].srcX == 3001,
+        "stored keys are still visible"
       f.close()
 
   when defined(linux):
@@ -105,7 +115,7 @@ proc main*() =
         var replacement = openSeismic(path, keys = true)
         doAssert replacement.traceKeys(0).srcX == 9000
         var dst: array[1, TraceKeys]
-        f.headerKeysInto(0..0, dst)
+        f.headerKeysInto(0 .. 0, dst)
         doAssert dst[0].srcX == 1000, "header keys from the held file with " & $access
         replacement.close()
         f.close()
@@ -125,7 +135,7 @@ proc main*() =
     doAssert f.kind == skSeg2
     f.mindex.keys[1].rcvX = 3001
     var dst: array[1, TraceKeys]
-    f.headerKeysInto(1..1, dst)
+    f.headerKeysInto(1 .. 1, dst)
     doAssert dst[0].rcvX == 2, "header keys from the SEG-2 descriptor"
     f.close()
 
@@ -133,10 +143,14 @@ proc main*() =
     var f = openSeismicBytes(headerKeysSegy(1000), "keys")
     var dst: array[1, TraceKeys]
     var empty: array[0, TraceKeys]
-    doAssertRaises(ValueError): f.headerKeysInto([0], empty)
-    doAssertRaises(ValueError): f.headerKeysInto(0..0, empty)
-    doAssertRaises(ValueError): f.headerKeysInto([f.len], dst)
-    doAssertRaises(ValueError): f.headerKeysInto(f.len + 1 .. f.len, empty)
+    doAssertRaises(ValueError):
+      f.headerKeysInto([0], empty)
+    doAssertRaises(ValueError):
+      f.headerKeysInto(0 .. 0, empty)
+    doAssertRaises(ValueError):
+      f.headerKeysInto([f.len], dst)
+    doAssertRaises(ValueError):
+      f.headerKeysInto(f.len + 1 .. f.len, empty)
     f.headerKeysInto(f.len ..< f.len, empty)
     f.close()
     f.headerKeysInto([], empty)
@@ -154,7 +168,8 @@ proc main*() =
       doAssert truncate(path.cstring, Off(f.traceEntry(f.len - 1).offset)) == 0
       doAssert f.cutShort
       var dst: array[1, TraceKeys]
-      doAssertRaises(SegTruncatedError): f.headerKeysInto(0..0, dst)
+      doAssertRaises(SegTruncatedError):
+        f.headerKeysInto(0 .. 0, dst)
       f.close()
 
   sampleBlock detect_kind:
@@ -185,11 +200,12 @@ proc main*() =
           doAssert e.sampleOffset + f.index.dataBytes(k) <= f.mappedSize
           inc k
       doAssert k == f.len
-      let all = f.readTraces(0..<f.len)
+      let all = f.readTraces(0 ..< f.len)
       var row = 0
       for rd in full.records:
-        for i in 0..<rd.traces.len:
-          for j in 0..<rd.traces[i].numSamples: doAssert all[row, j] == rd.samples[i, j]
+        for i in 0 ..< rd.traces.len:
+          for j in 0 ..< rd.traces[i].numSamples:
+            doAssert all[row, j] == rd.samples[i, j]
           inc row
       f.close()
 
@@ -200,13 +216,15 @@ proc main*() =
       doAssert f.kind == skSegy and f.len == full.traces.len
       for i, t in full.traces:
         doAssert f.index.entries[i].offset == t.offset
-      doAssert f.readTraces(0..<f.len) == full.samples
+      doAssert f.readTraces(0 ..< f.len) == full.samples
       # Narrower and wider tensors, at a row offset.
       var narrow = newTraceTensor[float32](5, 10)
-      doAssert f.readTracesInto(0..0, narrow, row = 3) == 0
-      for j in 0..<10: doAssert narrow[3, j] == full.samples[0, j] and narrow[0, j] == 0
+      doAssert f.readTracesInto(0 .. 0, narrow, row = 3) == 0
+      for j in 0 ..< 10:
+        doAssert narrow[3, j] == full.samples[0, j] and narrow[0, j] == 0
       var wide = newTraceTensor[float64](1, f.index.maxSamples + 7)
-      for j in 0..<wide.shape[1]: wide[0, j] = 99.0
+      for j in 0 ..< wide.shape[1]:
+        wide[0, j] = 99.0
       doAssert f.readTracesInto(f.len - 1 .. f.len - 1, wide) == 0
       doAssert wide[0, f.index.maxSamples + 6] == 0.0
       doAssert float32(wide[0, 0]) == full.samples[f.len - 1, 0]
@@ -220,9 +238,11 @@ proc main*() =
       let a = indexOf(openDiskSource(exampleDir / n), skSegd)
       let b = indexOf(openMemFileSource(exampleDir / n), skSegd)
       let c = indexOf(openTapeImageSource(tmp / "x.tap"), skSegd)
-      doAssert a.entries == b.entries and a.contiguous and b.contiguous and not c.contiguous
+      doAssert a.entries == b.entries and a.contiguous and b.contiguous and
+        not c.contiguous
       doAssert c.len == a.len and c.log.len == a.log.len
-      for i in 0..<a.len: doAssert a.entries[i].numSamples == c.entries[i].numSamples
+      for i in 0 ..< a.len:
+        doAssert a.entries[i].numSamples == c.entries[i].numSamples
     for n in segyFiles:
       let d = readSegy(exampleDir / n)
       segyToTape(d, tmp / "y.tap")
@@ -237,17 +257,26 @@ proc main*() =
       let tapeHeaders = block:
         segdToTape(full, tmp / "h.tap")
         var src: RecordSource = openTapeImageSource(tmp / "h.tap")
-        try: readSegd(src, headersOnly = true) finally: src.close()
+        try:
+          readSegd(src, headersOnly = true)
+        finally:
+          src.close()
       for h in [diskHeaders, tapeHeaders]:
         doAssert h.records.len == full.records.len and h.log.len == full.log.len
-        for r in 0..<full.records.len:
+        for r in 0 ..< full.records.len:
           doAssert h.records[r].traces.len == full.records[r].traces.len
           doAssert h.records[r].samples.shape[1] == 0
-          template a: untyped = h.records[r].record
-          template b: untyped = full.records[r].record
+          template a(): untyped =
+            h.records[r].record
+
+          template b(): untyped =
+            full.records[r].record
+
           doAssert a.layout == b.layout
-          if a.isRev3: doAssert a.trailerRev3 == b.trailerRev3
-          else: doAssert a.trailer == b.trailer
+          if a.isRev3:
+            doAssert a.trailerRev3 == b.trailerRev3
+          else:
+            doAssert a.trailer == b.trailer
           for i, t in full.records[r].traces:
             let u = h.records[r].traces[i]
             doAssert u.samples.len == 0 and u.numSamples == t.numSamples
@@ -263,11 +292,14 @@ proc main*() =
       for i, t in full.traces:
         doAssert h.traces[i].header == t.header and h.traces[i].samples.len == 0
       var x = newTraceTensor[float32](1, 10)
-      doAssertRaises(SegFormatError): h.file.decodeInto(h.traces[0], x, 0)
+      doAssertRaises(SegFormatError):
+        h.file.decodeInto(h.traces[0], x, 0)
 
   sampleBlock truncated_last_trace:
     # Headers-only walks must notice samples cut short, like full reads.
-    for (n, kind) in [("BO_3D-Inglewood_rev21_v7.sgy", skSegy), ("inova_rev30_5traces.sgd", skSegd)]:
+    for (n, kind) in [
+      ("BO_3D-Inglewood_rev21_v7.sgy", skSegy), ("inova_rev30_5traces.sgd", skSegd)
+    ]:
       let b = readBytes(exampleDir / n)
       let full = openSeismic(exampleDir / n)
       let last = full.index.entries[^1]
@@ -284,13 +316,13 @@ proc main*() =
     var t = newTraceTensor[float32](1, 5)
     t[0, 0] = 7
     var log: DiagLog
-    doAssert f.readTracesInto(0..0, t, log) == 1
+    doAssert f.readTracesInto(0 .. 0, t, log) == 1
     doAssert t[0, 0] == 0 and log.len == 1 and log.count(sevError) == 1
     f.close()
     f = openSeismic(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")
     f.mindex.entries[0].numSamples = 1_000_000
     var t2 = newTraceTensor[float32](2, 5)
-    doAssert f.readTracesInto(0..1, t2) == 1 # without a log: the count
+    doAssert f.readTracesInto(0 .. 1, t2) == 1 # without a log: the count
     # readTraces: with a log, the trace is a zero row and a diagnostic; without
     # one, the failure is an exception naming the trace (never a silent zero).
     var rlog: DiagLog
@@ -298,11 +330,11 @@ proc main*() =
     doAssert r.shape[0] == 2 and r[1, 0] == 0 and rlog.len == 1 and
       rlog[0].loc.trace == 0 and rlog[0].code == dcTruncated
     try:
-      discard f.readTraces(0..1)
+      discard f.readTraces(0 .. 1)
       doAssert false
     except SegTruncatedError as e:
       doAssert "trace 0" in e.msg
-    doAssert f.readTraces(1..1).shape[0] == 1 # good traces still read
+    doAssert f.readTraces(1 .. 1).shape[0] == 1 # good traces still read
     f.close()
 
   block not_seismic:
@@ -323,7 +355,9 @@ proc main*() =
     doAssert src.readRecord(buf) == rkEndOfData
     src.close()
     # Skipping through a cursor stops at a tape mark on record media.
-    let tape = newMemoryTape(@[dataBlock(newSeq[byte](10)), tapeMark(), dataBlock(newSeq[byte](5))])
+    let tape = newMemoryTape(
+      @[dataBlock(newSeq[byte](10)), tapeMark(), dataBlock(newSeq[byte](5))]
+    )
     var c = initRecordCursor(newDeviceSource(tape))
     doAssert c.skip(100) == 10 and c.stoppedAt == rkTapeMark
     c.skipTapeMark()
@@ -352,29 +386,34 @@ proc main*() =
     d.file.binary.segyMajor = 1
     d.file.binary.fixedLengthTraces = 1
     d.traces.setLen 0
-    for k in 0..<9:
+    for k in 0 ..< 9:
       var t = d0.traces[0]
       t.header.numSamples = 7
       d.traces.add t
     let path = tmp / "fixed.sgy"
     let sink = openDiskSink(path)
     var w = openSegyWriter(sink, d.file, initSegyWriteOptions(d.file, lenient = true))
-    for t in d.traces: w.writeTrace(t)
+    for t in d.traces:
+      w.writeTrace(t)
     w.close()
     sink.close()
     for log in [readSegy(path).log, readSegyHeaders(path).log]:
       var mismatches, summaries = 0
       for e in log.items:
         if e.loc.field == "trace.numSamples":
-          if e.severity == sevWarning: inc mismatches
-          elif e.severity == sevInfo: inc summaries
+          if e.severity == sevWarning:
+            inc mismatches
+          elif e.severity == sevInfo:
+            inc summaries
       doAssert mismatches == 5 and summaries == 1
 
   sampleBlock headers_only_walk_copies_only_headers:
     # Review finding: refills after a seek fetched whole chunks, so a header
     # walk copied nearly the whole file. Inglewood: 200 traces of 8244 bytes.
-    for inner in [RecordSource(openDiskSource(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")),
-        openMemFileSource(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")]:
+    for inner in [
+      RecordSource(openDiskSource(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")),
+      openMemFileSource(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy"),
+    ]:
       let c = CountingSource(inner: inner, name: inner.name)
       let ix = buildIndex(c, skSegy)
       doAssert ix.len == 200
@@ -395,10 +434,12 @@ proc main*() =
     # 12.4: an empty range is valid only when it starts in `0 .. len`.
     var f = openSeismic(exampleDir / "inova_rev30_5traces.sgd")
     doAssert f.len == 5
-    doAssert f.readTraces(5..4).shape[0] == 0 and f.readTraces(0 .. -1).shape[0] == 0
-    doAssert f.maxSamples(5..4) == 0
-    doAssertRaises(ValueError): discard f.readTraces(7..6)
-    doAssertRaises(ValueError): discard f.maxSamples(-1 .. -2)
+    doAssert f.readTraces(5 .. 4).shape[0] == 0 and f.readTraces(0 .. -1).shape[0] == 0
+    doAssert f.maxSamples(5 .. 4) == 0
+    doAssertRaises(ValueError):
+      discard f.readTraces(7 .. 6)
+    doAssertRaises(ValueError):
+      discard f.maxSamples(-1 .. -2)
     f.close()
 
   block index_memory_is_reserved_from_the_file_size:
@@ -409,16 +450,21 @@ proc main*() =
     let path = getTempDir() / "parseseg_reserve.sgy"
     var b = newSeq[byte](3600 + n * 244)
     b[0] = 0x43 # 'C', ASCII text
-    for i in 1..<3200: b[i] = 0x20
-    b[3220] = 0; b[3221] = 1 # 1 sample
-    b[3224] = 0; b[3225] = 5 # IEEE float
-    b[3502] = 0; b[3503] = 1 # fixed length
-    for t in 0..<n:
+    for i in 1 ..< 3200:
+      b[i] = 0x20
+    b[3220] = 0
+    b[3221] = 1 # 1 sample
+    b[3224] = 0
+    b[3225] = 5 # IEEE float
+    b[3502] = 0
+    b[3503] = 1 # fixed length
+    for t in 0 ..< n:
       let at = 3600 + t * 244
       b[at + 3] = byte(t and 0xFF)
       b[at + 115] = 1 # 1 sample
     var s = newString(b.len)
-    for i, c in b: s[i] = char(c)
+    for i, c in b:
+      s[i] = char(c)
     writeFile(path, s)
     let before = getOccupiedMem()
     var f = openSeismic(path, keys = true)
@@ -443,12 +489,13 @@ proc main*() =
     dummy[0] = 0x01 # scan type 1
     dummy[1] = 0x99 # channel set 99, 0 channels
     var c = b[0 ..< 96]
-    for _ in 0..<32768: c.add dummy
+    for _ in 0 ..< 32768:
+      c.add dummy
     c.add b[96 .. ^1]
     writeBytes(tmp / "manysets.sgd", c)
     var f = openSeismic(tmp / "manysets.sgd")
     doAssert f.len == 1 and f.index.entries[0].channelSetIndex == 32768
-    doAssert f.readTraces(0..0).shape == [1, 1000]
+    doAssert f.readTraces(0 .. 0).shape == [1, 1000]
     f.close()
 
   sampleBlock p6_a3_segd_file_number_43xx_with_format_like_bytes:
@@ -472,7 +519,8 @@ proc main*() =
     doAssert f.kind == skSegy and f.index.detected
     var formatDiag = false
     for e in f.log.items:
-      if e.severity == sevFatal and "format code" in e.msg: formatDiag = true
+      if e.severity == sevFatal and "format code" in e.msg:
+        formatDiag = true
     doAssert formatDiag and f.index.segy.text.data[0] == byte(0x43)
     f.close()
 
@@ -488,4 +536,5 @@ proc main*() =
     var t = newTraceTensor[float32](1, 10)
     doAssert f.readTracesInto(0 .. -1, t) == 0 and not f.isOpen
 
-when isMainModule: main()
+when isMainModule:
+  main()

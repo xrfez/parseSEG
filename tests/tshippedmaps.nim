@@ -17,4 +17,5 @@ proc main*() =
     inc count
   doAssert count >= 2, "the shipped maps were not found in " & mapDir
 
-when isMainModule: main()
+when isMainModule:
+  main()

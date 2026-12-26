@@ -13,25 +13,40 @@ func scalarFor*(values: openArray[float64]): int16 =
   ## The finest coordinate scalar (-1000, -100, -10, 1) whose scaled values
   ## fit in int32; NaN values are ignored.
   for s in [-1000'i16, -100, -10, 1]:
-    let mult = if s < 0: float64(-s) else: 1.0
+    let mult =
+      if s < 0:
+        float64(-s)
+      else:
+        1.0
     var fits = true
     for v in values:
-      if not v.isNaN and abs(round(v * mult)) > 2147483647.0: fits = false
-    if fits: return s
+      if not v.isNaN and abs(round(v * mult)) > 2147483647.0:
+        fits = false
+    if fits:
+      return s
   1
 
 func clampI16*(x: float64): int16 =
   ## `x` rounded and clamped to int16 (0 for NaN).
-  if x.isNaN: 0'i16 else: int16(clamp(round(x), -32768.0, 32767.0))
+  if x.isNaN:
+    0'i16
+  else:
+    int16(clamp(round(x), -32768.0, 32767.0))
 
 func clampI32*(x: float64): int32 =
   ## `x` rounded and clamped to int32 (0 for NaN).
-  if x.isNaN: 0'i32 else: int32(clamp(round(x), -2147483648.0, 2147483647.0))
+  if x.isNaN:
+    0'i32
+  else:
+    int32(clamp(round(x), -2147483648.0, 2147483647.0))
 
 func scaled*(v: float64, scalar: int16): int32 =
   ## `v` as stored with SEG-Y scalar `scalar` (0 for NaN).
-  if v.isNaN: 0'i32
-  else: clampI32(v * (if scalar < 0: float64(-scalar) else: 1.0 / float64(max(scalar, 1))))
+  if v.isNaN:
+    0'i32
+  else:
+    clampI32(v * (if scalar < 0: float64(-scalar)
+      else: 1.0 / float64(max(scalar, 1))))
 
 proc setGeometry*(h: var SegyTraceHeader, k: TraceKeys, datum = NaN) =
   ## Coordinates, elevations (and `datum` as both datum elevations) and
@@ -43,13 +58,15 @@ proc setGeometry*(h: var SegyTraceHeader, k: TraceKeys, datum = NaN) =
   h.groupY = scaled(k.rcvY, h.coordinateScalar)
   h.cdpX = scaled(k.cmpX, h.coordinateScalar)
   h.cdpY = scaled(k.cmpY, h.coordinateScalar)
-  if k.hasSourceXY or k.hasReceiverXY: h.coordinateUnits = 1
+  if k.hasSourceXY or k.hasReceiverXY:
+    h.coordinateUnits = 1
   h.elevationScalar = scalarFor([k.srcZ, k.rcvZ, datum])
   h.receiverElevation = scaled(k.rcvZ, h.elevationScalar)
   h.sourceSurfaceElevation = scaled(k.srcZ, h.elevationScalar)
   h.receiverDatumElevation = scaled(datum, h.elevationScalar)
   h.sourceDatumElevation = scaled(datum, h.elevationScalar)
-  if not k.offset.isNaN: h.offset = clampI32(k.offset)
+  if not k.offset.isNaN:
+    h.offset = clampI32(k.offset)
 
 func timeScalarFor*(ms: openArray[float64]): int16 =
   ## The time scalar (trace bytes 215-216) with which every time of `ms`
@@ -61,14 +78,20 @@ func timeScalarFor*(ms: openArray[float64]): int16 =
   template all(cond: untyped): bool =
     var yes = true
     for x {.inject.} in ms:
-      if not x.isNaN and not cond: yes = false
+      if not x.isNaN and not cond:
+        yes = false
     yes
-  if all(abs(x - round(x)) < 1e-6 and abs(round(x)) <= 32767): return 1
+
+  if all(abs(x - round(x)) < 1e-6 and abs(round(x)) <= 32767):
+    return 1
   for s in [-1000'i16, -100, -10]:
-    if all(abs(round(x * float64(-s))) <= 32767): return s
-  if all(abs(x) <= 32767): return 1
+    if all(abs(round(x * float64(-s))) <= 32767):
+      return s
+  if all(abs(x) <= 32767):
+    return 1
   for s in [10'i16, 100, 1000]:
-    if all(abs(round(x / float64(s))) <= 32767): return s
+    if all(abs(round(x / float64(s))) <= 32767):
+      return s
   1000
 
 func scaledTime*(ms: float64, scalar: int16): int16 =
@@ -97,11 +120,19 @@ func wholeInterval*(us: float64): float64 =
   ## interval kept in another unit and converted back (ms × 1000, s × 1e6)
   ## is 1000.9999999999999 for 1001 µs, which the 16-bit fields would refuse
   ## or cut.
-  if abs(us - round(us)) <= 1e-9 * us: round(us) else: us
+  if abs(us - round(us)) <= 1e-9 * us:
+    round(us)
+  else:
+    us
 
 func toInterval(us: float64): uint16 =
   # `us` rounded and clamped to the 16-bit interval field (0 for NaN).
-  if us >= 65535: high(uint16) elif us >= 0: uint16(round(us)) else: 0
+  if us >= 65535:
+    high(uint16)
+  elif us >= 0:
+    uint16(round(us))
+  else:
+    0
 
 func traceIdCodeOf*(k: TraceKeys, major: int): int16 =
   ## The trace identification code written for `k` in a revision `major`
@@ -113,7 +144,8 @@ func traceIdCodeOf*(k: TraceKeys, major: int): int16 =
     let here = segyStatus(code, major)
     # The stored code when it says what the status says (a status changed in
     # the keys, e.g. a trace killed, wins over the input's code).
-    if here == k.status: return code
+    if here == k.status:
+      return code
     case k.status
     of tsUnknown:
       # Says nothing, so it cannot override a code the caller gave (also one
@@ -121,7 +153,8 @@ func traceIdCodeOf*(k: TraceKeys, major: int): int16 =
       # over unless the file's revision left it undefined and this one gives
       # that number a meaning: a vendor's code 12 in Rev 0 is not Rev 1's
       # vertical geophone.
-      let src = case k.traceCodeRev
+      let src =
+        case k.traceCodeRev
         of tcrCaller: -1
         of tcrRev0: 0
         of tcrRev1: 1
@@ -130,15 +163,24 @@ func traceIdCodeOf*(k: TraceKeys, major: int): int16 =
         return code
     of tsAuxiliary:
       # An optional-use code of this revision is not contradicted by it.
-      if here == tsUnknown: return code
-    of tsLive, tsDead: discard
+      if here == tsUnknown:
+        return code
+    of tsLive, tsDead:
+      discard
   case k.status
   of tsLive: 1
   of tsDead: 2
   of tsUnknown, tsAuxiliary: 0
 
-proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevision,
-    ext1: bool, timeScalar = 0'i16, datum = NaN) =
+proc keysToHeaders*(
+    t: var SegyTrace,
+    k: TraceKeys,
+    n, seqNo: int,
+    rev: SegyRevision,
+    ext1: bool,
+    timeScalar = 0'i16,
+    datum = NaN,
+) =
   ## Sets the headers of `t` to hold `k` in the standard layout of `rev`,
   ## for trace number `seqNo` (1-based) of `n` samples; with Trace Header
   ## Extension 1 when `ext1` (Rev 2). What each key becomes is described at
@@ -153,18 +195,26 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
   ## Never raises: values a field cannot hold are rounded and clamped, an
   ## interval that is NaN is written as 0, and a count over 65535 without
   ## `ext1` as 0 (callers refuse or skip those).
-  t.header = SegyTraceHeader(traceSeqLine: int32(min(seqNo, int(high(int32)))),
-    traceSeqFile: int32(min(seqNo, int(high(int32)))))
-  template h: untyped = t.header
-  if not k.record.isNaN: h.fieldRecord = clampI32(k.record)
-  if not k.channel.isNaN: h.traceNumberInField = clampI32(k.channel)
-  if not k.ensemble.isNaN: h.ensembleNumber = clampI32(k.ensemble)
+  t.header = SegyTraceHeader(
+    traceSeqLine: int32(min(seqNo, int(high(int32)))),
+    traceSeqFile: int32(min(seqNo, int(high(int32)))),
+  )
+  template h(): untyped =
+    t.header
+
+  if not k.record.isNaN:
+    h.fieldRecord = clampI32(k.record)
+  if not k.channel.isNaN:
+    h.traceNumberInField = clampI32(k.channel)
+  if not k.ensemble.isNaN:
+    h.ensembleNumber = clampI32(k.ensemble)
   h.traceIdCode = traceIdCodeOf(k, int(rev.major))
   if not k.srcPoint.isNaN:
     # Readers take the energy source point when non-zero, else the scaled
     # shotpoint (Rev 1): a fractional point goes in the second alone.
     let whole = k.srcPoint == round(k.srcPoint)
-    if whole or rev.major == 0: h.energySourcePoint = clampI32(k.srcPoint)
+    if whole or rev.major == 0:
+      h.energySourcePoint = clampI32(k.srcPoint)
     if rev.major >= 1:
       h.shotpointScalar = if whole: 1 else: -100
       h.shotpointNumber = scaled(k.srcPoint, h.shotpointScalar)
@@ -175,15 +225,29 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
     h.cdpY = 0
     h.delayRecordingTime = clampI16(k.t0Ms)
   elif timeScalar != 0 or not k.t0Ms.isNaN:
-    h.timeScalar = if timeScalar != 0: timeScalar else: delayScalar(k)
+    h.timeScalar =
+      if timeScalar != 0:
+        timeScalar
+      else:
+        delayScalar(k)
     h.delayRecordingTime = scaledTime(k.t0Ms, h.timeScalar)
   let dt = wholeInterval(k.intervalUs)
   let whole = dt == round(dt) and dt >= 0 and dt <= 65535
-  h.sampleInterval = if whole or rev.major < 2: toInterval(dt) else: 0
-  h.numSamples = if n > int(high(uint16)): 0'u16 else: uint16(n)
+  h.sampleInterval =
+    if whole or rev.major < 2:
+      toInterval(dt)
+    else:
+      0
+  h.numSamples =
+    if n > int(high(uint16)):
+      0'u16
+    else:
+      uint16(n)
   if rev.major >= 1:
-    if not k.inline.isNaN: h.inlineNumber = clampI32(k.inline)
-    if not k.crossline.isNaN: h.crosslineNumber = clampI32(k.crossline)
+    if not k.inline.isNaN:
+      h.inlineNumber = clampI32(k.inline)
+    if not k.crossline.isNaN:
+      h.crosslineNumber = clampI32(k.crossline)
   var nanos = 0'i32
   let clock = k.clockTime
   if not clock.isNaN and clock > -62135596800.0 and clock < 253402300800.0:
@@ -205,17 +269,25 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
   t.proprietary.setLen 0
   if ext1:
     t.ext1 = initTraceHeaderExt1()
-    template x: untyped = t.ext1
+    template x(): untyped =
+      t.ext1
+
     x.numAddlTraceHeaders = 1
     x.extTraceSeqLine = uint64(seqNo)
     x.extTraceSeqFile = uint64(seqNo)
-    if not k.record.isNaN: x.extFieldRecord = int64(clamp(round(k.record), -9.2e18, 9.2e18))
-    if not k.ensemble.isNaN: x.extEnsembleNumber = int64(clamp(round(k.ensemble), -9.2e18, 9.2e18))
-    if n > int(high(uint16)): x.extNumSamples = uint32(n)
-    if h.sampleInterval == 0 and dt > 0: x.extSampleInterval = dt
+    if not k.record.isNaN:
+      x.extFieldRecord = int64(clamp(round(k.record), -9.2e18, 9.2e18))
+    if not k.ensemble.isNaN:
+      x.extEnsembleNumber = int64(clamp(round(k.ensemble), -9.2e18, 9.2e18))
+    if n > int(high(uint16)):
+      x.extNumSamples = uint32(n)
+    if h.sampleInterval == 0 and dt > 0:
+      x.extSampleInterval = dt
     x.nanoseconds = nanos
     template f64(dst: untyped, v: float64) =
-      if not v.isNaN: dst = v
+      if not v.isNaN:
+        dst = v
+
     f64(x.extSourceX, k.srcX)
     f64(x.extSourceY, k.srcY)
     f64(x.extGroupX, k.rcvX)
@@ -229,8 +301,10 @@ proc keysToHeaders*(t: var SegyTrace, k: TraceKeys, n, seqNo: int, rev: SegyRevi
 func declaredSamples*(t: SegyTrace): int =
   ## The sample count the trace's own headers give: Trace Header Extension 1
   ## bytes 137-140 when non-zero, else trace bytes 115-116.
-  if t.hasExt1 and t.ext1.extNumSamples != 0: int(t.ext1.extNumSamples)
-  else: int(t.header.numSamples)
+  if t.hasExt1 and t.ext1.extNumSamples != 0:
+    int(t.ext1.extNumSamples)
+  else:
+    int(t.header.numSamples)
 
 func setSampleCount*(t: var SegyTrace, n: int): bool =
   ## Sets the sample count in the trace's headers: in Trace Header Extension
@@ -241,5 +315,9 @@ func setSampleCount*(t: var SegyTrace, n: int): bool =
     t.ext1.extNumSamples = uint32(n)
   elif n > int(high(uint16)):
     return false
-  t.header.numSamples = if n > int(high(uint16)): 0'u16 else: uint16(n)
+  t.header.numSamples =
+    if n > int(high(uint16)):
+      0'u16
+    else:
+      uint16(n)
   true

@@ -9,7 +9,8 @@
 
 import std/[assertions, strutils]
 import parseSEG/io/[tapedevice, tapeappend, records]
-from std/posix import errno, EIO, ENOSPC, ENOTTY, EACCES, EINVAL, EROFS, O_RDWR, O_RDONLY
+from std/posix import
+  errno, EIO, ENOSPC, ENOTTY, EACCES, EINVAL, EROFS, O_RDWR, O_RDONLY
 
 var motionOp: cshort
 var motionCount: cint
@@ -28,21 +29,25 @@ var
   landedMarks: int ## Marks that reach the tape although the call fails.
   flagCleared: bool ## The failed mark call leaves the end-of-medium flag unset.
 
-proc tapeOpen(path: cstring; flags: cint): cint =
+proc tapeOpen(path: cstring, flags: cint): cint =
   openFlags = flags
   errno = openError
   if openError == 0: 7 else: -1
 
-proc tapeWrite(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
+proc tapeWrite(fd: cint, buf: pointer, len: int): int {.raises: [CatchableError].}
 
-proc motion(op: cshort; count: int): cint {.raises: [CatchableError].}
-proc tapeRead(fd: cint; buf: pointer; len: int): int {.raises: [CatchableError].}
+proc motion(op: cshort, count: int): cint {.raises: [CatchableError].}
+proc tapeRead(fd: cint, buf: pointer, len: int): int {.raises: [CatchableError].}
 
-proc fakeIoctl[T](fd: cint; request: culong; arg: ptr T): cint =
+proc fakeIoctl[T](fd: cint, request: culong, arg: ptr T): cint =
   when compiles(arg.mt_op):
     motionOp = arg.mt_op
     motionCount = arg.mt_count
-    errno = if medium == nil: motionError else: motion(motionOp, motionCount)
+    errno =
+      if medium == nil:
+        motionError
+      else:
+        motion(motionOp, motionCount)
   elif not compiles(arg.mt_gstat):
     arg.mt_blkno = if medium == nil: 0 else: medium.pos
     errno = if positionFails: EIO else: 0
@@ -60,17 +65,19 @@ template ioctl(fd, request, arg: untyped): untyped =
 
 include ../../src/parseSEG/io/tape_linux
 
-proc tapeWrite(fd: cint; buf: pointer; len: int): int =
+proc tapeWrite(fd: cint, buf: pointer, len: int): int =
   errno = writeError
-  if writeError != 0: result = -1
-  elif writeSize >= 0: result = writeSize
+  if writeError != 0:
+    result = -1
+  elif writeSize >= 0:
+    result = writeSize
   else:
     if medium != nil:
       medium.writeBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1))
       dataPending = true
     result = len
 
-proc motion(op: cshort; count: int): cint =
+proc motion(op: cshort, count: int): cint =
   statusBits = 0
   if op == MTWEOF:
     if markFailure != 0:
@@ -86,8 +93,10 @@ proc motion(op: cshort; count: int): cint =
     medium.spaceToEndOfData()
     dataPending = false
     # MT_ST_FAST_MTEOM forgets the file number. Otherwise st counts on from a known one.
-    if fastEom: fileNumber = -1
-    elif fileNumber >= 0: fileNumber = medium.status().fileNumber
+    if fastEom:
+      fileNumber = -1
+    elif fileNumber >= 0:
+      fileNumber = medium.status().fileNumber
     blockNumber = -1
     statusBits = GmtEod
   elif op == MTREW:
@@ -99,29 +108,37 @@ proc motion(op: cshort; count: int): cint =
     doAssert op == MTBSF or op == MTFSF
     let forward = op == MTFSF
     # st tries to write an automatic mark before backspacing from write mode.
-    doAssert forward or not dataPending, "Linux recovery must leave write mode before backspacing"
-    let delta = if forward: count else: -count
+    doAssert forward or not dataPending,
+      "Linux recovery must leave write mode before backspacing"
+    let delta =
+      if forward:
+        count
+      else:
+        -count
     try:
       if runToStart and not forward:
         medium.rewind()
       else:
         medium.spaceFiles(delta)
       # st subtracts the requested count even if the head actually ran on to BOT.
-      if fileNumber >= 0: fileNumber += delta
+      if fileNumber >= 0:
+        fileNumber += delta
       blockNumber = if forward: 0 else: -1
-      if forward: statusBits = GmtEof
+      if forward:
+        statusBits = GmtEof
     except TapeEndError:
       if forward:
         statusBits = GmtEod # BLANK_CHECK leaves ST_EOD until the next motion.
         blockNumber = -1
       else:
         # st reports block zero as BOT only in file zero. In an unknown file it is GMT_EOF.
-        if fileNumber >= 0: fileNumber = 0
+        if fileNumber >= 0:
+          fileNumber = 0
         blockNumber = 0
         statusBits = if fileNumber == 0: GmtBot else: GmtEof
       result = EIO
 
-proc tapeRead(fd: cint; buf: pointer; len: int): int =
+proc tapeRead(fd: cint, buf: pointer, len: int): int =
   if medium.pos == eomAt:
     # Zero-transfer SENSE_EOM after a mark leaves ST_EOD_2 and block number zero.
     statusBits = GmtEod
@@ -131,13 +148,16 @@ proc tapeRead(fd: cint; buf: pointer; len: int): int =
     result = -1
   else:
     var n: int
-    case medium.readBlock(cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1), n)
+    case medium.readBlock(
+      cast[ptr UncheckedArray[byte]](buf).toOpenArray(0, len - 1), n
+    )
     of rkData:
       inc blockNumber
       statusBits = 0
       result = n
     of rkTapeMark:
-      if fileNumber >= 0: inc fileNumber
+      if fileNumber >= 0:
+        inc fileNumber
       blockNumber = 0
       statusBits = GmtEof
       result = 0
@@ -173,7 +193,7 @@ proc testLinuxTapeEnds*() =
   doAssertRaises TapeEndError:
     tape.spaceFiles -1
 
-  proc expectOSError(count: int; code: cint; why: string) =
+  proc expectOSError(count: int, code: cint, why: string) =
     try:
       tape.spaceFiles count
       doAssert false, why & ": no error"
@@ -200,7 +220,8 @@ proc testLinuxTapeEnds*() =
   statusError = 0
   statusBits = 0
   tape.spaceFiles 2
-  doAssert motionOp == MTFSF and motionCount == 2, "Linux must space again after an error"
+  doAssert motionOp == MTFSF and motionCount == 2,
+    "Linux must space again after an error"
 
 proc testLinuxAppend*() =
   ## Ignoring MTIOCPOS accepts a backspace to BOT despite the driver's file count.
@@ -234,7 +255,8 @@ proc testLinuxAppend*() =
     doAssert false, "backspace to BOT accepted"
   except IOError as err:
     doAssert err.msg == "The tape is not where it was left. Nothing was written."
-  doAssert medium.pos == 0 and tape.status().fileNumber == 2 and not tape.status().atBeginning
+  doAssert medium.pos == 0 and tape.status().fileNumber == 2 and
+    not tape.status().atBeginning
   runToStart = false
   positionFails = true
   try:
@@ -242,7 +264,8 @@ proc testLinuxAppend*() =
     doAssert false, "failed MTIOCPOS accepted"
   except OSError as err:
     doAssert err.errorCode == EIO
-  doAssertRaises IOError: discard tape.findAppendPoint()
+  doAssertRaises IOError:
+    discard tape.findAppendPoint()
   positionFails = false
   medium.pos = -1
   try:
@@ -263,16 +286,23 @@ proc testLinuxAppend*() =
   # jump with MT_ST_FAST_MTEOM.
   for fast in [false, true]:
     fastEom = fast
-    for marks in 0..5:
+    for marks in 0 .. 5:
       var items = @[a, b]
-      for _ in 1..marks: items.add mark
+      for _ in 1 .. marks:
+        items.add mark
       medium = newMemoryTape(items)
       fileNumber = if fast: 0 else: -1
       let found = tape.findAppendPoint()
       let at = 2 + min(marks, 1)
       let kind = [takUnterminated, takSingleMark, takClosingMarks][min(marks, 2)]
-      doAssert found == TapeAppendPoint(kind: kind, sectionNumber: 1,
-        blocks: @[a.data, b.data], endPosition: items.len, position: at), $found
+      doAssert found ==
+        TapeAppendPoint(
+          kind: kind,
+          sectionNumber: 1,
+          blocks: @[a.data, b.data],
+          endPosition: items.len,
+          position: at,
+        ), $found
       doAssert medium.pos == at and fileNumber == -1
       tape.proveAppendPoint(found)
       doAssert medium.pos == at
@@ -309,44 +339,60 @@ proc testLinuxTapeWriteErrors*(which: string) =
       discard openLinuxTape(path, write = true)
   of "linuxData":
     writeError = ENOSPC
-    doAssertRaises TapeFullError: tape.writeBlock([1'u8])
+    doAssertRaises TapeFullError:
+      tape.writeBlock([1'u8])
     writeError = 0
     tape.writeBlock([2'u8]) # st permits a write following the warning.
     writeError = ENOSPC
     statusBits = GmtEot
-    doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+    doAssertRaises TapeFullError:
+      tape.writeBlock([3'u8])
     writeError = EACCES
-    doAssertRaises TapeProtectedError: tape.writeBlock([4'u8])
+    doAssertRaises TapeProtectedError:
+      tape.writeBlock([4'u8])
     writeError = EROFS
-    doAssertRaises TapeProtectedError: tape.writeBlock([4'u8])
+    doAssertRaises TapeProtectedError:
+      tape.writeBlock([4'u8])
     writeError = EIO
-    doAssertRaises OSError: tape.writeBlock([5'u8]) # st can report lost buffered data.
+    doAssertRaises OSError:
+      tape.writeBlock([5'u8]) # st can report lost buffered data.
     writeError = 0
     writeSize = 1
-    doAssertRaises TapeFullError: tape.writeBlock([6'u8, 7])
+    doAssertRaises TapeFullError:
+      tape.writeBlock([6'u8, 7])
     statusBits = 0
-    doAssertRaises IOError: tape.writeBlock([6'u8, 7])
+    doAssertRaises IOError:
+      tape.writeBlock([6'u8, 7])
     statusError = ENOTTY
-    doAssertRaises IOError: tape.writeBlock([6'u8, 7])
+    doAssertRaises IOError:
+      tape.writeBlock([6'u8, 7])
   of "linuxMarks":
     motionError = ENOSPC
-    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    doAssertRaises TapeFullError:
+      tape.writeTapeMarks(1)
     motionError = EIO
     statusBits = GmtEot
-    doAssertRaises TapeFullError: tape.writeTapeMarks(1)
+    doAssertRaises TapeFullError:
+      tape.writeTapeMarks(1)
     statusBits = 0
-    doAssertRaises OSError: tape.writeTapeMarks(1)
+    doAssertRaises OSError:
+      tape.writeTapeMarks(1)
     statusError = ENOTTY
-    doAssertRaises OSError: tape.writeTapeMarks(1)
+    doAssertRaises OSError:
+      tape.writeTapeMarks(1)
     statusError = 0
     motionError = EACCES
-    doAssertRaises TapeProtectedError: tape.writeTapeMarks(1)
+    doAssertRaises TapeProtectedError:
+      tape.writeTapeMarks(1)
     let readOnly: TapeDevice = openLinuxTape(path)
-    doAssertRaises OSError: readOnly.writeTapeMarks(1)
+    doAssertRaises OSError:
+      readOnly.writeTapeMarks(1)
     statusBits = GmtWrProt
-    doAssertRaises TapeProtectedError: readOnly.writeTapeMarks(1)
+    doAssertRaises TapeProtectedError:
+      readOnly.writeTapeMarks(1)
     motionError = EROFS
-    doAssertRaises TapeProtectedError: tape.writeTapeMarks(1)
+    doAssertRaises TapeProtectedError:
+      tape.writeTapeMarks(1)
     motionError = 0
     tape.writeTapeMarks(1)
     doAssert motionOp == MTWEOF
@@ -382,11 +428,14 @@ proc testLinuxTapeRecovery*(which: string) =
   if which == "linuxMarkLanded":
     markFailure = EIO
     landedMarks = 1
-    doAssertRaises TapeFullError: tape.writeTapeMarks(2)
+    doAssertRaises TapeFullError:
+      tape.writeTapeMarks(2)
     markFailure = 0
     endAfterLastFile(tape)
-    doAssert medium.position == 5 and medium.len == 5, "the second whole file was dropped"
-    doAssert medium[2].data == @[2'u8] and medium[3].kind == tiMark and medium[4].kind == tiMark
+    doAssert medium.position == 5 and medium.len == 5,
+      "the second whole file was dropped"
+    doAssert medium[2].data == @[2'u8] and medium[3].kind == tiMark and
+      medium[4].kind == tiMark
     return
   if which == "linuxOneOfTwoLanded":
     markFailure = EIO
@@ -402,24 +451,28 @@ proc testLinuxTapeRecovery*(which: string) =
     for blockFailed in [false, true]:
       if blockFailed:
         writeError = ENOSPC
-        doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+        doAssertRaises TapeFullError:
+          tape.writeBlock([3'u8])
         writeError = 0
       try:
         endAfterLastFile(tape)
         doAssert false, "recovery accepted a write run that ended in an I/O error"
       except IOError as err:
-        doAssert err.msg == "Linux recovery: no completed tape file to recover after a full write"
+        doAssert err.msg ==
+          "Linux recovery: no completed tape file to recover after a full write"
       doAssert medium.position == 4 and medium.len == 4 and medium[3].kind == tiMark
     return
   writeError = ENOSPC
-  doAssertRaises TapeFullError: tape.writeBlock([3'u8])
+  doAssertRaises TapeFullError:
+    tape.writeBlock([3'u8])
   writeError = 0
   if which == "linuxUnknownMark":
     try:
       endAfterLastFile(tape)
       doAssert false, "recovery used a mark without a known position"
     except IOError as err:
-      doAssert err.msg == "Linux recovery: no completed tape file to recover after a full write"
+      doAssert err.msg ==
+        "Linux recovery: no completed tape file to recover after a full write"
     doAssert medium.position == 3 and medium.len == 3 and medium[2].data == @[2'u8]
   elif which == "linuxFinalLanded":
     markFailure = EIO
@@ -428,7 +481,8 @@ proc testLinuxTapeRecovery*(which: string) =
     doAssert medium.position == 3 and medium.len == 3 and medium[2].kind == tiMark
   elif which == "linuxRecoveryFull":
     markFailure = EIO
-    doAssertRaises TapeFullError: endAfterLastFile(tape)
+    doAssertRaises TapeFullError:
+      endAfterLastFile(tape)
     doAssert medium.position == 2 and medium.len == 3 and medium[2].data == @[2'u8]
   else:
     endAfterLastFile(tape)

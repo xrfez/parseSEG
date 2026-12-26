@@ -41,8 +41,9 @@ when defined(windows) and mapsGuarded:
 
   from parseSEG/model/traceindex import unsafeMemory, mappedSize, unsafeGuard
 
-  type MemoryBasicInformation {.importc: "MEMORY_BASIC_INFORMATION",
-      header: "<windows.h>".} = object
+  type MemoryBasicInformation {.
+    importc: "MEMORY_BASIC_INFORMATION", header: "<windows.h>"
+  .} = object
     State: uint32
     Type: uint32
 
@@ -53,25 +54,31 @@ when defined(windows) and mapsGuarded:
     MemFree = 0x10000'u32
     MemMapped = 0x40000'u32
 
-  proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
-    stdcall, importc: "VirtualProtect", header: "<windows.h>".}
+  proc virtualProtect(
+    a: pointer, size: csize_t, prot: uint32, old: ptr culong
+  ): int32 {.stdcall, importc: "VirtualProtect", header: "<windows.h>".}
 
-  proc virtualQuery(a: pointer, info: ptr MemoryBasicInformation, n: csize_t): csize_t {.
-    stdcall, importc: "VirtualQuery", header: "<windows.h>".}
+  proc virtualQuery(
+    a: pointer, info: ptr MemoryBasicInformation, n: csize_t
+  ): csize_t {.stdcall, importc: "VirtualQuery", header: "<windows.h>".}
 
   var holdHandler {.importc: "parsesegHoldHandler".}: cint # in mapguard's C (the hook)
 
   var inHandler {.importc: "parsesegInHandler".}: cint
 
-  proc atomicStore(p: ptr cint, v: cint, order: cint) {.importc: "__atomic_store_n", nodecl.}
+  proc atomicStore(
+    p: ptr cint, v: cint, order: cint
+  ) {.importc: "__atomic_store_n", nodecl.}
 
   proc atomicLoad(p: ptr cint, order: cint): cint {.importc: "__atomic_load_n", nodecl.}
 
   const SeqCst = 5 # __ATOMIC_SEQ_CST
 
-  proc store(p: ptr cint, v: cint) = atomicStore(p, v, SeqCst)
+  proc store(p: ptr cint, v: cint) =
+    atomicStore(p, v, SeqCst)
 
-  proc load(p: ptr cint): cint = atomicLoad(p, SeqCst)
+  proc load(p: ptr cint): cint =
+    atomicLoad(p, SeqCst)
 
   proc query(p: pointer): MemoryBasicInformation =
     result = MemoryBasicInformation()
@@ -85,7 +92,8 @@ when defined(windows) and mapsGuarded:
     var t = newTraceTensor[float32](f.len, f.maxSamples)
     var log: DiagLog
     let failed = f.readTracesInto(0 ..< f.len, t, log)
-    for d in log: doAssert d.code == dcIo, $d
+    for d in log:
+      doAssert d.code == dcIo, $d
     (t, failed)
 
   var reader: Thread[pointer]
@@ -124,13 +132,17 @@ when defined(windows) and mapsGuarded:
     proc release(ms: int) {.thread.} =
       sleep(ms)
       store(addr holdHandler, 0)
-    if releaseAfterMs >= 0: createThread(letGo, release, releaseAfterMs)
+
+    if releaseAfterMs >= 0:
+      createThread(letGo, release, releaseAfterMs)
     let c0 = getMonoTime()
     f.close() # the reader is inside the handler, counted into the map's slot
     let ms = float((getMonoTime() - c0).inMicroseconds) / 1000
     let left = query(base)
-    if releaseAfterMs < 0: store(addr holdHandler, 0)
-    else: joinThread(letGo)
+    if releaseAfterMs < 0:
+      store(addr holdHandler, 0)
+    else:
+      joinThread(letGo)
     joinThread(reader)
     doAssert done.load and seen.load == 0 # the read went on over zeros
     (ms, left)
@@ -150,13 +162,15 @@ proc main*() =
       doAssert none == 0
       let base = f.unsafeMemory
       let size = f.mappedSize
-      for k in 1 .. 3: noAccess(addr base[size * k div 4])
+      for k in 1 .. 3:
+        noAccess(addr base[size * k div 4])
       var pf = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 8, workers = 2)
       var failed, rows = 0
       for c in pf.chunks:
         failed += c.failed
         rows += c.count
-        for d in c.log: doAssert d.code == dcIo, $d
+        for d in c.log:
+          doAssert d.code == dcIo, $d
       pf.close()
       doAssert rows == f.len
       doAssert failed > 0 and failed < f.len, $failed & " of " & $f.len & " rows failed"
@@ -175,7 +189,8 @@ proc main*() =
       # Let go 50 ms into the close: the close waits for it, then frees the
       # range the handler reserved.
       let (ms, left) = run(src, 50)
-      doAssert ms >= 40, "close did not wait for the handler inside the slot (" & $ms & " ms)"
+      doAssert ms >= 40,
+        "close did not wait for the handler inside the slot (" & $ms & " ms)"
       doAssert ms < float(UnguardWaitMs), $ms
       doAssert left.State == MemFree, "the reserved range was not freed"
 
@@ -183,9 +198,10 @@ proc main*() =
       # Held past `UnguardWaitMs`: the close returns and leaves the view (a
       # leak); the handler replaces it then, and the reader reads zeros.
       let (ms, left) = run(src, -1)
-      doAssert ms >= float(UnguardWaitMs) * 0.9, "close did not wait for the handler (" &
-        $ms & " ms)"
-      doAssert ms < float(UnguardWaitMs) * 5, "close waited without a bound (" & $ms & " ms)"
+      doAssert ms >= float(UnguardWaitMs) * 0.9,
+        "close did not wait for the handler (" & $ms & " ms)"
+      doAssert ms < float(UnguardWaitMs) * 5,
+        "close waited without a bound (" & $ms & " ms)"
       doAssert left.State == MemCommit and left.Type == MemMapped,
         "the view was released under a handler still inside its slot"
 
@@ -196,4 +212,5 @@ proc main*() =
 
     echo "twinguardslot: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

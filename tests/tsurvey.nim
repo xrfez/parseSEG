@@ -36,24 +36,65 @@ proc rec(first: char, fields: openArray[(int, string)]): string =
   ## An 80-column record with `fields` placed at their 1-based columns.
   result = repeat(' ', 80)
   result[0] = first
-  for (c, t) in fields: result.putCol(c, t)
+  for (c, t) in fields:
+    result.putCol(c, t)
 
-proc r21(kind: char, line, point: string, index: char, code: string, e, n, z: string,
-    daytime = " 18213250"): string =
-  rec(kind, [(2, line.align(10)), (12, point.align(10)), (24, $index & code), (47, e.align(9)),
-    (56, n.align(10)), (66, z.align(6)), (72, daytime)])
+proc r21(
+    kind: char,
+    line, point: string,
+    index: char,
+    code: string,
+    e, n, z: string,
+    daytime = " 18213250",
+): string =
+  rec(
+    kind,
+    [
+      (2, line.align(10)),
+      (12, point.align(10)),
+      (24, $index & code),
+      (47, e.align(9)),
+      (56, n.align(10)),
+      (66, z.align(6)),
+      (72, daytime),
+    ],
+  )
 
-proc x21(tape: string, record: int, srcLine, srcPoint: string, srcIndex: char,
-    fromCh, toCh: int, inc: char, rcvLine, fromR, toR: string, rcvIndex: char): string =
-  rec('X', [(2, tape), (8, align($record, 8)), (16, "1"), (17, "1"), (18, srcLine.align(10)),
-    (28, srcPoint.align(10)), (38, $srcIndex), (39, align($fromCh, 5)), (44, align($toCh, 5)),
-    (49, $inc), (50, rcvLine.align(10)), (60, fromR.align(10)), (70, toR.align(10)),
-    (80, $rcvIndex)])
+proc x21(
+    tape: string,
+    record: int,
+    srcLine, srcPoint: string,
+    srcIndex: char,
+    fromCh, toCh: int,
+    inc: char,
+    rcvLine, fromR, toR: string,
+    rcvIndex: char,
+): string =
+  rec(
+    'X',
+    [
+      (2, tape),
+      (8, align($record, 8)),
+      (16, "1"),
+      (17, "1"),
+      (18, srcLine.align(10)),
+      (28, srcPoint.align(10)),
+      (38, $srcIndex),
+      (39, align($fromCh, 5)),
+      (44, align($toCh, 5)),
+      (49, $inc),
+      (50, rcvLine.align(10)),
+      (60, fromR.align(10)),
+      (70, toR.align(10)),
+      (80, $rcvIndex),
+    ],
+  )
 
 const H00 = "H00 SPS format version number   SPS 2.1;"
 
-proc traceAt(record, channel: float64, src, rcv: (float64, float64), srcIndex = 0'i16):
-    TraceKeys =
+proc traceAt(
+    record, channel: float64, src, rcv: (float64, float64), srcIndex = 0'i16
+): TraceKeys =
   result = initTraceKeys()
   result.status = tsLive
   (result.record, result.channel) = (record, channel)
@@ -78,39 +119,50 @@ proc p1Of(records: varargs[string]): P1File =
   parseP1(p1Lines(records), opts = P1Options(depthDecimals: 0))
 
 proc messages(g: SurveyGeometry): seq[(Severity, string)] =
-  for d in g.log: result.add (d.severity, d.msg)
+  for d in g.log:
+    result.add (d.severity, d.msg)
 
 # --------------------------------------------------------- receiver domain ---
 
-proc pairs(g: SurveyGeometry, domain: RelationDomain): seq[(float64, float64, float64, float64)] =
+proc pairs(
+    g: SurveyGeometry, domain: RelationDomain
+): seq[(float64, float64, float64, float64)] =
   for r in g.records(domain):
     for (_, rel) in g.relations(r, domain):
-      result.add (rel.source.line, rel.source.point, rel.receiver.line, rel.receiver.point)
+      result.add (
+        rel.source.line, rel.source.point, rel.receiver.line, rel.receiver.point
+      )
   result.sort
 
 proc main*() =
-  let rcv1 = r21('R', "5646.00", "534550.00", '1', "G1", "238570.0", "3058380.0", "83.2")
+  let rcv1 =
+    r21('R', "5646.00", "534550.00", '1', "G1", "238570.0", "3058380.0", "83.2")
 
-  let rcv2 = r21('R', "5646.00", "534600.00", '1', "G1", "238600.0", "3058380.0", "82.4")
+  let rcv2 =
+    r21('R', "5646.00", "534600.00", '1', "G1", "238600.0", "3058380.0", "82.4")
 
-  let src1 = r21('S', "5713.00", "542525.00", '2', "V6", "238500.0", "3058300.0", "60.6",
-    " 19001150")
+  let src1 = r21(
+    'S', "5713.00", "542525.00", '2', "V6", "238500.0", "3058300.0", "60.6", " 19001150"
+  )
 
   # The spec's 2.1 X example (sps.md §5.3), exactly.
-  let x1 = "XB79480       111   5713.00 542525.002    1  3201   5646.00 534550.00 550500.001"
+  let x1 =
+    "XB79480       111   5713.00 542525.002    1  3201   5646.00 534550.00 550500.001"
 
   block textrec_layouts:
     doAssert detectLayout("H00 x\r\nR") == tlLines
     doAssert detectLayout(repeat('H', 1) & repeat(' ', 159)) == tlFixed80
     let e = encodeEbcdic("H00 SPS" & repeat(' ', 73))
     var es = newString(e.len)
-    for i, b in e: es[i] = char(b)
+    for i, b in e:
+      es[i] = char(b)
     doAssert detectLayout(es) == tlEbcdic80
     doAssert parseFortranFloat("  3354", 2) == some(33.54)
     doAssert parseFortranFloat(" 33.5", 2) == some(33.5), "an explicit point wins"
     doAssert parseFortranFloat("    ", 2).get.isNaN
     doAssert parseFortranFloat("1 2").isNone
-    doAssert parseFortranInt(" -12") == some(-12'i64) and parseFortranInt("  ") == some(MissingInt)
+    doAssert parseFortranInt(" -12") == some(-12'i64) and
+      parseFortranInt("  ") == some(MissingInt)
     doAssert parseFortranInt("1x").isNone
     doAssert "abc".col(2, 5) == "bc  "
 
@@ -123,16 +175,20 @@ proc main*() =
       doAssert f.log.len == 0, $f.log.len
       doAssert f.points.len == 3 and f.relations.len == 1 and f.headers.len == 1
       let p = f.points[0]
-      doAssert p.kind == pkReceiver and p.line == 5646 and p.point == 534550 and p.index == 1
+      doAssert p.kind == pkReceiver and p.line == 5646 and p.point == 534550 and
+        p.index == 1
       doAssert p.code == "G1" and p.easting == 238570.0 and p.northing == 3058380.0
-      doAssert p.elevation == 83.2 and p.dayOfYear == 18 and p.hour == 21 and p.second == 50
-      doAssert p.staticCorrection.isNaN and p.waterDepth.isNaN, "blank is missing, not 0"
+      doAssert p.elevation == 83.2 and p.dayOfYear == 18 and p.hour == 21 and
+        p.second == 50
+      doAssert p.staticCorrection.isNaN and p.waterDepth.isNaN,
+        "blank is missing, not 0"
       let r = f.relations[0]
       doAssert r.fieldTape == "B79480" and r.fieldRecord == 1 and r.srcIndex == 2
       doAssert r.fromChannel == 1 and r.toChannel == 320 and r.fromReceiver == 534550
       doAssert r.toReceiver == 550500 and r.rcvLine == 5646
       let back = spsText(f)
-      doAssert back.log.len == 0 and back.text == text, "unedited records are written byte for byte"
+      doAssert back.log.len == 0 and back.text == text,
+        "unedited records are written byte for byte"
 
   block sps_edit_reencodes:
     var f = parseSps([H00, rcv1].join("\n") & "\n")
@@ -146,15 +202,26 @@ proc main*() =
   block sps_revision_from_columns:
     let f = parseSps([rcv1, x1].join("\n"))
     doAssert f.revision == sps21 and not f.revisionDeclared
-    doAssert f.log.count(sevWarning) == 1 and f.log.len == 1 # a guess: the caller should know
+    doAssert f.log.count(sevWarning) == 1 and f.log.len == 1
+      # a guess: the caller should know
     # A 1.0 record: 16-column line name, point right-adjusted in 18-25.
-    let r10 = rec('R', [(2, "91LW1124"), (18, "225".align(8)), (26, "1G1"),
-      (47, "238570.0".align(9)), (56, "3058380.0".align(10)), (66, "106.8".align(6)),
-      (72, "113071245")])
+    let r10 = rec(
+      'R',
+      [
+        (2, "91LW1124"),
+        (18, "225".align(8)),
+        (26, "1G1"),
+        (47, "238570.0".align(9)),
+        (56, "3058380.0".align(10)),
+        (66, "106.8".align(6)),
+        (72, "113071245"),
+      ],
+    )
     let g = parseSps(r10 & "\n")
     doAssert g.revision == sps10
     doAssert g.points[0].lineName == "91LW1124" and g.points[0].line.isNaN
-    doAssert g.points[0].point == 225 and g.points[0].index == 1 and g.points[0].code == "G1"
+    doAssert g.points[0].point == 225 and g.points[0].index == 1 and
+      g.points[0].code == "G1"
     doAssert g.points[0].elevation == 106.8 and g.points[0].dayOfYear == 113
     doAssert spsText(g).text == r10 & "\n"
 
@@ -168,7 +235,8 @@ proc main*() =
     doAssert g.points[0].line == 5646 and g.points[0].point == 534550
     doAssert g.relations[0].toReceiver == 550500 and g.relations[0].toChannel == 320
     let t21 = spsText(g, SpsWriteOptions(revision: sps21)).text
-    doAssert t21 == [H00, rcv1, src1, x1].join("\n") & "\n", "2.1 -> 1.0 -> 2.1 is lossless"
+    doAssert t21 == [H00, rcv1, src1, x1].join("\n") & "\n",
+      "2.1 -> 1.0 -> 2.1 is lossless"
 
   block sps_writer_refuses_overflow:
     var f = parseSps([H00, rcv1].join("\n") & "\n")
@@ -181,9 +249,13 @@ proc main*() =
     doAssert log2.count(sevError) == 0 and log2.count(sevWarning) == 1
     doAssert rcv1 in s2.data, "lenient writes the record as read"
     # 1.0 names that are not numbers cannot become Rev 2.1 F10.2.
-    let g = parseSps(rec('S', [(2, "91LW1124"), (18, "SA".alignLeft(8)), (26, "1E1")]) & "\n",
-      opts = SpsOptions(revision: sps10))
-    doAssert writeSps(g, newStringStream(), SpsWriteOptions(revision: sps21)).count(sevError) == 1
+    let g = parseSps(
+      rec('S', [(2, "91LW1124"), (18, "SA".alignLeft(8)), (26, "1E1")]) & "\n",
+      opts = SpsOptions(revision: sps10),
+    )
+    doAssert writeSps(g, newStringStream(), SpsWriteOptions(revision: sps21)).count(
+      sevError
+    ) == 1
 
   block sps_files_on_disk:
     let dir = getTempDir() / "tsurvey"
@@ -199,7 +271,8 @@ proc main*() =
     # Fixed 80-byte EBCDIC records (a tape copy).
     let eb = encodeEbcdic(H00.alignLeft(80) & src1)
     var ebs = newString(eb.len)
-    for i, b in eb: ebs[i] = char(b)
+    for i, b in eb:
+      ebs[i] = char(b)
     let g = parseSps(ebs)
     doAssert g.layout == tlEbcdic80 and g.points.len == 1 and g.points[0].point == 542525
     removeDir(dir)
@@ -215,20 +288,26 @@ proc main*() =
   block sps_strict_implied_decimals:
     let line = rec('S', [(2, "5646".align(10)), (12, "534550".align(10)), (24, "1V6")])
     doAssert parseSps(line, opts = SpsOptions(revision: sps21)).points[0].line == 5646
-    let strict = parseSps(line, opts = SpsOptions(revision: sps21, strictImpliedDecimals: true))
+    let strict =
+      parseSps(line, opts = SpsOptions(revision: sps21, strictImpliedDecimals: true))
     doAssert strict.points[0].line == 56.46
 
   # ------------------------------------------------------------------- P1 ---
 
   # P1 worked example (p1_p2_p3.md §3.4), rebuilt to 80 columns.
-  let p1a = " CLT4960            12340B17543354N110445881E  155590  161670  85779197065028   "
+  let p1a =
+    " CLT4960            12340B17543354N110445881E  155590  161670  85779197065028   "
 
-  let p1b = " CLT4960            12350 17543300S110445000W  155500  161600  86005197065228   "
+  let p1b =
+    " CLT4960            12350 17543300S110445000W  155500  161600  86005197065228   "
 
   block p1_decode:
-    let f = parseP1(["H SEG P1 EXAMPLE", " UNITS: METERS", p1a, p1b].join("\n") & "\n",
-      opts = P1Options(depthDecimals: 1))
-    doAssert f.files.len == 1 and f.files[0].format == pfP1 and f.files[0].header.len == 2
+    let f = parseP1(
+      ["H SEG P1 EXAMPLE", " UNITS: METERS", p1a, p1b].join("\n") & "\n",
+      opts = P1Options(depthDecimals: 1),
+    )
+    doAssert f.files.len == 1 and f.files[0].format == pfP1 and
+      f.files[0].header.len == 2
     doAssert f.log.len == 0
     let r = f.files[0].records[0]
     doAssert r.lineName == "CLT4960" and r.point == 12340 and r.reshoot == 'B'
@@ -245,19 +324,23 @@ proc main*() =
     doAssert p1Text(f, P1WriteOptions(padHeaders: false)).text == text
     doAssert p1Text(f).text == text, "headers are not padded by default"
     let padded = p1Text(f, P1WriteOptions(padHeaders: true)).text.splitLines
-    doAssert padded.len == 20 + 2 + 1 and padded[20] == p1a, "header padded to a block of 20"
+    doAssert padded.len == 20 + 2 + 1 and padded[20] == p1a,
+      "header padded to a block of 20"
     var g = f
     g.files[0].records[0].easting = 155591
     g.files[0].records[0].latitude = 17 + 59 / 60 + 59.999 / 3600 # rounds to 18 00 00.00
     let line = p1Text(g, P1WriteOptions(padHeaders: false)).text.splitLines[1]
     doAssert line.col(46, 53) == "  155591" and line.col(27, 35) == "18000000N"
-    doAssert line.col(1, 26) == p1a.col(1, 26) and line.col(36, 80) == p1a.col(36, 45) &
-      "  155591" & p1a.col(54, 80)
+    doAssert line.col(1, 26) == p1a.col(1, 26) and
+      line.col(36, 80) == p1a.col(36, 45) & "  155591" & p1a.col(54, 80)
 
   block p1_grads_and_logical_files:
-    let grads = rec(' ', [(2, "L1"), (18, "10".align(8)), (27, "01989999N"), (36, "019999999W")])
-    let f = parseP1(["H FIRST", p1a, "H SECOND", grads].join("\n"),
-      opts = P1Options(angleUnit: auGrads))
+    let grads =
+      rec(' ', [(2, "L1"), (18, "10".align(8)), (27, "01989999N"), (36, "019999999W")])
+    let f = parseP1(
+      ["H FIRST", p1a, "H SECOND", grads].join("\n"),
+      opts = P1Options(angleUnit: auGrads),
+    )
     doAssert f.files.len == 2
     let r = f.files[1].records[0]
     doAssert abs(r.latitude - 19.89999 * 0.9) < 1e-9 and r.angleUnit == auGrads
@@ -277,10 +360,12 @@ proc main*() =
     let f = parseSps([H00, rcv1, rcv2, src1, x1].join("\n"))
     var g: SurveyGeometry
     g.addSps(f)
-    doAssert g.relationCount == 1 and g.table.receivers.len == 2 and g.table.sources.len == 1
+    doAssert g.relationCount == 1 and g.table.receivers.len == 2 and
+      g.table.sources.len == 1
     let rel = g.relation(1, 2).get
     doAssert rel.receiver.point == 534600, "receivers are interpolated: step 50"
-    doAssert rel.source.line == 5713 and rel.source.point == 542525 and rel.source.index == 2
+    doAssert rel.source.line == 5713 and rel.source.point == 542525 and
+      rel.source.index == 2
     doAssert g.relation(1, 320).get.receiver.point == 550500
     doAssert g.relation(1, 321).isNone and g.relation(2, 1).isNone
     var k = initTraceKeys()
@@ -291,8 +376,10 @@ proc main*() =
     doAssert abs(k.offset - hypot(100.0, 80.0)) < 1e-9
 
   block join_descending_and_multicomponent:
-    let x = x21("T1", 7, "5713.00", "542525.00", '2', 1, 7, '3', "5646.00", "534600.00",
-      "534550.00", '1')
+    let x = x21(
+      "T1", 7, "5713.00", "542525.00", '2', 1, 7, '3', "5646.00", "534600.00",
+      "534550.00", '1',
+    )
     let f = parseSps([H00, x].join("\n"))
     var g: SurveyGeometry
     g.addSps(f)
@@ -310,14 +397,23 @@ proc main*() =
     t.addReceiver(10, 101, 1, 5, 6)
     var k = initTraceKeys()
     (k.rcvLine, k.rcvPoint) = (10.0, 101.0 + 1e-9) # e.g. a SEG-D binary fraction
-    doAssert k.applyGeometry(t) and k.rcvX == 5, "index 0 falls back to 1; keys are rounded"
+    doAssert k.applyGeometry(t) and k.rcvX == 5,
+      "index 0 falls back to 1; keys are rounded"
     var k2 = initTraceKeys()
     (k2.rcvLine, k2.rcvPoint, k2.rcvIndex) = (10.0, 101.0, 2'i16)
     doAssert not k2.applyGeometry(t), "a moved receiver (index 2) does not take index 1"
 
   block join_line_names:
-    let r10 = rec('R', [(2, "91LW1124"), (18, "225".align(8)), (26, "1G1"),
-      (47, "238570.0".align(9)), (56, "3058380.0".align(10))])
+    let r10 = rec(
+      'R',
+      [
+        (2, "91LW1124"),
+        (18, "225".align(8)),
+        (26, "1G1"),
+        (47, "238570.0".align(9)),
+        (56, "3058380.0".align(10)),
+      ],
+    )
     let f = parseSps(r10)
     var g: SurveyGeometry
     g.addSps(f)
@@ -353,20 +449,32 @@ proc main*() =
         g.addP1(f, kind = pkReceiver)
       let srcZ = g.table.sources[key].z
       let rcvZ = g.table.receivers[key].z
-      doAssert srcZ.isNaN and rcvZ.isNaN, "P1 z without elevation: source " & $srcZ &
-        ", receiver " & $rcvZ
+      doAssert srcZ.isNaN and rcvZ.isNaN,
+        "P1 z without elevation: source " & $srcZ & ", receiver " & $rcvZ
     removeFile(path)
 
   block p1_receivers_join_the_receiver_side:
     # Break: in addP1 (join.nim) add every point to the sources, whatever
     # `kind` is; or drop `kind` where the path overload passes it on.
-    let points = [p1Point("10", "104", ' ', "500100", "6000000", "12"),
-      p1Point("10", "105", 'A', "500200", "6000000", "13")]
-    let s = r21('S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0", " 19001150")
-    let survey = parseSps([H00, s,
-      x21("T1", 63, "20.00", "99.50", '1', 1, 1, '1', "10.00", "104.00", "104.00", '1'),
-      x21("T1", 63, "20.00", "99.50", '1', 2, 2, '1', "10.00", "105.00", "105.00", '2')]
-      .join("\n"))
+    let points = [
+      p1Point("10", "104", ' ', "500100", "6000000", "12"),
+      p1Point("10", "105", 'A', "500200", "6000000", "13"),
+    ]
+    let s = r21(
+      'S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0", " 19001150"
+    )
+    let survey = parseSps(
+      [
+        H00,
+        s,
+        x21(
+          "T1", 63, "20.00", "99.50", '1', 1, 1, '1', "10.00", "104.00", "104.00", '1'
+        ),
+        x21(
+          "T1", 63, "20.00", "99.50", '1', 2, 2, '1', "10.00", "105.00", "105.00", '2'
+        ),
+      ].join("\n")
+    )
     let path = getTempDir() / "tsurvey_rcv.p1"
     writeFile(path, p1Lines(points))
     for byPath in [false, true]:
@@ -380,8 +488,9 @@ proc main*() =
       doAssert g.receiverCount == 2 and g.log.len == 0, $g.log
       doAssert stationKey(10, 104, 0) in g.table.receivers
       doAssert stationKey(10, 105, 2) in g.table.receivers
-      for (channel, point, index, x, z) in [(1, 104.0, 1'i16, 500100.0, 12.0),
-          (2, 105.0, 2'i16, 500200.0, 13.0)]:
+      for (channel, point, index, x, z) in [
+        (1, 104.0, 1'i16, 500100.0, 12.0), (2, 105.0, 2'i16, 500200.0, 13.0)
+      ]:
         var k = traceAt(63, float64(channel), (20.0, 99.5), (NaN, NaN), 1'i16)
         doAssert k.applySurvey(g)
         doAssert k.rcvPoint == point and k.rcvIndex == index
@@ -408,9 +517,14 @@ proc main*() =
     createDir(dir)
     writeRecordSegd(dir / "record.sgd")
     var g: SurveyGeometry
-    g.addP1(p1Of(p1Point("20", "99.5", ' ', "500000", "6000400", "10")), elevation = true)
-    g.addP1(p1Of(p1Point("10", "104", ' ', "500100", "6000000", "12")), elevation = true,
-      kind = pkReceiver)
+    g.addP1(
+      p1Of(p1Point("20", "99.5", ' ', "500000", "6000400", "10")), elevation = true
+    )
+    g.addP1(
+      p1Of(p1Point("10", "104", ' ', "500100", "6000000", "12")),
+      elevation = true,
+      kind = pkReceiver,
+    )
     doAssert g.sourceCount == 1 and g.receiverCount == 1
     let log = convertWithGeometry(dir / "record.sgd", dir / "out.sgy", g)
     doAssert not log.isFatal, $log
@@ -452,16 +566,28 @@ proc main*() =
       doAssert mixed.table.receivers[stationKey(10, 100, 2)].x == parseFloat(e)
       doAssert reversed.table.receivers[stationKey(10, 100, 2)].x == 500100
     # At a station with two point codes, a P1 point is a row without a code.
-    let coded = parseSps([H00,
-      r21('R', "10.00", "104.00", '2', "G1", "1000.0", "2000.0", "1.0"),
-      r21('R', "10.00", "104.00", '2', "H1", "3000.0", "4000.0", "2.0")].join("\n"))
+    let coded = parseSps(
+      [
+        H00,
+        r21('R', "10.00", "104.00", '2', "G1", "1000.0", "2000.0", "1.0"),
+        r21('R', "10.00", "104.00", '2', "H1", "3000.0", "4000.0", "2.0"),
+      ].join("\n")
+    )
     var two, mixed: SurveyGeometry
     two.addSps(coded)
-    two.addSps(parseSps([H00,
-      r21('R', "10.00", "104.00", '2', "", "500100.0", "6000000.0", "12.0")].join("\n")))
+    two.addSps(
+      parseSps(
+        [H00, r21('R', "10.00", "104.00", '2', "", "500100.0", "6000000.0", "12.0")].join(
+          "\n"
+        )
+      )
+    )
     mixed.addSps(coded)
-    mixed.addP1(p1Of(p1Point("10", "104", 'A', "500100", "6000000", "12")), elevation = true,
-      kind = pkReceiver)
+    mixed.addP1(
+      p1Of(p1Point("10", "104", 'A', "500100", "6000000", "12")),
+      elevation = true,
+      kind = pkReceiver,
+    )
     for (traceCode, x) in [(0, 500100.0), (12, 1000.0)]: # unknown sensor, geophone
       for g in [two, mixed]:
         var k = initTraceKeys()
@@ -470,7 +596,8 @@ proc main*() =
         doAssert k.applySurvey(g) and k.rcvX == x, $traceCode & ": " & $k.rcvX
 
   block p1_and_sps_receivers_split_indices:
-    const warning = "receiver 10.0/104.0 has two positions: index 0 at (999.0, 2000.0, 12.0), " &
+    const warning =
+      "receiver 10.0/104.0 has two positions: index 0 at (999.0, 2000.0, 12.0), " &
       "index 1 at (100.0, 2000.0, 12.0); a trace takes the one of its own index"
     let p1 = p1Point("10", "104", ' ', "999", "2000", "12")
     let p1Path = getTempDir() / "tsurvey_split.p1"
@@ -478,19 +605,26 @@ proc main*() =
     writeFile(p1Path, p1Lines(p1))
     var missing: seq[string]
     for index in [' ', '1']:
-      let sps = [H00, r21('R', "10", "104", index, "G1", "100.0", "2000.0", "12.0")].join("\n")
+      let sps =
+        [H00, r21('R', "10", "104", index, "G1", "100.0", "2000.0", "12.0")].join("\n")
       writeFile(spsPath, sps)
       for p1First in [false, true]:
         for byPath in [false, true]:
           var g: SurveyGeometry
           template addP1Receiver() =
             if byPath:
-              g.addP1(p1Path, P1Options(depthDecimals: 0), elevation = true, kind = pkReceiver)
+              g.addP1(
+                p1Path, P1Options(depthDecimals: 0), elevation = true, kind = pkReceiver
+              )
             else:
               g.addP1(p1Of(p1), elevation = true, kind = pkReceiver)
+
           template addSpsReceiver() =
-            if byPath: g.addSps(spsPath)
-            else: g.addSps(parseSps(sps))
+            if byPath:
+              g.addSps(spsPath)
+            else:
+              g.addSps(parseSps(sps))
+
           if p1First:
             addP1Receiver()
             addSpsReceiver()
@@ -498,7 +632,8 @@ proc main*() =
             addSpsReceiver()
             addP1Receiver()
           if not g.log.has(warning, sevWarning):
-            missing.add "p1First=" & $p1First & ", byPath=" & $byPath & ", SPS index=" & $index
+            missing.add "p1First=" & $p1First & ", byPath=" & $byPath & ", SPS index=" &
+              $index
           doAssert g.receiverCount == 2
           for (i, x) in [(0'i16, 999.0), (1'i16, 100.0)]:
             var k = initTraceKeys()
@@ -511,7 +646,7 @@ proc main*() =
   block p1_and_sps_receiver_warning_cap_and_scope:
     var sps = @[H00]
     var same, moved: seq[string]
-    for i in 0..<(MaxRepeats + 2):
+    for i in 0 ..< (MaxRepeats + 2):
       let point = $(104 + i)
       sps.add r21('R', "10", point, '1', "", "100.0", "2000.0", "")
       same.add p1Point("10", point, ' ', "100", "2000", "12")
@@ -532,9 +667,11 @@ proc main*() =
         sources.addP1(p1Of(moved))
       doAssert equal.log.len == 0, "equal positions logged: " & $equal.log
       doAssert sources.log.len == 0, "P1 sources logged: " & $sources.log
-      doAssert different.log.count(sevWarning) == MaxRepeats, "split-receiver warning cap"
-      doAssert different.log.has("2 more diagnostics of this kind for split receiver", sevInfo),
-        $different.log
+      doAssert different.log.count(sevWarning) == MaxRepeats,
+        "split-receiver warning cap"
+      doAssert different.log.has(
+        "2 more diagnostics of this kind for split receiver", sevInfo
+      ), $different.log
     var manual: SurveyGeometry
     manual.addP1(p1Of(moved[0]), kind = pkReceiver)
     manual.addReceiver(10, 104, 0, 300, 2000)
@@ -551,10 +688,13 @@ proc main*() =
     doAssert otherIndex.log.len == 0, "P1 index 2 logged as index 0: " & $otherIndex.log
     otherIndex = SurveyGeometry()
     otherIndex.addP1(p1Of(moved[0]), kind = pkReceiver)
-    otherIndex.addSps(parseSps([H00, r21('R', "10", "104", '2', "", "100.0", "2000.0", "")]
-      .join("\n")))
-    doAssert otherIndex.log.len == 0, "SPS index 2 logged as index 1: " & $otherIndex.log
-    let zero = parseSps([H00, r21('R', "10", "104", '0', "", "999.0", "2000.0", "")].join("\n"))
+    otherIndex.addSps(
+      parseSps([H00, r21('R', "10", "104", '2', "", "100.0", "2000.0", "")].join("\n"))
+    )
+    doAssert otherIndex.log.len == 0,
+      "SPS index 2 logged as index 1: " & $otherIndex.log
+    let zero =
+      parseSps([H00, r21('R', "10", "104", '0', "", "999.0", "2000.0", "")].join("\n"))
     block without_a_p1_index_0:
       var two: SurveyGeometry
       two.addSps(zero)
@@ -570,56 +710,83 @@ proc main*() =
       var loaded, copied: SurveyGeometry
       loaded.addSps(f)
       copied.table = loaded.table
-      copied.addSps(parseSps([H00, r21('R', "10", "900", '2', "", "1.0", "2.0", "")].join("\n")))
+      copied.addSps(
+        parseSps([H00, r21('R', "10", "900", '2', "", "1.0", "2.0", "")].join("\n"))
+      )
       copied.addP1(p1Of(moved[0]), kind = pkReceiver)
       doAssert copied.log.len == 0, "copied table logged as SPS: " & $copied.log
 
   block split_receiver_z_known_on_one_side_only:
     for (spsZ, elevation) in [("12.0", false), ("", true)]:
-      let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", spsZ)]
-        .join("\n"))
-      for (x, y, warnings) in [("100", "2000", 0), ("999", "2000", 1), ("100", "2999", 1)]:
+      let sps = parseSps(
+        [H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", spsZ)].join("\n")
+      )
+      for (x, y, warnings) in [
+        ("100", "2000", 0), ("999", "2000", 1), ("100", "2999", 1)
+      ]:
         let p1 = p1Of(p1Point("10", "104", ' ', x, y, "12"))
         for p1First in [false, true]:
           var g: SurveyGeometry
-          if p1First: g.addP1(p1, elevation, pkReceiver)
+          if p1First:
+            g.addP1(p1, elevation, pkReceiver)
           g.addSps(sps)
-          if not p1First: g.addP1(p1, elevation, pkReceiver)
+          if not p1First:
+            g.addP1(p1, elevation, pkReceiver)
           let c = g.table.receivers
           doAssert c[stationKey(10, 104, 0)].z.isNaN != c[stationKey(10, 104, 1)].z.isNaN
-          doAssert g.log.len == warnings, "SPS z '" & spsZ & "', P1 at " & x & "/" & y &
-            ", p1First=" & $p1First & ": " & $g.log
+          doAssert g.log.len == warnings,
+            "SPS z '" & spsZ & "', P1 at " & x & "/" & y & ", p1First=" & $p1First & ": " &
+              $g.log
     # Known on both sides, z alone makes two positions.
-    let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", "13.0")]
-      .join("\n"))
+    let sps = parseSps(
+      [H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", "13.0")].join("\n")
+    )
     let p1 = p1Of(p1Point("10", "104", ' ', "100", "2000", "12"))
     for p1First in [false, true]:
       var g: SurveyGeometry
-      if p1First: g.addP1(p1, elevation = true, kind = pkReceiver)
+      if p1First:
+        g.addP1(p1, elevation = true, kind = pkReceiver)
       g.addSps(sps)
-      if not p1First: g.addP1(p1, elevation = true, kind = pkReceiver)
-      doAssert g.log.has("index 0 at (100.0, 2000.0, 12.0), index 1 at (100.0, 2000.0, 13.0)",
-        sevWarning), $g.log
+      if not p1First:
+        g.addP1(p1, elevation = true, kind = pkReceiver)
+      doAssert g.log.has(
+        "index 0 at (100.0, 2000.0, 12.0), index 1 at (100.0, 2000.0, 13.0)", sevWarning
+      ), $g.log
 
   block split_receiver_names_a_coded_row:
-    let sps = parseSps([H00, r21('R', "10", "104", '1', "G1", "100.0", "2000.0", ""),
-      r21('R', "10", "104", '1', "H1", "300.0", "2000.0", "")].join("\n"))
+    let sps = parseSps(
+      [
+        H00,
+        r21('R', "10", "104", '1', "G1", "100.0", "2000.0", ""),
+        r21('R', "10", "104", '1', "H1", "300.0", "2000.0", ""),
+      ].join("\n")
+    )
     for (x, at1) in [("999", "100.0"), ("300", "100.0"), ("100", "300.0")]:
       var g: SurveyGeometry
       g.addSps(sps)
       g.addP1(p1Of(p1Point("10", "104", ' ', x, "2000", "12")), kind = pkReceiver)
-      doAssert g.log.len == 1 and g.log.has("index 0 at (" & x & ".0, 2000.0, nan), index 1 at (" &
-        at1 & ", 2000.0, nan)", sevWarning), "P1 at " & x & ": " & $g.log
+      doAssert g.log.len == 1 and
+        g.log.has(
+          "index 0 at (" & x & ".0, 2000.0, nan), index 1 at (" & at1 & ", 2000.0, nan)",
+          sevWarning,
+        ), "P1 at " & x & ": " & $g.log
     # Index 0 with two rows: a coded SPS row, and P1's without a code.
     var g: SurveyGeometry
-    g.addSps(parseSps([H00, r21('R', "10", "104", '0', "G1", "500.0", "2000.0", "")].join("\n")))
+    g.addSps(
+      parseSps(
+        [H00, r21('R', "10", "104", '0', "G1", "500.0", "2000.0", "")].join("\n")
+      )
+    )
     g.addP1(p1Of(p1Point("10", "104", ' ', "100", "2000", "12")), kind = pkReceiver)
     doAssert g.log.len == 0, $g.log
     g.addSps(sps)
     doAssert g.log.count(sevWarning) == 2 and
-      g.log.has("index 0 at (500.0, 2000.0, nan), index 1 at (100.0, 2000.0, nan)", sevWarning) and
-      g.log.has("index 0 at (500.0, 2000.0, nan), index 1 at (300.0, 2000.0, nan)", sevWarning),
-      $g.log
+      g.log.has(
+        "index 0 at (500.0, 2000.0, nan), index 1 at (100.0, 2000.0, nan)", sevWarning
+      ) and
+      g.log.has(
+        "index 0 at (500.0, 2000.0, nan), index 1 at (300.0, 2000.0, nan)", sevWarning
+      ), $g.log
 
   block p1_repeat_record_across_files:
     let first = p1Point("10", "104", ' ', "100", "2000", "12")
@@ -629,7 +796,8 @@ proc main*() =
     p2[1][0] = '1'
     p2[1][8] = 'N'
     p2[1][18] = 'E'
-    let f = p1Of(first, next, "H SEG P2 BETWEEN", p2[0], p2[1], "H SEG P1 SECOND", moved)
+    let f =
+      p1Of(first, next, "H SEG P2 BETWEEN", p2[0], p2[1], "H SEG P1 SECOND", moved)
     doAssert f.files.len == 3
     for i, (format, records) in [(pfP1, 2), (pfP2, 2), (pfP1, 1)]:
       doAssert f.files[i].format == format and f.files[i].records.len == records, $i
@@ -648,11 +816,16 @@ proc main*() =
     let dir = getTempDir() / "tsurvey2"
     createDir(dir)
     writeRecordSegd(dir / "record.sgd")
-    let x = x21("T1", 63, "30.00", "205.00", '1', 1, 1, '1', "40.00", "101.00", "101.00", '1')
+    let x =
+      x21("T1", 63, "30.00", "205.00", '1', 1, 1, '1', "40.00", "101.00", "101.00", '1')
     let r = r21('R', "10.00", "104.00", '1', "G1", "500100.0", "6000000.0", "12.5")
     let r2 = r21('R', "40.00", "101.00", '1', "G1", "700100.0", "6000000.0", "12.5")
-    let s = r21('S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0", " 19001150")
-    let s2 = r21('S', "30.00", "205.00", '1', "V6", "700000.0", "6000400.0", "10.0", " 19001150")
+    let s = r21(
+      'S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0", " 19001150"
+    )
+    let s2 = r21(
+      'S', "30.00", "205.00", '1', "V6", "700000.0", "6000400.0", "10.0", " 19001150"
+    )
     writeFile(dir / "t.sps", [H00, r, r2, s, s2, x].join("\n"))
     var g: SurveyGeometry
     g.addSps(readSps(dir / "t.sps"))
@@ -662,11 +835,12 @@ proc main*() =
       var stats: JoinStats
       doAssert f.applySurvey(g, stats, overwrite) == 1
       let k = f.index.keys[0]
-      doAssert k.srcLine == 20 and k.srcPoint == 99.5 and k.rcvLine == 10 and k.rcvPoint == 104,
-        "header stations are never replaced"
+      doAssert k.srcLine == 20 and k.srcPoint == 99.5 and k.rcvLine == 10 and
+        k.rcvPoint == 104, "header stations are never replaced"
       doAssert k.rcvX == 500100 and k.srcX == 500000
       doAssert abs(k.offset - hypot(100.0, 400.0)) < 1e-9
-      doAssert stats.traces == 1 and stats.changed == 1 and stats.matches[jmStations] == 1
+      doAssert stats.traces == 1 and stats.changed == 1 and
+        stats.matches[jmStations] == 1
       doAssert stats.noSourceXy == 0 and stats.noReceiverXy == 0
       doAssert $stats == "1 traces, 1 changed; by stations 1", $stats
       f.close()
@@ -678,7 +852,8 @@ proc main*() =
   # (channels 1-4 → 101..104) and repeated as record 78; shot 511/117 is
   # record 151 (channels 1-4 → 104..101). A field file numbered 151 that holds
   # shot 129/113 must still join to record 77's stations.
-  let joinSurvey = [H00,
+  let joinSurvey = [
+    H00,
     r21('S', "129.00", "113.00", '1', "E1", "1000.0", "5000.0", "10.0", " 19001150"),
     r21('S', "511.00", "117.00", '1', "V1", "2000.0", "5000.0", "10.0", " 19001150"),
     r21('R', "100.00", "101.00", '1', "G1", "1100.0", "6000.0", "1.0"),
@@ -687,7 +862,10 @@ proc main*() =
     r21('R', "100.00", "104.00", '1', "G1", "1400.0", "6000.0", "4.0"),
     x21("T1", 77, "129.00", "113.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
     x21("T1", 78, "129.00", "113.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-    x21("T1", 151, "511.00", "117.00", '1', 1, 4, '1', "100.00", "104.00", "101.00", '1')]
+    x21(
+      "T1", 151, "511.00", "117.00", '1', 1, 4, '1', "100.00", "104.00", "101.00", '1'
+    ),
+  ]
 
   block join_station_first:
     var g: SurveyGeometry
@@ -698,7 +876,8 @@ proc main*() =
     for overwrite in [false, true]:
       var k = traceAt(151, 2, (129.0, 113.0), (100.0, 102.0))
       doAssert k.applySurvey(g, overwrite)
-      doAssert k.srcPoint == 113 and k.rcvPoint == 102 and k.srcX == 1000 and k.rcvX == 1200
+      doAssert k.srcPoint == 113 and k.rcvPoint == 102 and k.srcX == 1000 and
+        k.rcvX == 1200
       doAssert k.srcIndex == 0, "the header's index stays; 0 matches the survey's 1"
     var k = traceAt(151, 2, (129.0, 113.0), (100.0, 102.0))
     doAssert k.joinStations(g) == jmStations
@@ -712,7 +891,8 @@ proc main*() =
     k = traceAt(151, 2, none, (100.0, 103.0))
     doAssert k.joinStations(g) == jmRecord and k.srcLine == 511 and k.srcPoint == 117
     k = traceAt(151, 2, none, (100.0, 102.0))
-    doAssert k.joinStations(g) == jmConflict and k.srcLine.isNaN, "record 151 ch 2 is 100/103"
+    doAssert k.joinStations(g) == jmConflict and k.srcLine.isNaN,
+      "record 151 ch 2 is 100/103"
     # No station: the record number is the only key.
     k = traceAt(151, 2, none, none)
     doAssert k.joinStations(g) == jmRecord and k.srcPoint == 117 and k.rcvPoint == 103
@@ -728,12 +908,27 @@ proc main*() =
     # Auxiliary traces are left alone.
     k = traceAt(151, 2, none, none)
     k.status = tsAuxiliary
-    doAssert k.joinStations(g) == jmAuxiliary and not k.applySurvey(g) and k.srcLine.isNaN
+    doAssert k.joinStations(g) == jmAuxiliary and not k.applySurvey(g) and
+      k.srcLine.isNaN
     # Repeats that disagree: ambiguous, unless the record number picks one.
     var g2: SurveyGeometry
-    g2.addSps(parseSps((joinSurvey[0 .. ^4] & @[
-      x21("T1", 77, "129.00", "113.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-      x21("T1", 78, "129.00", "113.00", '1', 1, 4, '1', "100.00", "104.00", "101.00", '1')]).join("\n")))
+    g2.addSps(
+      parseSps(
+        (
+          joinSurvey[0 .. ^4] &
+          @[
+            x21(
+              "T1", 77, "129.00", "113.00", '1', 1, 4, '1', "100.00", "101.00",
+              "104.00", '1',
+            ),
+            x21(
+              "T1", 78, "129.00", "113.00", '1', 1, 4, '1', "100.00", "104.00",
+              "101.00", '1',
+            ),
+          ]
+        ).join("\n")
+      )
+    )
     k = traceAt(151, 2, (129.0, 113.0), none)
     doAssert k.joinStations(g2) == jmAmbiguous and k.rcvLine.isNaN
     k = traceAt(78, 2, (129.0, 113.0), none)
@@ -748,7 +943,8 @@ proc main*() =
     var g: SurveyGeometry
     g.addSps(parseSps(joinSurvey.join("\n")))
     var recs: seq[int64]
-    for r in g.records: recs.add r
+    for r in g.records:
+      recs.add r
     doAssert recs == @[77'i64, 78, 151]
     var n = 0
     for (c, rel) in g.relations(151):
@@ -768,39 +964,77 @@ proc main*() =
     # earlier run (one source listed twice keeps both: see
     # one_source_listed_twice_under_one_record_keeps_both_spreads).
     var g3: SurveyGeometry
-    g3.addSps(parseSps([H00,
-      x21("T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-      x21("T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
+    g3.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'
+          ),
+          x21(
+            "T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1'
+          ),
+        ].join("\n")
+      )
+    )
     var lines: seq[float64]
-    for (c, rel) in g3.relations(5): lines.add rel.receiver.line
+    for (c, rel) in g3.relations(5):
+      lines.add rel.receiver.line
     doAssert lines == @[100.0, 100, 100, 100, 200, 200] and g3.log.count(sevWarning) == 1
-    doAssert g3.channelOf(5, stationKey(200, 101, 1)).isNone, "channel 3 belongs to line 100"
+    doAssert g3.channelOf(5, stationKey(200, 101, 1)).isNone,
+      "channel 3 belongs to line 100"
     # Multi-component: k channels per station.
     var g4 = SurveyGeometry(multiComponent: true)
-    g4.addSps(parseSps([H00, x21("T1", 7, "1.00", "1.00", '1', 1, 7, '3', "100.00", "101.00",
-      "103.00", '1')].join("\n")))
+    g4.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 7, "1.00", "1.00", '1', 1, 7, '3', "100.00", "101.00", "103.00", '1'
+          ),
+        ].join("\n")
+      )
+    )
     var comps: seq[int]
-    for (c, rel) in g4.relations(7): comps.add rel.component
+    for (c, rel) in g4.relations(7):
+      comps.add rel.component
     doAssert comps == @[1, 2, 3, 1, 2, 3, 1, 2, 3]
     doAssert g4.channelOf(7, stationKey(100, 102, 1)) == some(4'i64)
 
   block receiver_domain_o_records:
     # Read: an O record is a receiver's gather; the X layout with the roles swapped.
-    let o = rec('O', [(2, "T1"), (8, align("12", 8)), (16, "1"), (17, "1"),
-      (18, "100.00".align(10)), (28, "102.00".align(10)), (38, "1"), (39, align("1", 5)),
-      (44, align("3", 5)), (49, "1"), (50, "129.00".align(10)), (60, "113.00".align(10)),
-      (70, "115.00".align(10)), (80, "1")])
+    let o = rec(
+      'O',
+      [
+        (2, "T1"),
+        (8, align("12", 8)),
+        (16, "1"),
+        (17, "1"),
+        (18, "100.00".align(10)),
+        (28, "102.00".align(10)),
+        (38, "1"),
+        (39, align("1", 5)),
+        (44, align("3", 5)),
+        (49, "1"),
+        (50, "129.00".align(10)),
+        (60, "113.00".align(10)),
+        (70, "115.00".align(10)),
+        (80, "1"),
+      ],
+    )
     let f = parseSps([H00, o].join("\n") & "\n")
     doAssert f.log.len == 0 and f.relations.len == 1 and f.relations[0].recordType == 'O'
     doAssert spsText(f).text == [H00, o].join("\n") & "\n"
     var edited = f
     edited.relations[0].raw = ""
-    doAssert spsText(edited).text == [H00, o].join("\n") & "\n", "encoded with its letter"
+    doAssert spsText(edited).text == [H00, o].join("\n") & "\n",
+      "encoded with its letter"
     var g: SurveyGeometry
     g.addSps(f)
     doAssert g.relationCount(rdReceiver) == 1 and g.relationCount == 0
     let rel = g.relation(12, 2, rdReceiver).get
-    doAssert rel.receiver == stationKey(100, 102, 1) and rel.source == stationKey(129, 114, 1)
+    doAssert rel.receiver == stationKey(100, 102, 1) and
+      rel.source == stationKey(129, 114, 1)
     doAssert g.recordsAt(stationKey(100, 102, 0), rdReceiver) == @[12'i64]
     # A receiver gather trace with only its receiver station joins via the O gathers,
     # whatever its record number.
@@ -817,31 +1051,38 @@ proc main*() =
     createDir(dir)
     let path = dir / "line.o01"
     writeFile(path, [H00, "X" & o[1 .. ^1]].join("\n") & "\n")
-    defer: removeFile(path)
+    defer:
+      removeFile(path)
     var g3: SurveyGeometry
     g3.addSps(path)
-    doAssert g3.relation(12, 2, rdReceiver) == some(rel), "addSps must read .o01 as receiver-domain"
+    doAssert g3.relation(12, 2, rdReceiver) == some(rel),
+      "addSps must read .o01 as receiver-domain"
     doAssert g3.relationCount(rdSource) == 0
     var bad = f.relations[0]
     bad.recordType = 'Y'
-    doAssertRaises(SegFormatError): discard encodeSps(bad, sps21)
+    doAssertRaises(SegFormatError):
+      discard encodeSps(bad, sps21)
 
   block relation_domain_by_name:
     for path in ["line.o", "line.o01", "line.ops", "line.O01", "a/b.OPS", ".o"]:
       doAssert relationDomainOf(path) == rdReceiver, path & " must be receiver-domain"
-    for path in ["line.x", "line.x01", "line.xps", "line", "", "line.o01.bak", "a.o/line"]:
+    for path in [
+      "line.x", "line.x01", "line.xps", "line", "", "line.o01.bak", "a.o/line"
+    ]:
       doAssert relationDomainOf(path) == rdSource, path & " must be source-domain"
 
   block receiver_domain_from_x:
     # Sources 20/201..203 record receivers 10/101..105; 21/201 records 10/103..107
     # (descending); a repeat of 20/202 (record 4) records 10/101..102; line 11 too.
-    let x = [H00,
+    let x = [
+      H00,
       x21("T1", 1, "20.00", "201.00", '1', 1, 5, '1', "10.00", "101.00", "105.00", '1'),
       x21("T1", 2, "20.00", "202.00", '1', 1, 5, '1', "10.00", "101.00", "105.00", '1'),
       x21("T1", 3, "20.00", "203.00", '1', 1, 5, '1', "10.00", "101.00", "105.00", '1'),
       x21("T1", 3, "20.00", "203.00", '1', 6, 7, '1', "11.00", "101.00", "102.00", '1'),
       x21("T1", 4, "20.00", "202.00", '1', 1, 2, '1', "10.00", "101.00", "102.00", '1'),
-      x21("T1", 5, "21.00", "201.00", '1', 1, 5, '1', "10.00", "107.00", "103.00", '1')]
+      x21("T1", 5, "21.00", "201.00", '1', 1, 5, '1', "10.00", "107.00", "103.00", '1'),
+    ]
     var g: SurveyGeometry
     g.addSps(parseSps(x.join("\n")))
     let rels = g.receiverRelations()
@@ -849,27 +1090,34 @@ proc main*() =
     # Gather 1 is receiver 10/101: sources 20/201..203 as one run, then the
     # repeat of 20/202 as a run of its own.
     doAssert rels[0].srcLine == 10 and rels[0].srcPoint == 101
-    doAssert rels[0].rcvLine == 20 and rels[0].fromReceiver == 201 and rels[0].toReceiver == 203
+    doAssert rels[0].rcvLine == 20 and rels[0].fromReceiver == 201 and
+      rels[0].toReceiver == 203
     doAssert rels[0].fromChannel == 1 and rels[0].toChannel == 3
     let o = SpsFile(revision: sps21, headers: parseSps(H00).headers, relations: rels)
     let text = spsText(o)
     doAssert not text.log.hasErrors
     let back = parseSps(text.text)
-    doAssert back.log.len == 0 and spsText(back).text == text.text, "reads back byte-identical"
+    doAssert back.log.len == 0 and spsText(back).text == text.text,
+      "reads back byte-identical"
     var go: SurveyGeometry
     go.addSps(back) # O records: receiver domain
-    doAssert go.pairs(rdReceiver) == g.pairs(rdSource), "X → O → pairs equals X's pairs"
+    doAssert go.pairs(rdReceiver) == g.pairs(rdSource),
+      "X → O → pairs equals X's pairs"
     var gathers: seq[int64]
-    for r in go.records(rdReceiver): gathers.add r
-    doAssert gathers == @[1'i64, 2, 3, 4, 5, 6, 7, 8, 9], $gathers # 10/101..107, 11/101..102
+    for r in go.records(rdReceiver):
+      gathers.add r
+    doAssert gathers == @[1'i64, 2, 3, 4, 5, 6, 7, 8, 9], $gathers
+      # 10/101..107, 11/101..102
     doAssert go.recordsAt(stationKey(11, 102, 1), rdReceiver) == @[9'i64]
     let oo = g.receiverRelations(firstGather = 100, recordType = 'X')
     doAssert oo[0].recordType == 'X' and oo[0].fieldRecord == 100
     var gx: SurveyGeometry
     gx.addSps(SpsFile(revision: sps21, relations: oo), xDomain = rdReceiver)
-    doAssert gx.pairs(rdReceiver) == g.pairs(rdSource), "X-lettered O records, read as O"
+    doAssert gx.pairs(rdReceiver) == g.pairs(rdSource),
+      "X-lettered O records, read as O"
 
-    doAssertRaises(ValueError): discard g.receiverRelations(recordType = 'Z')
+    doAssertRaises(ValueError):
+      discard g.receiverRelations(recordType = 'Z')
 
   block one_source_listed_twice_under_one_record_keeps_both_spreads:
     # Source 20/201 is listed twice as record 1 on channels 1-3 (a reshoot
@@ -880,35 +1128,54 @@ proc main*() =
     # listings around 24/201's. (Failed when `owns` let any earlier run of
     # the record take a channel: the derived O lost line 11. The reshoot of
     # 23 also meets 24, so its warning names both.)
-    let x = [H00,
+    let x = [
+      H00,
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
       x21("T1", 1, "20.00", "201.00", '1', 1, 3, '1', "11.00", "101.00", "103.00", '1'),
       x21("T1", 2, "21.00", "201.00", '1', 1, 3, '1', "12.00", "101.00", "103.00", '1'),
       x21("T1", 2, "22.00", "201.00", '1', 1, 3, '1', "12.00", "201.00", "203.00", '1'),
       x21("T1", 3, "23.00", "201.00", '1', 1, 3, '1', "13.00", "101.00", "103.00", '1'),
       x21("T1", 3, "24.00", "201.00", '1', 1, 3, '1', "14.00", "101.00", "103.00", '1'),
-      x21("T1", 3, "23.00", "201.00", '1', 1, 3, '1', "15.00", "101.00", "103.00", '1')]
+      x21("T1", 3, "23.00", "201.00", '1', 1, 3, '1', "15.00", "101.00", "103.00", '1'),
+    ]
     var g: SurveyGeometry
     g.addSps(parseSps(x.join("\n")))
     var lines: seq[float64]
-    for (c, rel) in g.relations(1): lines.add rel.receiver.line
+    for (c, rel) in g.relations(1):
+      lines.add rel.receiver.line
     doAssert lines == @[10.0, 10, 10, 11, 11, 11], $lines
     doAssert g.expectedChannels(1) == 6 and g.expectedChannels(2) == 3
     lines.setLen 0
-    for (c, rel) in g.relations(3): lines.add rel.receiver.line
+    for (c, rel) in g.relations(3):
+      lines.add rel.receiver.line
     doAssert lines == @[13.0, 13, 13, 15, 15, 15], $lines
     var record2: seq[StationRelation]
-    for (c, rel) in g.relations(2): record2.add rel
+    for (c, rel) in g.relations(2):
+      record2.add rel
     doAssert record2.len == 3 and record2[2].source == stationKey(21, 201, 1) and
       record2[2].receiver == stationKey(12, 103, 1), $record2
     let rels = g.receiverRelations()
     var gathers: seq[(float64, float64, float64)] # receiver line, point; source line
-    for r in rels: gathers.add (r.srcLine, r.srcPoint, r.rcvLine)
-    doAssert gathers == @[(10.0, 101.0, 20.0), (10.0, 102.0, 20.0), (10.0, 103.0, 20.0),
-      (11.0, 101.0, 20.0), (11.0, 102.0, 20.0), (11.0, 103.0, 20.0),
-      (12.0, 101.0, 21.0), (12.0, 102.0, 21.0), (12.0, 103.0, 21.0),
-      (13.0, 101.0, 23.0), (13.0, 102.0, 23.0), (13.0, 103.0, 23.0),
-      (15.0, 101.0, 23.0), (15.0, 102.0, 23.0), (15.0, 103.0, 23.0)], $gathers
+    for r in rels:
+      gathers.add (r.srcLine, r.srcPoint, r.rcvLine)
+    doAssert gathers ==
+      @[
+        (10.0, 101.0, 20.0),
+        (10.0, 102.0, 20.0),
+        (10.0, 103.0, 20.0),
+        (11.0, 101.0, 20.0),
+        (11.0, 102.0, 20.0),
+        (11.0, 103.0, 20.0),
+        (12.0, 101.0, 21.0),
+        (12.0, 102.0, 21.0),
+        (12.0, 103.0, 21.0),
+        (13.0, 101.0, 23.0),
+        (13.0, 102.0, 23.0),
+        (13.0, 103.0, 23.0),
+        (15.0, 101.0, 23.0),
+        (15.0, 102.0, 23.0),
+        (15.0, 103.0, 23.0),
+      ], $gathers
     doAssert g.log.count(sevWarning) == 4
     doAssert "same station" in g.log[0].msg and "earlier one wins" in g.log[1].msg,
       $g.log
@@ -920,14 +1187,17 @@ proc main*() =
     # 23 keeps channels 1..3 of its last listing and 24 has 4..5, so the
     # warning must not say that the earlier record wins all of 1..5. (Failed
     # with `olOther` answered in place of `olBoth`: it said the earlier one wins.)
-    let x = [H00,
+    let x = [
+      H00,
       x21("T1", 1, "20.00", "23.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
       x21("T1", 1, "20.00", "24.00", '1', 2, 5, '1', "11.00", "101.00", "104.00", '1'),
-      x21("T1", 1, "20.00", "23.00", '1', 1, 5, '1', "12.00", "101.00", "105.00", '1')]
+      x21("T1", 1, "20.00", "23.00", '1', 1, 5, '1', "12.00", "101.00", "105.00", '1'),
+    ]
     var g: SurveyGeometry
     g.addSps(parseSps(x.join("\n")))
     doAssert g.log.count(sevWarning) == 2, $g.log
-    doAssert g.log[1].msg == "field record 1: channels 1..5 overlap earlier records of " &
+    doAssert g.log[1].msg ==
+      "field record 1: channels 1..5 overlap earlier records of " &
       "the same station and of another one; where another station has the channel, " &
       "the earlier record wins", g.log[1].msg
 
@@ -937,9 +1207,13 @@ proc main*() =
     # the step test removed from `overlaps`: one warning each.)
     for point in ["23.00", "24.00"]:
       for (toCh, inc, rcvTo) in [(6, '2', "103.00"), (6, '4', "102.00")]:
-        let x = [H00,
-          x21("T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'),
-          x21("T1", 1, "20.00", point, '1', 2, toCh, inc, "11.00", "101.00", rcvTo, '1')]
+        let x = [
+          H00,
+          x21(
+            "T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'
+          ),
+          x21("T1", 1, "20.00", point, '1', 2, toCh, inc, "11.00", "101.00", rcvTo, '1'),
+        ]
         var g: SurveyGeometry
         g.addSps(parseSps(x.join("\n")))
         doAssert g.log.count(sevWarning) == 0, $g.log
@@ -949,46 +1223,64 @@ proc main*() =
     # 1, 3, 5 and 2, 5, 8 share channel 5, the new run's second station.
     # The first pair failed with the starts compared modulo the new run's step.
     for (fromCh, toCh, inc) in [(3, 9, '3'), (3, 7, '2'), (2, 8, '3')]:
-      let x = [H00,
+      let x = [
+        H00,
         x21("T1", 1, "20.00", "23.00", '1', 1, 5, '2', "10.00", "101.00", "103.00", '1'),
-        x21("T1", 1, "20.00", "24.00", '1', fromCh, toCh, inc, "11.00", "101.00", "103.00", '1')]
+        x21(
+          "T1", 1, "20.00", "24.00", '1', fromCh, toCh, inc, "11.00", "101.00",
+          "103.00", '1',
+        ),
+      ]
       var g: SurveyGeometry
       g.addSps(parseSps(x.join("\n")))
-      doAssert g.log.count(sevWarning) == 1 and "earlier one wins" in g.log[0].msg, $g.log
+      doAssert g.log.count(sevWarning) == 1 and "earlier one wins" in g.log[0].msg,
+        $g.log
 
   block runs_whose_steps_meet_outside_the_shared_range:
     var messages, expected: seq[string]
-    for (kind, domain, prefix) in [('X', rdSource, "field record"), ('O', rdReceiver, "gather")]:
-      var cards = [H00,
+    for (kind, domain, prefix) in [
+      ('X', rdSource, "field record"), ('O', rdReceiver, "gather")
+    ]:
+      var cards = [
+        H00,
         x21("T1", 1, "20.00", "23.00", '1', 1, 3, '2', "10.00", "101.00", "102.00", '1'),
         x21("T1", 1, "20.00", "24.00", '1', 2, 5, '3', "11.00", "101.00", "102.00", '1'),
-        x21("T1", 1, "20.00", "23.00", '1', 1, 3, '2', "12.00", "101.00", "102.00", '1')]
-      for i in 1..<cards.len: cards[i][0] = kind
+        x21("T1", 1, "20.00", "23.00", '1', 1, 3, '2', "12.00", "101.00", "102.00", '1'),
+      ]
+      for i in 1 ..< cards.len:
+        cards[i][0] = kind
       let text = cards.join("\n")
       let path = getTempDir() / ("tsurvey_overlap." & $kind)
       writeFile(path, text)
-      defer: removeFile(path)
+      defer:
+        removeFile(path)
       for fromPath in [false, true]:
         var g = initSurveyGeometry()
-        if fromPath: g.addSps(path)
-        else: g.addSps(parseSps(text))
+        if fromPath:
+          g.addSps(path)
+        else:
+          g.addSps(parseSps(text))
         var channels24: seq[int64]
         for (channel, rel) in g.relations(1, domain):
           let fixed = if domain == rdSource: rel.source else: rel.receiver
-          if fixed.point == 24: channels24.add channel
+          if fixed.point == 24:
+            channels24.add channel
         doAssert channels24 == @[2'i64, 5], prefix & ": " & $channels24
-        for entry in g.log: messages.add entry.msg
+        for entry in g.log:
+          messages.add entry.msg
         expected.add prefix & " 1: channels 1..3 overlap an earlier record of the same " &
           "station (a reshoot?); both are kept"
     doAssert messages == expected, $messages
 
   block disjoint_whole_station_ranges_do_not_warn:
-    let x = [H00,
+    let x = [
+      H00,
       x21("T1", 1, "20.00", "23.00", '1', 1, 3, '1', "10.00", "101.00", "103.00", '1'),
       x21("T1", 1, "20.00", "23.00", '1', 1, 1, '1', "11.00", "101.00", "101.00", '1'),
       x21("T1", 1, "20.00", "24.00", '1', 4, 6, '2', "12.00", "101.00", "102.00", '1'),
       x21("T1", 2, "20.00", "23.00", '1', 3, 3, '2', "10.00", "101.00", "101.00", '1'),
-      x21("T1", 2, "20.00", "24.00", '1', 1, 5, '4', "11.00", "101.00", "102.00", '1')]
+      x21("T1", 2, "20.00", "24.00", '1', 1, 5, '4', "11.00", "101.00", "102.00", '1'),
+    ]
     var g = initSurveyGeometry()
     g.addSps(parseSps(x.join("\n")))
     doAssert g.log.len == 1 and "same station" in g.log[0].msg, $g.log
@@ -1014,12 +1306,15 @@ proc main*() =
     doAssert f.points.len == 1 and f.others == @["\0"]
     let cr = parseSps([H00, rcv1, rcv2].join("\r"))
     doAssert cr.points.len == 2 and not cr.crlf and not cr.finalNewline
-    doAssert spsText(cr, SpsWriteOptions(lineEnding: "\r")).text == [H00, rcv1, rcv2].join("\r")
+    doAssert spsText(cr, SpsWriteOptions(lineEnding: "\r")).text ==
+      [H00, rcv1, rcv2].join("\r")
     let mixed = parseSps(H00 & "\r\n" & rcv1 & "\n")
     doAssert mixed.crlf and mixed.points.len == 1
     var recs: seq[TextRecord]
-    for r in textRecords(newStringStream("ab\r\ncd\ref"), tlLines): recs.add r
-    doAssert recs.len == 3 and recs[0].text == "ab" and recs[0].crlf and recs[1].text == "cd"
+    for r in textRecords(newStringStream("ab\r\ncd\ref"), tlLines):
+      recs.add r
+    doAssert recs.len == 3 and recs[0].text == "ab" and recs[0].crlf and
+      recs[1].text == "cd"
     doAssert not recs[1].crlf and recs[1].terminated and recs[2].text == "ef"
     doAssert not recs[2].terminated and recs[2].offset == 7
     let long = parseSps(repeat('R', MaxLineBytes + 10))
@@ -1027,10 +1322,13 @@ proc main*() =
 
   block review_detect_sps_or_p1:
     doAssert looksLikeSps(newStringStream([H00, src1, x1].join("\n")))
-    doAssert not looksLikeSps(newStringStream(["H AREA", "CLIENT: SHELL", p1a].join("\n")))
+    doAssert not looksLikeSps(
+      newStringStream(["H AREA", "CLIENT: SHELL", p1a].join("\n"))
+    )
     let eb = encodeEbcdic(H00.alignLeft(80) & src1)
     var ebs = newString(eb.len)
-    for i, b in eb: ebs[i] = char(b)
+    for i, b in eb:
+      ebs[i] = char(b)
     doAssert looksLikeSps(newStringStream(ebs))
 
   block review_p1_digit_in_header:
@@ -1053,9 +1351,19 @@ proc main*() =
     g.files[0].records[0].easting = 1555.91
     doAssert p1Text(g).text.splitLines[1].col(46, 53) == "  155591"
     # SPS strict mode round-trips.
-    let line = rec('S', [(2, "5646".align(10)), (12, "534550".align(10)), (24, "1V6"),
-      (47, "2385700".align(9)), (56, "30583800".align(10))])
-    let st = parseSps(line & "\n", opts = SpsOptions(revision: sps21, strictImpliedDecimals: true))
+    let line = rec(
+      'S',
+      [
+        (2, "5646".align(10)),
+        (12, "534550".align(10)),
+        (24, "1V6"),
+        (47, "2385700".align(9)),
+        (56, "30583800".align(10)),
+      ],
+    )
+    let st = parseSps(
+      line & "\n", opts = SpsOptions(revision: sps21, strictImpliedDecimals: true)
+    )
     doAssert st.points[0].easting == 238570.0
     doAssert spsText(st).text == line & "\n"
     # No final newline stays so; an H record without a code is written back.
@@ -1087,12 +1395,15 @@ proc main*() =
 
   block encode_needs_a_revision:
     # `spsAuto` is not a target: bad caller input is a ValueError, not an assert.
-    doAssertRaises(ValueError): discard encodeSps(initSpsPoint(), spsAuto)
-    doAssertRaises(ValueError): discard encodeSps(initSpsRelation(), spsAuto)
+    doAssertRaises(ValueError):
+      discard encodeSps(initSpsPoint(), spsAuto)
+    doAssertRaises(ValueError):
+      discard encodeSps(initSpsRelation(), spsAuto)
     var g: SurveyGeometry
     doAssert g.resolveLine("CLT4960", NaN).isNone
     g.trailingDigits = true
-    doAssert g.resolveLine("CLT4960", NaN) == some(4960.0) and g.resolveLine("x", 7) == some(7.0)
+    doAssert g.resolveLine("CLT4960", NaN) == some(4960.0) and
+      g.resolveLine("x", 7) == some(7.0)
 
   # Phase 8 review.
   block p8_geometry_overwrite_semantics:
@@ -1117,15 +1428,25 @@ proc main*() =
     doAssert k.applyGeometry(t, overwrite = true) and k.rcvX == 5 and k.rcvZ == 7
     doAssert not k.applyGeometry(t, overwrite = true) and not k.applyGeometry(t)
     k.rcvZ = 8
-    doAssert k.applyGeometry(t, overwrite = true) and k.rcvZ == 7, "only the elevation differed"
+    doAssert k.applyGeometry(t, overwrite = true) and k.rcvZ == 7,
+      "only the elevation differed"
     let dir = getTempDir() / "tsurvey_nochange"
     createDir(dir)
-    writeRecordSegd(dir / "record.sgd") # file 63, channel 1: source 20/99.5, receiver 10/104
+    writeRecordSegd(dir / "record.sgd")
+      # file 63, channel 1: source 20/99.5, receiver 10/104
     var g: SurveyGeometry
-    g.addSps(parseSps([H00,
-      r21('R', "10.00", "104.00", '1', "G1", "500100.0", "6000000.0", "12.5"),
-      r21('S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0",
-        " 19001150")].join("\n")))
+    g.addSps(
+      parseSps(
+        [
+          H00,
+          r21('R', "10.00", "104.00", '1', "G1", "500100.0", "6000000.0", "12.5"),
+          r21(
+            'S', "20.00", "99.50", '1', "V6", "500000.0", "6000400.0", "10.0",
+            " 19001150",
+          ),
+        ].join("\n")
+      )
+    )
     var f = openSeismic(dir / "record.sgd", keys = true)
     var stats: JoinStats
     doAssert f.applySurvey(initSurveyGeometry(), stats) == 0 and stats.changed == 0
@@ -1136,10 +1457,12 @@ proc main*() =
     doAssert f.keysRevision == 1 and f.index.joined
     let joined = f.index.joinedGroups(0)
     for _ in 1 .. 2:
-      doAssert f.applySurvey(g, stats, overwrite = true) == 0 and stats.changed == 0, $stats
+      doAssert f.applySurvey(g, stats, overwrite = true) == 0 and stats.changed == 0,
+        $stats
       doAssert stats.matches[jmStations] == 1 and f.applyGeometry(g.table, true) == 0
       doAssert f.keysRevision == 1 and f.index.joinedGroups(0) == joined
-    doAssertRaises(ValueError): f.saveIndex(dir / "record.idx")
+    doAssertRaises(ValueError):
+      f.saveIndex(dir / "record.idx")
     f.close()
     removeDir(dir)
 
@@ -1147,27 +1470,42 @@ proc main*() =
     # A header with only one part of a station (a SEG-Y shotpoint without a
     # line) has it filled whole only when the relation agrees with that part.
     var g: SurveyGeometry
-    g.addSps(parseSps((@joinSurvey & @[
-      x21("T1", 63, "13.00", "99.50", '1', 1, 1, '1', "13.00", "104.00", "104.00", '1')]).join("\n")))
+    g.addSps(
+      parseSps(
+        (
+          @joinSurvey &
+          @[
+            x21(
+              "T1", 63, "13.00", "99.50", '1', 1, 1, '1', "13.00", "104.00", "104.00",
+              '1',
+            )
+          ]
+        ).join("\n")
+      )
+    )
     const none = (NaN, NaN)
     # Record 151, channel 2 is source 511/117, receiver 100/103.
     var k = traceAt(151, 2, (NaN, 117.0), none)
     doAssert k.joinStations(g) == jmRecord and k.srcLine == 511 and k.rcvPoint == 103
     k = traceAt(151, 2, (NaN, 2345.0), none)
     doAssert k.joinStations(g) == jmConflict, "the record's source point is 117"
-    doAssert k.srcLine.isNaN and k.srcPoint == 2345 and k.rcvLine.isNaN and k.rcvPoint.isNaN
+    doAssert k.srcLine.isNaN and k.srcPoint == 2345 and k.rcvLine.isNaN and
+      k.rcvPoint.isNaN
     doAssert not k.applySurvey(g) and k.srcX.isNaN
     k = traceAt(151, 2, (511.0, NaN), (100.0, NaN))
     doAssert k.joinStations(g) == jmRecord and k.srcPoint == 117 and k.rcvPoint == 103
     k = traceAt(151, 2, (129.0, NaN), none)
-    doAssert k.joinStations(g) == jmConflict and k.srcPoint.isNaN, "the record's source line is 511"
+    doAssert k.joinStations(g) == jmConflict and k.srcPoint.isNaN,
+      "the record's source line is 511"
     k = traceAt(151, 2, none, (NaN, 102.0))
-    doAssert k.joinStations(g) == jmConflict and k.srcLine.isNaN, "channel 2 is receiver 103"
+    doAssert k.joinStations(g) == jmConflict and k.srcLine.isNaN,
+      "channel 2 is receiver 103"
     # The part of the station the header lacks beside a whole one.
     k = traceAt(151, 2, (129.0, 113.0), (NaN, 102.0))
     doAssert k.joinStations(g) == jmSource and k.rcvLine == 100 and k.rcvPoint == 102
     k = traceAt(151, 2, (129.0, 113.0), (NaN, 103.0))
-    doAssert k.joinStations(g) == jmConflict and k.rcvLine.isNaN, "source 129/113 ch 2 is 102"
+    doAssert k.joinStations(g) == jmConflict and k.rcvLine.isNaN,
+      "source 129/113 ch 2 is 102"
     # An integer header field holds 99.5 as 100: that is the same point, and
     # the survey's value replaces it. 99 is another point.
     k = traceAt(63, 1, (NaN, 100.0), none)
@@ -1188,23 +1526,29 @@ proc main*() =
       (p.pointName, p.point) = (point, parseFortranFloat(point).get(NaN))
       (p.code, p.easting, p.northing, p.elevation) = ("G1", 500000.0, 6000000.0, 100.0)
       encodeSps(p, sps10)
-    proc relation10(record: int, srcLine, srcPoint, rcvLine, fromR, toR: string,
-        toCh: int): string =
+
+    proc relation10(
+        record: int, srcLine, srcPoint, rcvLine, fromR, toR: string, toCh: int
+    ): string =
       var r = initSpsRelation()
-      (r.fieldTape, r.fieldRecord, r.fromChannel, r.toChannel) = ("T1", int64(record), 1'i64,
-        int64(toCh))
+      (r.fieldTape, r.fieldRecord, r.fromChannel, r.toChannel) =
+        ("T1", int64(record), 1'i64, int64(toCh))
       (r.srcLineName, r.srcLine) = (srcLine, parseFortranFloat(srcLine).get(NaN))
       (r.srcPointName, r.srcPoint) = (srcPoint, parseFortranFloat(srcPoint).get(NaN))
       (r.rcvLineName, r.rcvLine) = (rcvLine, parseFortranFloat(rcvLine).get(NaN))
       (r.fromReceiverName, r.fromReceiver) = (fromR, parseFortranFloat(fromR).get(NaN))
       (r.toReceiverName, r.toReceiver) = (toR, parseFortranFloat(toR).get(NaN))
       encodeSps(r, sps10)
+
     var text = ""
-    for i in 0 ..< 60: text.add point10("1001", $(10001 + i)) & "\r\n"
+    for i in 0 ..< 60:
+      text.add point10("1001", $(10001 + i)) & "\r\n"
     var f = parseSps(text)
     doAssert f.revision == sps10 and not f.revisionDeclared
-    doAssert f.log.count(sevWarning) == 1 and f.log.has("no SPS revision in H00", sevWarning)
-    doAssert f.points[0].line == 1001 and f.points[0].point == 10001 and f.points[0].index == 1
+    doAssert f.log.count(sevWarning) == 1 and
+      f.log.has("no SPS revision in H00", sevWarning)
+    doAssert f.points[0].line == 1001 and f.points[0].point == 10001 and
+      f.points[0].index == 1
     doAssert f.points[0].code == "G1" and f.points[59].point == 10060
     for (lineName, point, last) in [("91LW1124", "225", 261), ("1228.339", "7", 99)]:
       f = parseSps(point10(lineName, point) & "\n")
@@ -1216,22 +1560,34 @@ proc main*() =
     var r = f.relations[0]
     doAssert r.fieldRecord == 1 and r.srcLineName == "91LW1117" and r.srcPoint == 225
     doAssert r.fromChannel == 1 and r.toChannel == 37 and r.channelIncrement == 1
-    doAssert r.rcvLineName == "91LW1124" and r.fromReceiver == 225 and r.toReceiver == 261
+    doAssert r.rcvLineName == "91LW1124" and r.fromReceiver == 225 and
+      r.toReceiver == 261
     f = parseSps(relation10(7, "1001", "10225", "2001", "10101", "10220", 120) & "\n")
     doAssert f.revision == sps10
     r = f.relations[0]
-    doAssert r.fieldRecord == 7 and r.srcLine == 1001 and r.srcPoint == 10225 and r.toChannel == 120
+    doAssert r.fieldRecord == 7 and r.srcLine == 1001 and r.srcPoint == 10225 and
+      r.toChannel == 120
     doAssert r.rcvLine == 2001 and r.fromReceiver == 10101 and r.toReceiver == 10220
     # The 2.1 records of the same values still read as 2.1.
     f = parseSps([rcv1, rcv2, src1, x1].join("\n"))
-    doAssert f.revision == sps21 and f.points[0].point == 534550 and f.relations[0].toChannel == 320
+    doAssert f.revision == sps21 and f.points[0].point == 534550 and
+      f.relations[0].toChannel == 320
     # A caller's revision is no guess: nothing to warn about.
     doAssert parseSps(rcv1, opts = SpsOptions(revision: sps21)).log.len == 0
 
   block sps_h00_spellings_of_the_revision:
-    for (data, rev) in [("SPS001,01.10.90;", sps10), ("SPS V1.0", sps10), ("SPS REV 1.0", sps10),
-        ("SPS 1.0;", sps10), ("sps rev. 1.0", sps10), ("SPS 2.1;", sps21), ("SPS V2.1", sps21),
-        ("SPS REV 2.1", sps21), ("SPS Revision 2.1", sps21), ("SPS Version 1.0", sps10)]:
+    for (data, rev) in [
+      ("SPS001,01.10.90;", sps10),
+      ("SPS V1.0", sps10),
+      ("SPS REV 1.0", sps10),
+      ("SPS 1.0;", sps10),
+      ("sps rev. 1.0", sps10),
+      ("SPS 2.1;", sps21),
+      ("SPS V2.1", sps21),
+      ("SPS REV 2.1", sps21),
+      ("SPS Revision 2.1", sps21),
+      ("SPS Version 1.0", sps10),
+    ]:
       let f = parseSps("H00 SPS format version num.     " & data & "\n")
       doAssert f.revisionDeclared and f.revision == rev, data
     # Not a revision: the columns decide (no data records: 2.1), with a warning.
@@ -1245,21 +1601,26 @@ proc main*() =
     # A file of bad records logs a few diagnostics of each kind and a count,
     # not three per record (1e6 lines of "R" took 1.4 GB of log).
     var text = H00 & "\n"
-    for _ in 0 ..< 1000: text.add "R\n"
+    for _ in 0 ..< 1000:
+      text.add "R\n"
     let f = parseSps(text)
     doAssert f.points.len == 1000
-    doAssert f.log.count(sevWarning) == 15, $f.log.count(sevWarning) # no line, point, coordinates
+    doAssert f.log.count(sevWarning) == 15, $f.log.count(sevWarning)
+      # no line, point, coordinates
     doAssert f.log.count(sevInfo) == 3 and f.log.has("995 more", sevInfo), $f.log
     # P1: a bad easting in every record.
     var p = "H X\n"
-    for _ in 0 ..< 300: p.add p1a[0 .. 44] & "  15x590" & p1a[53 .. ^1] & "\n"
+    for _ in 0 ..< 300:
+      p.add p1a[0 .. 44] & "  15x590" & p1a[53 .. ^1] & "\n"
     let g = parseP1(p)
     doAssert g.files[0].records.len == 300 and g.files[0].records[299].easting.isNaN
     doAssert g.log.count(sevWarning) == 5 and g.log.has("295 more", sevInfo), $g.log
     # The join's own notes too.
     var s = initSurveyGeometry()
     var bad = SpsFile(name: "bad")
-    for _ in 0 ..< 100: bad.relations.add initSpsRelation() # no record, no channels
+    for _ in 0 ..< 100:
+      bad.relations.add initSpsRelation()
+      # no record, no channels
     s.addSps(bad)
     doAssert s.log.count(sevWarning) == 5 and s.log.has("95 more", sevInfo), $s.log
 
@@ -1281,33 +1642,46 @@ proc main*() =
     sel.revision = spsAuto # set by hand: still the 2.1 layout
     t = spsText(sel)
     doAssert t.log.len == 0
-    doAssert parseSps(t.text, opts = SpsOptions(revision: sps21)).points[0].point == 534600
+    doAssert parseSps(t.text, opts = SpsOptions(revision: sps21)).points[0].point ==
+      534600
     var x = SpsFile()
     var r = initSpsRelation()
     (r.fieldRecord, r.fromChannel, r.toChannel) = (7'i64, 1'i64, 4'i64)
-    (r.srcLine, r.srcPoint, r.rcvLine, r.fromReceiver, r.toReceiver) = (1.0, 2.0, 3.0, 4.0, 7.0)
+    (r.srcLine, r.srcPoint, r.rcvLine, r.fromReceiver, r.toReceiver) =
+      (1.0, 2.0, 3.0, 4.0, 7.0)
     x.relations.add r
     let xt = spsText(x)
     doAssert xt.log.len == 0, $xt.log
-    doAssert parseSps(xt.text, opts = SpsOptions(revision: sps21)).relations[0].toReceiver == 7
+    doAssert parseSps(xt.text, opts = SpsOptions(revision: sps21)).relations[0].toReceiver ==
+      7
 
   block survey_numbers_are_finite:
     for t in ["inf", "-inf", "nan", "1e999", "-1E999", "Infinity"]:
       doAssert parseFortranFloat(t).isNone and parseFortranFloat(t, 2).isNone, t
     doAssert parseFortranFloat("1e3") == some(1000.0)
-    let f = parseSps([H00, rcv1[0 .. 45] & "      inf" & rcv1[55 .. ^1],
-      rcv2[0 .. 45] & "    1e999" & rcv2[55 .. ^1]].join("\n"))
+    let f = parseSps(
+      [
+        H00,
+        rcv1[0 .. 45] & "      inf" & rcv1[55 .. ^1],
+        rcv2[0 .. 45] & "    1e999" & rcv2[55 .. ^1],
+      ].join("\n")
+    )
     doAssert f.points[0].easting.isNaN and f.points[1].easting.isNaN
-    doAssert f.log.has("not a number: 'inf'", sevWarning) and f.log.has("'1e999'", sevWarning)
+    doAssert f.log.has("not a number: 'inf'", sevWarning) and
+      f.log.has("'1e999'", sevWarning)
 
   block a_station_given_twice_is_logged:
-    let moved = r21('R', "5646.00", "534550.00", '1', "G1", "999999.0", "3058380.0", "83.2")
+    let moved =
+      r21('R', "5646.00", "534550.00", '1', "G1", "999999.0", "3058380.0", "83.2")
     var g: SurveyGeometry
     g.addSps(parseSps([H00, rcv1, rcv2, moved, rcv2].join("\n")))
     doAssert g.receiverCount == 2
-    doAssert g.table.receivers[stationKey(5646, 534550, 1)].x == 999999, "the later one is used"
-    doAssert g.log.count(sevWarning) == 1 and g.log.has("other coordinates", sevWarning), $g.log
-    doAssert g.log.count(sevInfo) == 1 and g.log.has("same coordinates", sevInfo), $g.log
+    doAssert g.table.receivers[stationKey(5646, 534550, 1)].x == 999999,
+      "the later one is used"
+    doAssert g.log.count(sevWarning) == 1 and g.log.has("other coordinates", sevWarning),
+      $g.log
+    doAssert g.log.count(sevInfo) == 1 and g.log.has("same coordinates", sevInfo),
+      $g.log
 
   block receiver_point_code_matches_sensor_class:
     # Break: drop the point code when storing a receiver (join.nim
@@ -1576,8 +1950,8 @@ proc main*() =
     doAssert g.pointCodeWarnings.len == 1, $g.pointCodeWarnings
     g.addSps(parseSps([H00, kl].join("\n")))
     doAssert g.pointCodeWarnings.len == 0, $g.pointCodeWarnings
-    doAssert not g.log.has("point codes", sevWarning) and not g.log.has("more diagnostics",
-      sevInfo), $g.log
+    doAssert not g.log.has("point codes", sevWarning) and
+      not g.log.has("more diagnostics", sevInfo), $g.log
     var k = initTraceKeys()
     (k.rcvLine, k.rcvPoint) = (10.0, 104.0)
     k.traceCode = 12
@@ -1616,14 +1990,23 @@ proc main*() =
     # in table order, not by line and point. Codes are listed sorted, not as
     # they arrived (G2 before G1 here).
     var rows: seq[(string, string)] = @[]
-    for (line, point) in [("7.00", "3.00"), ("2.00", "9.00"), ("5.00", "1.00"),
-        ("2.00", "4.00"), ("9.00", "8.00")]:
-      rows.add (r21('R', line, point, '1', "G2", "1.0", "2.0", "1.0"),
-        r21('R', line, point, '1', "G1", "3.0", "4.0", "1.0"))
+    for (line, point) in [
+      ("7.00", "3.00"),
+      ("2.00", "9.00"),
+      ("5.00", "1.00"),
+      ("2.00", "4.00"),
+      ("9.00", "8.00"),
+    ]:
+      rows.add (
+        r21('R', line, point, '1', "G2", "1.0", "2.0", "1.0"),
+        r21('R', line, point, '1', "G1", "3.0", "4.0", "1.0"),
+      )
     var forward = @[H00]
-    for r in rows: forward.add [r[0], r[1]]
+    for r in rows:
+      forward.add [r[0], r[1]]
     var backward = @[H00]
-    for i in countdown(rows.high, 0): backward.add [rows[i][0], rows[i][1]]
+    for i in countdown(rows.high, 0):
+      backward.add [rows[i][0], rows[i][1]]
     var gf, gb: SurveyGeometry
     gf.addSps(parseSps(forward.join("\n")))
     gb.addSps(parseSps(backward.join("\n")))
@@ -1634,8 +2017,8 @@ proc main*() =
     for i in 0 ..< wf.len:
       doAssert $wf[i] == $wb[i], $wf[i] & " / " & $wb[i]
       stations.add wf[i].msg.split(' ')[1]
-    doAssert stations == @["2.0/4.0/1", "2.0/9.0/1", "5.0/1.0/1", "7.0/3.0/1", "9.0/8.0/1"],
-      $stations
+    doAssert stations ==
+      @["2.0/4.0/1", "2.0/9.0/1", "5.0/1.0/1", "7.0/3.0/1", "9.0/8.0/1"], $stations
     doAssert wf[0].msg.contains("(G1, G2)"), wf[0].msg
 
   block point_code_warning_names_each_class:
@@ -1649,24 +2032,34 @@ proc main*() =
     g.addSps(parseSps([H00, g1, g2, h1].join("\n")))
     let w = g.pointCodeWarnings
     doAssert w.len == 1 and w[0].severity == sevWarning, $w
-    doAssert w[0].msg == "receiver 10.0/104.0/1 has several point codes (G1, G2, H1): " &
+    doAssert w[0].msg ==
+      "receiver 10.0/104.0/1 has several point codes (G1, G2, H1): " &
       "hydrophone H1, geophone G2, other G2, unknown H1", w[0].msg
     var later: SurveyGeometry
     later.addSps(parseSps([H00, h1, g1, g2].join("\n")))
-    doAssert later.pointCodeWarnings[0].msg == "receiver 10.0/104.0/1 has several point " &
+    doAssert later.pointCodeWarnings[0].msg ==
+      "receiver 10.0/104.0/1 has several point " &
       "codes (G1, G2, H1): hydrophone H1, geophone G2, other G2, unknown G2",
       later.pointCodeWarnings[0].msg
     let r1 = r21('R', "11.00", "1.00", '1', "R1", "1.0", "2.0", "1.0")
     let gx = r21('R', "11.00", "1.00", '1', "G1", "3.0", "4.0", "1.0")
     var noHydro: SurveyGeometry
     noHydro.addSps(parseSps([H00, gx, r1].join("\n")))
-    doAssert noHydro.pointCodeWarnings.len == 1 and noHydro.pointCodeWarnings[0].msg.endsWith(
-      "(G1, R1): hydrophone R1, geophone G1, other R1, unknown R1"),
-      $noHydro.pointCodeWarnings
+    doAssert noHydro.pointCodeWarnings.len == 1 and
+      noHydro.pointCodeWarnings[0].msg.endsWith(
+        "(G1, R1): hydrophone R1, geophone G1, other R1, unknown R1"
+      ), $noHydro.pointCodeWarnings
     for pair in [["R1", "H1"], ["G1", "H1"], ["H1", "R1"]]:
       var quiet: SurveyGeometry
-      quiet.addSps(parseSps([H00, r21('R', "12.00", "1.00", '1', pair[0], "1.0", "2.0", "1.0"),
-        r21('R', "12.00", "1.00", '1', pair[1], "3.0", "4.0", "1.0")].join("\n")))
+      quiet.addSps(
+        parseSps(
+          [
+            H00,
+            r21('R', "12.00", "1.00", '1', pair[0], "1.0", "2.0", "1.0"),
+            r21('R', "12.00", "1.00", '1', pair[1], "3.0", "4.0", "1.0"),
+          ].join("\n")
+        )
+      )
       doAssert quiet.pointCodeWarnings.len == 0, $pair & ": " & $quiet.pointCodeWarnings
 
   block point_code_warning_cap_follows_the_rows:
@@ -1680,18 +2073,21 @@ proc main*() =
       let point = $(100 + i) & ".00"
       lines.add r21('R', "20.00", point, '1', "G1", $(1000 + i) & ".0", "2000.0", "1.0")
       lines.add r21('R', "20.00", point, '1', "G2", $(2000 + i) & ".0", "3000.0", "2.0")
-      if i > 1: kills.add r21('R', "20.00", point, '1', "KL", "1.0", "1.0", "1.0")
+      if i > 1:
+        kills.add r21('R', "20.00", point, '1', "KL", "1.0", "1.0", "1.0")
     var g: SurveyGeometry
     g.addSps(parseSps(lines.join("\n")))
     var w = g.pointCodeWarnings
     doAssert w.len == 6 and w.count(sevWarning) == 5, $w
     doAssert w[5].severity == sevInfo and
-      w[5].msg == "1 more diagnostics of this kind for point codes were not logged", $w[5]
+      w[5].msg == "1 more diagnostics of this kind for point codes were not logged",
+      $w[5]
     doAssert g.log.len == 0, $g.log
     g.addSps(parseSps(kills.join("\n")))
     w = g.pointCodeWarnings
     doAssert w.len == 1 and w[0].msg.startsWith("receiver 20.0/101.0/1 has"), $w
-    doAssert not g.log.has("more diagnostics", sevInfo) and g.log.count(sevWarning) == 5, $g.log
+    doAssert not g.log.has("more diagnostics", sevInfo) and g.log.count(sevWarning) == 5,
+      $g.log
 
   block point_code_warnings_of_a_copy:
     # Break: make SurveyGeometry.several (join.nim) a ref: the copy shares
@@ -1733,21 +2129,27 @@ proc main*() =
   block a_byte_order_mark_is_not_a_record:
     const bom = "\xEF\xBB\xBF"
     var f = parseSps(bom & [H00, rcv1, x1].join("\n") & "\n")
-    doAssert f.revisionDeclared and f.headers.len == 1 and f.points.len == 1 and f.log.len == 0
+    doAssert f.revisionDeclared and f.headers.len == 1 and f.points.len == 1 and
+      f.log.len == 0
     doAssert f.others.len == 0
-    f = parseSps(bom & [rcv1, rcv2].join("\r\n") & "\r\n", opts = SpsOptions(revision: sps21))
+    f = parseSps(
+      bom & [rcv1, rcv2].join("\r\n") & "\r\n", opts = SpsOptions(revision: sps21)
+    )
     doAssert f.points.len == 2 and f.points[0].line == 5646 and f.crlf and f.log.len == 0
     doAssert looksLikeSps(newStringStream(bom & [H00, src1, x1].join("\n")))
     let p = parseP1(bom & ["H X", p1a].join("\n") & "\n")
-    doAssert p.files.len == 1 and p.files[0].header == @["H X"] and p.files[0].records.len == 1
+    doAssert p.files.len == 1 and p.files[0].header == @["H X"] and
+      p.files[0].records.len == 1
     doAssert p.log.len == 0, $p.log
 
   block a_time_with_a_blank_for_a_leading_zero:
-    let f = parseSps([H00, rcv1[0 .. 73] & " 91530", rcv2[0 .. 73] & "9 1530"].join("\n"))
+    let f =
+      parseSps([H00, rcv1[0 .. 73] & " 91530", rcv2[0 .. 73] & "9 1530"].join("\n"))
     let p = f.points[0]
     doAssert p.hour == 9 and p.minute == 15 and p.second == 30
     doAssert f.log.len == 1 and f.log.has("not hhmmss: '9 1530'", sevWarning), $f.log
-    doAssert spsText(f).text.splitLines[1] == rcv1[0 .. 73] & " 91530" # unchanged: as read
+    doAssert spsText(f).text.splitLines[1] == rcv1[0 .. 73] & " 91530"
+      # unchanged: as read
 
   block p1_says_why_it_decoded_nothing:
     proc p1rec(point: int, lat, lon: float64, unit = auDms): string =
@@ -1756,25 +2158,34 @@ proc main*() =
       (r.latitude, r.longitude, r.angleUnit) = (lat, lon, unit)
       (r.easting, r.northing, r.depthOrElevation) = (155590.0, 161670.0, 857.0)
       encodeP1(r)
+
     # Grid coordinates only: the records are not recognised, and the log says so.
     var t = "H SEG P1 POSTPLOT\n UNITS: METERS\n"
-    for i in 0 ..< 50: t.add p1rec(1000 + i, NaN, NaN) & "\n"
+    for i in 0 ..< 50:
+      t.add p1rec(1000 + i, NaN, NaN) & "\n"
     var f = parseP1(t)
     doAssert f.files.len == 1 and f.files[0].records.len == 0
-    doAssert f.log.count(sevWarning) == 1 and f.log.has("no data records", sevWarning), $f.log
-    doAssert f.log.has("50 of them", sevWarning) and f.log.has("latitude", sevWarning), $f.log
+    doAssert f.log.count(sevWarning) == 1 and f.log.has("no data records", sevWarning),
+      $f.log
+    doAssert f.log.has("50 of them", sevWarning) and f.log.has("latitude", sevWarning),
+      $f.log
     doAssert p1Text(f).text == t # still written back as read
     # A header line that passes for P3 data (a 1 in column 36) no longer
     # makes the logical file P3: the P1 records after it are decoded.
     t = "H SEG P1 POSTPLOT\n" & " NUMBER OF SOURCES:".alignLeft(35) & "1 2\n"
-    for i in 0 ..< 50: t.add p1rec(1000 + i, 17.9 + float64(i) * 1e-4, 110.7) & "\n"
+    for i in 0 ..< 50:
+      t.add p1rec(1000 + i, 17.9 + float64(i) * 1e-4, 110.7) & "\n"
     f = parseP1(t)
     doAssert f.files[0].format == pfP1 and f.files[0].records.len == 51
     doAssert f.files[0].records[0].point.isNaN and f.files[0].records[50].point == 1049
     doAssert f.log.len == 1 and f.log.has("not a P1 data record", sevWarning), $f.log
     # A logical file taken as another format says so when it holds P1 records.
-    f = parseP1(["H P4 FILE", "S00001 001 doppler", "S00002 001 doppler", "S00003 001 doppler",
-      p1a, p1b].join("\n"))
+    f = parseP1(
+      [
+        "H P4 FILE", "S00001 001 doppler", "S00002 001 doppler", "S00003 001 doppler",
+        p1a, p1b,
+      ].join("\n")
+    )
     doAssert f.files[0].format == pfP4 and f.files[0].records.len == 5
     doAssert f.log.len == 2 and f.log.has("look like P1 data", sevWarning), $f.log
 
@@ -1787,6 +2198,7 @@ proc main*() =
       (r.latitude, r.longitude, r.angleUnit) = (lat, lon, unit)
       (r.easting, r.northing) = (155590.0, 161670.0)
       encodeP1(r)
+
     var t = "H ANGLES IN GRADS\n"
     var truth: seq[(float64, float64)]
     for i in 0 ..< 400:
@@ -1799,14 +2211,16 @@ proc main*() =
       let f = parseP1(t, opts = P1Options(angleUnit: unit))
       doAssert f.options.angleUnit == auGrads
       for i, r in f.files[0].records:
-        doAssert abs(r.latitude - truth[i][0]) < 1e-4 and abs(r.longitude - truth[i][1]) < 1e-4, $i
+        doAssert abs(r.latitude - truth[i][0]) < 1e-4 and
+          abs(r.longitude - truth[i][1]) < 1e-4, $i
         doAssert r.angleUnit == auGrads
       doAssert f.log.len == (if unit == auAuto: 1 else: 0), $f.log
       doAssert p1Text(f).text == t
     doAssert parseP1(t).log.has("read as grads", sevInfo)
     # DMS files stay DMS and silent; one bad angle is a warning, not grads.
     var d = "H X\n"
-    for i in 0 ..< 30: d.add p1rec(i, 17.5 + float64(i) / 100, 110.25, auDms) & "\n"
+    for i in 0 ..< 30:
+      d.add p1rec(i, 17.5 + float64(i) / 100, 110.25, auDms) & "\n"
     var f = parseP1(d)
     doAssert f.options.angleUnit == auDms and f.log.len == 0
     doAssert abs(f.files[0].records[7].latitude - 17.57) < 1e-6
@@ -1824,73 +2238,119 @@ proc main*() =
     # source, which keeps both). Both must give what a plain scan of the X
     # rows gives.
     type Row = tuple[fromCh, toCh, step: int, line, first, last, src: float64]
-    proc model(rows: seq[Row], multi: bool, channel: int): (bool, float64, float64, int) =
+    proc model(
+        rows: seq[Row], multi: bool, channel: int
+    ): (bool, float64, float64, int) =
       # The first row in file order that covers `channel`: found, line, point, component.
       for r in rows:
         # The last whole station: a range that does not end on one relates
         # no channel after it.
         let lastStation = r.fromCh + (r.toCh - r.fromCh) div r.step * r.step
-        let last = if multi: lastStation + r.step - 1 else: lastStation
+        let last =
+          if multi:
+            lastStation + r.step - 1
+          else:
+            lastStation
         if channel >= r.fromCh and channel <= last and
             (multi or (channel - r.fromCh) mod r.step == 0):
           let n = (r.toCh - r.fromCh) div r.step
           let i = (channel - r.fromCh) div r.step
-          let p = if n == 0: r.first
-                  else: r.first + float64(i) * (r.last - r.first) / float64(n)
-          return (true, r.line, round(p * 100) / 100,
-            if multi and r.step > 1: (channel - r.fromCh) mod r.step + 1 else: 0)
+          let p =
+            if n == 0:
+              r.first
+            else:
+              r.first + float64(i) * (r.last - r.first) / float64(n)
+          return (
+            true,
+            r.line,
+            round(p * 100) / 100,
+            if multi and r.step > 1:
+              (channel - r.fromCh) mod r.step + 1
+            else:
+              0,
+          )
+
     var seed = 12345'u32
     proc next(n: int): int =
       seed = seed * 1664525'u32 + 1013904223'u32
       int(seed shr 8) mod n
+
     for trial in 0 ..< 60:
       var rows: seq[Row]
       var ch = 1
       let kind = trial mod 4 # 0, 1: ascending and disjoint; 2: shuffled; 3: overlapping
       for j in 0 ..< 2 + next(12):
-        let step = if next(3) == 0: 1 + next(3) else: 1
+        let step =
+          if next(3) == 0:
+            1 + next(3)
+          else:
+            1
         let stations = 1 + next(9)
         let first = 100.0 + float64(next(50))
-        let last = if next(4) == 0: first - float64(stations - 1) * 0.5
-                   else: first + float64(stations - 1)
-        let start = if kind == 3 and j > 0 and next(2) == 0: max(1, ch - 1 - next(4)) else: ch
+        let last =
+          if next(4) == 0:
+            first - float64(stations - 1) * 0.5
+          else:
+            first + float64(stations - 1)
+        let start =
+          if kind == 3 and j > 0 and next(2) == 0:
+            max(1, ch - 1 - next(4))
+          else:
+            ch
         # Now and then a range that stops inside a station (the last channel
         # is not a station's first).
-        let short = if step > 1 and stations > 1 and next(4) == 0: 1 + next(step - 1) else: 0
-        rows.add (start, start + (stations - 1) * step - short, step, float64(10 + j), first,
-          last, 2.0 + float64(next(2)))
+        let short =
+          if step > 1 and stations > 1 and next(4) == 0:
+            1 + next(step - 1)
+          else:
+            0
+        rows.add (
+          start,
+          start + (stations - 1) * step - short,
+          step,
+          float64(10 + j),
+          first,
+          last,
+          2.0 + float64(next(2)),
+        )
         ch = max(ch, start + stations * step) + next(3)
       if kind == 2:
-        for j in countdown(rows.high, 1): swap rows[j], rows[next(j + 1)]
+        for j in countdown(rows.high, 1):
+          swap rows[j], rows[next(j + 1)]
       var f = SpsFile()
       for r in rows:
         var x = initSpsRelation()
         (x.fieldRecord, x.fromChannel, x.toChannel, x.channelIncrement) =
           (9'i64, int64(r.fromCh), int64(r.toCh), r.step)
         (x.srcLine, x.srcPoint, x.srcIndex) = (1.0, r.src, 1)
-        (x.rcvLine, x.fromReceiver, x.toReceiver, x.rcvIndex) = (r.line, r.first, r.last, 1)
+        (x.rcvLine, x.fromReceiver, x.toReceiver, x.rcvIndex) =
+          (r.line, r.first, r.last, 1)
         f.relations.add x
       for multi in [false, true]:
         var g = SurveyGeometry(multiComponent: multi)
         g.addSps(f)
         var listed: seq[int64]
-        for (c, rel) in g.relations(9): listed.add c
+        for (c, rel) in g.relations(9):
+          listed.add c
         var want: seq[int64]
         for j, r in rows: # the iterator goes run by run, in file order
           for c in r.fromCh .. r.toCh + r.step - 1:
             if model(@[r], multi, c)[0]:
               # The first row covering `c` decides: its source's rows keep it.
               var o = 0
-              while o < j and not model(@[rows[o]], multi, c)[0]: inc o
-              if o == j or rows[o].src == r.src: want.add int64(c)
+              while o < j and not model(@[rows[o]], multi, c)[0]:
+                inc o
+              if o == j or rows[o].src == r.src:
+                want.add int64(c)
         for c in 0 .. ch + 4:
           let m = model(rows, multi, c)
           let rel = g.relation(9, int64(c))
           doAssert rel.isSome == m[0], $trial & " channel " & $c
           if m[0]:
-            doAssert rel.get.receiver == stationKey(m[1], m[2], 1) and rel.get.component == m[3],
-              $trial & " channel " & $c
-        doAssert g.expectedChannels(9) == want.len, $trial & ": " & $g.expectedChannels(9)
+            doAssert rel.get.receiver == stationKey(m[1], m[2], 1) and
+              rel.get.component == m[3], $trial & " channel " & $c
+        doAssert g.expectedChannels(9) == want.len,
+          $trial & ": " & $g.expectedChannels(9)
         doAssert listed == want, $trial
         doAssert kind >= 2 or g.relationsDisjoint(9), $trial
         for (c, rel) in g.relations(9):
@@ -1906,19 +2366,31 @@ proc main*() =
       inc n
       doAssert run.fromChannel == 1 and run.toChannel == 4 and run.channelStep == 1
       doAssert run.stations == 4 and run.components == 1
-      doAssert run.fixed == stationKey(511, 117, 1) and run.line == 100 and run.index == 1
+      doAssert run.fixed == stationKey(511, 117, 1) and run.line == 100 and
+        run.index == 1
       doAssert run.firstPoint == 104 and run.lastPoint == 101 and run.pointStep == -1
-      doAssert run.station(0) == stationKey(100, 104, 1) and run.station(3) ==
-        stationKey(100, 101, 1)
+      doAssert run.station(0) == stationKey(100, 104, 1) and
+        run.station(3) == stationKey(100, 101, 1)
     doAssert n == 1 and g.relationsDisjoint(151) and g.relationsDisjoint(5)
-    for _ in g.relationRuns(5): doAssert false, "no such record"
+    for _ in g.relationRuns(5):
+      doAssert false, "no such record"
     # The runs give what the per-channel iterator gives, for every record of
     # both domains, also multi-component and with fractional point steps.
     var m = SurveyGeometry(multiComponent: true)
-    m.addSps(parseSps([H00,
-      x21("T1", 7, "1.00", "1.00", '1', 1, 7, '3', "100.00", "101.00", "102.00", '1'),
-      x21("T1", 7, "1.00", "1.00", '1', 10, 13, '1', "200.00", "50.50", "49.00", '2'),
-      x21("T1", 8, "1.00", "2.00", '1', 5, 5, '1', "200.00", "77.00", "77.00", '1')].join("\n")))
+    m.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 7, "1.00", "1.00", '1', 1, 7, '3', "100.00", "101.00", "102.00", '1'
+          ),
+          x21(
+            "T1", 7, "1.00", "1.00", '1', 10, 13, '1', "200.00", "50.50", "49.00", '2'
+          ),
+          x21("T1", 8, "1.00", "2.00", '1', 5, 5, '1', "200.00", "77.00", "77.00", '1'),
+        ].join("\n")
+      )
+    )
     var o = initSurveyGeometry()
     var ops = SpsFile()
     ops.relations = g.receiverRelations()
@@ -1930,11 +2402,22 @@ proc main*() =
         for run in s.relationRuns(rec, domain):
           for i in 0 ..< run.stations:
             for c in 0 ..< run.components:
-              var rel = StationRelation(component: if run.components > 1: c + 1 else: 0)
-              if domain == rdSource: (rel.source, rel.receiver) = (run.fixed, run.station(i))
-              else: (rel.source, rel.receiver) = (run.station(i), run.fixed)
-              fromRuns.add (run.fromChannel + int64(i) * run.channelStep + int64(c), rel)
-        for (c, rel) in s.relations(rec, domain): fromChannels.add (c, rel)
+              var rel = StationRelation(
+                component:
+                  if run.components > 1:
+                    c + 1
+                  else:
+                    0
+              )
+              if domain == rdSource:
+                (rel.source, rel.receiver) = (run.fixed, run.station(i))
+              else:
+                (rel.source, rel.receiver) = (run.station(i), run.fixed)
+              fromRuns.add (
+                run.fromChannel + int64(i) * run.channelStep + int64(c), rel
+              )
+        for (c, rel) in s.relations(rec, domain):
+          fromChannels.add (c, rel)
         doAssert fromRuns == fromChannels, $rec
     var runs = 0
     for run in m.relationRuns(7):
@@ -1948,12 +2431,23 @@ proc main*() =
     # Overlapping runs are yielded as the file gives them, and the record says
     # so (two sources: a shared channel counts once).
     var g3: SurveyGeometry
-    g3.addSps(parseSps([H00,
-      x21("T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'),
-      x21("T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1')].join("\n")))
+    g3.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 5, "1.00", "1.00", '1', 1, 4, '1', "100.00", "101.00", "104.00", '1'
+          ),
+          x21(
+            "T1", 5, "1.00", "2.00", '1', 3, 6, '1', "200.00", "101.00", "104.00", '1'
+          ),
+        ].join("\n")
+      )
+    )
     doAssert not g3.relationsDisjoint(5) and g3.expectedChannels(5) == 6
     var covered = 0
-    for run in g3.relationRuns(5): covered += run.stations
+    for run in g3.relationRuns(5):
+      covered += run.stations
     doAssert covered == 8
 
   block grid_units_from_the_header:
@@ -1961,36 +2455,73 @@ proc main*() =
     # coordinates, mapped to SEG-Y's measurement system (1 metres, 2 feet).
     proc hdr(code, description, data: string): string =
       "H" & code.alignLeft(3) & description.alignLeft(28) & data
+
     proc unitOf(lines: varargs[string]): GridUnit =
       parseSps((@[H00] & @lines).join("\n")).gridUnit
-    let usft = unitOf(hdr("20", "Description of grid units", "feet;"),
-      hdr("201", "Factor to meters", "0.3048006096;"))
+
+    let usft = unitOf(
+      hdr("20", "Description of grid units", "feet;"),
+      hdr("201", "Factor to meters", "0.3048006096;"),
+    )
     doAssert usft.known and usft.name == "feet" and usft.metres == 0.3048006096
     doAssert usft.measurementSystem == 2
     doAssert unitOf(hdr("201", "Factor to meters", "0.3048;")).measurementSystem == 2
-    doAssert unitOf(hdr("20", "Description of grid units", "Metres;"),
-      hdr("201", "Factor to meters", "1.00000000;")).measurementSystem == 1
-    doAssert unitOf(hdr("20", "Description of grid units", "Metres;")).measurementSystem == 1
-    doAssert unitOf(hdr("20", "Description of grid units", "US survey feet")).measurementSystem == 2
-    doAssert unitOf(hdr("20", "Description of grid units", "yards;"),
-      hdr("201", "Factor to meters", "0.9144;")).measurementSystem == 0
-    let none = unitOf(hdr("20", "Description of grid units", "N/A;"),
-      hdr("201", "Factor to meters", "N/A;"))
+    doAssert unitOf(
+      hdr("20", "Description of grid units", "Metres;"),
+      hdr("201", "Factor to meters", "1.00000000;"),
+    ).measurementSystem == 1
+    doAssert unitOf(hdr("20", "Description of grid units", "Metres;")).measurementSystem ==
+      1
+    doAssert unitOf(hdr("20", "Description of grid units", "US survey feet")).measurementSystem ==
+      2
+    doAssert unitOf(
+      hdr("20", "Description of grid units", "yards;"),
+      hdr("201", "Factor to meters", "0.9144;"),
+    ).measurementSystem == 0
+    let none = unitOf(
+      hdr("20", "Description of grid units", "N/A;"),
+      hdr("201", "Factor to meters", "N/A;"),
+    )
     doAssert not none.known and none.metres.isNaN and none.measurementSystem == 0
     doAssert not unitOf(hdr("201", "Factor to meters", "-1;")).known
     # The survey takes the first file's unit; another unit later is a warning.
     var g = initSurveyGeometry()
-    g.addSps(parseSps(@[H00, hdr("20", "Description of grid units", "feet;"),
-      hdr("201", "Factor to meters", "0.3048006096;")].join("\n"), "a.sps"))
-    g.addSps(parseSps(@[H00, hdr("20", "Description of grid units", "feet;"),
-      hdr("201", "Factor to meters", "0.3048006096;")].join("\n"), "b.sps"))
+    g.addSps(
+      parseSps(
+        @[
+          H00,
+          hdr("20", "Description of grid units", "feet;"),
+          hdr("201", "Factor to meters", "0.3048006096;"),
+        ].join("\n"),
+        "a.sps",
+      )
+    )
+    g.addSps(
+      parseSps(
+        @[
+          H00,
+          hdr("20", "Description of grid units", "feet;"),
+          hdr("201", "Factor to meters", "0.3048006096;"),
+        ].join("\n"),
+        "b.sps",
+      )
+    )
     doAssert g.log.len == 0, $g.log
-    g.addSps(parseSps(@[H00, hdr("20", "Description of grid units", "metres;"),
-      hdr("201", "Factor to meters", "1;")].join("\n"), "c.sps"))
+    g.addSps(
+      parseSps(
+        @[
+          H00,
+          hdr("20", "Description of grid units", "metres;"),
+          hdr("201", "Factor to meters", "1;"),
+        ].join("\n"),
+        "c.sps",
+      )
+    )
     doAssert g.gridUnit.name == "feet"
     var warned = 0
     for d in g.log:
-      if d.severity == sevWarning and "grid units 'metres'" in d.msg: inc warned
+      if d.severity == sevWarning and "grid units 'metres'" in d.msg:
+        inc warned
     doAssert warned == 1, $g.log
 
   block a_range_that_stops_inside_a_station:
@@ -1999,17 +2530,28 @@ proc main*() =
     # three whole stations, channels 1..12, and nothing after; the file is
     # warned about.
     var m = SurveyGeometry(multiComponent: true)
-    m.addSps(parseSps([H00,
-      x21("T1", 7, "1.00", "1.00", '1', 1, 10, '4', "100.00", "101.00", "103.00", '1')].join("\n")))
+    m.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 7, "1.00", "1.00", '1', 1, 10, '4', "100.00", "101.00", "103.00", '1'
+          ),
+        ].join("\n")
+      )
+    )
     var warned = 0
     for d in m.log:
-      if d.severity == sevWarning and "not the first of a station" in d.msg: inc warned
+      if d.severity == sevWarning and "not the first of a station" in d.msg:
+        inc warned
     doAssert warned == 1, $m.log
     doAssert m.expectedChannels(7) == 12
     var listed: seq[int64]
-    for (c, rel) in m.relations(7): listed.add c
+    for (c, rel) in m.relations(7):
+      listed.add c
     var whole: seq[int64]
-    for c in 1'i64 .. 12'i64: whole.add c
+    for c in 1'i64 .. 12'i64:
+      whole.add c
     doAssert listed == whole
     doAssert m.relation(7, 12).get.receiver == stationKey(100, 103, 1)
     doAssert m.relation(7, 13).isNone
@@ -2020,10 +2562,19 @@ proc main*() =
     doAssert runs == 1
     # Single-component: the stations at channels 1, 5 and 9 only.
     var s: SurveyGeometry
-    s.addSps(parseSps([H00,
-      x21("T1", 7, "1.00", "1.00", '1', 1, 10, '4', "100.00", "101.00", "103.00", '1')].join("\n")))
+    s.addSps(
+      parseSps(
+        [
+          H00,
+          x21(
+            "T1", 7, "1.00", "1.00", '1', 1, 10, '4', "100.00", "101.00", "103.00", '1'
+          ),
+        ].join("\n")
+      )
+    )
     listed.setLen 0
-    for (c, rel) in s.relations(7): listed.add c
+    for (c, rel) in s.relations(7):
+      listed.add c
     doAssert listed == @[1'i64, 5, 9] and s.expectedChannels(7) == 3
 
   block a_record_of_thousands_of_rows:
@@ -2038,7 +2589,8 @@ proc main*() =
       f.relations.add x
     var g: SurveyGeometry
     g.addSps(f)
-    doAssert g.log.len == 0 and g.relationCount == 20_000 and g.expectedChannels(1) == 20_000
+    doAssert g.log.len == 0 and g.relationCount == 20_000 and
+      g.expectedChannels(1) == 20_000
     var n = 0
     for (c, rel) in g.relations(1):
       inc n
@@ -2072,11 +2624,14 @@ proc main*() =
           if line.len >= MaxLineBytes:
             result.add (line, int64(start), false, false, true)
             (line, start) = ("", i)
-      if line.len > 0: result.add (line, int64(start), false, false, false)
+      if line.len > 0:
+        result.add (line, int64(start), false, false, false)
+
     var seed = 99'u32
     proc next(n: int): int =
       seed = seed * 1664525'u32 + 1013904223'u32
       int(seed shr 8) mod n
+
     for trial in 0 ..< 6:
       var s = newStringOfCap(3 shl 20)
       # Lines of a card or so, some empty, a few past the cut; every
@@ -2084,29 +2639,45 @@ proc main*() =
       # chunk boundary falls on other bytes (and terminators) each time.
       s.add repeat('p', trial)
       while s.len < (2 shl 20) + 300_000:
-        let n = case next(40)
-          of 0: 0
-          of 1: MaxLineBytes + next(3) - 1
-          of 2: 2 * MaxLineBytes + 17
-          else: 60 + next(40)
-        for _ in 0 ..< n: s.add char(ord('a') + next(26))
+        let n =
+          case next(40)
+          of 0:
+            0
+          of 1:
+            MaxLineBytes + next(3) - 1
+          of 2:
+            2 * MaxLineBytes + 17
+          else:
+            60 + next(40)
+        for _ in 0 ..< n:
+          s.add char(ord('a') + next(26))
         case next(4)
-        of 0: s.add "\r\n"
-        of 1: s.add "\r"
-        else: s.add "\n"
-      if trial mod 2 == 0: s.add "last line without an end"
-      if trial == 3: s.add "\r" # a CR as the very last byte
+        of 0:
+          s.add "\r\n"
+        of 1:
+          s.add "\r"
+        else:
+          s.add "\n"
+      if trial mod 2 == 0:
+        s.add "last line without an end"
+      if trial == 3:
+        s.add "\r"
+        # a CR as the very last byte
       let want = reference(s)
       var got: seq[Line]
       var lineNo = 0 # the pieces of a cut line are one line (18.4)
       for r in textRecords(newStringStream(s), tlLines):
         doAssert r.index == lineNo
-        if not r.cut: inc lineNo
+        if not r.cut:
+          inc lineNo
         got.add (r.text, r.offset, r.crlf, r.terminated, r.cut)
-      doAssert got.len == want.len, $trial & ": " & $got.len & " lines, not " & $want.len
-      for i in 0 ..< want.len: doAssert got[i] == want[i], $trial & " line " & $i
+      doAssert got.len == want.len,
+        $trial & ": " & $got.len & " lines, not " & $want.len
+      for i in 0 ..< want.len:
+        doAssert got[i] == want[i], $trial & " line " & $i
     var none = 0
-    for r in textRecords(newStringStream(""), tlLines): inc none
+    for r in textRecords(newStringStream(""), tlLines):
+      inc none
     for r in textRecords(newStringStream("\n"), tlLines):
       doAssert r.text.len == 0 and r.terminated
       inc none
@@ -2146,4 +2717,5 @@ proc main*() =
     doAssert g.log.len == 0
     removeDir(dir)
 
-when isMainModule: main()
+when isMainModule:
+  main()

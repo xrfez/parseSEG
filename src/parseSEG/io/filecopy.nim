@@ -4,18 +4,24 @@ import std/options
 import ../common/[diagnostics, errors, progress]
 import ../private/progressticker
 import ../segd/[headers, samples as segdsamples, reader as segdreader]
-import ../segy/[binheader, exttext, textheader, traceheader, samples as segysamples,
-  reader as segyreader]
+import
+  ../segy/[
+    binheader,
+    exttext,
+    textheader,
+    traceheader,
+    samples as segysamples,
+    reader as segyreader,
+  ]
 import ./[memsource, records]
 
-type
-  FileCopy = object
-    src: MemFileSource
-    sink: RecordSink
-    buf: seq[byte]
-    pos: int64
-    ticker: ProgressTicker
-    writingToSink: bool
+type FileCopy = object
+  src: MemFileSource
+  sink: RecordSink
+  buf: seq[byte]
+  pos: int64
+  ticker: ProgressTicker
+  writingToSink: bool
 
 template writeToSink(c: var FileCopy, body: untyped) =
   # Keep the flag set during unwinding so the copy can rethrow a sink failure.
@@ -27,12 +33,15 @@ template copyWithDiagnostics(c: FileCopy, readerLog, body: untyped) =
   try:
     body
   except SegCancelledError, SegError:
-    if c.writingToSink: raise
+    if c.writingToSink:
+      raise
     result = readerLog
     let e = (ref CatchableError)(getCurrentException())
     let loc = Location(file: c.src.name)
     if e of SegCancelledError:
-      result.report(sevFatal, dcCancelled, "cancelled by the progress callback", c.pos, loc)
+      result.report(
+        sevFatal, dcCancelled, "cancelled by the progress callback", c.pos, loc
+      )
     else:
       result.recordException(loc, e, fatal = true)
     return
@@ -40,10 +49,14 @@ template copyWithDiagnostics(c: FileCopy, readerLog, body: untyped) =
 
 proc copyBlock(c: var FileCopy, at, n: int64) =
   if at != c.pos:
-    raiseUnlocatable(dcTapeLayout, "bytes between tape blocks have no matching block", c.pos)
+    raiseUnlocatable(
+      dcTapeLayout, "bytes between tape blocks have no matching block", c.pos
+    )
   when sizeof(int) < sizeof(int64):
     if n > int64(high(int)):
-      raiseUnlocatable(dcTapeLayout, "tape block exceeds the addressable buffer size", at)
+      raiseUnlocatable(
+        dcTapeLayout, "tape block exceeds the addressable buffer size", at
+      )
   # Borrow the reader's source without disturbing its cursor or its read-ahead.
   let offset = c.src.offset
   let dataOffset = c.src.dataOffset
@@ -67,20 +80,31 @@ proc copyLabel(c: var FileCopy, n: int, includeLabel: bool) =
       c.pos = n
 
 proc checkProgress(c: var FileCopy) =
-  if not c.ticker.tick(c.pos): raiseCancelled()
+  if not c.ticker.tick(c.pos):
+    raiseCancelled()
 
 proc finish(c: var FileCopy) =
   if c.pos != c.src.size:
-    raiseUnlocatable(dcTapeLayout, "bytes after the last tape block have no matching block", c.pos)
-  if not c.ticker.finish(): raiseCancelled()
+    raiseUnlocatable(
+      dcTapeLayout, "bytes after the last tape block have no matching block", c.pos
+    )
+  if not c.ticker.finish():
+    raiseCancelled()
 
 proc requireComplete(r: SegdRecord) =
   if r.incomplete:
-    raiseUnlocatable(dcTapeLayout, "a SEG-D header or trailer exceeds the reader's size limit",
-      r.offset)
+    raiseUnlocatable(
+      dcTapeLayout, "a SEG-D header or trailer exceeds the reader's size limit",
+      r.offset,
+    )
 
-proc copySegd*(srcPath: string, sink: RecordSink, tapeMarkPerRecord = true,
-    includeLabel = true, progress: Progress = nil): DiagLog =
+proc copySegd*(
+    srcPath: string,
+    sink: RecordSink,
+    tapeMarkPerRecord = true,
+    includeLabel = true,
+    progress: Progress = nil,
+): DiagLog =
   ## Writes each demultiplexed SEG-D shot's headers, individual traces and
   ## trailer as separate blocks. Writes a mark after each shot or, with
   ## `tapeMarkPerRecord = false`, one after the file. The storage unit label
@@ -93,13 +117,16 @@ proc copySegd*(srcPath: string, sink: RecordSink, tapeMarkPerRecord = true,
   ## requested during a shot takes effect after that shot and its per-shot mark.
   ## Sink exceptions propagate unchanged. The caller owns the sink and its end marks.
   let src = openMemFileSource(srcPath, chunk = high(int))
-  defer: src.close()
+  defer:
+    src.close()
   var c = FileCopy(src: src, sink: sink, ticker: initProgressTicker(progress, src.size))
   var r = openSegd(src, headersOnly = true)
   var t: SegdTrace
   c.copyWithDiagnostics(r.log):
     if r.label.isSome and r.label.get.isFixedRecord:
-      raiseUnlocatable(dcTapeLayout, "a FIXREC SEG-D file cannot be copied as variable blocks", 0)
+      raiseUnlocatable(
+        dcTapeLayout, "a FIXREC SEG-D file cannot be copied as variable blocks", 0
+      )
     var more = r.nextRecord()
     if more:
       c.checkProgress()
@@ -109,27 +136,36 @@ proc copySegd*(srcPath: string, sink: RecordSink, tapeMarkPerRecord = true,
     while more:
       c.checkProgress()
       if r.record.multiplexed:
-        raiseUnlocatable(dcTapeLayout, "a multiplexed SEG-D record has no individual trace blocks",
-          r.record.offset)
+        raiseUnlocatable(
+          dcTapeLayout, "a multiplexed SEG-D record has no individual trace blocks",
+          r.record.offset,
+        )
       r.record.requireComplete()
       c.copyBlock(r.record.offset, r.record.headerBytes)
       var cancelled = false
       while r.readTrace(t):
-        let n = SegdTraceHeaderSize + SegdBlockSize * int64(t.header.traceHeaderExtensions) +
+        let n =
+          SegdTraceHeaderSize + SegdBlockSize * int64(t.header.traceHeaderExtensions) +
           dataBytes(r.record.format.get, t.numSamples)
         c.copyBlock(t.offset, n)
         if not cancelled:
           cancelled = not c.ticker.tick(c.pos)
-      if r.log.isFatal: break
+      if r.log.isFatal:
+        break
       r.record.requireComplete()
-      let trailer = case r.record.layout
-        of slRev2: int64(r.record.trailer.len) * SegdBlockSize
-        of slRev3: int64(r.record.trailerRev3.len)
-      if trailer > 0: c.copyBlock(c.pos, trailer)
+      let trailer =
+        case r.record.layout
+        of slRev2:
+          int64(r.record.trailer.len) * SegdBlockSize
+        of slRev3:
+          int64(r.record.trailerRev3.len)
+      if trailer > 0:
+        c.copyBlock(c.pos, trailer)
       if tapeMarkPerRecord:
         c.writeToSink:
           sink.writeTapeMark()
-      if cancelled: raiseCancelled()
+      if cancelled:
+        raiseCancelled()
       more = r.nextRecord()
     if not r.log.isFatal:
       c.finish()
@@ -137,8 +173,9 @@ proc copySegd*(srcPath: string, sink: RecordSink, tapeMarkPerRecord = true,
         c.writeToSink:
           sink.writeTapeMark()
 
-proc copySegy*(srcPath: string, sink: RecordSink, includeLabel = true,
-    progress: Progress = nil): DiagLog =
+proc copySegy*(
+    srcPath: string, sink: RecordSink, includeLabel = true, progress: Progress = nil
+): DiagLog =
   ## Copies SEG-Y to blocks: optional tape label, text header, binary header,
   ## extended text records, individual traces and trailer records. Emits one
   ## file mark after success. Each trace block is the size of the trace,
@@ -148,7 +185,8 @@ proc copySegy*(srcPath: string, sink: RecordSink, includeLabel = true,
   ## complete unless the header declares the count. Sink exceptions propagate
   ## unchanged. The caller owns the sink and its end-of-data marks.
   let src = openMemFileSource(srcPath, chunk = high(int))
-  defer: src.close()
+  defer:
+    src.close()
   var c = FileCopy(src: src, sink: sink, ticker: initProgressTicker(progress, src.size))
   var r = openSegy(src, maxRetained = MaxLayoutBytes, headersOnly = true)
   var t: SegyTrace
@@ -158,7 +196,7 @@ proc copySegy*(srcPath: string, sink: RecordSink, includeLabel = true,
       c.copyLabel(r.file.tapeLabel.len, includeLabel)
       c.copyBlock(c.pos, TextHeaderSize)
       c.copyBlock(c.pos, BinaryHeaderSize)
-      for _ in 0..<r.file.extended.recordCount:
+      for _ in 0 ..< r.file.extended.recordCount:
         c.checkProgress()
         c.copyBlock(c.pos, TextHeaderSize)
       let width = sampleSize(r.file.format.get)
@@ -167,11 +205,14 @@ proc copySegy*(srcPath: string, sink: RecordSink, includeLabel = true,
         let headers = int64(1 + ord(t.hasExt1)) * TraceHeaderSize + t.proprietary.len
         c.copyBlock(t.offset, headers + int64(t.numSamples) * width)
       if not r.log.isFatal:
-        if r.file.revision.major >= 2 and
-            (r.file.binary.numTraces > uint64(r.tracesRead) or
-             r.file.binary.numTrailerRecords > r.file.trailer.recordCount):
-          raiseTruncated("SEG-Y file ends before its declared trace or trailer count", c.pos)
-        for _ in 0..<r.file.trailer.recordCount:
+        if r.file.revision.major >= 2 and (
+          r.file.binary.numTraces > uint64(r.tracesRead) or
+          r.file.binary.numTrailerRecords > r.file.trailer.recordCount
+        ):
+          raiseTruncated(
+            "SEG-Y file ends before its declared trace or trailer count", c.pos
+          )
+        for _ in 0 ..< r.file.trailer.recordCount:
           c.checkProgress()
           c.copyBlock(c.pos, TextHeaderSize)
         c.finish()

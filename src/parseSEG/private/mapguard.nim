@@ -85,22 +85,23 @@ type
   MapRelease* = enum
     ## How a map is released once `unguard` let go of it.
     mrUnmap ## unmap it (and close its file)
-    mrFree  ## its range is the guard's own memory (`vsZeroed`): free that, close the file
+    mrFree ## its range is the guard's own memory (`vsZeroed`): free that, close the file
     mrLeave ## leave the range and the file as they are, for good
 
   StopState = object
-    owners: Atomic[int]     # registrations, including those held by old pins
-    cut: Atomic[int64]      # bytes still in the file; high(int64) until a cut is seen
+    owners: Atomic[int] # registrations, including those held by old pins
+    cut: Atomic[int64] # bytes still in the file; high(int64) until a cut is seen
     shortened: Atomic[bool] # a shorter file was seen, even if a read also failed
-    failed: Atomic[bool]    # a mapped or positional read failed
-    status: Atomic[uint32]  # Windows: the NTSTATUS of the last failed mapped read; 0 until one
+    failed: Atomic[bool] # a mapped or positional read failed
+    status: Atomic[uint32]
+      # Windows: the NTSTATUS of the last failed mapped read; 0 until one
 
   GuardSlot = object
-    used: bool               # taken; read and changed under `guardLock`
-    span: uint               # bytes of the map, rounded up to whole pages
-    fd: MapFile              # the mapped file, for its size
-    writable: bool           # the map is writable: the zero pages are too
-    stop: ptr StopState      # retained before publication, until all handlers leave
+    used: bool # taken; read and changed under `guardLock`
+    span: uint # bytes of the map, rounded up to whole pages
+    fd: MapFile # the mapped file, for its size
+    writable: bool # the map is writable: the zero pages are too
+    stop: ptr StopState # retained before publication, until all handlers leave
     state: Atomic[ViewState] # what the range holds; set by a handler inside the slot
     base: Atomic[uint]
       # the map's address, a generation in its low (page offset) bits; 0
@@ -115,15 +116,14 @@ type
 
 const SlotsPerBlock = 64
 
-type
-  SlotBlock = object
-    slots: array[SlotsPerBlock, GuardSlot]
-    next: Atomic[ptr SlotBlock] # blocks are added at the end and never freed
+type SlotBlock = object
+  slots: array[SlotsPerBlock, GuardSlot]
+  next: Atomic[ptr SlotBlock] # blocks are added at the end and never freed
 
 when mapsTracked:
   var
-    guardLock: Lock       # guards `used`, adding blocks and the installation
-    installed: bool       # under `guardLock`
+    guardLock: Lock # guards `used`, adding blocks and the installation
+    installed: bool # under `guardLock`
     firstBlock: SlotBlock # the handler walks the blocks from here
     pageMask: uint
 
@@ -133,8 +133,9 @@ when mapsTracked:
     type SystemInfo {.importc: "SYSTEM_INFO", header: "<windows.h>".} = object
       dwPageSize: uint32
 
-    proc getSystemInfo(info: ptr SystemInfo) {.stdcall, importc: "GetSystemInfo",
-      header: "<windows.h>".}
+    proc getSystemInfo(
+      info: ptr SystemInfo
+    ) {.stdcall, importc: "GetSystemInfo", header: "<windows.h>".}
 
   proc pageSize(): uint =
     when defined(windows):
@@ -156,28 +157,31 @@ when mapsGuarded:
   when defined(parseSegGuardTestHook):
     # Tests: the handler waits here, counted into its slot, while a flag is
     # set (`tests/tguardslot`, `tests/twinguardslot`).
-    {.emit: """
+    {.
+      emit: """
 int parsesegHoldHandler = 0, parsesegInHandler = 0;
 static void parsesegGuardHook(void) {
   __atomic_store_n(&parsesegInHandler, 1, __ATOMIC_SEQ_CST);
   while (__atomic_load_n(&parsesegHoldHandler, __ATOMIC_SEQ_CST)) {}
 }
-""".}
+"""
+    .}
     proc parsesegGuardHook() {.importc, nodecl.}
 
 when mapsGuarded and defined(posix):
   var previous: Sigaction # the SIGBUS action before ours
   var errnoVar {.importc: "errno", header: "<errno.h>".}: cint
   proc c_raise(sig: cint): cint {.importc: "raise", header: "<signal.h>".}
-  proc c_sigaction(sig: cint, act, old: ptr Sigaction): cint {.
-    importc: "sigaction", header: "<signal.h>".}
+  proc c_sigaction(
+    sig: cint, act, old: ptr Sigaction
+  ): cint {.importc: "sigaction", header: "<signal.h>".}
     # `std/posix` has no form that only reads the action (`act` nil).
+
   when defined(linux):
     var busAdrErr {.importc: "BUS_ADRERR", header: "<signal.h>".}: cint
       # The code of a fault on a page the file no longer backs (or cannot be read).
 
 when mapsTracked:
-
   # The handler's atomics are the C compiler's builtins (POSIX: gcc or clang),
   # on the same words as the `Atomic` fields: `std/atomics`' procs are Nim
   # procs, which push a stack frame in a debug build.
@@ -186,23 +190,42 @@ when mapsTracked:
     atomicAcquire {.importc: "__ATOMIC_ACQUIRE", nodecl.}: cint
     atomicSeqCst {.importc: "__ATOMIC_SEQ_CST", nodecl.}: cint
   proc atomicLoad(p: ptr uint, order: cint): uint {.importc: "__atomic_load_n", nodecl.}
-  proc atomicLoad(p: ptr int64, order: cint): int64 {.importc: "__atomic_load_n", nodecl.}
-  proc atomicCas(p, expected: ptr int64, desired: int64, weak: bool,
-    success, failure: cint): bool {.importc: "__atomic_compare_exchange_n", nodecl.}
-  proc atomicStore(p: ptr bool, value: bool, order: cint) {.importc: "__atomic_store_n", nodecl.}
-  proc atomicAdd(p: ptr int32, v: int32, order: cint): int32 {.importc: "__atomic_add_fetch",
-    nodecl.}
-  proc atomicLoad(p: ptr ViewState, order: cint): ViewState {.importc: "__atomic_load_n",
-    nodecl.}
-  proc atomicStore(p: ptr ViewState, value: ViewState, order: cint) {.
-    importc: "__atomic_store_n", nodecl.}
-  proc atomicStore(p: ptr uint32, value: uint32, order: cint) {.importc: "__atomic_store_n",
-    nodecl.}
-  proc atomicCas(p, expected: ptr ViewState, desired: ViewState, weak: bool,
-    success, failure: cint): bool {.importc: "__atomic_compare_exchange_n", nodecl.}
+  proc atomicLoad(
+    p: ptr int64, order: cint
+  ): int64 {.importc: "__atomic_load_n", nodecl.}
+
+  proc atomicCas(
+    p, expected: ptr int64, desired: int64, weak: bool, success, failure: cint
+  ): bool {.importc: "__atomic_compare_exchange_n", nodecl.}
+
+  proc atomicStore(
+    p: ptr bool, value: bool, order: cint
+  ) {.importc: "__atomic_store_n", nodecl.}
+
+  proc atomicAdd(
+    p: ptr int32, v: int32, order: cint
+  ): int32 {.importc: "__atomic_add_fetch", nodecl.}
+
+  proc atomicLoad(
+    p: ptr ViewState, order: cint
+  ): ViewState {.importc: "__atomic_load_n", nodecl.}
+
+  proc atomicStore(
+    p: ptr ViewState, value: ViewState, order: cint
+  ) {.importc: "__atomic_store_n", nodecl.}
+
+  proc atomicStore(
+    p: ptr uint32, value: uint32, order: cint
+  ) {.importc: "__atomic_store_n", nodecl.}
+
+  proc atomicCas(
+    p, expected: ptr ViewState, desired: ViewState, weak: bool, success, failure: cint
+  ): bool {.importc: "__atomic_compare_exchange_n", nodecl.}
+
   static:
     doAssert sizeof(Atomic[uint]) == sizeof(uint) and sizeof(Atomic[int64]) == 8 and
-      sizeof(Atomic[ptr SlotBlock]) == sizeof(uint) and sizeof(Atomic[bool]) == sizeof(bool)
+      sizeof(Atomic[ptr SlotBlock]) == sizeof(uint) and
+      sizeof(Atomic[bool]) == sizeof(bool)
     doAssert sizeof(Atomic[ViewState]) == sizeof(ViewState) and
       sizeof(Atomic[uint32]) == sizeof(uint32)
 
@@ -211,7 +234,8 @@ when mapsTracked:
   proc lowerCut(s: ptr GuardSlot, cut: int64) {.inline, raises: [].} =
     let p = cast[ptr int64](addr s.stop.cut)
     var cur = atomicLoad(p, atomicRelaxed)
-    while cut < cur and not atomicCas(p, addr cur, cut, true, atomicSeqCst, atomicRelaxed):
+    while cut < cur and
+        not atomicCas(p, addr cur, cut, true, atomicSeqCst, atomicRelaxed):
       discard
 
   proc countIn(s: ptr GuardSlot, raw: uint): bool {.inline, raises: [].} =
@@ -222,7 +246,8 @@ when mapsTracked:
     let busy = cast[ptr int32](addr s.busy)
     discard atomicAdd(busy, 1, atomicSeqCst)
     result = atomicLoad(cast[ptr uint](addr s.base), atomicSeqCst) == raw
-    if not result: discard atomicAdd(busy, -1, atomicSeqCst)
+    if not result:
+      discard atomicAdd(busy, -1, atomicSeqCst)
 
   proc countOut(s: ptr GuardSlot) {.inline, raises: [].} =
     discard atomicAdd(cast[ptr int32](addr s.busy), -1, atomicSeqCst)
@@ -255,8 +280,10 @@ when mapsGuarded and defined(posix):
     # The fault is not ours: what the action before ours would have done.
     # A C signal handler raises no Nim exception (Nim's own ends the process).
     type
-      InfoHandler = proc (sig: cint, info: ptr SigInfo, ctx: pointer) {.noconv, raises: [].}
-      PlainHandler = proc (sig: cint) {.noconv, raises: [].}
+      InfoHandler =
+        proc(sig: cint, info: ptr SigInfo, ctx: pointer) {.noconv, raises: [].}
+      PlainHandler = proc(sig: cint) {.noconv, raises: [].}
+
     if (previous.sa_flags and SA_SIGINFO) != 0:
       # `sa_sigaction` is a template on Linux (a union member in C).
       let h = cast[InfoHandler](previous.sa_sigaction)
@@ -280,8 +307,10 @@ when mapsGuarded and defined(posix):
     # A fault of this thread's access, whose `si_addr` is the address: not a
     # `SIGBUS` a program sent (`kill`, `sigqueue`, `raise`), whose `si_addr`
     # is other data (Linux: the sender's pid and uid) and may lie in a map.
-    when defined(linux): info.si_code == busAdrErr
-    else: info.si_code < 0x10000 # BSD and macOS: `SI_USER` and the like are 0x1000x
+    when defined(linux):
+      info.si_code == busAdrErr
+    else:
+      info.si_code < 0x10000 # BSD and macOS: `SI_USER` and the like are 0x1000x
 
   proc onBus(sig: cint, info: ptr SigInfo, ctx: pointer) {.noconv, raises: [].} =
     let saved = errnoVar
@@ -297,7 +326,8 @@ when mapsGuarded and defined(posix):
             if not s.countIn(raw):
               b = nil
               break
-            when defined(parseSegGuardTestHook): parsesegGuardHook()
+            when defined(parseSegGuardTestHook):
+              parsesegGuardHook()
             let page = (a - base) and not pageMask
             var cut = int64(page)
             var st: Stat
@@ -309,16 +339,29 @@ when mapsGuarded and defined(posix):
               # not read it, an I/O error (a network share gone, a disk).
               atomicStore(cast[ptr bool](addr s.stop.failed), true, atomicSeqCst)
             s.lowerCut(cut)
-            let prot = if s.writable: PROT_READ or PROT_WRITE else: PROT_READ
-            let mapped = mmap(cast[pointer](base + page), int(s.span - page), prot,
-              MAP_PRIVATE or MAP_ANONYMOUS or MAP_FIXED, -1, 0) != MAP_FAILED
+            let prot =
+              if s.writable:
+                PROT_READ or PROT_WRITE
+              else:
+                PROT_READ
+            let mapped =
+              mmap(
+                cast[pointer](base + page),
+                int(s.span - page),
+                prot,
+                MAP_PRIVATE or MAP_ANONYMOUS or MAP_FIXED,
+                -1,
+                0,
+              ) != MAP_FAILED
             s.countOut()
             if mapped:
               errnoVar = saved
               return # the faulting access runs again, over zeros
             b = nil # could not map: the fault ends the process as before
             break
-        if b != nil: b = cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
+        if b != nil:
+          b =
+            cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
     errnoVar = saved
     chain(sig, info, ctx)
 
@@ -327,12 +370,14 @@ when mapsGuarded and defined(posix):
   proc install() =
     # Under `guardLock`. The previous action is read first, so it is in
     # place before the handler can run.
-    if c_sigaction(SIGBUS, nil, addr previous) != 0: raiseOSError(osLastError(), "sigaction")
+    if c_sigaction(SIGBUS, nil, addr previous) != 0:
+      raiseOSError(osLastError(), "sigaction")
     var act: Sigaction
     act.sa_sigaction = onBus
     act.sa_flags = SA_SIGINFO or SA_ONSTACK
     discard sigemptyset(act.sa_mask)
-    if c_sigaction(SIGBUS, addr act, nil) != 0: raiseOSError(osLastError(), "sigaction")
+    if c_sigaction(SIGBUS, addr act, nil) != 0:
+      raiseOSError(osLastError(), "sigaction")
     installed = true
 
 elif mapsGuarded and defined(windows):
@@ -345,15 +390,15 @@ elif mapsGuarded and defined(windows):
     ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>".} = object
       ExceptionRecord: ptr ExceptionRecordObj
 
-    VectoredHandler = proc (info: ptr ExceptionPointers): clong {.stdcall, raises: [].}
+    VectoredHandler = proc(info: ptr ExceptionPointers): clong {.stdcall, raises: [].}
 
   const
     StatusAccessViolation = 0xC0000005'u32
     StatusInPageError = 0xC0000006'u32
     ContinueExecution = clong(-1)
     ContinueSearch = clong(0)
-    WriteFault = 1'u          # `ExceptionInformation[0]` of a write
-    ExecuteFault = 8'u        # `ExceptionInformation[0]` of a data execution prevention fault
+    WriteFault = 1'u # `ExceptionInformation[0]` of a write
+    ExecuteFault = 8'u # `ExceptionInformation[0]` of a data execution prevention fault
     MemCommit = 0x1000'u32
     MemReserve = 0x2000'u32
     PageNoAccess = 0x01'u32
@@ -364,17 +409,27 @@ elif mapsGuarded and defined(windows):
       # Tests: an access violation in a live view is taken as a failed read
       # (a page the test set `PAGE_NOACCESS`), as wine cannot give an in-page error.
 
-  proc addVectoredExceptionHandler(first: uint32, handler: VectoredHandler): pointer {.
-    stdcall, importc: "AddVectoredExceptionHandler", header: "<windows.h>".}
-  proc unmapView(a: pointer): int32 {.stdcall, importc: "UnmapViewOfFile",
-    header: "<windows.h>".}
-  proc virtualAlloc(a: pointer, size: csize_t, kind, protect: uint32): pointer {.stdcall,
-    importc: "VirtualAlloc", header: "<windows.h>".}
-  proc switchToThread(): int32 {.stdcall, importc: "SwitchToThread", header: "<windows.h>".}
+  proc addVectoredExceptionHandler(
+    first: uint32, handler: VectoredHandler
+  ): pointer {.stdcall, importc: "AddVectoredExceptionHandler", header: "<windows.h>".}
+
+  proc unmapView(
+    a: pointer
+  ): int32 {.stdcall, importc: "UnmapViewOfFile", header: "<windows.h>".}
+
+  proc virtualAlloc(
+    a: pointer, size: csize_t, kind, protect: uint32
+  ): pointer {.stdcall, importc: "VirtualAlloc", header: "<windows.h>".}
+
+  proc switchToThread(): int32 {.
+    stdcall, importc: "SwitchToThread", header: "<windows.h>"
+  .}
 
   {.push stackTrace: off, lineTrace: off, checks: off.}
 
-  proc replaceView(s: ptr GuardSlot, base: uint, status: uint32) {.inline, raises: [].} =
+  proc replaceView(
+      s: ptr GuardSlot, base: uint, status: uint32
+  ) {.inline, raises: [].} =
     # The handler that moved the slot from `vsLive` to `vsReplacing`: the
     # stop first (a reader that meets the zeros finds it), then the view
     # unmapped and its range reserved, which no other allocation may take
@@ -383,18 +438,21 @@ elif mapsGuarded and defined(windows):
     atomicStore(cast[ptr bool](addr s.stop.failed), true, atomicSeqCst)
     s.lowerCut(0)
     let at = cast[pointer](base)
-    let kept = unmapView(at) != 0 and
+    let kept =
+      unmapView(at) != 0 and
       virtualAlloc(at, csize_t(s.span), MemReserve, PageNoAccess) == at
-    atomicStore(cast[ptr ViewState](addr s.state), if kept: vsZeroed else: vsLost,
-      atomicSeqCst)
+    atomicStore(
+      cast[ptr ViewState](addr s.state), if kept: vsZeroed else: vsLost, atomicSeqCst
+    )
 
   proc commitAt(s: ptr GuardSlot, base, a: uint): bool {.inline, raises: [].} =
     # The 64 KiB around `a` in a range the handler reserved, committed: it
     # reads zeros (a commit of pages committed already changes nothing).
     let at = (a - base) and not (CommitBytes - 1)
     let prot = if s.writable: PageReadWrite else: PageReadOnly
-    virtualAlloc(cast[pointer](base + at), csize_t(min(CommitBytes, s.span - at)), MemCommit,
-      prot) != nil
+    virtualAlloc(
+      cast[pointer](base + at), csize_t(min(CommitBytes, s.span - at)), MemCommit, prot
+    ) != nil
 
   proc onException(info: ptr ExceptionPointers): clong {.stdcall, raises: [].} =
     # An in-page error in a live view replaces the view (`replaceView`); an
@@ -417,14 +475,21 @@ elif mapsGuarded and defined(windows):
           let base = raw and not pageMask
           if raw != 0 and a >= base and a - base < s.span:
             if s.countIn(raw):
-              when defined(parseSegGuardTestHook): parsesegGuardHook()
+              when defined(parseSegGuardTestHook):
+                parsesegGuardHook()
               let state = cast[ptr ViewState](addr s.state)
               var now = atomicLoad(state, atomicSeqCst)
-              if now == vsLive and
-                  (code == StatusInPageError or AccessFaultFails):
-                if atomicCas(state, addr now, vsReplacing, false, atomicSeqCst, atomicSeqCst):
-                  s.replaceView(base, if r.NumberParameters >= 3:
-                    uint32(r.ExceptionInformation[2]) else: code)
+              if now == vsLive and (code == StatusInPageError or AccessFaultFails):
+                if atomicCas(
+                  state, addr now, vsReplacing, false, atomicSeqCst, atomicSeqCst
+                ):
+                  s.replaceView(
+                    base,
+                    if r.NumberParameters >= 3:
+                      uint32(r.ExceptionInformation[2])
+                    else:
+                      code,
+                  )
                 now = atomicLoad(state, atomicSeqCst)
               while now == vsReplacing: # another handler is replacing the view
                 discard switchToThread()
@@ -437,7 +502,9 @@ elif mapsGuarded and defined(windows):
               s.countOut()
             b = nil # the address lies in one slot at most
             break
-        if b != nil: b = cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
+        if b != nil:
+          b =
+            cast[ptr SlotBlock](atomicLoad(cast[ptr uint](addr b.next), atomicAcquire))
 
   {.pop.}
 
@@ -460,8 +527,9 @@ proc dropStop(g: MapGuard) {.raises: [].} =
   if g.stop.owners.fetchSub(1, moAcquireRelease) == 1:
     freeShared(g.stop)
 
-proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
-    previous: MapGuard = nil): MapGuard =
+proc guardMap*(
+    mem: pointer, len: int, fd: MapFile, writable: bool, previous: MapGuard = nil
+): MapGuard =
   ## Registers the map `mem[0 ..< len]` of the open file `fd`, which stays
   ## open until `unguard`. nil where maps are not tracked, or for an empty
   ## map. The registration shares the stop state (the cut and both bits) of
@@ -471,12 +539,15 @@ proc guardMap*(mem: pointer, len: int, fd: MapFile, writable: bool,
   ## gets its slot (its cut, its file, its `vsLive` state) but no handler:
   ## a fault in it ends the program.
   when mapsTracked:
-    if mem == nil or len <= 0: return nil
+    if mem == nil or len <= 0:
+      return nil
     acquire(guardLock)
     try:
-      if pageMask == 0: pageMask = pageSize() - 1
+      if pageMask == 0:
+        pageMask = pageSize() - 1
       when mapsGuarded:
-        if not installed: install()
+        if not installed:
+          install()
       var b = addr firstBlock
       while result == nil:
         for i in 0 ..< SlotsPerBlock:
@@ -512,7 +583,8 @@ func release(state: ViewState): MapRelease =
   case state
   of vsLive: mrUnmap
   of vsZeroed: mrFree
-  of vsReplacing, vsLost: mrLeave # not ours to release
+  of vsReplacing, vsLost: mrLeave
+    # not ours to release
 
 proc unguard*(g: MapGuard): MapRelease =
   ## Unregisters a map, before it is released (nil: nothing to do, `mrUnmap`),
@@ -526,7 +598,8 @@ proc unguard*(g: MapGuard): MapRelease =
   ## fault in the map after this call ends the process.
   result = mrUnmap
   when mapsTracked:
-    if g == nil: return
+    if g == nil:
+      return
     g.base.store(0, moSequentiallyConsistent)
     when defined(windows):
       let deadline = getMonoTime() + initDuration(milliseconds = UnguardWaitMs)
@@ -534,10 +607,12 @@ proc unguard*(g: MapGuard): MapRelease =
       var waited = 0
     while g.busy.load(moSequentiallyConsistent) != 0:
       when defined(windows):
-        if getMonoTime() >= deadline: return mrLeave # the slot stays `used`
+        if getMonoTime() >= deadline:
+          return mrLeave # the slot stays `used`
         sleep(1)
       else:
-        if waited >= UnguardWaitMs * 10: return mrLeave # the slot stays `used`
+        if waited >= UnguardWaitMs * 10:
+          return mrLeave # the slot stays `used`
         var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 100_000)
         discard nanosleep(ts, ts)
         inc waited
@@ -553,7 +628,8 @@ proc guardCut*(g: MapGuard): int64 {.inline, raises: [].} =
   ## `high(int64)` until the file is seen cut short. The reads made before
   ## the call come first (a fence), so a read that met zero pages mapped by
   ## another thread's fault sees that thread's cut.
-  if g == nil: return high(int64)
+  if g == nil:
+    return high(int64)
   fence(moAcquire)
   g.stop.cut.load(moAcquire)
 
@@ -563,7 +639,10 @@ proc guardShortened*(g: MapGuard): bool {.inline, raises: [].} =
 
 proc guardReadFailed*(g: MapGuard): bool {.inline, raises: [].} =
   ## A mapped fault or failed positional read was seen during this open.
-  if g == nil: false else: g.stop.failed.load(moAcquire)
+  if g == nil:
+    false
+  else:
+    g.stop.failed.load(moAcquire)
 
 proc viewReplaced*(g: MapGuard): bool {.inline, raises: [].} =
   ## Windows: a failed read replaced the map's view (`vsLive` no more): its
@@ -574,19 +653,26 @@ proc guardStatus*(g: MapGuard): uint32 {.inline, raises: [].} =
   ## Windows: the NTSTATUS of the last failed read that replaced a view of
   ## this open (the in-page error's own status), kept in the stop that every
   ## registration of the open shares; 0 until one, and on POSIX.
-  if g == nil: 0'u32 else: g.stop.status.load(moAcquire)
+  if g == nil:
+    0'u32
+  else:
+    g.stop.status.load(moAcquire)
 
 func statusNote*(g: MapGuard): string =
   ## The stored NTSTATUS for a message that names a failed mapped read:
   ## "" when none is stored (`guardStatus` 0), otherwise ", status 0x" and
   ## eight hex digits.
   let status = g.guardStatus
-  if status == 0: "" else: ", status 0x" & toHex(status.BiggestInt, 8)
+  if status == 0:
+    ""
+  else:
+    ", status 0x" & toHex(status.BiggestInt, 8)
 
 proc noteGuardStatus*(g: MapGuard, status: uint32) {.raises: [].} =
   ## Tests: stores `status` as the NTSTATUS of a failed read (`guardStatus`).
   ## The Windows handler stores the real status itself.
-  if g != nil: g.stop.status.store(status, moRelease)
+  if g != nil:
+    g.stop.status.store(status, moRelease)
 
 proc noteReadFailure*(g: MapGuard) {.inline, raises: [].} =
   ## Records an unmapped read (`pread`) that failed: the failure bit only.
@@ -603,19 +689,23 @@ proc stopCause*(g: MapGuard): StopCause {.inline, raises: [].} =
   ## Why `g`'s reads stop at its cut: a shorter file, named first when a
   ## read also failed (`guardShortened`, then `guardReadFailed`). No system
   ## call: a size check that has not run yet is not seen.
-  if g.guardShortened: scShrink
-  elif g.guardReadFailed: scReadFailed
-  else: scNone
+  if g.guardShortened:
+    scShrink
+  elif g.guardReadFailed:
+    scReadFailed
+  else:
+    scNone
 
 when defined(parseSegCacheZeroHook) or defined(parseSegFlushHook):
   proc noteFailedView*(g: MapGuard) {.raises: [].} =
     ## Tests: a mapped read failed and the bytes are gone (cut 0, the failure
     ## recorded, not a shorter file), as the Windows handler records it.
-    if g == nil: return
+    if g == nil:
+      return
     g.stop.failed.store(true, moRelease)
     var cur = g.stop.cut.load(moRelaxed)
-    while 0 < cur and not g.stop.cut.compareExchangeWeak(cur, 0,
-        moSequentiallyConsistent, moRelaxed):
+    while 0 < cur and
+        not g.stop.cut.compareExchangeWeak(cur, 0, moSequentiallyConsistent, moRelaxed):
       discard
 
 proc lowerGuardCut*(g: MapGuard, size: int64) {.raises: [].} =
@@ -624,7 +714,10 @@ proc lowerGuardCut*(g: MapGuard, size: int64) {.raises: [].} =
     g.stop.shortened.store(true, moRelease)
     var cur = g.stop.cut.load(moRelaxed)
     while size < cur and
-        not g.stop.cut.compareExchangeWeak(cur, size, moSequentiallyConsistent, moRelaxed):
+        not g.stop.cut.compareExchangeWeak(
+          cur, size, moSequentiallyConsistent, moRelaxed
+        )
+    :
       discard
 
 proc newTrackSlot*(previous: MapGuard = nil): MapGuard {.raises: [].} =
@@ -647,8 +740,12 @@ proc guardedFileSize*(g: MapGuard): int64 {.raises: [].} =
   ## device reports 0; that is not a cut), the map is not tracked, and on
   ## Windows (where a mapped file cannot be cut).
   when mapsTracked and defined(posix):
-    if g == nil: return -1
+    if g == nil:
+      return -1
     var st: Stat
-    if regularStat(g.fd, st): int64(st.st_size) else: -1
+    if regularStat(g.fd, st):
+      int64(st.st_size)
+    else:
+      -1
   else:
     -1

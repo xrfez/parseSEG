@@ -92,7 +92,6 @@ from ../private/mapguard import statusNote
 from ../private/textlabel import tapeLabelReadBackFault
 import ../private/sharedfile
 
-
 type
   JournalFile = object
     ## The open journal: closed when it goes, so an editor dropped without
@@ -108,28 +107,30 @@ type
     ## too, the editor refuses every further edit. `beginBatch` shares one
     ## sync among many edits. The stored keys follow the edits, except values
     ## a survey join wrote, which are kept.
-    file: SeismicFile    ## See `file`.
-    log: DiagLog         ## See `log`.
-    journalPath: string  ## See `journalPath`.
+    file: SeismicFile ## See `file`.
+    log: DiagLog ## See `log`.
+    journalPath: string ## See `journalPath`.
     journal: JournalFile ## Unbuffered: entries wait in `unsynced` (see `syncJournal`).
-    unsynced: string     ## Journal lines not yet written and synced.
-    journalDead: bool    ## The journal could not be cut back after a failed write.
-    landed: int          ## Journaled edits written to the file.
+    unsynced: string ## Journal lines not yet written and synced.
+    journalDead: bool ## The journal could not be cut back after a failed write.
+    landed: int ## Journaled edits written to the file.
     unwritten: int
       ## Journaled (synced) edits a write did not bring to the file: an I/O
       ## error, or a write that met the stop and those after it not tried.
-    missWhy: string      ## Why the last unwritten edit did not reach the file.
+    missWhy: string ## Why the last unwritten edit did not reach the file.
     batched: int
       ## Spans ever taken into a batch: a caller tells an edit the editor
       ## took, whose call failed only at the flush it caused, from a refused one.
-    stopLogged: bool     ## `log` says why editing stopped.
-    refusals: int        ## Refused edits; the first `MaxRefusalsLogged` are in `log`.
-    stale: seq[int] ## Traces edited in the batch: their keys are refreshed when it is written.
+    stopLogged: bool ## `log` says why editing stopped.
+    refusals: int ## Refused edits; the first `MaxRefusalsLogged` are in `log`.
+    stale: seq[int]
+      ## Traces edited in the batch: their keys are refreshed when it is written.
     staleRecords: seq[StaleRecord]
       ## SEG-D record headers edited in the batch: the index's copies, and the
       ## keys of the records' traces, are refreshed when it is written.
-    intervalStale: bool ## A batched interval edit: `segyIntervalUs` is refreshed with the keys.
-    batch: bool          ## Inside `beginBatch` / `endBatch`.
+    intervalStale: bool
+      ## A batched interval edit: `segyIntervalUs` is refreshed with the keys.
+    batch: bool ## Inside `beginBatch` / `endBatch`.
     pending: seq[PendingWrite] ## Batched writes, journaled but not yet on the map.
     pendingPages: Table[int64, seq[int32]]
       ## `pending` indices by the 4 KiB pages their bytes touch, so an edit
@@ -145,19 +146,21 @@ type
 
 proc `=destroy`(j: JournalFile) =
   if j.f != nil:
-    try: j.f.close()
-    except CatchableError: discard
+    try:
+      j.f.close()
+    except CatchableError:
+      discard
 
 proc `=copy`(dst: var JournalFile, src: JournalFile) {.error.}
 proc `=dup`(src: JournalFile): JournalFile {.error.}
 
 const
   MaxJournalLine = 1 shl 16 ## Longer journal lines are malformed.
-  MaxRepeats = 5 ## Journal diagnostics of one kind logged per call; the rest are counted.
+  MaxRepeats = 5
+    ## Journal diagnostics of one kind logged per call; the rest are counted.
   MaxRefusalsLogged = 1000
     ## Refused edits an editor logs; the rest are counted (a script retrying
     ## a refused edit per trace would grow the log with the file).
-
 
 # ---------------------------------------------------------------- journal --
 
@@ -178,9 +181,15 @@ proc journalSize(f: File): int64 =
   # The journal's size on disk; -1 if it cannot be told.
   when defined(posix):
     var st: Stat
-    if fstat(getFileHandle(f), st) != 0: -1'i64 else: int64(st.st_size)
+    if fstat(getFileHandle(f), st) != 0:
+      -1'i64
+    else:
+      int64(st.st_size)
   else:
-    try: f.getFileSize except IOError: -1'i64
+    try:
+      f.getFileSize
+    except IOError:
+      -1'i64
 
 proc cutJournal(f: File, size: int64): bool =
   # Truncates the journal back to `size` bytes (it is unbuffered, so no
@@ -201,7 +210,8 @@ proc syncJournal(ed: var HeaderEditor): bool =
   # after. On failure the journal is cut back to its size before them, so
   # it never keeps entries of refused edits, and the result is false. When
   # it cannot be cut back, the editor refuses every further edit.
-  if ed.unsynced.len == 0: return true
+  if ed.unsynced.len == 0:
+    return true
   if ed.journalDead:
     ed.unsynced.setLen 0
     return false
@@ -214,17 +224,24 @@ proc syncJournal(ed: var HeaderEditor): bool =
     except IOError:
       ok = false
   when defined(posix):
-    if ok: ok = fsync(getFileHandle(f)) == 0
+    if ok:
+      ok = fsync(getFileHandle(f)) == 0
   elif defined(windows):
     # The journal is unbuffered, so the bytes are with the OS: `_commit`
     # (`FlushFileBuffers`) puts them on the device, as `fsync` does.
-    if ok: ok = commitFd(cint(getFileHandle(f))) == 0
+    if ok:
+      ok = commitFd(cint(getFileHandle(f))) == 0
   ed.unsynced.setLen 0
   if not ok and mark >= 0 and not cutJournal(f, mark):
     ed.journalDead = true
-    ed.log.report(sevError, dcIo, "the journal " & ed.journalPath & " could not be cut " &
-      "back after a failed write: it may end in entries of refused edits (remove them " &
-      "before applying it); no further edits are made", loc = Location(file: ed.file.path))
+    ed.log.report(
+      sevError,
+      dcIo,
+      "the journal " & ed.journalPath & " could not be cut " &
+        "back after a failed write: it may end in entries of refused edits (remove them " &
+        "before applying it); no further edits are made",
+      loc = Location(file: ed.file.path),
+    )
   ok
 
 proc journalLine(ed: var HeaderEditor, line: string) =
@@ -258,18 +275,25 @@ proc refreshStopped(ed: var HeaderEditor): bool =
   if result and not ed.stopLogged:
     ed.stopLogged = true
     let cause = ed.file.stopCause
-    ed.log.report(sevError, cause.stopCode, $cause & "; the edits reached the file, but the " &
-      "index's copies of their headers and keys were not refreshed; open the file again " &
-      "before editing", loc = Location(file: ed.file.path))
+    ed.log.report(
+      sevError,
+      cause.stopCode,
+      $cause & "; the edits reached the file, but the " &
+        "index's copies of their headers and keys were not refreshed; open the file again " &
+        "before editing",
+      loc = Location(file: ed.file.path),
+    )
 
 proc refreshStale(ed: var HeaderEditor) =
   # The keys of the traces edited since the last refresh, from the map
   # (`refreshKeys` stores none once the stop is recorded).
-  if ed.stale.len == 0: return
+  if ed.stale.len == 0:
+    return
   ed.stale.sort()
   var u = newSeqOfCap[int](ed.stale.len)
   for t in ed.stale:
-    if u.len == 0 or u[^1] != t: u.add t
+    if u.len == 0 or u[^1] != t:
+      u.add t
   ed.stale.setLen 0
   discard ed.file.refreshKeys(u)
   discard ed.refreshStopped()
@@ -277,9 +301,11 @@ proc refreshStale(ed: var HeaderEditor) =
 proc keysChanged(ed: var HeaderEditor, trace: int) =
   # Trace `trace`'s headers changed: refresh its keys now, or when the batch
   # reaches the map.
-  if trace < 0 or not ed.file.hasKeys: return
+  if trace < 0 or not ed.file.hasKeys:
+    return
   ed.stale.add trace
-  if not ed.batch: ed.refreshStale()
+  if not ed.batch:
+    ed.refreshStale()
 
 func recordTraces(ix: TraceIndex, record: int): Slice[int] =
   # The traces of SEG-D record `record`. The entries are in file order,
@@ -289,12 +315,18 @@ func recordTraces(ix: TraceIndex, record: int): Slice[int] =
   var (lo, hi) = (0, ix.entries.len)
   while lo < hi:
     let mid = (lo + hi) shr 1
-    if ix.entries[mid].record < r: lo = mid + 1 else: hi = mid
+    if ix.entries[mid].record < r:
+      lo = mid + 1
+    else:
+      hi = mid
   result.a = lo
   hi = ix.entries.len
   while lo < hi:
     let mid = (lo + hi) shr 1
-    if ix.entries[mid].record <= r: lo = mid + 1 else: hi = mid
+    if ix.entries[mid].record <= r:
+      lo = mid + 1
+    else:
+      hi = mid
   result.b = lo - 1
 
 proc refreshRecords(ed: var HeaderEditor) =
@@ -302,21 +334,31 @@ proc refreshRecords(ed: var HeaderEditor) =
   # index's copies of the blocks, and the records' traces for `refreshStale`.
   # A flush that met a stop does not reach here. A read-back can still meet a
   # stop the size check missed; then nothing from that decode is stored.
-  if ed.staleRecords.len == 0: return
-  ed.staleRecords.sort(proc (a, b: StaleRecord): int = cmp(a.record, b.record))
+  if ed.staleRecords.len == 0:
+    return
+  ed.staleRecords.sort(
+    proc(a, b: StaleRecord): int =
+      cmp(a.record, b.record)
+  )
   let mem = ed.file.unsafeMemory
   var last = -1
   var held: Hold
   for s in ed.staleRecords:
     let (a, z) = (int(s.blk.offset), int(s.blk.offset) + s.blk.size - 1)
-    try: ed.file.holdBytes(held, s.blk.offset, s.blk.offset + s.blk.size)
+    try:
+      ed.file.holdBytes(held, s.blk.offset, s.blk.offset + s.blk.size)
     except IOError as e:
       # Unmapped: the edited header cannot be read back; its copy in the
       # index stays as it was (the file has the edit). A failed read is the
       # stop: said as one.
       if not ed.refreshStopped():
-        ed.log.report(sevWarning, dcIo, e.msg, s.blk.offset, Location(file: ed.file.path,
-          record: s.record))
+        ed.log.report(
+          sevWarning,
+          dcIo,
+          e.msg,
+          s.blk.offset,
+          Location(file: ed.file.path, record: s.record),
+        )
       continue
     if s.blk.kind == hbSegdGh1:
       let gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, z))
@@ -327,7 +369,8 @@ proc refreshRecords(ed: var HeaderEditor) =
       if not ed.file.stopSeen:
         ed.file.mindex.segdRecords[s.record].sourceHeaders[s.blk.sourceIndex] = src
     if s.record != last and ed.file.hasKeys:
-      for t in ed.file.index.recordTraces(s.record): ed.stale.add t
+      for t in ed.file.index.recordTraces(s.record):
+        ed.stale.add t
     last = s.record
   ed.staleRecords.setLen 0
 
@@ -341,14 +384,21 @@ proc unjournal(ed: var HeaderEditor, mark: int64) =
   let f = ed.journal.f
   var ok = mark >= 0 and cutJournal(f, mark)
   when defined(posix):
-    if ok: ok = fsync(getFileHandle(f)) == 0
+    if ok:
+      ok = fsync(getFileHandle(f)) == 0
   elif defined(windows):
-    if ok: ok = commitFd(cint(getFileHandle(f))) == 0
+    if ok:
+      ok = commitFd(cint(getFileHandle(f))) == 0
   if not ok:
     ed.journalDead = true
-    ed.log.report(sevError, dcIo, "the journal " & ed.journalPath & " could not be cut " &
-      "back after editing stopped: it may end in entries of edits never written (remove " &
-      "them before applying it); no further edits are made", loc = Location(file: ed.file.path))
+    ed.log.report(
+      sevError,
+      dcIo,
+      "the journal " & ed.journalPath & " could not be cut " &
+        "back after editing stopped: it may end in entries of edits never written (remove " &
+        "them before applying it); no further edits are made",
+      loc = Location(file: ed.file.path),
+    )
 
 proc stopped(ed: var HeaderEditor, mark = -1'i64, edit = false): bool =
   # Probes the stop (one size check): all views of this open, including a
@@ -359,13 +409,22 @@ proc stopped(ed: var HeaderEditor, mark = -1'i64, edit = false): bool =
   # again for each refused edit (`edit`) and each batch dropped.
   let cause = ed.file.stopCause
   if cause != scNone:
-    if mark >= 0: ed.unjournal(mark)
+    if mark >= 0:
+      ed.unjournal(mark)
     let n = ed.pending.len
     ed.dropPending()
     if (edit or n > 0 or not ed.stopLogged) and ed.admitRefusal():
-      let dropped = if n > 0: ". Pending edits were discarded (" & $n & ")" else: ""
-      ed.log.report(sevError, cause.stopCode, $cause & dropped &
-        "; open the file again before editing", loc = Location(file: ed.file.path))
+      let dropped =
+        if n > 0:
+          ". Pending edits were discarded (" & $n & ")"
+        else:
+          ""
+      ed.log.report(
+        sevError,
+        cause.stopCode,
+        $cause & dropped & "; open the file again before editing",
+        loc = Location(file: ed.file.path),
+      )
     ed.stopLogged = true
     result = true
 
@@ -373,8 +432,13 @@ proc reportUnwritten(ed: var HeaderEditor, n, total: int, why: string, code: Dia
   # The one line of writes after the journal sync that did not reach the file.
   ed.unwritten += n
   ed.missWhy = why
-  ed.log.report(sevError, code, ed.file.path & ": " & $n & " of " & $total & " edits did " &
-    "not reach the file: " & why & " (the journal has them)", loc = Location(file: ed.file.path))
+  ed.log.report(
+    sevError,
+    code,
+    ed.file.path & ": " & $n & " of " & $total & " edits did " & "not reach the file: " &
+      why & " (the journal has them)",
+    loc = Location(file: ed.file.path),
+  )
 
 proc flushBatch(ed: var HeaderEditor): bool =
   # The batch's settlement: one sync for its journal lines, then the writes.
@@ -385,30 +449,39 @@ proc flushBatch(ed: var HeaderEditor): bool =
   # write faults, an unmapped one's hold finds the file shorter) leaves it
   # and those not tried unwritten, says so in one line, refreshes nothing and
   # makes the result false. A plain write error misses only its own span.
-  if ed.stopped(): return false
+  if ed.stopped():
+    return false
   result = true
   if ed.pending.len > 0:
     let mark = journalSize(ed.journal.f)
     if not ed.syncJournal():
-      ed.log.report(sevError, dcIo, "the journal " & ed.journalPath & " cannot be synced; " &
-        $ed.pending.len & " batched edits were not written", loc = Location(file: ed.file.path))
+      ed.log.report(
+        sevError,
+        dcIo,
+        "the journal " & ed.journalPath & " cannot be synced; " & $ed.pending.len &
+          " batched edits were not written",
+        loc = Location(file: ed.file.path),
+      )
       ed.dropPending()
       return false
-    if ed.stopped(mark): return false
+    if ed.stopped(mark):
+      return false
     let total = ed.pending.len
     var missed = 0
     var why = ""
     var i = 0
     var stop = false
     while i < total and not stop:
-      let w = ed.file.writeFileBytes(ed.pending[i].at, addr ed.pending[i].bytes[0],
-        ed.pending[i].bytes.len)
+      let w = ed.file.writeFileBytes(
+        ed.pending[i].at, addr ed.pending[i].bytes[0], ed.pending[i].bytes.len
+      )
       stop = ed.file.stopSeen # this write met it: counted with those not tried
       if not stop:
         if w.len > 0:
           inc missed
           why = w
-        else: inc ed.landed
+        else:
+          inc ed.landed
         inc i
     var code = dcIo
     if stop:
@@ -416,7 +489,8 @@ proc flushBatch(ed: var HeaderEditor): bool =
       missed += total - i
       why = $cause
       code = cause.stopCode
-    if missed > 0: ed.reportUnwritten(missed, total, why, code)
+    if missed > 0:
+      ed.reportUnwritten(missed, total, why, code)
     ed.pending.setLen 0
     ed.pendingPages.clear()
     if stop:
@@ -434,11 +508,13 @@ const PageShift = 12
 
 proc pendingUnder(ed: HeaderEditor, at: int64, size: int): seq[int32] =
   # The pending writes overlapping `at ..< at + size`, oldest first.
-  if size <= 0 or ed.pending.len == 0: return
+  if size <= 0 or ed.pending.len == 0:
+    return
   for page in (at shr PageShift) .. ((at + size - 1) shr PageShift):
     for i in ed.pendingPages.getOrDefault(page):
-        let p = ed.pending[i]
-        if at < p.at + p.bytes.len and p.at < at + size and i notin result: result.add i
+      let p = ed.pending[i]
+      if at < p.at + p.bytes.len and p.at < at + size and i notin result:
+        result.add i
   result.sort()
 
 proc overlapsPending(ed: HeaderEditor, at: int64, size: int): bool =
@@ -457,7 +533,8 @@ proc currentBytes(ed: HeaderEditor, at: int64, size: int): seq[byte] =
   result = newSeq[byte](size)
   var held: Hold
   ed.file.holdBytes(held, at, at + size)
-  if size > 0: copyMem(addr result[0], addr mem[at], size)
+  if size > 0:
+    copyMem(addr result[0], addr mem[at], size)
   for i in ed.pendingUnder(at, size):
     let p = ed.pending[i]
     let a = max(at, p.at)
@@ -471,15 +548,23 @@ proc admitRefusal(ed: var HeaderEditor): bool =
   inc ed.refusals
   result = ed.refusals <= MaxRefusalsLogged
   if ed.refusals == MaxRefusalsLogged + 1:
-    ed.log.report(sevInfo, dcValidation, "more than " & $MaxRefusalsLogged & " edits were " &
-      "refused; further refusals are counted, not logged (each still returns false)",
-      loc = Location(file: ed.file.path))
+    ed.log.report(
+      sevInfo,
+      dcValidation,
+      "more than " & $MaxRefusalsLogged & " edits were " &
+        "refused; further refusals are counted, not logged (each still returns false)",
+      loc = Location(file: ed.file.path),
+    )
 
 proc countRefusals(ed: var HeaderEditor) =
   # At the end of the session: how many refusals `log` does not hold.
   if ed.refusals > MaxRefusalsLogged:
-    ed.log.report(sevInfo, dcValidation, $(ed.refusals - MaxRefusalsLogged) &
-      " refused edits were not logged", loc = Location(file: ed.file.path))
+    ed.log.report(
+      sevInfo,
+      dcValidation,
+      $(ed.refusals - MaxRefusalsLogged) & " refused edits were not logged",
+      loc = Location(file: ed.file.path),
+    )
     ed.refusals = 0
 
 proc beginBatch*(ed: var HeaderEditor) =
@@ -514,12 +599,13 @@ proc openJournal(ed: var HeaderEditor) =
   ed.journalLine "(session (file " & nifString(ed.file.path) & ") (size " &
     $ed.file.mappedSize & "))"
 
-proc journalEdit(ed: var HeaderEditor, at: int64, old, new: openArray[byte], label: string) =
+proc journalEdit(
+    ed: var HeaderEditor, at: int64, old, new: openArray[byte], label: string
+) =
   ed.journalLine "(edit " & $at & " \"" & hexOf(old) & "\" \"" & hexOf(new) & "\" " &
     nifString(label) & ")"
 
-type JournalEdit* = object
-  ## One journaled edit.
+type JournalEdit* = object ## One journaled edit.
   offset*: int64 ## Byte offset in the file.
   old*, new*: seq[byte] ## The bytes before and after; the same length.
   label*: string ## What was edited, e.g. `trace 0 trace.sourceX`.
@@ -527,8 +613,10 @@ type JournalEdit* = object
 
 proc parseString(line: string, i: var int, s: var string): bool =
   # A NIF string literal at `i` with `\hh` escapes.
-  while i < line.len and line[i] == ' ': inc i
-  if i >= line.len or line[i] != '"': return false
+  while i < line.len and line[i] == ' ':
+    inc i
+  if i >= line.len or line[i] != '"':
+    return false
   inc i
   s = ""
   while i < line.len and line[i] != '"':
@@ -540,55 +628,83 @@ proc parseString(line: string, i: var int, s: var string): bool =
     else:
       s.add line[i]
       inc i
-  if i >= line.len: return false
+  if i >= line.len:
+    return false
   inc i
   true
 
 func hexVal(c: char): int {.inline.} =
   # The value of a hex digit, -1 for any other character.
   case c
-  of '0'..'9': ord(c) - ord('0')
-  of 'a'..'f': ord(c) - ord('a') + 10
-  of 'A'..'F': ord(c) - ord('A') + 10
-  else: -1
+  of '0' .. '9':
+    ord(c) - ord('0')
+  of 'a' .. 'f':
+    ord(c) - ord('a') + 10
+  of 'A' .. 'F':
+    ord(c) - ord('A') + 10
+  else:
+    -1
 
 proc parseHexBytes(s: string, b: var seq[byte]): bool =
-  if s.len mod 2 != 0: return false
+  if s.len mod 2 != 0:
+    return false
   b = newSeq[byte](s.len div 2)
-  for k in 0..<b.len:
+  for k in 0 ..< b.len:
     let (h, l) = (hexVal(s[2 * k]), hexVal(s[2 * k + 1]))
-    if h < 0 or l < 0: return false
+    if h < 0 or l < 0:
+      return false
     b[k] = byte(h shl 4 or l)
   true
 
 proc parseEditLine(line: string, e: var JournalEdit): bool =
   # `(edit <offset> "<old hex>" "<new hex>" "<label>")`
   const head = "(edit "
-  if not line.startsWith(head): return false
+  if not line.startsWith(head):
+    return false
   var i = head.len
   var j = i
-  while j < line.len and line[j] in Digits: inc j
-  if j == i or j - i > 18: return false
+  while j < line.len and line[j] in Digits:
+    inc j
+  if j == i or j - i > 18:
+    return false
   e.offset = parseBiggestInt(line[i ..< j])
   i = j
   var old, new: string
-  if not (parseString(line, i, old) and parseString(line, i, new) and
-      parseString(line, i, e.label)): return false
-  if not (parseHexBytes(old, e.old) and parseHexBytes(new, e.new)): return false
-  if e.old.len != e.new.len or e.old.len == 0: return false
-  while i < line.len and line[i] == ' ': inc i
+  if not (
+    parseString(line, i, old) and parseString(line, i, new) and
+    parseString(line, i, e.label)
+  ):
+    return false
+  if not (parseHexBytes(old, e.old) and parseHexBytes(new, e.new)):
+    return false
+  if e.old.len != e.new.len or e.old.len == 0:
+    return false
+  while i < line.len and line[i] == ' ':
+    inc i
   i == line.len - 1 and line[i] == ')'
 
-proc capped(log: var DiagLog, n: var int, severity: Severity, code: DiagCode, msg: string,
-    offset: int64, loc: Location) =
+proc capped(
+    log: var DiagLog,
+    n: var int,
+    severity: Severity,
+    code: DiagCode,
+    msg: string,
+    offset: int64,
+    loc: Location,
+) =
   # Logs the first `MaxRepeats` problems of a kind; `n` counts them all.
   inc n
-  if n <= MaxRepeats: log.report(severity, code, msg, offset, loc)
+  if n <= MaxRepeats:
+    log.report(severity, code, msg, offset, loc)
 
 proc summarize(log: var DiagLog, n: int, what: string, loc: Location) =
   if n > MaxRepeats:
-    log.report(sevInfo, dcValidation, $(n - MaxRepeats) & " more " & what & " were not logged",
-      loc = loc)
+    log.report(
+      sevInfo,
+      dcValidation,
+      $(n - MaxRepeats) & " more " & what & " were not logged",
+      loc = loc,
+    )
 
 proc readJournal*(journalPath: string, log: var DiagLog): seq[JournalEdit] =
   ## The edits of a journal, oldest first. Malformed lines (e.g. one cut short
@@ -599,28 +715,44 @@ proc readJournal*(journalPath: string, log: var DiagLog): seq[JournalEdit] =
   var f: File
   if not openShared(f, journalPath, fmRead):
     raise newException(IOError, "cannot open the edit journal: " & journalPath)
-  defer: f.close()
+  defer:
+    f.close()
   var bad = 0
   var lineNo = 0
   var line = ""
   var tooLong = false
   var buf {.noinit.}: array[65536, char]
-  proc finish(line: var string, tooLong: var bool, lineNo, bad: var int,
-      res: var seq[JournalEdit], log: var DiagLog, journalPath: string) {.nimcall.} =
+  proc finish(
+      line: var string,
+      tooLong: var bool,
+      lineNo, bad: var int,
+      res: var seq[JournalEdit],
+      log: var DiagLog,
+      journalPath: string,
+  ) {.nimcall.} =
     inc lineNo
     if tooLong or not (line.len == 0 or line.startsWith("(session ")):
       var e = JournalEdit(line: lineNo)
       if not tooLong and parseEditLine(line, e):
         res.add e
       else:
-        capped(log, bad, sevError, dcValidation, "malformed journal line " & $lineNo &
-          "; skipped", -1, Location(file: journalPath, field: "journal"))
+        capped(
+          log,
+          bad,
+          sevError,
+          dcValidation,
+          "malformed journal line " & $lineNo & "; skipped",
+          -1,
+          Location(file: journalPath, field: "journal"),
+        )
     line.setLen 0
     tooLong = false
+
   while true:
     let n = f.readChars(buf)
-    if n == 0: break
-    for k in 0..<n:
+    if n == 0:
+      break
+    for k in 0 ..< n:
       let c = buf[k]
       if c == '\n':
         finish(line, tooLong, lineNo, bad, result, log, journalPath)
@@ -630,17 +762,26 @@ proc readJournal*(journalPath: string, log: var DiagLog): seq[JournalEdit] =
           line.setLen 0
         elif c != '\r':
           line.add c
-  if line.len > 0 or tooLong: finish(line, tooLong, lineNo, bad, result, log, journalPath)
-  summarize(log, bad, "malformed journal lines", Location(file: journalPath, field: "journal"))
+  if line.len > 0 or tooLong:
+    finish(line, tooLong, lineNo, bad, result, log, journalPath)
+  summarize(
+    log, bad, "malformed journal lines", Location(file: journalPath, field: "journal")
+  )
 
 type
-  ReadSpan = proc (at: int64, buf: var seq[byte]): bool {.closure.}
-  WriteSpan = proc (at: int64, buf: seq[byte]): bool {.closure.}
+  ReadSpan = proc(at: int64, buf: var seq[byte]): bool {.closure.}
+  WriteSpan = proc(at: int64, buf: seq[byte]): bool {.closure.}
 
 const MaxShownBytes = 32 ## Bytes of a conflicting span quoted in its diagnostic.
 
-proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSpan,
-    writeAt: WriteSpan, log: var DiagLog) =
+proc replayOn(
+    path, journalPath: string,
+    size: int64,
+    undo: bool,
+    readAt: ReadSpan,
+    writeAt: WriteSpan,
+    log: var DiagLog,
+) =
   # Edits whose spans share a byte form one component, replayed as a chain of
   # states: the original bytes, then the bytes after each edit in journal
   # order. The file may hold any state of the chain (a crash between the
@@ -654,20 +795,34 @@ proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSp
   # component: a table entry per journaled byte took 26 KiB and 100 us per
   # trace of a geometry write-back (200 000 traces: 5.3 GiB, 21 s).
   var edits: seq[JournalEdit]
-  if not log.tryRecord(Location(file: journalPath), (edits = readJournal(journalPath, log))):
+  if not log.tryRecord(
+    Location(file: journalPath), (edits = readJournal(journalPath, log))
+  ):
     return
   var order = newSeqOfCap[int](edits.len)
   var pastEnd = 0
   for i, e in edits:
     if e.offset + e.old.len > size:
-      capped(log, pastEnd, sevError, dcInconsistent, "journal line " & $e.line &
-        " lies past the end of the file; skipped", e.offset, Location(file: path, field: e.label))
+      capped(
+        log,
+        pastEnd,
+        sevError,
+        dcInconsistent,
+        "journal line " & $e.line & " lies past the end of the file; skipped",
+        e.offset,
+        Location(file: path, field: e.label),
+      )
     else:
       order.add i
-  summarize(log, pastEnd, "journal lines past the end of the file", Location(file: path))
-  order.sort(proc (a, b: int): int =
-    result = cmp(edits[a].offset, edits[b].offset)
-    if result == 0: result = cmp(a, b))
+  summarize(
+    log, pastEnd, "journal lines past the end of the file", Location(file: path)
+  )
+  order.sort(
+    proc(a, b: int): int =
+      result = cmp(edits[a].offset, edits[b].offset)
+      if result == 0:
+        result = cmp(a, b)
+  )
   var conflicts = 0
   var cur, first, last: seq[byte]
   var seen: seq[bool]
@@ -681,8 +836,10 @@ proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSp
       hi = max(hi, edits[order[j]].offset + edits[order[j]].old.len)
       inc j
     members.setLen 0
-    for k in i ..< j: members.add order[k]
-    if members.len > 1: members.sort() # journal order
+    for k in i ..< j:
+      members.add order[k]
+    if members.len > 1:
+      members.sort() # journal order
     let n = int(hi - lo)
     cur.setLen n
     if not readAt(lo, cur):
@@ -703,7 +860,8 @@ proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSp
     last = first
     var differing = 0
     for k in 0 ..< n:
-      if cur[k] != first[k]: inc differing
+      if cur[k] != first[k]:
+        inc differing
     let atFirst = differing == 0
     var onChain = atFirst
     for m in members:
@@ -711,8 +869,13 @@ proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSp
       for k, b in edits[m].new:
         differing += ord(cur[at + k] != b) - ord(cur[at + k] != last[at + k])
         last[at + k] = b
-      if differing == 0: onChain = true
-    let atTarget = if undo: atFirst else: differing == 0
+      if differing == 0:
+        onChain = true
+    let atTarget =
+      if undo:
+        atFirst
+      else:
+        differing == 0
     if atTarget:
       discard "already done"
     elif onChain:
@@ -720,11 +883,21 @@ proc replayOn(path, journalPath: string, size: int64, undo: bool, readAt: ReadSp
         log.report(sevFatal, dcIo, "write failed", lo, Location(file: path))
         return
     else:
-      let shown = if n <= MaxShownBytes: hexOf(cur)
-                  else: hexOf(cur.toOpenArray(0, MaxShownBytes - 1)) & "... (" & $n & " bytes)"
-      capped(log, conflicts, sevError, dcInconsistent, "the file holds " & shown &
-        ", neither the original nor the edited bytes; left alone", lo,
-        Location(file: path, field: edits[members[^1]].label))
+      let shown =
+        if n <= MaxShownBytes:
+          hexOf(cur)
+        else:
+          hexOf(cur.toOpenArray(0, MaxShownBytes - 1)) & "... (" & $n & " bytes)"
+      capped(
+        log,
+        conflicts,
+        sevError,
+        dcInconsistent,
+        "the file holds " & shown &
+          ", neither the original nor the edited bytes; left alone",
+        lo,
+        Location(file: path, field: edits[members[^1]].label),
+      )
     i = j
   summarize(log, conflicts, "conflicts", Location(file: path))
 
@@ -734,11 +907,12 @@ proc replay(path, journalPath: string, undo: bool): DiagLog =
   if not openShared(f, path, fmReadWriteExisting):
     result.report(sevFatal, dcIo, "cannot open for writing", loc = Location(file: path))
     return
-  defer: f.close()
-  let readAt = proc (at: int64, buf: var seq[byte]): bool =
+  defer:
+    f.close()
+  let readAt = proc(at: int64, buf: var seq[byte]): bool =
     f.setFilePos(at)
     f.readBytes(buf, 0, buf.len) == buf.len
-  let writeAt = proc (at: int64, buf: seq[byte]): bool =
+  let writeAt = proc(at: int64, buf: seq[byte]): bool =
     f.setFilePos(at)
     f.writeBytes(buf, 0, buf.len) == buf.len
   replayOn(path, journalPath, f.getFileSize, undo, readAt, writeAt, result)
@@ -762,9 +936,15 @@ proc applyJournal*(path, journalPath: string): DiagLog =
 
 proc journalFor(path, journalPath: string): string =
   # The journal path (default `path & ".edits.nif"`); `ValueError` if it is the file.
-  result = if journalPath.len > 0: journalPath else: path & ".edits.nif"
-  if result == path or (fileExists(result) and fileExists(path) and sameFile(result, path)):
-    raise newException(ValueError, "the journal " & result & " is the file being edited")
+  result =
+    if journalPath.len > 0:
+      journalPath
+    else:
+      path & ".edits.nif"
+  if result == path or
+      (fileExists(result) and fileExists(path) and sameFile(result, path)):
+    raise
+      newException(ValueError, "the journal " & result & " is the file being edited")
 
 proc openEditor*(path: string, journalPath = "", access = DefaultAccess): HeaderEditor =
   ## Maps `path` read-write, builds its trace index and opens the journal
@@ -804,7 +984,8 @@ proc openEditor*(f: sink SeismicFile, journalPath = ""): HeaderEditor =
   let jp = journalFor(file.path, journalPath)
   file.remapWritable()
   result = HeaderEditor(file: file, journalPath: jp)
-  if result.file.stopCause == scNone: result.openJournal()
+  if result.file.stopCause == scNone:
+    result.openJournal()
 
 func edits*(ed: HeaderEditor): int {.inline.} =
   ## Edits accepted in this session: those pending in a batch, those written,
@@ -815,7 +996,8 @@ func edits*(ed: HeaderEditor): int {.inline.} =
 
 proc raiseUnwritten(ed: HeaderEditor, cause: StopCause) {.noinline, noreturn.} =
   # The words of `flushBatch`'s line, for the whole session.
-  var msg = ed.file.path & ": " & $ed.unwritten & " of " & $ed.edits & " edits did not " &
+  var msg =
+    ed.file.path & ": " & $ed.unwritten & " of " & $ed.edits & " edits did not " &
     "reach the file: " & ed.missWhy & " (the journal " & ed.journalPath & " has them)"
   if cause != scNone and ed.missWhy != $cause:
     msg.add "; then " & $cause & " while editing"
@@ -829,14 +1011,19 @@ proc finish(ed: var HeaderEditor) =
     let synced = not ed.batch or ed.endBatch()
     ed.file.flush()
     let cause = ed.file.stopCause
-    if ed.unwritten > 0: raiseUnwritten(ed, cause)
+    if ed.unwritten > 0:
+      raiseUnwritten(ed, cause)
     if cause != scNone:
       var msg = ed.file.path & ": " & $cause & " while editing"
-      if cause == scReadFailed: msg.add ed.file.unsafeGuard.statusNote
+      if cause == scReadFailed:
+        msg.add ed.file.unsafeGuard.statusNote
       raise newException(IOError, msg & "; open the file again")
     if not synced:
-      raise newException(IOError, "the journal " & ed.journalPath &
-        " cannot be synced; the batch's pending edits were not written")
+      raise newException(
+        IOError,
+        "the journal " & ed.journalPath &
+          " cannot be synced; the batch's pending edits were not written",
+      )
   finally:
     if ed.journal.f != nil:
       ed.journal.f.close()
@@ -846,8 +1033,10 @@ proc close*(ed: var HeaderEditor) =
   ## Ends a batch, flushes the file and closes it and the journal, even on
   ## failure. Raises `IOError` for a failed flush, journal sync or write,
   ## or if any view of the file saw a shrink or read failure.
-  try: ed.finish()
-  finally: ed.file.close()
+  try:
+    ed.finish()
+  finally:
+    ed.file.close()
 
 proc release*(ed: sink HeaderEditor): SeismicFile =
   ## Ends editing as `close` does and returns the same open file and index.
@@ -876,8 +1065,13 @@ func journalPath*(ed: HeaderEditor): lent string {.inline.} =
   ## Where the edits are journaled.
   ed.journalPath
 
-proc commitSpan(ed: var HeaderEditor, at: int64, cur, buf: openArray[byte],
-    label: string, logged: var bool): string =
+proc commitSpan(
+    ed: var HeaderEditor,
+    at: int64,
+    cur, buf: openArray[byte],
+    label: string,
+    logged: var bool,
+): string =
   # Journals and writes the bytes of `buf` (meant for `at ..< at + buf.len`,
   # inside the map) that differ from `cur`, the bytes there as edited so far
   # (`currentBytes`), as one span from the first to the last changed byte:
@@ -886,14 +1080,22 @@ proc commitSpan(ed: var HeaderEditor, at: int64, cur, buf: openArray[byte],
   # else why not; `logged` when `log` already says it.
   let size = buf.len
   var first = 0
-  while first < size and buf[first] == cur[first]: inc first
-  if first == size: return "" # no change
+  while first < size and buf[first] == cur[first]:
+    inc first
+  if first == size:
+    return "" # no change
   var last = size - 1
-  while buf[last] == cur[last]: dec last
-  let mark = if ed.batch: -1'i64 else: journalSize(ed.journal.f)
+  while buf[last] == cur[last]:
+    dec last
+  let mark =
+    if ed.batch:
+      -1'i64
+    else:
+      journalSize(ed.journal.f)
   try:
-    ed.journalEdit(at + first, cur.toOpenArray(first, last),
-      buf.toOpenArray(first, last), label)
+    ed.journalEdit(
+      at + first, cur.toOpenArray(first, last), buf.toOpenArray(first, last), label
+    )
   except IOError as e:
     return "the journal cannot be written (" & e.msg & "); nothing changed"
   if ed.batch:
@@ -917,10 +1119,17 @@ proc commitSpan(ed: var HeaderEditor, at: int64, cur, buf: openArray[byte],
       ed.reportUnwritten(1, 1, w, dcIo)
       logged = true
       result = w
-    else: inc ed.landed
+    else:
+      inc ed.landed
 
-proc editBlock[T](ed: var HeaderEditor, b: BlockRef, firstByte: static int, field: string,
-    v: FieldValue, loc: Location): bool =
+proc editBlock[T](
+    ed: var HeaderEditor,
+    b: BlockRef,
+    firstByte: static int,
+    field: string,
+    v: FieldValue,
+    loc: Location,
+): bool =
   # Decodes the block, sets the field, re-encodes only what changed, journals
   # the changed span and writes it.
   let at = b.offset
@@ -931,57 +1140,82 @@ proc editBlock[T](ed: var HeaderEditor, b: BlockRef, firstByte: static int, fiel
       l.field = b.name & "." & field
       ed.log.report(sevError, dcValidation, b.name & "." & field & ": " & msg, at, l)
     return false
-  if not ed.file.isOpen: refuse "the file is closed"
-  if not ed.file.index.detected: refuse "the file is not SEG-Y, SEG-D or SEG-2"
-  if ed.journalDead: refuse "the journal could not be cut back after a failed write; no edits"
-  if ed.stopped(edit = true): return false
-  if at < 0 or at + size > ed.file.mappedSize: refuse "the header lies outside the file"
+
+  if not ed.file.isOpen:
+    refuse "the file is closed"
+  if not ed.file.index.detected:
+    refuse "the file is not SEG-Y, SEG-D or SEG-2"
+  if ed.journalDead:
+    refuse "the journal could not be cut back after a failed write; no edits"
+  if ed.stopped(edit = true):
+    return false
+  if at < 0 or at + size > ed.file.mappedSize:
+    refuse "the header lies outside the file"
   if b.kind in {hbSeg2File, hbSeg2Trace}:
     refuse "SEG-2 headers cannot be edited in place: keyword strings are variable length, " &
       "so a changed value changes the block's size and moves every byte after it (and the " &
       "fixed fields are those sizes and counts); rewrite the file instead (seg2/writer, or " &
       "convertFile with target SEG-2)"
   if field in structural(b.kind):
-    refuse (if field == "blockType": "is the block's type byte, which says what the block is; " &
-      "rewrite the file instead" else:
-      "changes the file's structure (sizes or counts); rewrite the file instead")
+    refuse (
+      if field == "blockType":
+      "is the block's type byte, which says what the block is; " &
+        "rewrite the file instead"
+      else:
+        "changes the file's structure (sizes or counts); rewrite the file instead"
+    )
   # The block as edited so far (a batch's pending writes included), so
   # several fields of one header in a batch need no flush.
   var cur: seq[byte]
-  try: cur = ed.currentBytes(at, size)
+  try:
+    cur = ed.currentBytes(at, size)
   except IOError as e:
     # Unmapped: the read failed, which stops editing; the batch drops. A
     # failed hold that records no stop (a commit failure) is refused.
-    if not ed.stopped(edit = true): refuse e.msg
+    if not ed.stopped(edit = true):
+      refuse e.msg
     return false
   # The read met the stop: its zeros are not the header, and nothing is
   # journaled from them.
-  if ed.file.stopSeen and ed.stopped(edit = true): return false
+  if ed.file.stopSeen and ed.stopped(edit = true):
+    return false
   var h: T
   decodeFields(h, cur, firstByte, b.order)
   var err = ""
-  if not setByName(h, field, v, err): refuse err
+  if not setByName(h, field, v, err):
+    refuse err
   var buf = cur
   try:
     encodeChanged(h, buf, firstByte, b.order)
   except SegFormatError as e:
     refuse e.msg
-  let label = (if loc.trace >= 0: "trace " & $loc.trace & " "
-               elif loc.record >= 0: "record " & $loc.record & " " else: "") &
-    b.name & "." & field
+  let label =
+    (
+      if loc.trace >= 0: "trace " & $loc.trace & " "
+      elif loc.record >= 0: "record " & $loc.record & " "
+      else: ""
+    ) & b.name & "." & field
   var logged = false
   let failure = ed.commitSpan(at, cur, buf, label, logged)
-  if logged: return false
-  if failure.len > 0: refuse failure
+  if logged:
+    return false
+  if failure.len > 0:
+    refuse failure
   true
 
-proc editLocated(ed: var HeaderEditor, b: BlockRef, field: string, v: FieldValue,
-    loc: Location): bool =
+proc editLocated(
+    ed: var HeaderEditor, b: BlockRef, field: string, v: FieldValue, loc: Location
+): bool =
   withBlockType(b.kind):
-    result = ed.editBlock[:BlockT](b, firstByte, field, v, loc)
+    result = editBlock[BlockT](ed, b, firstByte, field, v, loc)
 
-proc writeBytes*(ed: var HeaderEditor, at: int64, bytes: openArray[byte], label: string,
-    loc: Location): bool =
+proc writeBytes*(
+    ed: var HeaderEditor,
+    at: int64,
+    bytes: openArray[byte],
+    label: string,
+    loc: Location,
+): bool =
   ## **Internal.** Journals and writes the bytes of `bytes` (for the file's
   ## bytes `at ..< at + bytes.len`) that differ from the file, as one span:
   ## for edits that named fields do not cover, such as geometry written
@@ -996,23 +1230,34 @@ proc writeBytes*(ed: var HeaderEditor, at: int64, bytes: openArray[byte], label:
       l.field = label
       ed.log.report(sevError, dcValidation, label & ": " & msg, at, l)
     return false
-  if not ed.file.isOpen: refuse "the file is closed"
-  if ed.journalDead: refuse "the journal could not be cut back after a failed write; no edits"
-  if ed.stopped(edit = true): return false
-  if bytes.len == 0: return true
-  if at < 0 or at + bytes.len > ed.file.mappedSize: refuse "the bytes lie outside the file"
+
+  if not ed.file.isOpen:
+    refuse "the file is closed"
+  if ed.journalDead:
+    refuse "the journal could not be cut back after a failed write; no edits"
+  if ed.stopped(edit = true):
+    return false
+  if bytes.len == 0:
+    return true
+  if at < 0 or at + bytes.len > ed.file.mappedSize:
+    refuse "the bytes lie outside the file"
   var cur: seq[byte]
-  try: cur = ed.currentBytes(at, bytes.len)
+  try:
+    cur = ed.currentBytes(at, bytes.len)
   except IOError as e:
     # Unmapped: the read failed, which stops editing; the batch drops. A
     # failed hold that records no stop (a commit failure) is refused.
-    if not ed.stopped(edit = true): refuse e.msg
+    if not ed.stopped(edit = true):
+      refuse e.msg
     return false
-  if ed.file.stopSeen and ed.stopped(edit = true): return false # the read met the stop
+  if ed.file.stopSeen and ed.stopped(edit = true):
+    return false # the read met the stop
   var logged = false
   let failure = ed.commitSpan(at, cur, bytes, label, logged)
-  if logged: return false
-  if failure.len > 0: refuse failure
+  if logged:
+    return false
+  if failure.len > 0:
+    refuse failure
   ed.keysChanged(loc.trace)
   true
 
@@ -1033,17 +1278,23 @@ proc refuseName(ed: var HeaderEditor, name, msg: string, loc: Location): bool =
     ed.log.report(sevError, dcValidation, name & ": " & msg, loc = l)
   false
 
-proc current(ed: HeaderEditor, scope: HeaderScope, index: int, name: string): FieldValue =
+proc current(
+    ed: HeaderEditor, scope: HeaderScope, index: int, name: string
+): FieldValue =
   let r = ed.file.index.locate(scope, index, name)
-  if r.error.len > 0: raise newException(ValueError, name & ": " & r.error)
+  if r.error.len > 0:
+    raise newException(ValueError, name & ": " & r.error)
   ed.file.requireUncutFirst()
   # The block as edited so far: a batch's pending writes laid over the map.
   let inRange = r.blk.offset >= 0 and r.blk.offset + r.blk.size <= ed.file.mappedSize
-  let v = if ed.batch and inRange and ed.overlapsPending(r.blk.offset, r.blk.size):
+  let v =
+    if ed.batch and inRange and ed.overlapsPending(r.blk.offset, r.blk.size):
       ed.file.readField(r.blk, r.field, ed.currentBytes(r.blk.offset, r.blk.size))
-    else: ed.file.readField(r.blk, r.field)
+    else:
+      ed.file.readField(r.blk, r.field)
   ed.file.requireUncut()
-  if v.error.len > 0: raise newException(ValueError, name & ": " & v.error)
+  if v.error.len > 0:
+    raise newException(ValueError, name & ": " & v.error)
   v.value
 
 proc currentTraceField*(ed: HeaderEditor, trace: int, name: string): FieldValue =
@@ -1062,35 +1313,51 @@ proc currentFileField*(ed: HeaderEditor, name: string): FieldValue =
   ## `currentTraceField`.
   ed.current(hsFile, 0, name)
 
-proc setLocated(ed: var HeaderEditor, scope: HeaderScope, index: int, name: string,
-    value: FieldValue, loc: Location, b: var BlockRef): bool =
+proc setLocated(
+    ed: var HeaderEditor,
+    scope: HeaderScope,
+    index: int,
+    name: string,
+    value: FieldValue,
+    loc: Location,
+    b: var BlockRef,
+): bool =
   # Locates `name` and edits it; refuses (false, logged) when it cannot.
   let r = ed.file.index.locate(scope, index, name)
-  if r.error.len > 0: return ed.refuseName(name, r.error, loc)
+  if r.error.len > 0:
+    return ed.refuseName(name, r.error, loc)
   b = r.blk
   ed.editLocated(r.blk, r.field, value, loc)
 
-proc setTraceField*(ed: var HeaderEditor, trace: int, name: string, value: FieldValue): bool =
+proc setTraceField*(
+    ed: var HeaderEditor, trace: int, name: string, value: FieldValue
+): bool =
   ## Sets field `name` (`trace.<field>` or `ext1.<field>`) of trace `trace`.
   ## False, with a diagnostic in `log`, if the edit is refused (an unknown
   ## name or a value the field cannot hold included).
   var loc = Location(file: ed.file.path, trace: trace)
-  if trace in 0 ..< ed.file.len: loc.record = int(ed.file.index.entries[trace].record)
+  if trace in 0 ..< ed.file.len:
+    loc.record = int(ed.file.index.entries[trace].record)
   var b: BlockRef
   result = ed.setLocated(hsTrace, trace, name, value, loc, b)
   if result:
     ed.keysChanged(trace)
     if name in ["trace.sampleInterval", "ext1.extSampleInterval"]:
-      if ed.batch: ed.intervalStale = true # once the batch is on the map
-      else: ed.file.refreshSegyInterval()
+      if ed.batch:
+        ed.intervalStale = true # once the batch is on the map
+      else:
+        ed.file.refreshSegyInterval()
 
-const keyedBinaryFields = ["binary.sampleInterval", "binary.extSampleInterval",
-  "binary.timeBasisCode"] ## Binary header fields the keys depend on.
+const keyedBinaryFields =
+  ["binary.sampleInterval", "binary.extSampleInterval", "binary.timeBasisCode"]
+  ## Binary header fields the keys depend on.
 
 proc refreshAllKeys(ed: var HeaderEditor) =
-  if not ed.file.hasKeys: return
+  if not ed.file.hasKeys:
+    return
   var all = newSeq[int](ed.file.len)
-  for i in 0 ..< all.len: all[i] = i
+  for i in 0 ..< all.len:
+    all[i] = i
   discard ed.file.refreshKeys(all)
 
 proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool =
@@ -1098,14 +1365,17 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
   ## the binary header is refreshed. False, with a diagnostic in `log`, if
   ## the edit is refused.
   var b: BlockRef
-  result = ed.setLocated(hsFile, 0, name, value, Location(file: ed.file.path), b) and
+  result =
+    ed.setLocated(hsFile, 0, name, value, Location(file: ed.file.path), b) and
     ed.flushBatch() # the index copy is refreshed from the map
   if result:
     var held: Hold
     try:
       ed.file.holdBytes(held, b.offset, b.offset + b.size)
-      let binary = decodeBinaryHeader(ed.file.unsafeMemory.toOpenArray(
-        int(b.offset), int(b.offset) + b.size - 1), b.order)
+      let binary = decodeBinaryHeader(
+        ed.file.unsafeMemory.toOpenArray(int(b.offset), int(b.offset) + b.size - 1),
+        b.order,
+      )
       if not ed.file.stopSeen:
         ed.file.mindex.segy.binary = binary
     except IOError as e:
@@ -1120,8 +1390,9 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
       ed.file.refreshSegyInterval()
       discard ed.refreshStopped()
 
-proc setRecordField*(ed: var HeaderEditor, record: int, name: string,
-    value: FieldValue): bool =
+proc setRecordField*(
+    ed: var HeaderEditor, record: int, name: string, value: FieldValue
+): bool =
   ## Sets a SEG-D general header field of record `record`: `gh1.<field>`, or
   ## for Rev 1/2 `gh<N>.<field>` (N ≥ 3: the source headers). The index's
   ## copy of the record's headers and the stored keys of its traces are
@@ -1129,49 +1400,58 @@ proc setRecordField*(ed: var HeaderEditor, record: int, name: string,
   ## batch is written (`endBatch`), like a trace edit. False, with a
   ## diagnostic in `log`, if the edit is refused.
   var b: BlockRef
-  result = ed.setLocated(hsRecord, record, name, value,
-    Location(file: ed.file.path, record: record), b)
+  result = ed.setLocated(
+    hsRecord, record, name, value, Location(file: ed.file.path, record: record), b
+  )
   if result:
     ed.staleRecords.add StaleRecord(record: record, blk: b)
     if not ed.batch:
       ed.refreshRecords()
       ed.refreshStale()
 
-proc setTraceField*(ed: var HeaderEditor, trace: int, name: string,
-    value: SomeNumber | string): bool {.inline.} =
+proc setTraceField*(
+    ed: var HeaderEditor, trace: int, name: string, value: SomeNumber | string
+): bool {.inline.} =
   ## `setTraceField` with a plain number or text.
   ed.setTraceField(trace, name, toFieldValue(value))
 
-proc setFileField*(ed: var HeaderEditor, name: string,
-    value: SomeNumber | string): bool {.inline.} =
+proc setFileField*(
+    ed: var HeaderEditor, name: string, value: SomeNumber | string
+): bool {.inline.} =
   ## `setFileField` with a plain number or text.
   ed.setFileField(name, toFieldValue(value))
 
-proc setRecordField*(ed: var HeaderEditor, record: int, name: string,
-    value: SomeNumber | string): bool {.inline.} =
+proc setRecordField*(
+    ed: var HeaderEditor, record: int, name: string, value: SomeNumber | string
+): bool {.inline.} =
   ## `setRecordField` with a plain number or text.
   ed.setRecordField(record, name, toFieldValue(value))
 
 proc checkTextLines(lines: openArray[string]) =
   # `ValueError` before a textual-header edit when `lines` cannot be 40 cards.
   if lines.len > CardCount:
-    raise newException(ValueError, "the textual header holds " & $CardCount &
-      " lines, not " & $lines.len)
+    raise newException(
+      ValueError, "the textual header holds " & $CardCount & " lines, not " & $lines.len
+    )
   for i, line in lines:
     if line.len > CardWidth:
-      raise newException(ValueError, "a textual header line holds " & $CardWidth &
-        " characters, not " & $line.len)
+      raise newException(
+        ValueError,
+        "a textual header line holds " & $CardWidth & " characters, not " & $line.len,
+      )
     for c in line:
       if c < ' ':
-        raise newException(ValueError, "textual header line " & $(i + 1) &
-          " holds a control character")
+        raise newException(
+          ValueError, "textual header line " & $(i + 1) & " holds a control character"
+        )
 
 func textualHeaderBytes(lines: openArray[string], encoding: TextEncoding): seq[byte] =
   # 40 cards of 80 columns: each given line padded with spaces, the rest blank.
   var text = repeat(' ', TextHeaderSize)
   var at = 0
   for line in lines:
-    for j, c in line: text[at + j] = c
+    for j, c in line:
+      text[at + j] = c
     at += CardWidth
   encodeText(text, encoding)
 
@@ -1184,8 +1464,11 @@ proc storeTextHeader(ed: var HeaderEditor, bytes: openArray[byte]) =
 func textEncodingName(enc: TextEncoding): string =
   if enc == teEbcdic: "EBCDIC" else: "ASCII"
 
-proc replaceTextHeader*(ed: var HeaderEditor, lines: openArray[string],
-    encoding: Option[TextEncoding] = none(TextEncoding)): bool =
+proc replaceTextHeader*(
+    ed: var HeaderEditor,
+    lines: openArray[string],
+    encoding: Option[TextEncoding] = none(TextEncoding),
+): bool =
   ## Replaces the 3200-byte SEG-Y textual header (after a tape label, when
   ## the file has one) with up to 40 lines of up to 80 characters. All 40
   ## lines are replaced; a shorter line is padded with spaces and a missing
@@ -1216,14 +1499,20 @@ proc replaceTextHeader*(ed: var HeaderEditor, lines: openArray[string],
       raise newException(ValueError, fault)
   let detected = detectTextEncoding(bytes)
   if detected != enc:
-    raise newException(ValueError, "text header: written as " & textEncodingName(enc) &
-      " it would be read back as " & textEncodingName(detected) & "; start line 1 with C")
+    raise newException(
+      ValueError,
+      "text header: written as " & textEncodingName(enc) & " it would be read back as " &
+        textEncodingName(detected) & "; start line 1 with C",
+    )
   let before = ed.edits
   let missed = ed.unwritten
   result = ed.writeBytes(at, bytes, "text", Location(file: ed.file.path, field: "text"))
-  if result and ed.batch and not ed.flushBatch(): return false
-  if result and ed.unwritten > missed: return false
-  if result and ed.edits != before: ed.storeTextHeader(bytes)
+  if result and ed.batch and not ed.flushBatch():
+    return false
+  if result and ed.unwritten > missed:
+    return false
+  if result and ed.edits != before:
+    ed.storeTextHeader(bytes)
 
 # ------------------------------------------------ journal on an open editor --
 
@@ -1233,8 +1522,11 @@ proc reloadHeaders(ed: var HeaderEditor) =
   # keys, re-read from the map after a replay. Once a stop is recorded
   # (`stopSeen`: also one this call's reads find) nothing more is stored:
   # what a read past it gives is zeros. The caller reports that stop.
-  if ed.file.stopSeen: return
-  template ix: untyped = ed.file.mindex
+  if ed.file.stopSeen:
+    return
+  template ix(): untyped =
+    ed.file.mindex
+
   let mem = ed.file.unsafeMemory
   let size = ed.file.mappedSize
   var held: Hold
@@ -1244,41 +1536,56 @@ proc reloadHeaders(ed: var HeaderEditor) =
     if textAt >= 0 and textAt + int64(TextHeaderSize) <= size:
       ed.file.holdBytes(held, textAt, textAt + TextHeaderSize)
       if not ed.file.stopSeen:
-        let text = decodeTextHeader(mem.toOpenArray(int(textAt),
-          int(textAt) + TextHeaderSize - 1))
-        if not ed.file.stopSeen: ix.segy.text = text
+        let text = decodeTextHeader(
+          mem.toOpenArray(int(textAt), int(textAt) + TextHeaderSize - 1)
+        )
+        if not ed.file.stopSeen:
+          ix.segy.text = text
     if not ed.file.stopSeen:
       let b = ix.locateBlock(hsFile, 0, "binary").blk
       if b.offset >= 0 and b.offset + b.size <= size:
         ed.file.holdBytes(held, b.offset, b.offset + b.size)
         if not ed.file.stopSeen:
-          let binary = decodeBinaryHeader(mem.toOpenArray(int(b.offset),
-            int(b.offset) + b.size - 1), b.order)
-          if not ed.file.stopSeen: ix.segy.binary = binary
+          let binary = decodeBinaryHeader(
+            mem.toOpenArray(int(b.offset), int(b.offset) + b.size - 1), b.order
+          )
+          if not ed.file.stopSeen:
+            ix.segy.binary = binary
   of skSegd:
     for rec in ix.segdRecords.mitems:
-      if ed.file.stopSeen: break
+      if ed.file.stopSeen:
+        break
       let a = int(rec.offset)
-      if a < 0 or a + SegdBlockSize > size: continue
-      ed.file.holdBytes(held, a, min(size, a + SegdBlockSize * (2 + rec.sourceHeaders.len)))
-      if ed.file.stopSeen: break
-      let gh1 = decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, a + SegdBlockSize - 1))
-      if ed.file.stopSeen: break
+      if a < 0 or a + SegdBlockSize > size:
+        continue
+      ed.file.holdBytes(
+        held, a, min(size, a + SegdBlockSize * (2 + rec.sourceHeaders.len))
+      )
+      if ed.file.stopSeen:
+        break
+      let gh1 =
+        decodeBlock[SegdGeneralHeader1](mem.toOpenArray(a, a + SegdBlockSize - 1))
+      if ed.file.stopSeen:
+        break
       rec.gh1 = gh1
       if not rec.isRev3 and rec.gh2.isSome:
         var srcStopped = false
         for n in 0 ..< rec.sourceHeaders.len:
           let at = a + SegdBlockSize * (n + 2) # block gh<n + 3>
           if at + SegdBlockSize <= size:
-            let src = decodeBlock[SegdGeneralHeaderN](mem.toOpenArray(at,
-              at + SegdBlockSize - 1))
+            let src = decodeBlock[SegdGeneralHeaderN](
+              mem.toOpenArray(at, at + SegdBlockSize - 1)
+            )
             if ed.file.stopSeen:
               srcStopped = true
               break
             rec.sourceHeaders[n] = src
-        if srcStopped: break
-  else: discard
-  if ed.file.stopSeen: return
+        if srcStopped:
+          break
+  else:
+    discard
+  if ed.file.stopSeen:
+    return
   ed.refreshAllKeys()
   ed.file.refreshSegyInterval()
 
@@ -1292,26 +1599,40 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
     return
   if not ed.flushBatch():
     let cause = ed.file.stopCause
-    let why = if cause == scNone: "the batch's journal entries cannot be synced" else: $cause
+    let why =
+      if cause == scNone:
+        "the batch's journal entries cannot be synced"
+      else:
+        $cause
     result.report(sevFatal, cause.stopCode, why & "; nothing was replayed", loc = loc)
     return
   let mem = ed.file.unsafeMemory
   let file = addr ed.file
-  let readAt = proc (at: int64, buf: var seq[byte]): bool =
+  let readAt = proc(at: int64, buf: var seq[byte]): bool =
     var held: Hold
-    try: file[].holdBytes(held, at, at + buf.len)
-    except IOError: return false
-    if buf.len > 0: copyMem(addr buf[0], addr mem[at], buf.len)
+    try:
+      file[].holdBytes(held, at, at + buf.len)
+    except IOError:
+      return false
+    if buf.len > 0:
+      copyMem(addr buf[0], addr mem[at], buf.len)
     not file[].stopSeen # zeros past the stop are not the file's bytes
-  let writeAt = proc (at: int64, buf: seq[byte]): bool =
+  let writeAt = proc(at: int64, buf: seq[byte]): bool =
     buf.len == 0 or file[].writeFileBytes(at, addr buf[0], buf.len).len == 0
-  replayOn(ed.file.path, ed.journalPath, ed.file.mappedSize, undo, readAt, writeAt, result)
+  replayOn(
+    ed.file.path, ed.journalPath, ed.file.mappedSize, undo, readAt, writeAt, result
+  )
   let cause = ed.file.stopCause
   if cause != scNone:
     ed.stopLogged = true
-    result.report(sevFatal, cause.stopCode, ed.file.path & ": " & $cause & " during the " &
-      "replay: it ended there, and the index's copies of the headers are as before; open " &
-      "the file again before editing", loc = loc)
+    result.report(
+      sevFatal,
+      cause.stopCode,
+      ed.file.path & ": " & $cause & " during the " &
+        "replay: it ended there, and the index's copies of the headers are as before; open " &
+        "the file again before editing",
+      loc = loc,
+    )
   else:
     try:
       ed.reloadHeaders()
@@ -1319,19 +1640,33 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
       if after != scNone:
         # The replay's own reads missed it; the header re-read found it.
         ed.stopLogged = true
-        result.report(sevFatal, after.stopCode, ed.file.path & ": " & $after &
-          " while re-reading the headers after the replay; copies past the stop were not " &
-          "stored; open the file again before editing", loc = loc)
+        result.report(
+          sevFatal,
+          after.stopCode,
+          ed.file.path & ": " & $after &
+            " while re-reading the headers after the replay; copies past the stop were not " &
+            "stored; open the file again before editing",
+          loc = loc,
+        )
     except IOError as e: # unmapped: the headers cannot be read back now
       let failed = ed.file.stopCause
       if failed != scNone: # the failed read is the stop: editing ends
         ed.stopLogged = true
-        result.report(sevFatal, failed.stopCode, ed.file.path & ": " & $failed &
-          " while re-reading the headers after the replay; the index's copies of the " &
-          "headers are as before; open the file again before editing", loc = loc)
+        result.report(
+          sevFatal,
+          failed.stopCode,
+          ed.file.path & ": " & $failed &
+            " while re-reading the headers after the replay; the index's copies of the " &
+            "headers are as before; open the file again before editing",
+          loc = loc,
+        )
       else:
-        result.report(sevError, dcIo, e.msg & "; the index's copies of the headers are as " &
-          "before", loc = loc)
+        result.report(
+          sevError,
+          dcIo,
+          e.msg & "; the index's copies of the headers are as " & "before",
+          loc = loc,
+        )
 
 proc rollbackJournal*(ed: var HeaderEditor): DiagLog =
   ## Undoes the editor's journal on its open file, as

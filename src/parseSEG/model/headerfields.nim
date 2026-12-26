@@ -48,12 +48,14 @@ func namesOf(kind: HeaderBlock): seq[string] =
   withBlockType(kind):
     var h: BlockT
     for n, f in fieldPairs(h):
-      when isNamedField(f): result.add n
+      when isNamedField(f):
+        result.add n
 
 const blockFieldNames = block:
   # Every kind's list, made once at compile time.
   var t: array[HeaderBlock, seq[string]]
-  for k in HeaderBlock: t[k] = namesOf(k)
+  for k in HeaderBlock:
+    t[k] = namesOf(k)
   t
 
 func fieldNames*(kind: HeaderBlock): lent seq[string] =
@@ -72,19 +74,28 @@ proc lookup(f: SeismicFile, scope: HeaderScope, index: int, name: string): Field
   # Checked for a cut after the read only: a cut known before is still
   # known then (a check before as well cost 20 instructions per call).
   let r = f.index.locate(scope, index, name)
-  if r.error.len == 0: f.requireUncutFirst()
-  result = if r.error.len > 0: FieldRead(error: r.error) else: f.readField(r.blk, r.field)
+  if r.error.len == 0:
+    f.requireUncutFirst()
+  result =
+    if r.error.len > 0:
+      FieldRead(error: r.error)
+    else:
+      f.readField(r.blk, r.field)
   f.requireUncut()
 
 proc raiseField(name, err: string) {.noinline, noreturn.} =
   raise newException(ValueError, name & ": " & err)
 
 proc required(r: sink FieldRead, name: string): FieldValue {.inline.} =
-  if r.error.len > 0: raiseField(name, r.error)
+  if r.error.len > 0:
+    raiseField(name, r.error)
   r.value
 
 func optional(r: sink FieldRead): Option[FieldValue] {.inline.} =
-  if r.error.len > 0: none(FieldValue) else: some(r.value)
+  if r.error.len > 0:
+    none(FieldValue)
+  else:
+    some(r.value)
 
 proc traceField*(f: SeismicFile, trace: int, name: string): FieldValue =
   ## A trace header field by name, e.g. "trace.sourceX" or
@@ -124,13 +135,17 @@ proc findFileField*(f: SeismicFile, name: string): Option[FieldValue] =
   ## found cut short still raises `SegTruncatedError`.
   f.lookup(hsFile, 0, name).optional
 
-proc blockKind*(f: SeismicFile, scope: HeaderScope, index: int,
-    blockName: string): Option[HeaderBlock] =
+proc blockKind*(
+    f: SeismicFile, scope: HeaderScope, index: int, blockName: string
+): Option[HeaderBlock] =
   ## The kind of block `blockName` (`trace`, `ext1`, `gh1`, `binary`, ...) of
   ## trace or record `index` (or the file), none if there is no such block;
   ## `fieldNames` lists its fields.
   let r = f.index.locateBlock(scope, index, blockName)
-  if r.error.len > 0: none(HeaderBlock) else: some(r.blk.kind)
+  if r.error.len > 0:
+    none(HeaderBlock)
+  else:
+    some(r.blk.kind)
 
 # ------------------------------------------------------- SEG-2 strings --
 
@@ -139,8 +154,10 @@ proc seg2Strings*(f: SeismicFile, trace: int): seq[Seg2String] =
   ## Block when `trace` is -1, in file order. Raises `ValueError` for a file
   ## that is not SEG-2 or is closed, or a trace out of range.
   f.requireKind(skSeg2)
-  if trace == -1: f.index.seg2.strings
-  else: f.seg2Trace(trace).strings
+  if trace == -1:
+    f.index.seg2.strings
+  else:
+    f.seg2Trace(trace).strings
 
 # ---------------------------------------------------------- sample timing --
 
@@ -155,15 +172,22 @@ proc sampleIntervalUs*(f: SeismicFile, trace = 0): float64 =
   ## the file, a SEG-2 trace without SAMPLE_INTERVAL): unknown data, not a
   ## caller error. Raises `ValueError` for a trace out of range or a closed
   ## file (the headers are read from the map, as `traceField` does).
-  template ix: untyped = f.index
+  template ix(): untyped =
+    f.index
+
   f.requireTrace(trace)
   f.requireOpen()
   let e = ix.entries[trace]
   case ix.kind
   of skSeg2:
     let si = f.seg2Trace(trace).sampleInterval
-    if si.isSome: si.get * 1e6 else: NaN
-  of skSegy: f.segyIntervalOf(trace) # the same code as `TraceKeys.intervalUs`
+    if si.isSome:
+      si.get * 1e6
+    else:
+      NaN
+  of skSegy:
+    f.segyIntervalOf(trace)
+  # the same code as `TraceKeys.intervalUs`
   of skSegd, skUnknown: # an unknown file has no traces: checked above
     let cs = if int(e.scanType) >= 0: e.channelSetIndex else: -1
     ix.segdRecords[e.record].sampleIntervalUs(int(e.scanType), cs)
@@ -171,10 +195,11 @@ proc sampleIntervalUs*(f: SeismicFile, trace = 0): float64 =
 # --------------------------------------------------------- field columns --
 
 type
-  ColumnBlock = enum cbTrace, cbExt1
+  ColumnBlock = enum
+    cbTrace
+    cbExt1
 
-  ColumnPlan = object
-    # One trace field resolved for every block kind it can be in.
+  ColumnPlan = object # One trace field resolved for every block kind it can be in.
     which: ColumnBlock
     field: string
     readers: array[HeaderBlock, NumberReader]
@@ -183,17 +208,24 @@ type
 proc columnKinds(ix: TraceIndex, which: ColumnBlock): set[HeaderBlock] =
   # The block kinds a trace's `trace` or `ext1` block can have in this file.
   case ix.kind
-  of skSegy: (if which == cbTrace: {hbSegyTrace} else: {hbSegyExt1})
+  of skSegy:
+    (if which == cbTrace: {hbSegyTrace} else: {hbSegyExt1})
   of skSegd:
-    if which == cbTrace: {hbSegdTrace}
+    if which == cbTrace:
+      {hbSegdTrace}
     else:
       var s: set[HeaderBlock]
-      for r in ix.segdRecords: s.incl(if r.isRev3: hbSegdExt1Rev3 else: hbSegdExt1)
+      for r in ix.segdRecords:
+        s.incl(if r.isRev3: hbSegdExt1Rev3 else: hbSegdExt1)
       s
-  of skSeg2: {hbSeg2Trace}
-  of skUnknown: {}
+  of skSeg2:
+    {hbSeg2Trace}
+  of skUnknown:
+    {}
 
-proc fieldSpecOf(kind: HeaderBlock, field: string, spec: var FieldSpec, first: var int): bool =
+proc fieldSpecOf(
+    kind: HeaderBlock, field: string, spec: var FieldSpec, first: var int
+): bool =
   # The layout of `field` in block kind `kind`; false if it has none.
   withBlockType(kind):
     const table = fieldTable(BlockT) # built at compile time: no allocation here
@@ -205,9 +237,11 @@ proc fieldSpecOf(kind: HeaderBlock, field: string, spec: var FieldSpec, first: v
 
 proc planColumn(f: SeismicFile, name: string): ColumnPlan =
   # Resolves `<block>.<field>` once; raises `ValueError` as `traceField` would.
-  if f.unsafeMemory == nil: raiseField(name, "the file is closed")
+  if f.unsafeMemory == nil:
+    raiseField(name, "the file is closed")
   let dot = name.find('.')
-  if dot <= 0 or dot == name.len - 1: raiseField(name, "expected <block>.<field>")
+  if dot <= 0 or dot == name.len - 1:
+    raiseField(name, "expected <block>.<field>")
   let blockName = name[0 ..< dot]
   result.field = name[dot + 1 .. ^1]
   if f.kind == skSeg2:
@@ -216,17 +250,23 @@ proc planColumn(f: SeismicFile, name: string): ColumnPlan =
     result.which = cbTrace
   else:
     case blockName
-    of "trace": result.which = cbTrace
-    of "ext1": result.which = cbExt1
-    else: raiseField(name, "trace blocks are trace and ext1")
+    of "trace":
+      result.which = cbTrace
+    of "ext1":
+      result.which = cbExt1
+    else:
+      raiseField(name, "trace blocks are trace and ext1")
   for k in f.index.columnKinds(result.which):
     var s: FieldSpec
     var first = 0
     if fieldSpecOf(k, result.field, s, first):
-      if s.kind in {fkBytes, fkText}: raiseField(name, "is not a numeric field")
+      if s.kind in {fkBytes, fkText}:
+        raiseField(name, "is not a numeric field")
       result.readers[k] = numberReader(s, first)
-    elif k == hbSeg2Trace: result.keyword = true
-    else: raiseField(name, "is not a field of " & $k)
+    elif k == hbSeg2Trace:
+      result.keyword = true
+    else:
+      raiseField(name, "is not a field of " & $k)
 
 proc keywordNumber(f: SeismicFile, p: ColumnPlan, offset: int64, size: int): float64 =
   # A SEG-2 keyword string's value as a number; NaN when missing or not one.
@@ -234,16 +274,29 @@ proc keywordNumber(f: SeismicFile, p: ColumnPlan, offset: int64, size: int): flo
   let i = strs.find(p.field)
   result = NaN
   if i >= 0:
-    try: result = parseFloat(strs[i].value.strip)
-    except ValueError: discard
+    try:
+      result = parseFloat(strs[i].value.strip)
+    except ValueError:
+      discard
 
-proc columnValue(f: SeismicFile, p: ColumnPlan, mem: ptr UncheckedArray[byte], size: int64,
-    trace: int, name: string, unmapped: bool, cur: var Cursor): float64 {.inline.} =
+proc columnValue(
+    f: SeismicFile,
+    p: ColumnPlan,
+    mem: ptr UncheckedArray[byte],
+    size: int64,
+    trace: int,
+    name: string,
+    unmapped: bool,
+    cur: var Cursor,
+): float64 {.inline.} =
   # Inline: a call per value cost 28 instructions when the C compiler stopped
   # inlining it (the column's cut checks made its caller larger).
   # Field `p` of trace `trace`: only its bytes are read.
-  template ix: untyped = f.index
-  if trace notin 0 ..< ix.len: raiseField(name, "no trace " & $trace)
+  template ix(): untyped =
+    f.index
+
+  if trace notin 0 ..< ix.len:
+    raiseField(name, "no trace " & $trace)
   let e = ix.entries[trace]
   var kind = hbRaw
   var at = e.offset
@@ -253,7 +306,8 @@ proc columnValue(f: SeismicFile, p: ColumnPlan, mem: ptr UncheckedArray[byte], s
   of skSegy:
     order = ix.segy.byteOrder
     bytes = TraceHeaderSize
-    if p.which == cbTrace: kind = hbSegyTrace
+    if p.which == cbTrace:
+      kind = hbSegyTrace
     elif int(e.headerBytes) >= 2 * TraceHeaderSize:
       kind = hbSegyExt1
       at += TraceHeaderSize
@@ -270,16 +324,22 @@ proc columnValue(f: SeismicFile, p: ColumnPlan, mem: ptr UncheckedArray[byte], s
       kind = hbSeg2Trace
       order = ix.seg2.order
       bytes = int(e.headerBytes)
-  of skUnknown: discard
-  if kind == hbRaw: NaN # the trace lacks the block
-  elif at < 0 or at + bytes > size: raiseField(name, "the header lies outside the file")
-  elif p.keyword: f.keywordNumber(p, at, bytes)
+  of skUnknown:
+    discard
+  if kind == hbRaw:
+    NaN # the trace lacks the block
+  elif at < 0 or at + bytes > size:
+    raiseField(name, "the header lies outside the file")
+  elif p.keyword:
+    f.keywordNumber(p, at, bytes)
   else:
-    if unmapped: f.coverBytes(cur, at, at + bytes) # held as the column goes
+    if unmapped:
+      f.coverBytes(cur, at, at + bytes) # held as the column goes
     p.readers[kind].readNumber(mem.toOpenArray(int(at), int(at) + bytes - 1), order)
 
-proc traceFieldColumnInto*(f: SeismicFile, name: string, traces: openArray[int],
-    dst: var openArray[float64]) =
+proc traceFieldColumnInto*(
+    f: SeismicFile, name: string, traces: openArray[int], dst: var openArray[float64]
+) =
   ## `traceFieldColumn` into `dst` (one value per trace of `traces`), reusing
   ## the caller's buffer. Raises `ValueError` as `traceFieldColumn` does, or
   ## when `dst.len != traces.len`.
@@ -291,25 +351,31 @@ proc traceFieldColumnInto*(f: SeismicFile, name: string, traces: openArray[int],
   let size = f.mappedSize
   let unmapped = f.unsafeCache != nil
   var cur: Cursor
-  for k, t in traces: dst[k] = f.columnValue(p, mem, size, t, name, unmapped, cur)
+  for k, t in traces:
+    dst[k] = f.columnValue(p, mem, size, t, name, unmapped, cur)
   f.requireUncut()
 
-proc traceFieldColumnInto*(f: SeismicFile, name: string, traces: Slice[int],
-    dst: var openArray[float64]) =
+proc traceFieldColumnInto*(
+    f: SeismicFile, name: string, traces: Slice[int], dst: var openArray[float64]
+) =
   ## `traceFieldColumnInto` for a range of traces.
   checkSpan(traces, f.len)
   let n = spanLen(traces)
-  if dst.len != n: raise newException(ValueError, "need " & $n & " values, got " & $dst.len)
+  if dst.len != n:
+    raise newException(ValueError, "need " & $n & " values, got " & $dst.len)
   let p = f.planColumn(name)
   f.requireUncutFirst()
   let mem = f.unsafeMemory
   let size = f.mappedSize
   let unmapped = f.unsafeCache != nil
   var cur: Cursor
-  for k in 0 ..< n: dst[k] = f.columnValue(p, mem, size, traces.a + k, name, unmapped, cur)
+  for k in 0 ..< n:
+    dst[k] = f.columnValue(p, mem, size, traces.a + k, name, unmapped, cur)
   f.requireUncut()
 
-proc traceFieldColumn*(f: SeismicFile, name: string, traces: openArray[int]): seq[float64] =
+proc traceFieldColumn*(
+    f: SeismicFile, name: string, traces: openArray[int]
+): seq[float64] =
   ## A numeric trace header field (`traceField` names, e.g. "trace.sourceX",
   ## "ext1.receiverLine") of each trace of `traces`, as float64. The field is
   ## resolved once and only its bytes are read per trace, so this is much

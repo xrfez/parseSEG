@@ -12,8 +12,8 @@ proc checkTiling(fields: openArray[FieldSpec], first, last: int) =
   ## Every byte in first..last belongs to exactly one field.
   var owner = newSeq[string](last - first + 1)
   for f in fields:
-    for p in f.specByte..<f.specByte + f.size:
-      doAssert p in first..last, f.name & " lies outside the block"
+    for p in f.specByte ..< f.specByte + f.size:
+      doAssert p in first .. last, f.name & " lies outside the block"
       doAssert owner[p - first] == "", f.name & " overlaps " & owner[p - first]
       owner[p - first] = f.name
   for i, o in owner:
@@ -45,7 +45,9 @@ proc main*() =
 
   block layouts_tile_their_blocks:
     var bin = @binaryHeaderFields
-    bin.add FieldSpec(name: "maxAddlTraceHeaders", specByte: 3507, size: 2, kind: fkUInt)
+    bin.add FieldSpec(
+      name: "maxAddlTraceHeaders", specByte: 3507, size: 2, kind: fkUInt
+    )
     bin.add FieldSpec(name: "surveyType", specByte: 3509, size: 2, kind: fkUInt)
     checkTiling(bin, 3201, 3600)
     checkTiling(traceHeaderFields, 1, 240)
@@ -80,7 +82,8 @@ proc main*() =
     doAssert bh.sampleInterval == 1000 and bh.samplesPerTrace == 12001
     doAssert bh.formatCode == 5 and bh.auxTracesPerEnsemble == 1
     doAssert bh.measurementSystem == 2
-    doAssert bh.effectiveSamplesPerTrace == 12001 and bh.effectiveSampleInterval == 1000.0
+    doAssert bh.effectiveSamplesPerTrace == 12001 and
+      bh.effectiveSampleInterval == 1000.0
     var log: DiagLog
     bh.validate(log)
     doAssert log.len == 0, $log.len
@@ -92,13 +95,13 @@ proc main*() =
     # Lossless round trip of every header block.
     var tb = newSeq[byte](TextHeaderSize)
     t.encode(tb)
-    doAssert tb == f[0..<3200]
+    doAssert tb == f[0 ..< 3200]
     var bb = newSeq[byte](BinaryHeaderSize)
     bh.encode(bb, boLittle)
-    doAssert bb == f[3200..<3600]
+    doAssert bb == f[3200 ..< 3600]
     var hb = newSeq[byte](TraceHeaderSize)
     th.encode(hb, boLittle)
-    doAssert hb == f[3600..<3840]
+    doAssert hb == f[3600 ..< 3840]
 
   sampleBlock inglewood_rev21_big_endian:
     let f = readBytes(exampleDir / "BO_3D-Inglewood_rev21_v7.sgy")
@@ -112,7 +115,8 @@ proc main*() =
     doAssert bh.lineNumber == 360 and bh.reelNumber == 7
     doAssert bh.dataTracesPerEnsemble == 227 and bh.formatCode == 1
     doAssert bh.extSamplesPerTrace == 2001 and bh.extSampleInterval == 2000.0
-    doAssert bh.effectiveSamplesPerTrace == 2001 and bh.effectiveDataTracesPerEnsemble == 227
+    doAssert bh.effectiveSamplesPerTrace == 2001 and
+      bh.effectiveDataTracesPerEnsemble == 227
     doAssert bh.fixedLengthTraces == 1 and bh.numExtTextHeaders == -1
     doAssert bh.maxAddlTraceHeaders == 0 and bh.surveyType == 0
     doAssert bh.numTraces == 0 and bh.firstTraceOffset == 0 and bh.numTrailerRecords == 0
@@ -121,7 +125,7 @@ proc main*() =
     doAssert log.len == 0, $log.len
     var bb = newSeq[byte](BinaryHeaderSize)
     bh.encode(bb, boBig)
-    doAssert bb == f[3200..<3600]
+    doAssert bb == f[3200 ..< 3600]
     # Reading the binary header in another order breaks the marker.
     bh.validate(log)
     decodeBinaryHeader(f.toOpenArray(3200, 3599), boLittle).validate(log)
@@ -137,9 +141,9 @@ proc main*() =
     doAssert th0.sourceX == 1704047 and th0.sourceY == 5669430 and th0.groupY == 6231174
     doAssert th0.numSamples == 2001 and th0.sampleInterval == 2000
     doAssert th0.headerNameText == ""
-    for k in 0..<200:
+    for k in 0 ..< 200:
       let pos = first + k * recLen
-      let raw = f[pos..<pos + 240]
+      let raw = f[pos ..< pos + 240]
       let th = decodeTraceHeader(raw, boBig)
       doAssert th.traceSeqFile == int32(k + 1)
       var enc = newSeq[byte](240)
@@ -150,9 +154,15 @@ proc main*() =
         doAssert decodeTraceHeader(enc, order) == th
 
   block rev20_vs_rev21_bytes_3507_3510:
-    var h = SegyBinaryHeader(segyMajor: 2, segyMinor: 0, maxAddlTraceHeaders: 70000,
-      byteOrderMarker: ByteOrderMarker, formatCode: 5, sampleInterval: 1000,
-      samplesPerTrace: 10)
+    var h = SegyBinaryHeader(
+      segyMajor: 2,
+      segyMinor: 0,
+      maxAddlTraceHeaders: 70000,
+      byteOrderMarker: ByteOrderMarker,
+      formatCode: 5,
+      sampleInterval: 1000,
+      samplesPerTrace: 10,
+    )
     var b = newSeq[byte](BinaryHeaderSize)
     h.encode(b, boBig)
     doAssert beU32(b, 3507 - 3201) == 70000
@@ -171,8 +181,12 @@ proc main*() =
     doAssert decodeBinaryHeader(b, boBig).maxAddlTraceHeaders == 0x0003_0089'u32
 
   block effective_values_respect_revision:
-    var h = SegyBinaryHeader(samplesPerTrace: 1000, extSamplesPerTrace: 70000,
-      sampleInterval: 500, extSampleInterval: 0.25)
+    var h = SegyBinaryHeader(
+      samplesPerTrace: 1000,
+      extSamplesPerTrace: 70000,
+      sampleInterval: 500,
+      extSampleInterval: 0.25,
+    )
     doAssert h.effectiveSamplesPerTrace == 1000 # Rev 1: ext fields are unassigned.
     doAssert h.effectiveSampleInterval == 500.0
     h.segyMajor = 2
@@ -182,14 +196,21 @@ proc main*() =
     doAssert h.effectiveSamplesPerTrace == 1000
 
   block binary_validation:
-    var h = SegyBinaryHeader(segyMajor: 1, formatCode: 7, sampleInterval: 0,
-      samplesPerTrace: 100, extSamplesPerTrace: 0, numExtTextHeaders: -5)
+    var h = SegyBinaryHeader(
+      segyMajor: 1,
+      formatCode: 7,
+      sampleInterval: 0,
+      samplesPerTrace: 100,
+      extSamplesPerTrace: 0,
+      numExtTextHeaders: -5,
+    )
     var log: DiagLog
     h.validate(log, sevError, Location(file: "x.sgy"))
     # An extended count below -1 makes "Rev 1" in 3501-3502 vendor data: Rev 0
     # rules, so the Rev 1 fields are not checked (segy_rev0.md §9.2).
     doAssert h.rulesRevision == SegyRevision(major: 0)
-    doAssert log.len == 3 and log[0].code == dcUnsupportedRevision and log[0].offset == 3500
+    doAssert log.len == 3 and log[0].code == dcUnsupportedRevision and
+      log[0].offset == 3500
     log = DiagLog()
     h.numExtTextHeaders = 0
     h.fixedLengthTraces = 1
@@ -199,16 +220,23 @@ proc main*() =
     doAssert log[0].loc.field == "binary.formatCode" and log[0].loc.file == "x.sgy"
     doAssert log[0].severity == sevError
     var log2: DiagLog
-    SegyBinaryHeader(segyMajor: 2, segyMinor: 1, formatCode: 5, sampleInterval: 1,
-      samplesPerTrace: 1, byteOrderMarker: ByteOrderMarker,
-      maxAddlTraceHeaders: 70000).validate(log2)
+    SegyBinaryHeader(
+      segyMajor: 2,
+      segyMinor: 1,
+      formatCode: 5,
+      sampleInterval: 1,
+      samplesPerTrace: 1,
+      byteOrderMarker: ByteOrderMarker,
+      maxAddlTraceHeaders: 70000,
+    ).validate(log2)
     doAssert log2.len == 1 and log2[0].loc.field == "binary.maxAddlTraceHeaders"
     doAssert bytesPerSample(7, SegyRevision(major: 2, minor: 1)) == 3
     doAssert bytesPerSample(7, SegyRevision(major: 1)) == 0
 
   block revision_bytes_task_3_5:
     # 2.0 written as a swapped u16 (00 02) is Rev 2.0, like 01 02 for 2.1.
-    var h = SegyBinaryHeader(segyMajor: 0, segyMinor: 2, byteOrderMarker: ByteOrderMarker)
+    var h =
+      SegyBinaryHeader(segyMajor: 0, segyMinor: 2, byteOrderMarker: ByteOrderMarker)
     doAssert h.rulesRevision == SegyRevision(major: 2, minor: 0)
     # A 2.x claim without the byte-order marker (vendor bytes) is Rev 0.
     h = SegyBinaryHeader(segyMajor: 2, segyMinor: 1, byteOrderMarker: 0x55AA55AA'u32)
@@ -217,26 +245,39 @@ proc main*() =
     doAssert h.rulesRevision == SegyRevision(major: 2, minor: 1)
     # 2.0's u32 at 3507-3510 also for 00 02.
     var b = newSeq[byte](400)
-    SegyBinaryHeader(segyMajor: 0, segyMinor: 2, byteOrderMarker: ByteOrderMarker,
-      maxAddlTraceHeaders: 70000, formatCode: 5).encode(b, boBig)
+    SegyBinaryHeader(
+      segyMajor: 0,
+      segyMinor: 2,
+      byteOrderMarker: ByteOrderMarker,
+      maxAddlTraceHeaders: 70000,
+      formatCode: 5,
+    ).encode(b, boBig)
     doAssert decodeBinaryHeader(b, boBig).maxAddlTraceHeaders == 70000
 
   block scalars:
     doAssert applyScalar(1234, -100) == 12.34
     doAssert applyScalar(12, 10) == 120.0
     doAssert applyScalar(7, 0) == 7.0
-    let th = SegyTraceHeader(coordinateScalar: -10, sourceX: 12345, shotpointNumber: 155,
-      shotpointScalar: -10, timeScalar: 0, delayRecordingTime: -40)
+    let th = SegyTraceHeader(
+      coordinateScalar: -10,
+      sourceX: 12345,
+      shotpointNumber: 155,
+      shotpointScalar: -10,
+      timeScalar: 0,
+      delayRecordingTime: -40,
+    )
     doAssert th.scaleCoordinate(th.sourceX) == 1234.5
     doAssert th.shotpoint == 15.5
     doAssert th.scaleTime(th.delayRecordingTime) == -40.0
 
   block header_name_text:
     var th: SegyTraceHeader
-    for i, c in "SEG00000": th.headerName[i] = c
+    for i, c in "SEG00000":
+      th.headerName[i] = c
     doAssert th.headerNameText == "SEG00000"
     let e = encodeText("SEG00001", teEbcdic)
-    for i in 0..7: th.headerName[i] = char(e[i])
+    for i in 0 .. 7:
+      th.headerName[i] = char(e[i])
     doAssert th.headerNameText == "SEG00001"
 
   block ext1_round_trips_in_every_order:
@@ -255,11 +296,22 @@ proc main*() =
       var b = newSeq[byte](240)
       e.encode(b, order)
       doAssert decodeTraceHeaderExt1(b, order) == e
-      doAssert b[232..239] == @[byte('S'), byte('E'), byte('G'), byte('0'), byte('0'),
-        byte('0'), byte('0'), byte('1')] # names are never reordered
+      doAssert b[232 .. 239] ==
+        @[
+          byte('S'),
+          byte('E'),
+          byte('G'),
+          byte('0'),
+          byte('0'),
+          byte('0'),
+          byte('0'),
+          byte('1'),
+        ] # names are never reordered
     doAssert e.headerNameText == "SEG00001"
     var raw = newSeq[byte](240)
-    for i, c in "ACME0001": raw[232 + i] = byte(c)
+    for i, c in "ACME0001":
+      raw[232 + i] = byte(c)
     doAssert headerBlockName(raw) == "ACME0001"
 
-when isMainModule: main()
+when isMainModule:
+  main()

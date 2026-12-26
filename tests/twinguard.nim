@@ -68,26 +68,33 @@ when defined(windows) and mapsGuarded:
     ExceptionPointers {.importc: "EXCEPTION_POINTERS", header: "<windows.h>".} = object
       ExceptionRecord: ptr ExceptionRecordObj
 
-    VectoredHandler = proc (info: ptr ExceptionPointers): clong {.stdcall, raises: [].}
+    VectoredHandler = proc(info: ptr ExceptionPointers): clong {.stdcall, raises: [].}
 
   const
     InPageError = 0xC0000006'u32
     AccessViolation = 0xC0000005'u32
     CppException = 0xE06D7363'u32
-    DeviceGone = 0xC000009D'u32 # STATUS_DEVICE_NOT_CONNECTED: the in-page error's own status
+    DeviceGone = 0xC000009D'u32
+      # STATUS_DEVICE_NOT_CONNECTED: the in-page error's own status
     PageNoAccess = 0x01'u32
 
-  proc raiseException(code, flags, n: uint32, args: ptr uint) {.stdcall,
-    importc: "RaiseException", header: "<windows.h>".}
+  proc raiseException(
+    code, flags, n: uint32, args: ptr uint
+  ) {.stdcall, importc: "RaiseException", header: "<windows.h>".}
 
-  proc addVectoredExceptionHandler(first: uint32, handler: VectoredHandler): pointer {.
-    stdcall, importc: "AddVectoredExceptionHandler", header: "<windows.h>".}
+  proc addVectoredExceptionHandler(
+    first: uint32, handler: VectoredHandler
+  ): pointer {.stdcall, importc: "AddVectoredExceptionHandler", header: "<windows.h>".}
 
-  proc removeVectoredExceptionHandler(h: pointer): uint32 {.stdcall,
-    importc: "RemoveVectoredExceptionHandler", header: "<windows.h>".}
+  proc removeVectoredExceptionHandler(
+    h: pointer
+  ): uint32 {.
+    stdcall, importc: "RemoveVectoredExceptionHandler", header: "<windows.h>"
+  .}
 
-  proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
-    stdcall, importc: "VirtualProtect", header: "<windows.h>".}
+  proc virtualProtect(
+    a: pointer, size: csize_t, prot: uint32, old: ptr culong
+  ): int32 {.stdcall, importc: "VirtualProtect", header: "<windows.h>".}
 
   var passedOn: int # the exceptions this test raised that reached `lastHandler`
 
@@ -150,7 +157,8 @@ proc main*() =
       doAssert g.guardStatus == DeviceGone, "status " & toHex(g.guardStatus)
       let (_, log, failed) = readAll(f)
       doAssert failed == f.len, $failed & " of " & $f.len & " rows failed"
-      for d in log: doAssert d.code == dcIo, $d
+      for d in log:
+        doAssert d.code == dcIo, $d
       try:
         discard f.traceHeaders(0)
         doAssert false, "a header of a file whose read failed"
@@ -168,7 +176,7 @@ proc main*() =
     block an_in_page_error_while_the_file_is_opened:
       let head = readBytes(src)[0 ..< 3600] # the textual and binary headers
       var fired = false
-      let atEnd: Progress = proc (done, total: int64): bool =
+      let atEnd: Progress = proc(done, total: int64): bool =
         if not fired and done == total:
           fired = true
           let view = findView(head)
@@ -193,7 +201,8 @@ proc main*() =
       doAssert s.readFailed and s.mapGuard.viewReplaced
       mem[s.size - 1] = 7 # the replaced range of a writable map takes writes
       doAssert mem[s.size - 1] == 7
-      doAssertRaises(IOError): s.flush()
+      doAssertRaises(IOError):
+        s.flush()
       s.close()
       doAssert readBytes(src) == bytes, "a replaced map reached the file"
 
@@ -226,7 +235,8 @@ proc main*() =
       g.close()
       f.close()
       raiseAt(InPageError, mid)
-      doAssert passedOn == 7, "an in-page error at a closed file's address was swallowed"
+      doAssert passedOn == 7,
+        "an in-page error at a closed file's address was swallowed"
       doAssert removeVectoredExceptionHandler(last) != 0
 
     block an_access_violation_in_a_live_view_ends_the_process:
@@ -237,4 +247,5 @@ proc main*() =
 
     echo "twinguard: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

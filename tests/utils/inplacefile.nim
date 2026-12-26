@@ -2,7 +2,7 @@
 
 import std/os
 
-type OutputProc* = proc (path: string) {.closure.}
+type OutputProc* = proc(path: string) {.closure.}
 
 proc replacedParts*(dir, name: string, write: OutputProc): seq[string] =
   ## Overwrites a file of mode 0640, then the same file through a symlink,
@@ -20,9 +20,13 @@ proc replacedParts*(dir, name: string, write: OutputProc): seq[string] =
       let what = name & " through " & path.extractFilename & ": "
       writeFile(target, "old file")
       write(path)
-      if not symlinkExists(link): result.add what & "the link was replaced"
-      if getFileInfo(target).id != id: result.add what & "the file was replaced"
-      if getFilePermissions(target) != mode: result.add what & "the mode changed"
-      if readFile(target) == "old file": result.add what & "the target was not written"
+      if not symlinkExists(link):
+        result.add what & "the link was replaced"
+      if getFileInfo(target).id != id:
+        result.add what & "the file was replaced"
+      if getFilePermissions(target) != mode:
+        result.add what & "the mode changed"
+      if readFile(target) == "old file":
+        result.add what & "the target was not written"
     removeFile(link)
     removeFile(target)

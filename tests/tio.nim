@@ -18,16 +18,20 @@ when defined(posix):
 
   var RLIMIT_FSIZE {.importc, header: "<sys/resource.h>".}: cint
 
-  proc c_sigaction(sig: cint; act, old: ptr Sigaction): cint {.
-      cdecl, importc: "sigaction", header: "<signal.h>".}
+  proc c_sigaction(
+    sig: cint, act, old: ptr Sigaction
+  ): cint {.cdecl, importc: "sigaction", header: "<signal.h>".}
+
 when defined(linux):
   from ./utils/tapelinuxfake import testLinuxTapeJump, testLinuxTapeEnds
 when not defined(windows):
-  from ./utils/tapewinfake import testWindowsTapeJump, testWindowsTapeEnds, testWindowsTapeCount
+  from ./utils/tapewinfake import
+    testWindowsTapeJump, testWindowsTapeEnds, testWindowsTapeCount
 
-proc bytes(n: int; seed = 0): seq[byte] =
+proc bytes(n: int, seed = 0): seq[byte] =
   result = newSeq[byte](n)
-  for i in 0 ..< n: result[i] = byte((i + seed) and 0xFF)
+  for i in 0 ..< n:
+    result[i] = byte((i + seed) and 0xFF)
 
 proc drain(src: RecordSource): seq[(RecordKind, int)] =
   ## Reads until end of data, returning (kind, data length) pairs.
@@ -48,8 +52,16 @@ proc writeSample(sink: RecordSink) =
   sink.writeRecord bytes(7, 3)
   sink.writeTapeMark 2
 
-const sampleKinds = @[(rkData, 128), (rkTapeMark, 0), (rkData, 10), (rkData, 20),
-  (rkTapeMark, 0), (rkData, 7), (rkTapeMark, 0), (rkEndOfData, 0)]
+const sampleKinds = @[
+  (rkData, 128),
+  (rkTapeMark, 0),
+  (rkData, 10),
+  (rkData, 20),
+  (rkTapeMark, 0),
+  (rkData, 7),
+  (rkTapeMark, 0),
+  (rkEndOfData, 0),
+]
 
 proc main*() =
   let tmp = getTempDir() / "parseseg_tio"
@@ -72,7 +84,8 @@ proc main*() =
   block memory_tape_blank_end:
     # A single trailing mark followed by blank tape also ends cleanly.
     let tape = newMemoryTape(@[dataBlock(bytes(4)), tapeMark()])
-    doAssert newDeviceSource(tape).drain == @[(rkData, 4), (rkTapeMark, 0), (rkEndOfData, 0)]
+    doAssert newDeviceSource(tape).drain ==
+      @[(rkData, 4), (rkTapeMark, 0), (rkEndOfData, 0)]
 
   block memory_tape_positioning:
     let tape = newMemoryTape()
@@ -99,15 +112,25 @@ proc main*() =
     doAssert tape.status.fileNumber == 1, "spacing must recover after the BOT error"
 
   block memory_tape_jump_to_end:
-    let tape: TapeDevice = newMemoryTape(@[dataBlock(bytes(128)), tapeMark(),
-      dataBlock(bytes(7)), tapeMark(), dataBlock(bytes(7)), tapeMark(), tapeMark()])
+    let tape: TapeDevice = newMemoryTape(
+      @[
+        dataBlock(bytes(128)),
+        tapeMark(),
+        dataBlock(bytes(7)),
+        tapeMark(),
+        dataBlock(bytes(7)),
+        tapeMark(),
+        tapeMark(),
+      ]
+    )
     tape.spaceToEndOfData()
     doAssert tape.status.atEndOfData and tape.status.fileNumber == 4,
       "EOD jump must pass all four tape marks"
     doAssertRaises TapeEndError:
       tape.spaceFiles 1
     tape.spaceFiles -1
-    doAssert tape.status.fileNumber == 3, "backward spacing must recover after the EOD error"
+    doAssert tape.status.fileNumber == 3,
+      "backward spacing must recover after the EOD error"
 
     let blank: TapeDevice = newMemoryTape()
     blank.spaceToEndOfData()
@@ -177,11 +200,13 @@ proc main*() =
       ignore.sa_handler = SIG_IGN
       discard sigemptyset(ignore.sa_mask)
       doAssert c_sigaction(SIGXFSZ, addr ignore, addr originalAction) == 0
-      defer: doAssert c_sigaction(SIGXFSZ, addr originalAction, nil) == 0
+      defer:
+        doAssert c_sigaction(SIGXFSZ, addr originalAction, nil) == 0
       var capped = originalLimit
       capped.rlim_cur = limit
       doAssert setrlimit(RLIMIT_FSIZE, capped) == 0
-      defer: doAssert setrlimit(RLIMIT_FSIZE, originalLimit) == 0
+      defer:
+        doAssert setrlimit(RLIMIT_FSIZE, originalLimit) == 0
 
       block last_flush:
         let path = tmp / "last_flush.tap"
@@ -232,10 +257,12 @@ proc main*() =
     proc rec(s: string): string =
       let n = char(s.len) & "\x00\x00\x00"
       n & s & n
+
     let path = tmp / "gap.tap"
-    writeFile path, gap & gap & rec("ab") & gap & rec("cd") & "\xFF\xFF" & gap & gap &
-      rec("ef") & "\x00\x00\x00\x00" & "\xFF\xFF" & gap & "\xFF\xFF\xFF\xFF" &
-      "garbage after end of medium"
+    writeFile path,
+      gap & gap & rec("ab") & gap & rec("cd") & "\xFF\xFF" & gap & gap & rec("ef") &
+        "\x00\x00\x00\x00" & "\xFF\xFF" & gap & "\xFF\xFF\xFF\xFF" &
+        "garbage after end of medium"
     var src = openTapeImageSource(path)
     var buf: seq[byte]
     doAssert src.readRecord(buf) == rkData and buf == @[byte 'a', byte 'b']
@@ -243,7 +270,8 @@ proc main*() =
     doAssert src.readRecord(buf) == rkData and buf == @[byte 'c', byte 'd']
     doAssert src.dataOffset == 26
     doAssert src.readRecord(buf) == rkData and buf == @[byte 'e', byte 'f']
-    doAssert src.dataOffset == 46 and src.offset == 52 # 2 + 4 + 4 gap bytes, then the header
+    doAssert src.dataOffset == 46 and src.offset == 52
+      # 2 + 4 + 4 gap bytes, then the header
     doAssert src.readRecord(buf) == rkTapeMark
     doAssert src.readRecord(buf) == rkEndOfData and src.offset == 66
     src.close
@@ -257,7 +285,8 @@ proc main*() =
     writeFile path, rec("ab") & gap & "\xFF\xFF"
     src = openTapeImageSource(path)
     doAssert src.readRecord(buf) == rkData
-    doAssertRaises SegTruncatedError: discard src.readRecord(buf)
+    doAssertRaises SegTruncatedError:
+      discard src.readRecord(buf)
     src.close
 
   block tape_image_corruption:
@@ -274,8 +303,10 @@ proc main*() =
     # A trailer word that differs from the header word, and a record class
     # other than 0: where the next record starts is unknown, so both are
     # unlocatable (fatal at a reader's boundary) with the tape layout code.
-    for (image, offset) in [("\x02\x00\x00\x00ab\x03\x00\x00\x00", 6),
-        ("\x02\x00\x00\x80ab\x02\x00\x00\x80", 0)]:
+    for (image, offset) in [
+      ("\x02\x00\x00\x00ab\x03\x00\x00\x00", 6),
+      ("\x02\x00\x00\x80ab\x02\x00\x00\x80", 0),
+    ]:
       writeFile path, image
       src = openTapeImageSource(path)
       try:
@@ -314,8 +345,16 @@ proc main*() =
       discard openDiskSource(tmp / "does-not-exist")
 
   block cursor_spans_blocks_and_stops_at_marks:
-    let tape = newMemoryTape(@[dataBlock(bytes(5)), dataBlock(bytes(5, 5)), tapeMark(),
-      dataBlock(bytes(3, 100)), tapeMark(), tapeMark()])
+    let tape = newMemoryTape(
+      @[
+        dataBlock(bytes(5)),
+        dataBlock(bytes(5, 5)),
+        tapeMark(),
+        dataBlock(bytes(3, 100)),
+        tapeMark(),
+        tapeMark(),
+      ]
+    )
     var c = initRecordCursor(newDeviceSource(tape))
     var a: array[8, byte]
     c.readExactly a
@@ -396,11 +435,15 @@ proc main*() =
     let path = tmp / "reuse.bin"
     let data = bytes(3 * 1024 + 17, 5)
     var s = newString(data.len)
-    for i, c in data: s[i] = char(c)
+    for i, c in data:
+      s[i] = char(c)
     writeFile(path, s)
-    for src in [RecordSource(openDiskSource(path)), RecordSource(openMemFileSource(path))]:
+    for src in [
+      RecordSource(openDiskSource(path)), RecordSource(openMemFileSource(path))
+    ]:
       var buf = newSeq[byte](1 shl 16)
-      for b in buf.mitems: b = 0xEE
+      for b in buf.mitems:
+        b = 0xEE
       var got: seq[byte]
       while src.readRecord(buf, 1000) == rkData:
         doAssert buf.len <= 1000
@@ -410,7 +453,8 @@ proc main*() =
     var src2: RecordSource = openDiskSource(path)
     var p = initPushbackInput(src2)
     var buf = newSeq[byte](64)
-    for b in buf.mitems: b = 0xEE
+    for b in buf.mitems:
+      b = 0xEE
     p.readInto(buf, 2000)
     doAssert buf == data[0 ..< 2000]
     p.unread(buf.toOpenArray(1990, 1999))
@@ -419,4 +463,5 @@ proc main*() =
     doAssert tail == data[1990 .. ^1]
     src2.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

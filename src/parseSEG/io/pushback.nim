@@ -11,12 +11,10 @@ import ../common/errors
 
 const ReadChunk* = 4 shl 20 ## Growth step for large reads.
 
-type
-  PushbackInput* = object
-    ## A cursor plus push-back buffer.
-    cursor*: RecordCursor
-    pending: seq[byte]
-    pendingPos: int
+type PushbackInput* = object ## A cursor plus push-back buffer.
+  cursor*: RecordCursor
+  pending: seq[byte]
+  pendingPos: int
 
 func initPushbackInput*(src: RecordSource): PushbackInput =
   ## Creates an input reading from `src`, with nothing pushed back.
@@ -49,7 +47,8 @@ proc unread*(p: var PushbackInput, data: openArray[byte]) =
       copyMem(addr grown[data.len], addr p.pending[p.pendingPos], rest)
       p.pending = move grown
     p.pendingPos = 0
-  if data.len > 0: copyMem(addr p.pending[p.pendingPos], addr data[0], data.len)
+  if data.len > 0:
+    copyMem(addr p.pending[p.pendingPos], addr data[0], data.len)
 
 proc stoppedAt*(p: var PushbackInput): RecordKind =
   ## `rkData` if bytes are available, else the tape mark or end of data ahead.
@@ -89,10 +88,12 @@ proc readInto*(p: var PushbackInput, buf: var seq[byte], n: int64) =
 proc skip*(p: var PushbackInput, n: int64): int64 {.discardable.} =
   ## Discards up to `n` bytes (fewer at a tape mark or end of data) and
   ## returns how many were passed. Seekable byte streams skip without reading.
-  if n <= 0: return 0
+  if n <= 0:
+    return 0
   result = min(n, int64(p.pending.len - p.pendingPos))
   p.pendingPos += int(result)
-  if result < n: result += p.cursor.skip(n - result)
+  if result < n:
+    result += p.cursor.skip(n - result)
 
 proc skipExactly*(p: var PushbackInput, n: int64) =
   ## Discards exactly `n` bytes or raises `SegTruncatedError`.

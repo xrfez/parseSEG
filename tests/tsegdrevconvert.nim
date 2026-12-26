@@ -30,8 +30,10 @@ proc clean(log: DiagLog): bool =
 
 proc toDisk(d: SegdData, path: string) =
   let sink = openDiskSink(path)
-  try: doAssert writeSegd(sink, d).clean
-  finally: sink.close()
+  try:
+    doAssert writeSegd(sink, d).clean
+  finally:
+    sink.close()
 
 func decodeF64(f: SegdSampleFormat, b: openArray[byte], n: int): seq[float64] =
   result = newSeq[float64](n)
@@ -42,53 +44,115 @@ func decodeF64(f: SegdSampleFormat, b: openArray[byte], n: int): seq[float64] =
 proc makeRev2(fileNo: int, format: SegdSampleFormat, ns = 52): SegdRecordData =
   ## One Rev 2.1 record: an aux set (2 traces, no extensions) and a seismic set
   ## (3 traces with THE#1 and one more extension), skew, extended and trailer.
-  var r = SegdRecord(layout: slRev2, format: some(format),
-    revision: SegdRevision(major: 2, minor: 1))
-  r.gh1 = SegdGeneralHeader1(fileNumber: fileNo, formatCode: ord(format), year: 26,
-    additionalGhBlocks: 2, julianDay: 311, hour: 12, minute: 30, second: 5,
-    manufacturerCode: 9, baseScanInterval16: 32, recordType: 8, recordLength: BcdAllF,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 2, skewBlocks: 1, extendedHeaderBlocks: 1,
-    externalHeaderBlocks: 0)
-  r.gh2 = some SegdGeneralHeader2(extFileNumber: uint32(fileNo), revisionMajor: 2, revisionMinor: 1,
-    generalTrailerBlocks: 2, extRecordLength: uint32(2 * ns), blockNumber: 2,
-    lineSequenceNumber: 77)
-  r.sourceHeaders = @[SegdGeneralHeaderN(sourceLineNumber: 1001.5, sourcePointNumber: -12.25,
-    sourcePointIndex: 1, phaseControl: 1, vibratorType: 2, phaseAngle: -90, blockNumber: 3,
-    sourceSetNumber: 1)]
-  var aux = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1,
-    endTime: uint16(ns), channelCount: 2, channelType: 9, gainControl: 3, verticalStack: 1,
-    arrayForming: 1)
+  var r = SegdRecord(
+    layout: slRev2, format: some(format), revision: SegdRevision(major: 2, minor: 1)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: fileNo,
+    formatCode: ord(format),
+    year: 26,
+    additionalGhBlocks: 2,
+    julianDay: 311,
+    hour: 12,
+    minute: 30,
+    second: 5,
+    manufacturerCode: 9,
+    baseScanInterval16: 32,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 2,
+    skewBlocks: 1,
+    extendedHeaderBlocks: 1,
+    externalHeaderBlocks: 0,
+  )
+  r.gh2 = some SegdGeneralHeader2(
+    extFileNumber: uint32(fileNo),
+    revisionMajor: 2,
+    revisionMinor: 1,
+    generalTrailerBlocks: 2,
+    extRecordLength: uint32(2 * ns),
+    blockNumber: 2,
+    lineSequenceNumber: 77,
+  )
+  r.sourceHeaders = @[
+    SegdGeneralHeaderN(
+      sourceLineNumber: 1001.5,
+      sourcePointNumber: -12.25,
+      sourcePointIndex: 1,
+      phaseControl: 1,
+      vibratorType: 2,
+      phaseAngle: -90,
+      blockNumber: 3,
+      sourceSetNumber: 1,
+    )
+  ]
+  var aux = SegdChannelSetDescriptor(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    endTime: uint16(ns),
+    channelCount: 2,
+    channelType: 9,
+    gainControl: 3,
+    verticalStack: 1,
+    arrayForming: 1,
+  )
   aux.mpFactor = -2.5
-  let seis = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 2,
-    endTime: uint16(ns), channelCount: 3, channelType: 1, gainControl: 3,
-    aliasFilterFreq: 200, aliasFilterSlope: 370, lowCutFreq: 3, lowCutSlope: 18,
-    notch1Freq: 500, traceHeaderExtensions: 2, verticalStack: 1, arrayForming: 1)
+  let seis = SegdChannelSetDescriptor(
+    scanTypeNumber: 1,
+    channelSetNumber: 2,
+    endTime: uint16(ns),
+    channelCount: 3,
+    channelType: 1,
+    gainControl: 3,
+    aliasFilterFreq: 200,
+    aliasFilterSlope: 370,
+    lowCutFreq: 3,
+    lowCutSlope: 18,
+    notch1Freq: 500,
+    traceHeaderExtensions: 2,
+    verticalStack: 1,
+    arrayForming: 1,
+  )
   var skew = newSeq[byte](32)
-  for i in 0..<skew.len: skew[i] = byte(i)
+  for i in 0 ..< skew.len:
+    skew[i] = byte(i)
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[aux, seis], skew: skew)]
   r.extended = newSeq[byte](32)
-  for i in 0..<32: r.extended[i] = byte(200 + i mod 50)
-  r.trailer = @[SegdTrailerBlock(trailerNumber: 1, channelType: 0xC),
-    SegdTrailerBlock(trailerNumber: 2, channelType: 0xC)]
+  for i in 0 ..< 32:
+    r.extended[i] = byte(200 + i mod 50)
+  r.trailer = @[
+    SegdTrailerBlock(trailerNumber: 1, channelType: 0xC),
+    SegdTrailerBlock(trailerNumber: 2, channelType: 0xC),
+  ]
   r.trailer[1].undef12[0] = 0x5A
   r.traceCount = 5
   result.record = r
-  for k in 0..<5:
+  for k in 0 ..< 5:
     let isAux = k < 2
     var t = SegdTrace(index: k, numSamples: ns)
-    t.header = SegdTraceHeader(fileNumber: fileNo, scanTypeNumber: 1,
-      channelSetNumber: (if isAux: 1 else: 2), traceNumber: (if isAux: k + 1 else: k - 1),
-      traceHeaderExtensions: (if isAux: 0'u8 else: 2'u8))
+    t.header = SegdTraceHeader(
+      fileNumber: fileNo,
+      scanTypeNumber: 1,
+      channelSetNumber: (if isAux: 1 else: 2),
+      traceNumber: (if isAux: k + 1 else: k - 1),
+      traceHeaderExtensions: (if isAux: 0'u8 else: 2'u8),
+    )
     if not isAux:
-      t.ext1 = some SegdTraceHeaderExt1(receiverLineNumber: 2000,
+      t.ext1 = some SegdTraceHeaderExt1(
+        receiverLineNumber: 2000,
         receiverPointNumber: int32(100 + k),
-        receiverPointIndex: 1, samplesPerTrace: uint32(ns), sensorType: 2)
+        receiverPointIndex: 1,
+        samplesPerTrace: uint32(ns),
+        sensorType: 2,
+      )
       t.extensions = newSeq[byte](32)
       t.extensions[0] = byte(k)
     var vals = newSeq[float64](ns)
-    for i in 0..<ns:
-      vals[i] = float64((i mod 9) - 4) * (if format in {sd8036, sd8038, sd9036,
-          sd9038}: 1000.0 else: 0.125)
+    for i in 0 ..< ns:
+      vals[i] =
+        float64((i mod 9) - 4) *
+        (if format in {sd8036, sd8038, sd9036, sd9038}: 1000.0 else: 0.125)
     t.samples = newSeq[byte](dataBytes(format, ns))
     encodeSamples(format, vals, t.samples)
     result.traces.add t
@@ -98,27 +162,60 @@ proc makeRev2(fileNo: int, format: SegdSampleFormat, ns = 52): SegdRecordData =
 proc makeRev3(format: SegdSampleFormat, vals: openArray[float64]): SegdData =
   ## One Rev 3 record, one seismic set of 2 traces holding `vals`.
   let ns = vals.len
-  var r = SegdRecord(layout: slRev3, format: some(format),
-    revision: SegdRevision(major: 3, minor: 0))
-  r.gh1 = SegdGeneralHeader1(fileNumber: 5, formatCode: ord(format), year: 26,
-    additionalGhBlocks: 2, julianDay: 311, hour: 12, manufacturerCode: 50,
-    baseScanInterval16: 16, recordType: 8, recordLength: BcdAllF, scanTypesPerRecord: 1,
-    channelSetsPerScanType: 1)
-  r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 5, revisionMajor: 3,
-    extRecordLength: uint32(1000 * ns), blockType: 2)
+  var r = SegdRecord(
+    layout: slRev3, format: some(format), revision: SegdRevision(major: 3, minor: 0)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 5,
+    formatCode: ord(format),
+    year: 26,
+    additionalGhBlocks: 2,
+    julianDay: 311,
+    hour: 12,
+    manufacturerCode: 50,
+    baseScanInterval16: 16,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+  )
+  r.gh2Rev3 = SegdGeneralHeader2Rev3(
+    extFileNumber: 5, revisionMajor: 3, extRecordLength: uint32(1000 * ns), blockType: 2
+  )
   r.gh3 = SegdGeneralHeader3(timeZero: 1474994765504000, blockType: 3)
-  let seis = SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1,
-    channelType: 0x10, endTime: int32(1000 * (ns - 1)), numSamples: uint32(ns),
-    descaleMultiplier: 0.25, channelsInSet: 2, samplingInterval: 1000,
-    traceHeaderExtensions: 1, blockType1: 0x30, blockType2: 0x31, blockType3: 0x32)
+  let seis = SegdChannelSetDescriptorRev3(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    channelType: 0x10,
+    endTime: int32(1000 * (ns - 1)),
+    numSamples: uint32(ns),
+    descaleMultiplier: 0.25,
+    channelsInSet: 2,
+    samplingInterval: 1000,
+    traceHeaderExtensions: 1,
+    blockType1: 0x30,
+    blockType2: 0x31,
+    blockType3: 0x32,
+  )
   r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[seis])]
   var traces: seq[SegdTrace]
-  for k in 0..1:
+  for k in 0 .. 1:
     var t = SegdTrace(layout: slRev3, index: k, numSamples: ns)
-    t.header = SegdTraceHeader(fileNumber: 5, scanTypeNumber: 1, channelSetNumber: 1,
-      traceNumber: k + 1, traceHeaderExtensions: 1)
-    t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(receiverLineNumber: 7, receiverPointNumber: int32(k),
-      numSamples: uint32(ns), sensorType: 2, groupIndex: 1, blockType: 0x40)
+    t.header = SegdTraceHeader(
+      fileNumber: 5,
+      scanTypeNumber: 1,
+      channelSetNumber: 1,
+      traceNumber: k + 1,
+      traceHeaderExtensions: 1,
+    )
+    t.ext1Rev3 = some SegdTraceHeaderExt1Rev3(
+      receiverLineNumber: 7,
+      receiverPointNumber: int32(k),
+      numSamples: uint32(ns),
+      sensorType: 2,
+      groupIndex: 1,
+      blockType: 0x40,
+    )
     t.samples = newSeq[byte](dataBytes(format, ns))
     encodeSamples(format, vals, t.samples)
     traces.add t
@@ -128,16 +225,22 @@ proc makeRev3(format: SegdSampleFormat, vals: openArray[float64]): SegdData =
 
 # ------------------------------------------- Phase 8 review regressions --
 
-proc decodeAll(path: string): SegdData = readSegd(path)
+proc decodeAll(path: string): SegdData =
+  readSegd(path)
 
 proc put32(s: var string, at: int, v: uint32, order: ByteOrder) =
-  for k in 0..3:
-    let sh = if order == boLittle: 8 * k else: 8 * (3 - k)
+  for k in 0 .. 3:
+    let sh =
+      if order == boLittle:
+        8 * k
+      else:
+        8 * (3 - k)
     s[at + k] = char((v shr sh) and 0xFF)
 
 proc tmpFiles(dir: string): seq[string] =
   for p in walkDir(dir):
-    if p.path.endsWith(".tmp"): result.add p.path
+    if p.path.endsWith(".tmp"):
+      result.add p.path
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdrevconvert")
@@ -160,8 +263,10 @@ proc main*() =
     doAssert int64(r.gh3.recordSize) == getFileSize(tmp / "63_r3.sgd")
     doAssert r.gh3.timeZero == unixToTimestamp(generalHeaderUtc(o.record.gh1))
     # GH#1 keeps its bytes but for the block count (GH#2, GH#3, one source).
-    doAssert r.gh1.additionalGhBlocks == 3 and r.gh1.fileNumber == o.record.gh1.fileNumber
-    doAssert r.gh1.julianDay == o.record.gh1.julianDay and r.gh1.second == o.record.gh1.second
+    doAssert r.gh1.additionalGhBlocks == 3 and
+      r.gh1.fileNumber == o.record.gh1.fileNumber
+    doAssert r.gh1.julianDay == o.record.gh1.julianDay and
+      r.gh1.second == o.record.gh1.second
     # The GH#3 source header became a Source Description block.
     doAssert r.generalBlocks.len == 32
     let s = decodeBlock[SegdSourceDescription](r.generalBlocks)
@@ -174,7 +279,8 @@ proc main*() =
     doAssert float64(c3.samplingInterval) == c2.sampleIntervalMs(o.record.gh1) * 1000
     doAssert c3.numSamples == uint32(o.traces[0].numSamples)
     doAssert float64(c3.descaleMultiplier) == pow(2.0, c2.mpFactor)
-    doAssert c3.channelsInSet == uint32(c2.channelCount) and c3.traceHeaderExtensions == 1
+    doAssert c3.channelsInSet == uint32(c2.channelCount) and
+      c3.traceHeaderExtensions == 1
     doAssert c3.endTime == int32(c2.endTimeMs * 1000)
     doAssert r.extended == o.record.extended and r.external == o.record.external
     let t2 = o.traces[0]
@@ -183,7 +289,8 @@ proc main*() =
     doAssert t3.ext1Rev3.get.receiverLineNumber == t2.ext1.get.receiverLineNumber
     doAssert t3.ext1Rev3.get.receiverPointNumber == t2.ext1.get.receiverPointNumber
     doAssert t3.ext1Rev3.get.extReceiverLineNumber == t2.ext1.get.extReceiverLineNumber
-    doAssert t3.ext1Rev3.get.sensorType == t2.ext1.get.sensorType and t3.extensions.len == 0
+    doAssert t3.ext1Rev3.get.sensorType == t2.ext1.get.sensorType and
+      t3.extensions.len == 0
     # And back to 2.0: everything but the dropped extensions comes back.
     let back = convertSegdRevision(tmp / "63_r3.sgd", tmp / "63_back.sgd", rev(2, 0))
     doAssert back.clean, $back
@@ -200,12 +307,15 @@ proc main*() =
     let cb = rb.scanTypes[0].descriptors[0]
     doAssert cb.startTime == c2.startTime and cb.endTime == c2.endTime
     doAssert cb.mpRaw == c2.mpRaw and cb.channelCount == c2.channelCount
-    doAssert cb.channelType == c2.channelType and cb.subscanExponent == c2.subscanExponent
-    doAssert cb.aliasFilterFreq == c2.aliasFilterFreq and cb.lowCutSlope == c2.lowCutSlope
+    doAssert cb.channelType == c2.channelType and
+      cb.subscanExponent == c2.subscanExponent
+    doAssert cb.aliasFilterFreq == c2.aliasFilterFreq and
+      cb.lowCutSlope == c2.lowCutSlope
     doAssert cb.notch1Freq == c2.notch1Freq and cb.arrayForming == c2.arrayForming
     doAssert rb.extended == o.record.extended
     let tb = b.records[0].traces[0]
-    doAssert tb.samples == t2.samples and tb.ext1.get.samplesPerTrace == t2.ext1.get.samplesPerTrace
+    doAssert tb.samples == t2.samples and
+      tb.ext1.get.samplesPerTrace == t2.ext1.get.samplesPerTrace
     doAssert tb.ext1.get.receiverPointNumber == t2.ext1.get.receiverPointNumber
     doAssert tb.header.traceNumber == t2.header.traceNumber
 
@@ -224,8 +334,10 @@ proc main*() =
     let o = orig.records[0]
     let log = convertSegdRevision(src, tmp / "inova_r2.sgd", rev(2, 1))
     doAssert log.clean, $log
-    for text in ["type 0x55 (crs)", "type 0x50 (position)", "General Header #3",
-        "trace header blocks of type 0xB0", "descale multipliers are approximated"]:
+    for text in [
+      "type 0x55 (crs)", "type 0x50 (position)", "General Header #3",
+      "trace header blocks of type 0xB0", "descale multipliers are approximated",
+    ]:
       doAssert log.has(text, sevInfo), text
     let d = readSegd(tmp / "inova_r2.sgd")
     doAssert d.log.count(sevWarning) + d.log.count(sevError) == 0, $d.log
@@ -237,9 +349,11 @@ proc main*() =
     doAssert r.sourceHeaders.len == 1
     var srcOff = -1
     for off, t in blocks(o.record.generalBlocks):
-      if t == 0x16: srcOff = off
-    let s = decodeBlock[SegdSourceDescription](o.record.generalBlocks.toOpenArray(srcOff,
-      srcOff + 31))
+      if t == 0x16:
+        srcOff = off
+    let s = decodeBlock[SegdSourceDescription](
+      o.record.generalBlocks.toOpenArray(srcOff, srcOff + 31)
+    )
     doAssert r.sourceHeaders[0].sourcePointNumber == s.sourcePointNumber
     doAssert r.sourceHeaders[0].sourceLineNumber == s.sourceLineNumber
     for i, st in r.scanTypes:
@@ -263,13 +377,16 @@ proc main*() =
       doAssert t3.extensions.len > 0 and t.extensions.len == 0
       doAssert t.header.traceHeaderExtensions == 1
     # Back to Rev 3: readable, sizes right, samples intact.
-    let back = convertSegdRevision(tmp / "inova_r2.sgd", tmp / "inova_back.sgd", rev(3, 0))
+    let back =
+      convertSegdRevision(tmp / "inova_r2.sgd", tmp / "inova_back.sgd", rev(3, 0))
     doAssert back.clean, $back
     let b = readSegd(tmp / "inova_back.sgd")
     doAssert b.log.count(sevWarning) + b.log.count(sevError) == 0
-    doAssert int64(b.records[0].record.gh3.recordSize) == getFileSize(tmp / "inova_back.sgd")
+    doAssert int64(b.records[0].record.gh3.recordSize) ==
+      getFileSize(tmp / "inova_back.sgd")
     for k, t in b.records[0].traces:
-      doAssert t.samples == o.traces[k].samples and t.numSamples == o.traces[k].numSamples
+      doAssert t.samples == o.traces[k].samples and
+        t.numSamples == o.traces[k].numSamples
     # Rev 2.0 has no record set number.
     let to20 = convertSegdRevision(src, tmp / "inova_r20.sgd", rev(2, 0))
     if o.record.gh2Rev3.recordSetNumber != 0:
@@ -278,7 +395,8 @@ proc main*() =
   block synthetic_rev2_every_format_to_rev3_and_back:
     var d: SegdData
     for i, f in segdSampleFormats:
-      if f != sd8080 and not f.isLittleEndian: d.records.add makeRev2(100 + i, f)
+      if f != sd8080 and not f.isLittleEndian:
+        d.records.add makeRev2(100 + i, f)
     toDisk(d, tmp / "multi_r2.sgd")
     let log = convertSegdRevision(tmp / "multi_r2.sgd", tmp / "multi_r3.sgd", rev(3, 0))
     doAssert log.clean, $log
@@ -296,7 +414,8 @@ proc main*() =
       doAssert s.blockType == 0x15 and s.phaseAngle == -90 and s.vibratorType == 2
       doAssert s.phaseControl == 1 and s.sourcePointNumber == -12.25
       let aux3 = r.scanTypes[0].descriptorsRev3[0]
-      doAssert aux3.channelType == 0x90 and aux3.descaleMultiplier == float32(pow(2.0, -2.5))
+      doAssert aux3.channelType == 0x90 and
+        aux3.descaleMultiplier == float32(pow(2.0, -2.5))
       let seis3 = r.scanTypes[0].descriptorsRev3[1]
       doAssert seis3.aliasFilterFreq == 200 and seis3.aliasFilterSlope == 370
       doAssert seis3.notch1Freq == 50 and seis3.samplingInterval == 2000
@@ -309,7 +428,8 @@ proc main*() =
         doAssert t.samples == o.traces[k].samples, $r.format.get
         doAssert t.ext1Rev3.get.numSamples == 52 and t.extensions.len == 0
     # Back to 2.1: trailers unwrap, every sample and header value returns.
-    let back = convertSegdRevision(tmp / "multi_r3.sgd", tmp / "multi_back.sgd", rev(2, 1))
+    let back =
+      convertSegdRevision(tmp / "multi_r3.sgd", tmp / "multi_back.sgd", rev(2, 1))
     doAssert back.clean, $back
     let b = readSegd(tmp / "multi_back.sgd")
     doAssert b.log.clean
@@ -318,7 +438,8 @@ proc main*() =
       doAssert rd.record.gh1.encoded == o.record.gh1.encoded
       doAssert rd.record.gh2.get.lineSequenceNumber == 77
       doAssert rd.record.trailer.len == 2
-      for k in 0..1: doAssert rd.record.trailer[k].encoded == o.record.trailer[k].encoded
+      for k in 0 .. 1:
+        doAssert rd.record.trailer[k].encoded == o.record.trailer[k].encoded
       doAssert rd.record.sourceHeaders[0].encoded == o.record.sourceHeaders[0].encoded
       for k, c in rd.record.scanTypes[0].descriptors:
         var want = o.record.scanTypes[0].descriptors[k]
@@ -361,7 +482,8 @@ proc main*() =
     for c in r.scanTypes[0].descriptorsRev3:
       doAssert c.numSamples == 52 and c.endTime == 104_000
     doAssert r.gh2Rev3.extRecordLength == 104_000
-    for t in r3.records[0].traces: doAssert t.numSamples == 52
+    for t in r3.records[0].traces:
+      doAssert t.numSamples == 52
 
   block rev3_within_corrects_lengths:
     # 3.0 -> 3.1: a file one sample short gets TE = TF + NS x SR, the record
@@ -387,7 +509,8 @@ proc main*() =
     x = readSegd(tmp / "z31.sgd")
     doAssert x.records[0].record.scanTypes[0].descriptorsRev3[0].endTime == 0
     var big = makeRev3(sd8058, newSeq[float64](200))
-    big.records[0].record.scanTypes[0].descriptorsRev3[0].samplingInterval = 16_000_000'u32 # 200 x 16 s
+    big.records[0].record.scanTypes[0].descriptorsRev3[0].samplingInterval =
+      16_000_000'u32 # 200 x 16 s
     toDisk(big, tmp / "big30.sgd")
     log = convertSegdRevision(tmp / "big30.sgd", tmp / "big31.sgd", rev(3, 1))
     doAssert log.has("does not fit Rev 3's", sevInfo), $log
@@ -417,7 +540,8 @@ proc main*() =
     doAssert log.clean, $log
     var notes = 0
     for e in log:
-      if "does not fit Rev 3's" in e.msg: inc notes
+      if "does not fit Rev 3's" in e.msg:
+        inc notes
     doAssert notes == 1, $log
     doAssert log.has("set to N x dt", sevInfo), $log
     let r3 = readSegd(tmp / "clamp_r3.sgd")
@@ -428,28 +552,43 @@ proc main*() =
     doAssert c.endTime == high(int32)
     # The record length is raised to the (clamped) longest end, as documented.
     doAssert r.gh2Rev3.extRecordLength == uint32(high(int32))
-    for t in r3.records[0].traces: doAssert t.numSamples == ns
+    for t in r3.records[0].traces:
+      doAssert t.numSamples == ns
 
   block rev2_on_tape_without_a_header_scan:
     # The stream API has no header scan: sample counts come from the descriptors.
     var d: SegdData
     d.records.add makeRev2(1, sd8058)
-    d.label = some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.1",
-      structure: "RECORD", bindingEdition: "B2", creationDate: "07-NOV-2026",
-      serialNumber: "T2", recordingEntityName: "CREW")
+    d.label = some SegdStorageUnitLabel(
+      storageUnitSeqNum: "1",
+      revision: "SD2.1",
+      structure: "RECORD",
+      bindingEdition: "B2",
+      creationDate: "07-NOV-2026",
+      serialNumber: "T2",
+      recordingEntityName: "CREW",
+    )
     let tape = openTapeImageSink(tmp / "r2.tap")
-    try: doAssert writeSegd(tape, d).clean
-    finally: tape.close()
+    try:
+      doAssert writeSegd(tape, d).clean
+    finally:
+      tape.close()
     var src: RecordSource = openTapeImageSource(tmp / "r2.tap")
     let sink = openTapeImageSink(tmp / "r3.tap")
-    let log = try: convertSegdRevision(src, sink, rev(3, 0))
-              finally:
-                src.close()
-                sink.close()
+    let log =
+      try:
+        convertSegdRevision(src, sink, rev(3, 0))
+      finally:
+        src.close()
+        sink.close()
     doAssert log.clean, $log
     doAssert log.has("sample counts come from the descriptors", sevInfo)
     var back: RecordSource = openTapeImageSource(tmp / "r3.tap")
-    let r3 = try: readSegd(back) finally: back.close()
+    let r3 =
+      try:
+        readSegd(back)
+      finally:
+        back.close()
     doAssert r3.log.clean and r3.label.isSome and r3.label.get.revision == "SD3.0"
     doAssert r3.records[0].traces[4].samples == d.records[0].traces[4].samples
 
@@ -458,11 +597,13 @@ proc main*() =
     toDisk(makeRev3(sd8080, [0.25, -1.5, 3.0, 0.0]), tmp / "f64.sgd")
     var log = convertSegdRevision(tmp / "f64.sgd", tmp / "f64_r2.sgd", rev(2, 1))
     doAssert log.clean, $log
-    doAssert log.has("Trace Header Extension #1 fields Rev 2 lacks", sevInfo) # groupIndex
+    doAssert log.has("Trace Header Extension #1 fields Rev 2 lacks", sevInfo)
+      # groupIndex
     let d = readSegd(tmp / "f64_r2.sgd")
     doAssert d.log.clean and d.records[0].record.format == some(sd8058)
     doAssert d.records[0].record.gh1.formatCode == 8058
-    doAssert decodeF64(sd8058, d.records[0].traces[1].samples, 4) == @[0.25, -1.5, 3.0, 0.0]
+    doAssert decodeF64(sd8058, d.records[0].traces[1].samples, 4) ==
+      @[0.25, -1.5, 3.0, 0.0]
     doAssert d.records[0].record.scanTypes[0].descriptors[0].mpFactor == -2.0 # DSM 0.25
     # A value float32 cannot hold exactly is counted.
     toDisk(makeRev3(sd8080, [0.1, 1.0]), tmp / "f64b.sgd")
@@ -491,7 +632,9 @@ proc main*() =
     let d = readSegd(tmp / "inova31.sgd")
     doAssert d.log.count(sevWarning) == 0, $d.log
     let r = d.records[0].record
-    doAssert r.revision.major == 3 and r.revision.minor == 1 and r.format == some(sd9058)
+    doAssert r.revision.major == 3 and r.revision.minor == 1 and r.format == some(
+      sd9058
+    )
     let orig = readSegd(src)
     for i, t in d.records[0].traces:
       let n = t.samples.len div 4
@@ -518,7 +661,7 @@ proc main*() =
       var f = openSeismic(tmp / "inova31.sgd")
       var g = openSeismic(src)
       doAssert f.index.detected and f.len == 5 and f.index.log.len == 0, $f.index.log
-      doAssert f.readTraces(0..4) == g.readTraces(0..4)
+      doAssert f.readTraces(0 .. 4) == g.readTraces(0 .. 4)
       f.close()
       g.close()
     # 90xx has no code before 3.1: refused as an explicit target format.
@@ -527,7 +670,8 @@ proc main*() =
     doAssert convertSegdRevision(src, tmp / "x.sgd", o).isFatal
     # 9058 to Rev 2.1 becomes 8058.
     log = convertSegdRevision(tmp / "inova31.sgd", tmp / "inova21.sgd", rev(2, 1))
-    doAssert not log.isFatal and readSegd(tmp / "inova21.sgd").records[0].record.format == some(sd8058)
+    doAssert not log.isFatal and
+      readSegd(tmp / "inova21.sgd").records[0].record.format == some(sd8058)
 
   block records_rev2_cannot_hold_are_skipped:
     # A negative start time (legal in Rev 3) has no Rev 2 encoding.
@@ -553,7 +697,8 @@ proc main*() =
       wr.writeRecordHeaders(r)
       wr.endRecord()
       wr.close()
-    finally: sink.close()
+    finally:
+      sink.close()
     let log2 = convertSegdRevision(tmp / "many.sgd", tmp / "many_r2.sgd", w)
     doAssert log2.has("10000 channels; Rev 2 holds 9999", sevError), $log2
 
@@ -564,11 +709,13 @@ proc main*() =
     var o = rev(2, 1)
     o.format = tf8080
     doAssert convertSegdRevision(exampleDir / "63.sgd", tmp / "x.sgd", o).has(
-      "8080 is not defined in Rev 2.1", sevFatal)
+      "8080 is not defined in Rev 2.1", sevFatal
+    )
     doAssert targetFormat(sd8080) == tf8080 and $tf9036 == "9036"
     copyFile(exampleDir / "63.sgd", tmp / "same.sgd")
     doAssert convertSegdRevision(tmp / "same.sgd", tmp / "same.sgd", rev(3, 0)).has(
-      "the output is the input file", sevFatal)
+      "the output is the input file", sevFatal
+    )
     doAssert readBytes(tmp / "same.sgd") == readBytes(exampleDir / "63.sgd")
     doAssert convertSegdRevision(tmp / "missing.sgd", tmp / "x.sgd", rev(3, 0)).isFatal
 
@@ -587,10 +734,12 @@ proc main*() =
     doAssert log.clean, $log
     let b = decodeAll(tmp / "tr20.sgd")
     doAssert b.log.clean and b.records[0].record.trailer.len == 2
-    doAssert b.records[0].record.trailer[1].encoded == d.records[0].record.trailer[1].encoded
+    doAssert b.records[0].record.trailer[1].encoded ==
+      d.records[0].record.trailer[1].encoded
     var r3 = makeRev3(sd8058, [1.0, 2.0, 3.0])
-    var td = SegdTrailerDescription(trailerBlockType: 0x10, asciiOrBinary: 2, blockSize: 2,
-      blockType: 0x70)
+    var td = SegdTrailerDescription(
+      trailerBlockType: 0x10, asciiOrBinary: 2, blockSize: 2, blockType: 0x70
+    )
     r3.records[0].record.trailerRev3 = @(td.encoded) & newSeq[byte](64)
     r3.records[0].record.trailerRev3[40] = byte('x')
     computeRev3Sizes(r3.records[0].record, r3.records[0].traces)
@@ -603,7 +752,9 @@ proc main*() =
       let x = decodeAll(tmp / "tr3b.sgd")
       doAssert x.log.clean, $x.log
       doAssert x.records[0].record.trailerRev3 == r3.records[0].record.trailerRev3
-      doAssert int64(x.records[0].record.gh3.recordSize) == getFileSize(tmp / "tr3b.sgd")
+      doAssert int64(x.records[0].record.gh3.recordSize) == getFileSize(
+        tmp / "tr3b.sgd"
+      )
 
   block review_extended_channel_set_numbers:
     # (2) A Rev 2 channel set number > 99 (FF + extended) was written as 0.
@@ -619,7 +770,8 @@ proc main*() =
     let log = convertSegdRevision(tmp / "cs200.sgd", tmp / "cs200_r3.sgd", rev(3, 0))
     doAssert log.clean, $log
     let x = decodeAll(tmp / "cs200_r3.sgd")
-    doAssert x.log.clean and x.records[0].record.scanTypes[0].descriptorsRev3[1].channelSetNumber == 200
+    doAssert x.log.clean and
+      x.records[0].record.scanTypes[0].descriptorsRev3[1].channelSetNumber == 200
     doAssert convertSegdRevision(tmp / "cs200_r3.sgd", tmp / "cs200_r2.sgd", rev(2, 1)).clean
     doAssert convertSegdRevision(tmp / "cs200_r2.sgd", tmp / "cs200_r3b.sgd", rev(3, 0)).clean
 
@@ -632,10 +784,12 @@ proc main*() =
     toDisk(d, tmp / "neg2.sgd")
     var src: RecordSource = openDiskSource(tmp / "neg2.sgd")
     let sink = openDiskSink(tmp / "neg2_r3.sgd")
-    let log = try: convertSegdRevision(src, sink, rev(3, 0))
-              finally:
-                src.close()
-                sink.close()
+    let log =
+      try:
+        convertSegdRevision(src, sink, rev(3, 0))
+      finally:
+        src.close()
+        sink.close()
     doAssert not log.isFatal, $log
     doAssert log.has("cut or zero-padded", sevWarning)
 
@@ -646,8 +800,10 @@ proc main*() =
     d.records.add makeRev2(2, sd8058)
     d.records[0].traces[4].header.channelSetNumber = 7
     let sink = openDiskSink(tmp / "orph.sgd")
-    try: discard writeSegd(sink, d, SegdWriteOptions(lenient: true))
-    finally: sink.close()
+    try:
+      discard writeSegd(sink, d, SegdWriteOptions(lenient: true))
+    finally:
+      sink.close()
     let log = convertSegdRevision(tmp / "orph.sgd", tmp / "orph_r3.sgd", rev(3, 0))
     doAssert log.has("record 0 cannot be written", sevError) and not log.isFatal, $log
     let x = decodeAll(tmp / "orph_r3.sgd")
@@ -664,16 +820,18 @@ proc main*() =
     toDisk(d, tmp / "edge.sgd")
     var src: RecordSource = openDiskSource(tmp / "edge.sgd")
     let sink = openDiskSink(tmp / "edge_r3.sgd")
-    let log = try: convertSegdRevision(src, sink, rev(3, 0))
-              finally:
-                src.close()
-                sink.close()
+    let log =
+      try:
+        convertSegdRevision(src, sink, rev(3, 0))
+      finally:
+        src.close()
+        sink.close()
     doAssert log.has("over 4294 s", sevInfo) and
       log.has("undefined Rev 2 channel types", sevInfo), $log
     let x = decodeAll(tmp / "edge_r3.sgd")
     doAssert x.records[0].record.gh2Rev3.extRecordLength == high(uint32)
     let v = decodeF64(sd8015, x.records[0].traces[4].samples, 52)
-    doAssert v[49] == 0 and v[50] == 0 and v[51] == 0, $v[48..51]
+    doAssert v[49] == 0 and v[50] == 0 and v[51] == 0, $v[48 .. 51]
     var r20 = readBytes(exampleDir / "63.sgd")
     r20[32 + 20] = 0x12 # GH#2 bytes 21-22, undefined in 2.0
     writeBytes(tmp / "u20.sgd", r20)
@@ -696,13 +854,28 @@ proc main*() =
   block seg2_coordinates_note_by_target:
     # Rev 2 has no place for the Position blocks: the log must not say they
     # carry SEG-2's coordinates there.
-    var w = openSeg2Writer(tmp / "xy.sg2", Seg2File(order: boLittle, revision: 1,
-      traceCount: 1, stringTerm: "\0", lineTerm: "\n",
-      strings: @[Seg2String(key: "UNITS", value: "METERS")]))
-    w.writeTrace(Seg2Trace(formatCode: 4, strings: @[
-      Seg2String(key: "SAMPLE_INTERVAL", value: "0.001"),
-      Seg2String(key: "RECEIVER_LOCATION", value: "30 4 1"),
-      Seg2String(key: "SOURCE_LOCATION", value: "10 2 1")]), [1.0'f32, 2.0])
+    var w = openSeg2Writer(
+      tmp / "xy.sg2",
+      Seg2File(
+        order: boLittle,
+        revision: 1,
+        traceCount: 1,
+        stringTerm: "\0",
+        lineTerm: "\n",
+        strings: @[Seg2String(key: "UNITS", value: "METERS")],
+      ),
+    )
+    w.writeTrace(
+      Seg2Trace(
+        formatCode: 4,
+        strings: @[
+          Seg2String(key: "SAMPLE_INTERVAL", value: "0.001"),
+          Seg2String(key: "RECEIVER_LOCATION", value: "30 4 1"),
+          Seg2String(key: "SOURCE_LOCATION", value: "10 2 1"),
+        ],
+      ),
+      [1.0'f32, 2.0],
+    )
     w.close()
     for (major, minor) in [(2, 0), (2, 1), (3, 0), (3, 1)]:
       let
@@ -724,23 +897,43 @@ proc main*() =
     # extensions, CSD bytes 27-32 zero, GH1 bytes 20-25 the multiplexed fields.
     const ns = 40
     var r = SegdRecord(layout: slRev2, format: some(sd8048))
-    r.gh1 = SegdGeneralHeader1(fileNumber: 7, formatCode: 8048, year: 81, julianDay: 100,
-      hour: 1, manufacturerCode: 1, baseScanInterval16: 32, recordType: 8, recordLength: 1,
-      scanTypesPerRecord: 1, channelSetsPerScanType: 1, unused20: [0x00'u8, 0x01, 0x20],
-      unused24L: 1, unused25: 3)
+    r.gh1 = SegdGeneralHeader1(
+      fileNumber: 7,
+      formatCode: 8048,
+      year: 81,
+      julianDay: 100,
+      hour: 1,
+      manufacturerCode: 1,
+      baseScanInterval16: 32,
+      recordType: 8,
+      recordLength: 1,
+      scanTypesPerRecord: 1,
+      channelSetsPerScanType: 1,
+      unused20: [0x00'u8, 0x01, 0x20],
+      unused24L: 1,
+      unused25: 3,
+    )
     doAssert r.gh1.bytesPerScan == 120 and r.gh1.scansPerBlock == 6
-    let cs = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1,
-      endTime: uint16(ns), channelCount: 2, channelType: 1, gainControl: 3)
+    let cs = SegdChannelSetDescriptor(
+      scanTypeNumber: 1,
+      channelSetNumber: 1,
+      endTime: uint16(ns),
+      channelCount: 2,
+      channelType: 1,
+      gainControl: 3,
+    )
     r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[cs])]
     r.traceCount = 2
     var d: SegdData
     var rd = SegdRecordData(record: r)
-    for k in 0..1:
+    for k in 0 .. 1:
       var t = SegdTrace(index: k, numSamples: ns)
-      t.header = SegdTraceHeader(fileNumber: 7, scanTypeNumber: 1, channelSetNumber: 1,
-        traceNumber: k + 1)
+      t.header = SegdTraceHeader(
+        fileNumber: 7, scanTypeNumber: 1, channelSetNumber: 1, traceNumber: k + 1
+      )
       var vals = newSeq[float64](ns)
-      for i in 0..<ns: vals[i] = float64(i - 20) * 0.5
+      for i in 0 ..< ns:
+        vals[i] = float64(i - 20) * 0.5
       t.samples = newSeq[byte](dataBytes(sd8048, ns))
       encodeSamples(sd8048, vals, t.samples)
       rd.traces.add t
@@ -754,7 +947,8 @@ proc main*() =
     doAssert b.record.gh1.scansPerBlock == 6
     # To Rev 2.1: vertical stack and array forming 0 would mean something else.
     var log = convertSegdRevision(tmp / "rev0.sgd", tmp / "rev0_21.sgd", rev(2, 1))
-    doAssert not log.isFatal and log.has("no vertical stack or array forming", sevInfo), $log
+    doAssert not log.isFatal and log.has("no vertical stack or array forming", sevInfo),
+      $log
     let r21 = readSegd(tmp / "rev0_21.sgd")
     let c21 = r21.records[0].record.scanTypes[0].descriptors[0]
     doAssert c21.verticalStack == 1 and c21.arrayForming == 1
@@ -763,7 +957,8 @@ proc main*() =
     # To Rev 3.0 likewise.
     log = convertSegdRevision(tmp / "rev0.sgd", tmp / "rev0_30.sgd", rev(3, 0))
     doAssert not log.isFatal, $log
-    let c30 = readSegd(tmp / "rev0_30.sgd").records[0].record.scanTypes[0].descriptorsRev3[0]
+    let c30 =
+      readSegd(tmp / "rev0_30.sgd").records[0].record.scanTypes[0].descriptorsRev3[0]
     doAssert c30.verticalStack == 1 and c30.arrayForming == 1
 
   # --------------------- Phase 13.3 review (finding ids R<reviewer>-<n>) --
@@ -778,10 +973,14 @@ proc main*() =
     var s = readFile(rev3)
     s.put32(44, 0x7FFF_FFFF'u32, boBig)
     writeFile(rev3, s)
-    let log = convertSegdRevision(rev3, r13 / "63_r31.sgd",
-      SegdConvertOptions(revision: SegdRevision(major: 3, minor: 1)))
+    let log = convertSegdRevision(
+      rev3,
+      r13 / "63_r31.sgd",
+      SegdConvertOptions(revision: SegdRevision(major: 3, minor: 1)),
+    )
     doAssert log.has("trailer blocks", sevError) or log.isFatal, $log
     doAssert log.has("more than the file holds", sevError), $log
     doAssert tmpFiles(r13).len == 0
 
-when isMainModule: main()
+when isMainModule:
+  main()

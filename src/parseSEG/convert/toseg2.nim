@@ -38,7 +38,8 @@
 import std/[math, os, strutils, times, tables]
 import ../common/[endians, errors, diagnostics, outputfile, progress]
 import ../segy/[reader as segyreader, samples as segysamples]
-import ../segd/[reader as segdreader, headers as segdheaders, samples as segdsamples, blocks]
+import
+  ../segd/[reader as segdreader, headers as segdheaders, samples as segdsamples, blocks]
 import ../seg2/[reader as seg2reader, writer as seg2writer]
 import ../model/[traceindex, headerfields, keytypes]
 import ../vendor/maps
@@ -50,13 +51,17 @@ type
   Seg2TargetFormat* = enum
     ## The SEG-2 sample format `convertToSeg2` writes: "keep" (per trace, one
     ## that holds the samples exactly), or a format code.
-    s2tKeep = (0, "keep"), s2t1 = (1, "1"), s2t2 = (2, "2"), s2t3 = (3, "3"), s2t4 = (4, "4"),
+    s2tKeep = (0, "keep")
+    s2t1 = (1, "1")
+    s2t2 = (2, "2")
+    s2t3 = (3, "3")
+    s2t4 = (4, "4")
     s2t5 = (5, "5")
 
-  Seg2ConvertOptions* = object
-    ## Target settings of a conversion to SEG-2.
+  Seg2ConvertOptions* = object ## Target settings of a conversion to SEG-2.
     byteOrder*: ByteOrder = boLittle ## Little-endian (PC, the usual) or big-endian.
-    format*: Seg2TargetFormat = s2tKeep ## Target sample format ("keep": exact per trace).
+    format*: Seg2TargetFormat = s2tKeep
+      ## Target sample format ("keep": exact per trace).
     vendors*: VendorRegistry
       ## Vendor maps the input is opened with (`OpenOptions.vendors`), so a SEG-D trace
       ## that is dead by a map's `(deadTraceEdit)` gets TRACE_TYPE DEAD. `convertFile`
@@ -78,8 +83,10 @@ func seg2FormatFor(c: TraceCodec): Seg2SampleFormat =
     of sd8036, sd8038: s2Int32
     of sd8048, sd8080: s2Float64
     else: s2Float32
-  of skSeg2: c.seg2Format.get
-  of skUnknown: s2Float32
+  of skSeg2:
+    c.seg2Format.get
+  of skUnknown:
+    s2Float32
 
 proc dateText(unix: float64, roundToUs: bool): (string, string) =
   # ACQUISITION_DATE (dd/mm/yyyy) and ACQUISITION_TIME (hh:mm:ss[.ffffff]).
@@ -92,12 +99,17 @@ proc dateText(unix: float64, roundToUs: bool): (string, string) =
     whole += float64(us div UsPerSecond)
     frac = float64(us mod UsPerSecond) / UsPerSecond
   let dt = fromUnix(int64(whole)).utc
-  var clock = intToStr(dt.hour, 2) & ":" & intToStr(dt.minute, 2) & ":" & intToStr(dt.second, 2)
+  var clock =
+    intToStr(dt.hour, 2) & ":" & intToStr(dt.minute, 2) & ":" & intToStr(dt.second, 2)
   if frac > 0:
     var s = formatFloat(frac, ffDecimal, 6)
     s.trimZeros()
     clock.add s[1 .. ^1]
-  (intToStr(dt.monthday, 2) & "/" & intToStr(ord(dt.month), 2) & "/" & intToStr(dt.year, 4), clock)
+  (
+    intToStr(dt.monthday, 2) & "/" & intToStr(ord(dt.month), 2) & "/" &
+      intToStr(dt.year, 4),
+    clock,
+  )
 
 proc segyNum(f: SeismicFile, i: int, name: string): float64 =
   # A SEG-Y trace header field as a number, NaN when missing.
@@ -108,24 +120,39 @@ proc segyTimeMs(f: SeismicFile, i: int, name: string): float64 =
   # A SEG-Y time field (bytes 95-114) in ms: the time scalar (bytes 215-216)
   # applies from Rev 1 on (0 means 1); Rev 0 left those bytes unassigned.
   let v = f.segyNum(i, name)
-  let scalar = if f.index.segy.revision.major >= 1: f.segyNum(i, "trace.timeScalar") else: 0
-  if scalar > 0: v * scalar elif scalar < 0: v / -scalar else: v
+  let scalar =
+    if f.index.segy.revision.major >= 1:
+      f.segyNum(i, "trace.timeScalar")
+    else:
+      0
+  if scalar > 0:
+    v * scalar
+  elif scalar < 0:
+    v / -scalar
+  else:
+    v
 
 func printable(s: string): string =
   result = s
   for c in result.mitems:
-    if c notin {' '..'~'}: c = ' '
+    if c notin {' ' .. '~'}:
+      c = ' '
 
 proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
   # The File Descriptor Block strings of a SEG-Y or SEG-D input.
-  var note = @["Converted from " & $f.kind & " " & f.path.extractFilename & " by " &
-    ConverterName]
+  var note = @[
+    "Converted from " & $f.kind & " " & f.path.extractFilename & " by " & ConverterName
+  ]
   case f.kind
   of skSegy:
-    template s: untyped = f.index.segy
-    note[0] = "Converted from SEG-Y rev " & $s.revision & " " & f.path.extractFilename & " by " &
+    template s(): untyped =
+      f.index.segy
+
+    note[0] =
+      "Converted from SEG-Y rev " & $s.revision & " " & f.path.extractFilename & " by " &
       ConverterName
-    let sorting = case s.binary.traceSorting
+    let sorting =
+      case s.binary.traceSorting
       of 1: "AS_ACQUIRED"
       of 2: "CDP_GATHER"
       of 4: "CDP_STACK"
@@ -133,48 +160,79 @@ proc fileStrings(c: var Seg2Conv, f: SeismicFile, fdb: var Seg2File) =
       of 6: "COMMON_RECEIVER"
       of 7: "COMMON_OFFSET"
       else: ""
-    if sorting.len > 0: fdb["TRACE_SORT"] = sorting
+    if sorting.len > 0:
+      fdb["TRACE_SORT"] = sorting
     else:
       fdb["TRACE_SORT"] = "AS_ACQUIRED"
-      c.note(snTraceSort, "SEG-Y trace sorting code " & $s.binary.traceSorting &
-        " has no SEG-2 TRACE_SORT; AS_ACQUIRED written")
-    fdb["UNITS"] = case s.binary.measurementSystem
+      c.note(
+        snTraceSort,
+        "SEG-Y trace sorting code " & $s.binary.traceSorting &
+          " has no SEG-2 TRACE_SORT; AS_ACQUIRED written",
+      )
+    fdb["UNITS"] =
+      case s.binary.measurementSystem
       of 1: "METERS"
       of 2: "FEET"
       else: "NONE"
-    for n in 1..40:
+    for n in 1 .. 40:
       let card = s.text.card(n).printable.strip
-      let body = if card.len >= 3 and card[0] == 'C': card[3 .. ^1].strip else: card
-      if body.len > 0: note.add card
-    c.note(snSegyHeaders, "SEG-Y header fields without a SEG-2 keyword are not carried " &
-      "(see the convert/toseg2 module doc); the textual header is in NOTE")
+      let body =
+        if card.len >= 3 and card[0] == 'C':
+          card[3 .. ^1].strip
+        else:
+          card
+      if body.len > 0:
+        note.add card
+    c.note(
+      snSegyHeaders,
+      "SEG-Y header fields without a SEG-2 keyword are not carried " &
+        "(see the convert/toseg2 module doc); the textual header is in NOTE",
+    )
     if s.extended.recordCount > 0:
-      c.note(snSegyExtended, "SEG-Y extended textual headers are not carried into SEG-2")
+      c.note(
+        snSegyExtended, "SEG-Y extended textual headers are not carried into SEG-2"
+      )
     if s.trailer.recordCount > 0:
       c.note(snSegyTrailer, "SEG-Y data trailers are not carried into SEG-2")
   of skSegd:
     fdb["TRACE_SORT"] = "AS_ACQUIRED"
     fdb["UNITS"] = "NONE"
     if f.index.segdRecords.len > 0:
-      template rec: untyped = f.index.segdRecords[0]
-      note[0] = "Converted from SEG-D rev " & $rec.revision & " " & f.path.extractFilename &
+      template rec(): untyped =
+        f.index.segdRecords[0]
+
+      note[0] =
+        "Converted from SEG-D rev " & $rec.revision & " " & f.path.extractFilename &
         " by " & ConverterName
       note.add "SEG-D manufacturer code " & $rec.gh1.manufacturerCode & " serial " &
         $rec.gh1.manufacturerSerial & ", format " & $rec.gh1.formatCode
     for rec in f.index.segdRecords:
       if rec.extended.len > 0 or rec.external.len > 0:
-        c.note(snSegdHeaders, "SEG-D extended/external headers are not carried into SEG-2")
-      let general = case rec.layout
-        of slRev2: rec.sourceHeaders.len > 1
-        of slRev3: rec.generalBlocks.len > 0
+        c.note(
+          snSegdHeaders, "SEG-D extended/external headers are not carried into SEG-2"
+        )
+      let general =
+        case rec.layout
+        of slRev2:
+          rec.sourceHeaders.len > 1
+        of slRev3:
+          rec.generalBlocks.len > 0
       if general:
-        c.note(snSegdGeneral, "SEG-D general header blocks beyond the source line and " &
-          "point are not carried into SEG-2")
-      let trailer = case rec.layout
-        of slRev2: rec.trailer.len > 0
-        of slRev3: rec.trailerRev3.len > 0
-      if trailer: c.note(snSegdTrailer, "SEG-D general trailers are not carried into SEG-2")
-  of skSeg2, skUnknown: discard
+        c.note(
+          snSegdGeneral,
+          "SEG-D general header blocks beyond the source line and " &
+            "point are not carried into SEG-2",
+        )
+      let trailer =
+        case rec.layout
+        of slRev2:
+          rec.trailer.len > 0
+        of slRev3:
+          rec.trailerRev3.len > 0
+      if trailer:
+        c.note(snSegdTrailer, "SEG-D general trailers are not carried into SEG-2")
+  of skSeg2, skUnknown:
+    discard
   let k = f.traceKeys(0)
   let t = k.clockTime
   if finite(t) and t > -62135596800.0 and t < 253402300800.0:
@@ -188,15 +246,17 @@ func traceTypeOf(f: SeismicFile, i: int, idCode: float64): string =
   let e = f.index.entries[i]
   case f.kind
   of skSegy:
-    if idCode.isNaN: "SEISMIC_DATA"
+    if idCode.isNaN:
+      "SEISMIC_DATA"
     else:
       case int(idCode)
       of 2: "DEAD"
       of 5: "UPHOLE"
-      of 0, 1, 11..21, 27..41: "SEISMIC_DATA"
+      of 0, 1, 11 .. 21, 27 .. 41: "SEISMIC_DATA"
       else: "TEST_DATA"
   of skSegd:
-    if e.channelSet == NoChannelSet: "SEISMIC_DATA"
+    if e.channelSet == NoChannelSet:
+      "SEISMIC_DATA"
     elif f.index.segdRecords[e.record].isRev3:
       case e.channelType
       of 0x10, 0x11: "SEISMIC_DATA"
@@ -207,31 +267,49 @@ func traceTypeOf(f: SeismicFile, i: int, idCode: float64): string =
       of 1: "SEISMIC_DATA"
       of 3: "UPHOLE"
       else: "TEST_DATA"
-  else: "SEISMIC_DATA"
+  else:
+    "SEISMIC_DATA"
 
 proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
   # The keyword strings of trace `i` of a SEG-Y or SEG-D input.
   let k = f.traceKeys(i)
   template put(key: string, x: float64) =
-    if finite(x): t[key] = formatNumber(x)
-  put("CHANNEL_NUMBER", if finite(k.channel) and k.channel > 0: k.channel else: float64(i + 1))
-  if finite(k.record) and k.record > 0: put("SHOT_SEQUENCE_NUMBER", k.record)
-  if finite(k.ensemble) and k.ensemble != 0: put("CDP_NUMBER", k.ensemble)
+    if finite(x):
+      t[key] = formatNumber(x)
+
+  put(
+    "CHANNEL_NUMBER",
+    if finite(k.channel) and k.channel > 0:
+      k.channel
+    else:
+      float64(i + 1),
+  )
+  if finite(k.record) and k.record > 0:
+    put("SHOT_SEQUENCE_NUMBER", k.record)
+  if finite(k.ensemble) and k.ensemble != 0:
+    put("CDP_NUMBER", k.ensemble)
   put("SOURCE_STATION_NUMBER", k.srcPoint)
   put("RECEIVER_STATION_NUMBER", k.rcvPoint)
   put("LINE_ID", if finite(k.rcvLine): k.rcvLine else: k.srcLine)
   template loc(key: string, x, y, z: float64) =
     if finite(x) and finite(y):
-      t[key] = formatNumber(x) & " " & formatNumber(y) &
+      t[key] =
+        formatNumber(x) & " " & formatNumber(y) &
         (if finite(z): " " & formatNumber(z) else: "")
+
   loc("SOURCE_LOCATION", k.srcX, k.srcY, k.srcZ)
   loc("RECEIVER_LOCATION", k.rcvX, k.rcvY, k.rcvZ)
   case k.component
-  of 11: t["RECEIVER"] = "HYDROPHONE"
-  of 12: t["RECEIVER"] = "VERTICAL_GEOPHONE"
-  of 13: t["RECEIVER"] = "SH_HORIZONTAL_GEOPHONE"
-  of 14: t["RECEIVER"] = "SV_HORIZONTAL_GEOPHONE"
-  else: discard
+  of 11:
+    t["RECEIVER"] = "HYDROPHONE"
+  of 12:
+    t["RECEIVER"] = "VERTICAL_GEOPHONE"
+  of 13:
+    t["RECEIVER"] = "SH_HORIZONTAL_GEOPHONE"
+  of 14:
+    t["RECEIVER"] = "SV_HORIZONTAL_GEOPHONE"
+  else:
+    discard
   let dt = f.sampleIntervalUs(i)
   put("SAMPLE_INTERVAL", dt / 1e6)
   let e = f.index.entries[i]
@@ -241,36 +319,52 @@ proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
     var tt = f.traceTypeOf(i, f.segyNum(i, "trace.traceIdCode"))
     t["TRACE_TYPE"] = tt
     let stack = f.segyNum(i, "trace.numVertSummed")
-    if stack > 1: put("STACK", stack)
+    if stack > 1:
+      put("STACK", stack)
     let gain = f.segyNum(i, "trace.instrumentGainConstant")
-    if gain != 0: put("FIXED_GAIN", gain)
+    if gain != 0:
+      put("FIXED_GAIN", gain)
     template filter(key, freq, slope: string) =
       let fr = f.segyNum(i, "trace." & freq)
       if fr != 0 and finite(fr):
         t[key] = formatNumber(fr) & " " & formatNumber(f.segyNum(i, "trace." & slope))
+
     filter("ALIAS_FILTER", "aliasFilterFreq", "aliasFilterSlope")
     filter("LOW_CUT_FILTER", "lowCutFreq", "lowCutSlope")
     filter("HIGH_CUT_FILTER", "highCutFreq", "highCutSlope")
     let notch = f.segyNum(i, "trace.notchFilterFreq")
-    if notch != 0: put("NOTCH_FREQUENCY", notch)
-    let st = [f.segyTimeMs(i, "trace.sourceStatic"), f.segyTimeMs(i, "trace.groupStatic"),
-      f.segyTimeMs(i, "trace.totalStatic")]
+    if notch != 0:
+      put("NOTCH_FREQUENCY", notch)
+    let st = [
+      f.segyTimeMs(i, "trace.sourceStatic"),
+      f.segyTimeMs(i, "trace.groupStatic"),
+      f.segyTimeMs(i, "trace.totalStatic"),
+    ]
     if st[0] != 0 or st[1] != 0 or st[2] != 0:
-      t["STATIC_CORRECTIONS"] = formatNumber(st[0] / 1000) & " " & formatNumber(st[1] / 1000) &
-        " " & formatNumber(st[2] / 1000)
+      t["STATIC_CORRECTIONS"] =
+        formatNumber(st[0] / 1000) & " " & formatNumber(st[1] / 1000) & " " &
+        formatNumber(st[2] / 1000)
     if int(e.headerBytes) > TraceHeaderSize:
-      c.note(snSegyExtensions, "SEG-Y Trace Header Extension 1 and proprietary headers are " &
-        "carried only as far as the trace keys hold them")
+      c.note(
+        snSegyExtensions,
+        "SEG-Y Trace Header Extension 1 and proprietary headers are " &
+          "carried only as far as the trace keys hold them",
+      )
   of skSegd:
-    template rec: untyped = f.index.segdRecords[e.record]
-    let st = SegdTrace(layout: rec.layout, scanType: int(e.scanType), channelSet: e.channelSetIndex)
+    template rec(): untyped =
+      f.index.segdRecords[e.record]
+
+    let st = SegdTrace(
+      layout: rec.layout, scanType: int(e.scanType), channelSet: e.channelSetIndex
+    )
     if k.t0Ms.isNaN:
       put("DELAY", 0.0)
       c.note(snSegdUnknownDelay, "unknown SEG-D trace delay written as 0")
     else:
       put("DELAY", k.t0Ms / 1000)
     var tt = f.traceTypeOf(i, NaN)
-    if k.status == tsDead: tt = "DEAD" # never an auxiliary trace: `segdStatus` asks that first
+    if k.status == tsDead:
+      tt = "DEAD" # never an auxiliary trace: `segdStatus` asks that first
     t["TRACE_TYPE"] = tt
     if e.channelSetIndex >= 0:
       # SEG-D's descale gives the mV at the system inputs (one shot);
@@ -278,24 +372,37 @@ proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
       var stack = 1.0
       if rec.isRev3:
         let d = rec.scanTypes[st.scanType].descriptorsRev3[st.channelSet]
-        if d.verticalStack > 1: stack = float64(d.verticalStack)
+        if d.verticalStack > 1:
+          stack = float64(d.verticalStack)
         if d.aliasFilterFreq != 0:
-          t["ALIAS_FILTER"] = formatNumber(d.aliasFilterFreq) & " " &
-            formatNumber(d.aliasFilterSlope)
+          t["ALIAS_FILTER"] =
+            formatNumber(d.aliasFilterFreq) & " " & formatNumber(d.aliasFilterSlope)
         if d.lowCutFilterFreq != 0:
-          t["LOW_CUT_FILTER"] = formatNumber(d.lowCutFilterFreq) & " " &
-            formatNumber(d.lowCutFilterSlope)
-        if d.notch1Freq != 0: put("NOTCH_FREQUENCY", d.notch1Freq)
+          t["LOW_CUT_FILTER"] =
+            formatNumber(d.lowCutFilterFreq) & " " & formatNumber(d.lowCutFilterSlope)
+        if d.notch1Freq != 0:
+          put("NOTCH_FREQUENCY", d.notch1Freq)
       put("DESCALING_FACTOR", rec.descaleFactor(st) * stack)
-      if stack > 1: put("STACK", stack)
+      if stack > 1:
+        put("STACK", stack)
     if int(e.headerBytes) > SegdTraceHeaderSize + SegdBlockSize:
-      c.note(snSegdExtensions, "SEG-D trace header extensions after #1 (positions, vendor " &
-        "blocks) are carried only as far as the trace keys hold them")
-  of skSeg2, skUnknown: discard
+      c.note(
+        snSegdExtensions,
+        "SEG-D trace header extensions after #1 (positions, vendor " &
+          "blocks) are carried only as far as the trace keys hold them",
+      )
+  of skSeg2, skUnknown:
+    discard
   t.strings.sortStrings()
 
-proc writeSeg2From(c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2ConvertOptions) =
-  var fdb = if f.kind == skSeg2: f.index.seg2 else: initSeg2File(opts.byteOrder)
+proc writeSeg2From(
+    c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2ConvertOptions
+) =
+  var fdb =
+    if f.kind == skSeg2:
+      f.index.seg2
+    else:
+      initSeg2File(opts.byteOrder)
   fdb.order = opts.byteOrder
   fdb.traceCount = uint16(f.len)
   if f.kind != skSeg2:
@@ -306,26 +413,42 @@ proc writeSeg2From(c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2Conv
   try:
     var vals, back: seq[float64]
     var data: seq[byte]
-    for i in 0..<f.len:
+    for i in 0 ..< f.len:
       c.tickTrace(f, i)
       let e = f.index.entries[i]
       let codec = f.index.codecs[e.record]
       let tl = Location(file: c.loc.file, trace: i)
       if not codec.known or (f.kind == skSeg2 and e.headerBytes == 0):
-        c.log.report(sevError, dcUnsupportedFormat, "the samples cannot be decoded; the " &
-          "trace is skipped", e.offset, tl)
+        c.log.report(
+          sevError,
+          dcUnsupportedFormat,
+          "the samples cannot be decoded; the " & "trace is skipped",
+          e.offset,
+          tl,
+        )
       else:
-        var t = if f.kind == skSeg2: f.seg2Trace(i) else: Seg2Trace()
-        if f.kind != skSeg2: c.traceStrings(f, i, t)
-        let fmt = if opts.format != s2tKeep: Seg2SampleFormat(ord(opts.format))
-                  else: seg2FormatFor(codec)
+        var t =
+          if f.kind == skSeg2:
+            f.seg2Trace(i)
+          else:
+            Seg2Trace()
+        if f.kind != skSeg2:
+          c.traceStrings(f, i, t)
+        let fmt =
+          if opts.format != s2tKeep:
+            Seg2SampleFormat(ord(opts.format))
+          else:
+            seg2FormatFor(codec)
         t.formatCode = uint8(ord(fmt))
         var ok = true
         try:
           f.decodeFloat64(i, vals)
         except SegFormatError as x:
-          if f.stopCause != scNone: raise x # the source's stop ends the conversion
-          c.log.report(sevError, dcTruncated, x.msg & "; the trace is skipped", e.offset, tl)
+          if f.stopCause != scNone:
+            raise x # the source's stop ends the conversion
+          c.log.report(
+            sevError, dcTruncated, x.msg & "; the trace is skipped", e.offset, tl
+          )
           ok = false
         if ok:
           t.numSamples = uint32(vals.len)
@@ -336,25 +459,37 @@ proc writeSeg2From(c: var Seg2Conv, f: SeismicFile, path: string, opts: Seg2Conv
             encodeSamples(fmt, vals, data, fdb.order, twos)
             back.setLen vals.len
             decodeSamples(fmt, data, back, fdb.order, twos)
-            for k in 0..<vals.len:
+            for k in 0 ..< vals.len:
               if back[k] != vals[k] and not (back[k].isNaN and vals[k].isNaN):
                 c.inexactTrace(i)
                 break
           except SegFormatError as x:
-            c.log.report(sevError, dcValidation, "samples do not fit SEG-2 format " & $ord(fmt) &
-              " (" & x.msg & "); the trace is written as zeros", e.offset, tl)
-            for b in data.mitems: b = 0
+            c.log.report(
+              sevError,
+              dcValidation,
+              "samples do not fit SEG-2 format " & $ord(fmt) & " (" & x.msg &
+                "); the trace is written as zeros",
+              e.offset,
+              tl,
+            )
+            for b in data.mitems:
+              b = 0
           w.writeTrace(t, data)
     c.reportInexact("the SEG-2 target format")
-    if not c.tk.finish(): raiseCancelled()
+    if not c.tk.finish():
+      raiseCancelled()
     complete = true
   finally:
     # A failed or cancelled conversion's file is removed: no pointers to write.
-    if complete: w.close() else: w.abandon()
+    if complete:
+      w.close()
+    else:
+      w.abandon()
     c.log.add w.log
 
-proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
-    progress: Progress = nil): DiagLog {.raises: [].} =
+proc convertToSeg2*(
+    srcPath, dstPath: string, opts = Seg2ConvertOptions(), progress: Progress = nil
+): DiagLog {.raises: [].} =
   ## Converts the SEG-Y, SEG-D or SEG-2 file `srcPath` to the SEG-2 file
   ## `dstPath`. The file clock comes from trace 0, with its delay removed
   ## when its Timestamp gives sample 0. An unknown SEG-D delay is written as
@@ -368,24 +503,36 @@ proc convertToSeg2*(srcPath, dstPath: string, opts = Seg2ConvertOptions(),
   ## converted. A cut or failed read met while `srcPath` is opened fails the
   ## open instead: a fatal `dcIo` line with the open's words.
   var c = Seg2Conv(loc: Location(file: dstPath))
-  if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result): return
+  if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result):
+    return
   var f: SeismicFile
   try:
-    f = openSeismic(srcPath, keys = true, progress = progressPhase(progress, 0, 2),
-      opts = OpenOptions(vendors: opts.vendors))
+    f = openSeismic(
+      srcPath,
+      keys = true,
+      progress = progressPhase(progress, 0, 2),
+      opts = OpenOptions(vendors: opts.vendors),
+    )
   except SegCancelledError:
     result.reportCancelled(dstPath)
     return
   except CatchableError as e:
-    result.report(sevFatal, dcIo, "cannot read: " & e.msg, loc = Location(file: srcPath))
+    result.report(
+      sevFatal, dcIo, "cannot read: " & e.msg, loc = Location(file: srcPath)
+    )
     return
   result.add f.index.log
   if f.index.log.isFatal:
     f.closeQuietly()
     return
   if f.len == 0 or f.len > Seg2MaxTraces:
-    result.report(sevFatal, dcValidation, "a SEG-2 file holds 1 to " & $Seg2MaxTraces &
-      " traces; the input has " & $f.len & " (split it first)", loc = c.loc)
+    result.report(
+      sevFatal,
+      dcValidation,
+      "a SEG-2 file holds 1 to " & $Seg2MaxTraces & " traces; the input has " & $f.len &
+        " (split it first)",
+      loc = c.loc,
+    )
     f.closeQuietly()
     return
   let tmp = createTempFor(dstPath, result)

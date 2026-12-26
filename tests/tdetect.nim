@@ -15,15 +15,18 @@ import parseSEG/model/[traceindex, indextypes]
 
 import ./utils/testutils
 
-proc head(s: string): seq[byte] = toBytes(s[0 ..< min(s.len, 8192)])
+proc head(s: string): seq[byte] =
+  toBytes(s[0 ..< min(s.len, 8192)])
 
-proc withText(s: string, fill: proc (i: int): char): string =
+proc withText(s: string, fill: proc(i: int): char): string =
   ## `s` with the 3200 bytes of its textual header replaced.
   result = s
-  for i in 0 ..< 3200: result[i] = fill(i)
+  for i in 0 ..< 3200:
+    result[i] = fill(i)
 
 const
-  freeText = "SEG-Y written by some tool; line 7; no card numbering.                          "
+  freeText =
+    "SEG-Y written by some tool; line 7; no card numbering.                          "
   card1 = "C 1 CLIENT ACME  LINE 7"
 
 proc notCardText(log: DiagLog): int =
@@ -38,13 +41,55 @@ proc main*() =
   let base = readFile(demoDir() / "survey.sgy") # Rev 2.1, 200 traces of 2001 samples
 
   let variants = [
-    ("ebcdic_blank", withText(base, proc (i: int): char = '\x40')),
-    ("ascii_blank", withText(base, proc (i: int): char = ' ')),
-    ("zero_filled", withText(base, proc (i: int): char = '\0')),
-    ("free_text", withText(base, proc (i: int): char = freeText[i mod 80])),
-    ("lowercase_c", withText(base, proc (i: int): char = (if i mod 80 == 0: 'c' else: ' '))),
-    ("c_cards_nul_padded", withText(base, proc (i: int): char =
-      (if i < card1.len: card1[i] elif i mod 80 == 0: 'C' else: '\0')))]
+    (
+      "ebcdic_blank",
+      withText(
+        base,
+        proc(i: int): char =
+          '\x40',
+      ),
+    ),
+    (
+      "ascii_blank",
+      withText(
+        base,
+        proc(i: int): char =
+          ' ',
+      ),
+    ),
+    (
+      "zero_filled",
+      withText(
+        base,
+        proc(i: int): char =
+          '\0',
+      ),
+    ),
+    (
+      "free_text",
+      withText(
+        base,
+        proc(i: int): char =
+          freeText[i mod 80],
+      ),
+    ),
+    (
+      "lowercase_c",
+      withText(
+        base,
+        proc(i: int): char =
+          (if i mod 80 == 0: 'c' else: ' '),
+      ),
+    ),
+    (
+      "c_cards_nul_padded",
+      withText(
+        base,
+        proc(i: int): char =
+          (if i < card1.len: card1[i] elif i mod 80 == 0: 'C' else: '\0'),
+      ),
+    ),
+  ]
 
   block card_text_is_segy_without_a_note:
     doAssert detectKind(head(base)) == skSegy
@@ -65,23 +110,30 @@ proc main*() =
       writeFile(p, bytes)
       for verify in [vfSampled, vfFull]:
         var f = openSeismic(p, opts = OpenOptions(verify: verify))
-        doAssert f.kind == skSegy and f.len == 200 and not f.log.hasErrors, name & " " & $f.log
+        doAssert f.kind == skSegy and f.len == 200 and not f.log.hasErrors,
+          name & " " & $f.log
         # The reader says so, once, unless the header starts with a C card.
         doAssert f.log.notCardText == (if name == "c_cards_nul_padded": 0 else: 1), name
         doAssert f.readTraces(0 ..< f.len) == want, name
         f.close()
       let d = readSegy(p)
-      doAssert d.traces.len == 200 and not d.log.hasErrors and d.file.tapeLabel.len == 0, name
+      doAssert d.traces.len == 200 and not d.log.hasErrors and d.file.tapeLabel.len == 0,
+        name
 
   block little_endian_binary_header_behind_a_blank_text:
     let d = readSegy(demoDir() / "survey.sgy")
     let le = tmp / "le.sgy"
     let sink = openDiskSink(le)
     var w = openSegyWriter(sink, d.file, SegyWriteOptions(byteOrder: boLittle))
-    for t in d.traces: w.writeTrace(t)
+    for t in d.traces:
+      w.writeTrace(t)
     w.close()
     sink.close()
-    let bytes = withText(readFile(le), proc (i: int): char = ' ')
+    let bytes = withText(
+      readFile(le),
+      proc(i: int): char =
+        ' ',
+    )
     doAssert detectKind(head(bytes)) == skSegy
     writeFile(le, bytes)
     var f = openSeismic(le)
@@ -94,15 +146,18 @@ proc main*() =
     # label although no C card follows it.
     var label = "   1SY2.1RECORD"
     label.setLen 128
-    for i in 15 ..< 128: label[i] = ' '
-    for (name, text) in [("blank", variants[0][1]), ("zeros", variants[2][1]),
-        ("text", variants[3][1])]:
+    for i in 15 ..< 128:
+      label[i] = ' '
+    for (name, text) in [
+      ("blank", variants[0][1]), ("zeros", variants[2][1]), ("text", variants[3][1])
+    ]:
       let bytes = label & text
       doAssert detectKind(head(bytes)) == skSegy, name
       let p = tmp / ("label_" & name & ".sgy")
       writeFile(p, bytes)
       var f = openSeismic(p)
-      doAssert f.kind == skSegy and f.len == 200 and not f.log.hasErrors, name & " " & $f.log
+      doAssert f.kind == skSegy and f.len == 200 and not f.log.hasErrors,
+        name & " " & $f.log
       doAssert f.index.segy.tapeLabel == toBytes(label) and f.log.notCardText == 1, name
       doAssert f.traceEntry(0).offset == 128 + f.index.segy.firstTraceOffset - 128
       doAssert f.index.segy.binary.samplesPerTrace == 2001
@@ -113,7 +168,11 @@ proc main*() =
 
   block free_text_that_starts_like_a_label_is_no_label:
     # "   1SY" opens the textual header itself: the binary header is at 3200.
-    let bytes = withText(base, proc (i: int): char = (if i < 6: "   1SY"[i] else: ' '))
+    let bytes = withText(
+      base,
+      proc(i: int): char =
+        (if i < 6: "   1SY"[i] else: ' '),
+    )
     doAssert detectKind(head(bytes)) == skSegy
     let p = tmp / "sy_text.sgy"
     writeFile(p, bytes)
@@ -128,14 +187,18 @@ proc main*() =
     doAssert detectKind(toBytes(repeat("lorem ipsum dolor sit amet ", 300))) == skUnknown
     let blank = variants[1][1]
     doAssert detectKind(toBytes(blank[0 ..< 3599])) == skUnknown # no whole binary header
-    for (at, what) in [(3224, "format code"), (3216, "sample interval"), (3220, "sample count")]:
+    for (at, what) in [
+      (3224, "format code"), (3216, "sample interval"), (3220, "sample count")
+    ]:
       var b = blank
       b[at] = '\0'
       b[at + 1] = '\0'
       if at == 3216: # and the Rev 2 extended interval, which would override it
-        for i in 3272 ..< 3280: b[i] = '\0'
+        for i in 3272 ..< 3280:
+          b[i] = '\0'
       elif at == 3220:
-        for i in 3268 ..< 3272: b[i] = '\0'
+        for i in 3268 ..< 3272:
+          b[i] = '\0'
       doAssert detectKind(head(b)) == skUnknown, what
     var b = blank
     b[3224] = '\0'
@@ -149,7 +212,8 @@ proc main*() =
       for i in 0 ..< noise.len:
         s = s * 1664525'u32 + 1013904223'u32
         noise[i] = byte(s shr 24)
-      if detectKind(noise) != skUnknown: inc taken
+      if detectKind(noise) != skUnknown:
+        inc taken
     doAssert taken <= 20, $taken # binary header odds: about 28 format codes in 65536
 
   block a_known_standard_can_be_forced:
@@ -187,12 +251,15 @@ proc main*() =
     # No SEG-D or SEG-2 file is taken for SEG-Y through its "binary header"
     # bytes, and no SEG-Y file for anything else.
     var files: seq[string]
-    for n in ["survey.sgy", "shot.sgd", "record.sgd", "line.sg2"]: files.add demoDir() / n
+    for n in ["survey.sgy", "shot.sgd", "record.sgd", "line.sg2"]:
+      files.add demoDir() / n
     for dir in [exampleDir, currentSourcePath().parentDir.parentDir / "bench" / "data"]:
-      for p in walkFiles(dir / "*"): files.add p
+      for p in walkFiles(dir / "*"):
+        files.add p
     var checked = 0
     for p in files:
-      let want = case p.splitFile.ext.toLowerAscii
+      let want =
+        case p.splitFile.ext.toLowerAscii
         of ".sgy", ".segy": skSegy
         of ".sgd", ".segd": skSegd
         of ".sg2", ".dat": skSeg2
@@ -208,4 +275,5 @@ proc main*() =
     doAssert checked >= 4
     echo "tdetect: ", checked, " files keep their kind"
 
-when isMainModule: main()
+when isMainModule:
+  main()

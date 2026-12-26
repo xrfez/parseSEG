@@ -25,8 +25,8 @@ type
     ## when it is full and on `close`, so the file is complete only then.
     f: File
     buf: seq[byte] ## Records not yet written (allocated by the first one).
-    used: int      ## Bytes of `buf` in use.
-    failed: bool   ## A write failed: bytes are missing, so every later call raises.
+    used: int ## Bytes of `buf` in use.
+    failed: bool ## A write failed: bytes are missing, so every later call raises.
 
 const SinkBufferSize* = 1 shl 20
   ## Bytes a `DiskSink` collects before it writes them. One write per record
@@ -43,7 +43,8 @@ proc openDiskSource*(path: string): DiskSource =
     # Only a regular file's size is meaningful: a character device reports 0.
     when defined(posix):
       var st: Stat
-      if fstat(getFileHandle(f), st) == 0 and S_ISREG(st.st_mode): size = getFileSize(f)
+      if fstat(getFileHandle(f), st) == 0 and S_ISREG(st.st_mode):
+        size = getFileSize(f)
     else:
       size = getFileSize(f)
   except IOError:
@@ -61,28 +62,39 @@ proc refreshSize(s: DiskSource) =
   except IOError:
     discard
 
-method readRecordImpl*(s: DiskSource; buf: var seq[byte]; maxLen: int): RecordKind {.
-    raises: [CatchableError].} =
+method readRecordImpl*(
+    s: DiskSource, buf: var seq[byte], maxLen: int
+): RecordKind {.raises: [CatchableError].} =
   ## Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file.
   # Never size the buffer beyond the bytes left: a 4 KB file must not cost a
   # zeroed 1 MB buffer per open.
-  if s.size >= 0 and s.offset >= s.size: s.refreshSize()
+  if s.size >= 0 and s.offset >= s.size:
+    s.refreshSize()
   let want =
-    if s.size >= 0: int(max(0'i64, min(int64(maxLen), s.size - s.offset)))
-    else: maxLen
+    if s.size >= 0:
+      int(max(0'i64, min(int64(maxLen), s.size - s.offset)))
+    else:
+      maxLen
   buf.setLenUninit want # filled by the read (zeroing it cost more than the copy)
-  let n = if want > 0: readBuffer(s.f, addr buf[0], want) else: 0
+  let n =
+    if want > 0:
+      readBuffer(s.f, addr buf[0], want)
+    else:
+      0
   buf.setLen n
   s.dataOffset = s.offset
   s.offset += n
   if n > 0: rkData else: rkEndOfData
 
-method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = false ## A byte stream.
+method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = ## A byte stream.
+  false
 
-method seekForward*(s: DiskSource; n: int64): int64 {.raises: [CatchableError].} =
+method seekForward*(s: DiskSource, n: int64): int64 {.raises: [CatchableError].} =
   ## Seeks ahead; -1 for a pipe or device.
-  if s.size < 0: return -1
-  if n > s.size - s.offset: s.refreshSize()
+  if s.size < 0:
+    return -1
+  if n > s.size - s.offset:
+    s.refreshSize()
   result = max(0'i64, min(n, s.size - s.offset))
   setFilePos(s.f, s.offset + result)
   s.offset += result
@@ -118,16 +130,20 @@ proc flushBuffer(s: DiskSink) {.raises: [IOError].} =
     s.used = 0
     s.put(addr s.buf[0], n)
 
-method writeRecordImpl*(s: DiskSink; data: openArray[byte]) {.raises: [CatchableError].} =
+method writeRecordImpl*(
+    s: DiskSink, data: openArray[byte]
+) {.raises: [CatchableError].} =
   ## Appends the bytes. Raises `IOError` when a write fails, and on every call after that.
   if s.failed:
     raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
   if data.len > 0:
-    if s.used + data.len > SinkBufferSize: s.flushBuffer()
+    if s.used + data.len > SinkBufferSize:
+      s.flushBuffer()
     if data.len >= SinkBufferSize:
       s.put(addr data[0], data.len) # as large as the buffer: no copy
     else:
-      if s.buf.len == 0: s.buf = newSeqUninit[byte](SinkBufferSize)
+      if s.buf.len == 0:
+        s.buf = newSeqUninit[byte](SinkBufferSize)
       copyMem(addr s.buf[s.used], addr data[0], data.len)
       s.used += data.len
   s.offset += data.len
@@ -158,7 +174,8 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
     raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
   if at < 0 or data.len > int(s.offset) - at:
     raise newException(IndexDefect, "patch outside the bytes written")
-  if data.len == 0: return
+  if data.len == 0:
+    return
   let flushed = s.offset - int64(s.used)
   if int64(at) < flushed:
     let nFile = min(data.len, int(flushed - at))
@@ -187,12 +204,14 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
         if pending.isNil:
           s.failed = true
           pending = e
-    if not pending.isNil: raise pending
+    if not pending.isNil:
+      raise pending
   if int64(at) + data.len > flushed:
     let dataAt = int(max(int64(at), flushed) - at)
     let bufAt = int(max(int64(at), flushed) - flushed)
     let n = data.len - dataAt
-    if n > 0: copyMem(addr s.buf[bufAt], addr data[dataAt], n)
+    if n > 0:
+      copyMem(addr s.buf[bufAt], addr data[dataAt], n)
 
 method close*(s: DiskSink) {.raises: [CatchableError].} =
   ## Writes the buffered records and closes the file. Raises `IOError` when
@@ -201,7 +220,8 @@ method close*(s: DiskSink) {.raises: [CatchableError].} =
   if s.f != nil:
     let f = s.f
     try:
-      if not s.failed: s.flushBuffer()
+      if not s.failed:
+        s.flushBuffer()
     except IOError:
       discard # reported below: the sink is marked
     s.f = nil

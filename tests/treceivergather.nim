@@ -30,8 +30,9 @@ template expect(part: string, body: untyped) =
 const ShotTime = 1_709_273_228.0
 
 proc rgOpts(n: int): SegdOutputOptions =
-  SegdOutputOptions(sampleIntervalUs: 1000, numSamples: n, time: ShotTime,
-    receiverGather: true)
+  SegdOutputOptions(
+    sampleIntervalUs: 1000, numSamples: n, time: ShotTime, receiverGather: true
+  )
 
 proc fileSum(path: string): uint32 =
   for c in readFile(path):
@@ -64,8 +65,12 @@ proc shotBare(record, channel: float64, receiver: bool): TraceKeys =
     result.status = tsAuxiliary
 
 proc writeBare(path: string, receiverGather = false) =
-  var o = SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: ShotTime,
-    receiverGather: receiverGather)
+  var o = SegdOutputOptions(
+    sampleIntervalUs: 1000,
+    numSamples: 4,
+    time: ShotTime,
+    receiverGather: receiverGather,
+  )
   var w = openSeismicWriter(path, o)
   w.writeTrace(shotBare(2, 1, true), @[1'f32, 2, 3, 4])
   w.writeTrace(shotBare(2, 2, true), @[5'f32, 6, 7, 8])
@@ -105,7 +110,7 @@ proc main*() =
 
   block edited_shot:
     var w = openSeismicWriterBytes(rgOpts(2))
-    for i in 1..2:
+    for i in 1 .. 2:
       var k = node(1, float64(i), float64(i), true)
       k.time = ShotTime + float64(i - 1) * 60
       k.t0Ms = 2.5
@@ -119,8 +124,14 @@ proc main*() =
     let raw = u.finishBytes()
     var g = openSeismicBytes(raw, "edited", keys = true)
     let first = int(g.traceEntry(1).offset) + SegdTraceHeaderSize
-    let at = first + findBlock(raw.toOpenArray(first, first + int(g.traceEntry(1).headerBytes) -
-      SegdTraceHeaderSize - 1), 0x20)
+    let at =
+      first +
+      findBlock(
+        raw.toOpenArray(
+          first, first + int(g.traceEntry(1).headerBytes) - SegdTraceHeaderSize - 1
+        ),
+        0x20,
+      )
     doAssert at >= first
     doAssert beI64(raw, at) == utcUsToGpsUs(1_709_273_288_450_000'i64), "edited shot"
     doAssert g.traceKeys(1).firstSampleUs.get == 1_709_273_288_452_500'i64
@@ -137,7 +148,7 @@ proc main*() =
       opts.units = cuUnknown
       for named in [3, 0, 1]:
         var w = openSeismicWriterBytes(opts)
-        for i in 0..2:
+        for i in 0 .. 2:
           var k = initTraceKeys()
           k.record = 1
           k.rcvLine = 2
@@ -152,9 +163,10 @@ proc main*() =
         let cs = 3 * SegdBlockSize
         doAssert beI32(raw, cs + 4) == 0 and beI32(raw, cs + 8) == 0, "stamped window"
         var f = openSeismicBytes(raw, "shots", keys = true)
-        doAssert f.len == 3 and f.log.count(sevWarning) == 0 and f.log.count(sevError) == 0, $f.log
+        doAssert f.len == 3 and f.log.count(sevWarning) == 0 and
+          f.log.count(sevError) == 0, $f.log
         var copy = openSeismicWriterBytes(opts)
-        for i in 0..2:
+        for i in 0 .. 2:
           let k = f.traceKeys(i)
           let shot = ShotUs + i * 60_000_000
           doAssert k.srcPoint.isNaN == (i >= named)
@@ -171,13 +183,17 @@ proc main*() =
           doAssert single.close().count(sevError) == 0
           for target in [skSegy, skSeg2]:
             let dst = tmp / (if target == skSegy: "shot.sgy" else: "shot.sg2")
-            let log = convertFile(src, dst, ConvertOptions(target: target,
-              revision: SegyRevision(major: 2, minor: 1)))
+            let log = convertFile(
+              src,
+              dst,
+              ConvertOptions(target: target, revision: SegyRevision(major: 2, minor: 1)),
+            )
             doAssert log.count(sevError) == 0, $log
             var converted = openSeismic(dst, keys = true)
             let got = converted.traceKeys(0)
             doAssert got.time == ShotTime + float64(i * 60) and got.t0Ms == 2.5
-            if target == skSegy: doAssert got.firstSampleUs.get == shot + 2500
+            if target == skSegy:
+              doAssert got.firstSampleUs.get == shot + 2500
             converted.close()
         doAssert copy.finishBytes() == raw, "rewritten gather with " & $named & " named"
         f.close()
@@ -192,8 +208,10 @@ proc main*() =
     let again = tmp / "bare_false.sgd"
     writeBare(again, receiverGather = false)
     doAssert readFile(path) == readFile(again)
-    var w = openSeismicWriter(tmp / "one_source.sgd",
-      SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, time: ShotTime))
+    var w = openSeismicWriter(
+      tmp / "one_source.sgd",
+      SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, time: ShotTime),
+    )
     w.writeTrace(shotBare(3, 1, true), @[1'f32])
     var other = shotBare(3, 2, true)
     other.srcPoint = 10
@@ -213,15 +231,29 @@ proc main*() =
     var rows: seq[seq[float32]]
     var types: seq[SegdChannelType]
     var orients: seq[Option[TraceOrientation]]
-    proc keep(k: TraceKeys, row: seq[float32], ct: SegdChannelType,
-        att: Option[TraceOrientation]) =
+    proc keep(
+        k: TraceKeys,
+        row: seq[float32],
+        ct: SegdChannelType,
+        att: Option[TraceOrientation],
+    ) =
       w.writeTrace(k, row, channelType = ct, orientation = att)
       keys.add k
       rows.add row
       types.add ct
       orients.add att
-    let att = some(initTraceOrientation(0.1'f32, -0.2'f32, 1.5'f32, referenceOrientation = 0.25,
-      orientationType = 1, refOrientationValid = true, rotationApplied = true))
+
+    let att = some(
+      initTraceOrientation(
+        0.1'f32,
+        -0.2'f32,
+        1.5'f32,
+        referenceOrientation = 0.25,
+        orientationType = 1,
+        refOrientationValid = true,
+        rotationApplied = true,
+      )
+    )
     var shots = [node(4, 1, 30, true), node(4, 2, 10, true), node(4, 3, 20.5, true)]
     shots[1].status = tsDead
     shots[2].srcIndex = 2
@@ -235,18 +267,21 @@ proc main*() =
     let seis = [sctSeismic, sctSeismic, sctSeismic, sctSeismic]
     for i, k in [shots[0], shots[1], shots[2], noneSrc]:
       var row = newSeq[float32](4)
-      for j in 0 ..< 4: row[j] = float32(i + 1) + float32(j) * 0.25'f32
+      for j in 0 ..< 4:
+        row[j] = float32(i + 1) + float32(j) * 0.25'f32
       keep(k, row, seis[i], att)
     # Six vibrator pilots, plus a sweep, a time break and an uphole: one
     # receiver, each trace its own shot, no seismic trace in the record.
-    let auxTypes = [sctSourceRefPilot, sctSourceRefPilot, sctSourceRefPilot,
-      sctSourceRefPilot, sctSourceRefPilot, sctSourceRefPilot, sctSourceRefSweep,
-      sctTimeBreak, sctUpHole]
+    let auxTypes = [
+      sctSourceRefPilot, sctSourceRefPilot, sctSourceRefPilot, sctSourceRefPilot,
+      sctSourceRefPilot, sctSourceRefPilot, sctSourceRefSweep, sctTimeBreak, sctUpHole,
+    ]
     for i, ct in auxTypes:
       var k = node(8, float64(i + 1), 100 + float64(i) * 2, false)
       k.time = ShotTime + 10_000 + float64(i) * 30
       var row = newSeq[float32](4)
-      for j in 0 ..< 4: row[j] = float32(10 + i) - float32(j)
+      for j in 0 ..< 4:
+        row[j] = float32(10 + i) - float32(j)
       keep(k, row, ct, none(TraceOrientation))
     doAssert w.len == keys.len
     discard w.close()
@@ -274,16 +309,21 @@ proc main*() =
       doAssert same(g.time, k.time)
       doAssert g.sensorType == k.sensorType
       doAssert g.component == k.component
-      let want = if types[i] == sctSeismic and k.status == tsDead: tsDead
-        elif types[i] == sctSeismic: tsLive
-        else: tsAuxiliary
+      let want =
+        if types[i] == sctSeismic and k.status == tsDead:
+          tsDead
+        elif types[i] == sctSeismic:
+          tsLive
+        else:
+          tsAuxiliary
       doAssert g.status == want
       doAssert int(f.traceEntry(i).channelType) == ord(types[i])
       let o = f.traceOrientation(i)
       if orients[i].isSome:
         let wantO = orients[i].get
         doAssert o.isSome
-        doAssert o.get.rotationX == wantO.rotationX and o.get.rotationY == wantO.rotationY
+        doAssert o.get.rotationX == wantO.rotationX and
+          o.get.rotationY == wantO.rotationY
         doAssert o.get.rotationZ == wantO.rotationZ
         doAssert o.get.referenceOrientation == wantO.referenceOrientation
         doAssert o.get.orientationType == wantO.orientationType
@@ -291,7 +331,8 @@ proc main*() =
       else:
         doAssert o.isNone
       let y = f.readTraces(i .. i)
-      for j in 0 ..< 4: doAssert y[0, j] == rows[i][j]
+      for j in 0 ..< 4:
+        doAssert y[0, j] == rows[i][j]
     f.close()
 
   block receiver_must_agree:
@@ -340,4 +381,5 @@ proc main*() =
     doAssert f.gathers[0].kind == gkReceiver and f.gathers[1].kind == gkShot
     f.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

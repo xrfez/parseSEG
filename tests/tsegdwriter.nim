@@ -64,9 +64,12 @@ const
   # (60 in a non-leap year). Year byte 0x24, julian-day bytes 0x00/0x61.
   ShotTime = 1_709_273_228.0
 
-proc opts(n: int, dt = 1000.0, units = cuMeters, crs = "", time = ShotTime): SegdOutputOptions =
-  SegdOutputOptions(sampleIntervalUs: dt, numSamples: n, units: units, crsText: crs,
-    time: time)
+proc opts(
+    n: int, dt = 1000.0, units = cuMeters, crs = "", time = ShotTime
+): SegdOutputOptions =
+  SegdOutputOptions(
+    sampleIntervalUs: dt, numSamples: n, units: units, crsText: crs, time: time
+  )
 
 proc shot(record, channel: float64, seismic: bool): TraceKeys =
   result = initTraceKeys()
@@ -94,14 +97,17 @@ proc shot(record, channel: float64, seismic: bool): TraceKeys =
 
 proc samples(n: int, seed: float32): seq[float32] =
   result = newSeq[float32](n)
-  for i in 0 ..< n: result[i] = seed + float32(i) * 0.25'f32 - 1.5'f32
+  for i in 0 ..< n:
+    result[i] = seed + float32(i) * 0.25'f32 - 1.5'f32
 
 proc openOut(path: string, o: SegdOutputOptions): SeismicWriter =
   openSeismicWriter(path, o)
 
 const SubsetRow = [1'f32, 2]
 
-proc subsetTimeGather*(minor: uint8, named: openArray[bool], legacy = false): seq[byte] =
+proc subsetTimeGather*(
+    minor: uint8, named: openArray[bool], legacy = false
+): seq[byte] =
   ## A timed receiver gather for subset tests. One shot is stamped by its override.
   var o = opts(2)
   o.revision = SegdRevision(major: 3, minor: minor)
@@ -127,7 +133,8 @@ proc subsetTimeGather*(minor: uint8, named: openArray[bool], legacy = false): se
     let setAt = findBlock(result, BlockTypeChannelSet1)
     result.putBeI32(setAt + 8, 2000)
     var f = openSeismicBytes(result, "gather")
-    defer: f.close()
+    defer:
+      f.close()
     for i, hasName in named:
       if i == 0 or not hasName:
         let e = f.traceEntry(i)
@@ -145,7 +152,7 @@ proc main*() =
     const NearMidnight = 1_483_228_799.9999995
     const NewYearUs = 1_483_228_800_000_000'i64
     var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
-    for i in 0..2:
+    for i in 0 .. 2:
       var k = initTraceKeys()
       k.record = 1
       k.time = NearMidnight + float64(i)
@@ -163,7 +170,7 @@ proc main*() =
 
   block zero_like_override:
     var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
-    for i in 0..1:
+    for i in 0 .. 1:
       var k = initTraceKeys()
       k.record = 1
       k.time = ShotTime + 60 * float64(i)
@@ -172,18 +179,24 @@ proc main*() =
     var f = openSeismicBytes(w.finishBytes(), "stamped")
     var accepted: seq[string] = @[]
     for subset in [false, true]:
-      for zero in [headerOverride("timestamp.timeZeroOfData", 0),
-          headerOverride("timestamp.timeZeroOfData", 0.0)]:
+      for zero in [
+        headerOverride("timestamp.timeZeroOfData", 0),
+        headerOverride("timestamp.timeZeroOfData", 0.0),
+      ]:
         var u = openSeismicWriterBytes(f, "zero")
-        if subset: u.startSubset(f, [1])
-        else: u.writeTrace(f, 0, [1'f32, 2])
+        if subset:
+          u.startSubset(f, [1])
+        else:
+          u.writeTrace(f, 0, [1'f32, 2])
         try:
           u.writeTrace(f, 1, [1'f32, 2], [zero])
           accepted.add (if subset: "subset" else: "whole")
         except ValueError as e:
-          doAssert e.msg == "timestamp.timeZeroOfData: zero means not set for trace channel 10001",
+          doAssert e.msg ==
+            "timestamp.timeZeroOfData: zero means not set for trace channel 10001",
             e.msg
-          if subset: u.startSubset(f, [1])
+          if subset:
+            u.startSubset(f, [1])
           u.writeTrace(f, 1, [1'f32, 2])
         doAssert u.finishBytes().len > 0
     f.close()
@@ -197,10 +210,16 @@ proc main*() =
     var second = shot(1, 2, true)
     second.time = ShotTime + 60
     expect("trace channel 2"):
-      w.writeTrace(second, [1'f32, 2],
-        [headerOverride("timestamp.timeZeroOfData", 0)])
-    w.writeTrace(second, [1'f32, 2],
-      [headerOverride("timestamp.timeZeroOfData", utcUsToGpsUs(1_709_273_288_000_000'i64))])
+      w.writeTrace(second, [1'f32, 2], [headerOverride("timestamp.timeZeroOfData", 0)])
+    w.writeTrace(
+      second,
+      [1'f32, 2],
+      [
+        headerOverride(
+          "timestamp.timeZeroOfData", utcUsToGpsUs(1_709_273_288_000_000'i64)
+        )
+      ],
+    )
     doAssert w.finishBytes().len > 0
 
   block shot_out_of_range:
@@ -214,7 +233,9 @@ proc main*() =
 
   block record_timestamps:
     const ShotUs = 1_709_273_228_000_000'i64
-    proc checkRecord(delayUs: int, offsets: openArray[int], stamped: bool, override = false) =
+    proc checkRecord(
+        delayUs: int, offsets: openArray[int], stamped: bool, override = false
+    ) =
       # Three general headers, one three-block descriptor per channel type,
       # then THE#1 and, when stamped, the source pair and Timestamp.
       var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
@@ -227,12 +248,18 @@ proc main*() =
         if override and i == 1:
           k.time = ShotTime
           let stamp = utcUsToGpsUs(ShotUs + offset + delayUs)
-          w.writeTrace(k, [1'f32, 2], [headerOverride("timestamp.timeZeroOfData", stamp)],
-            channelType = ct)
+          w.writeTrace(
+            k,
+            [1'f32, 2],
+            [headerOverride("timestamp.timeZeroOfData", stamp)],
+            channelType = ct,
+          )
         elif i == 1 and offset == 0:
           # The same microsecond and an unrelated override still need no stamp.
           k.time += 0.00000025
-          w.writeTrace(k, [1'f32, 2], [headerOverride("trace.traceEdit", 0)], channelType = ct)
+          w.writeTrace(
+            k, [1'f32, 2], [headerOverride("trace.traceEdit", 0)], channelType = ct
+          )
         else:
           w.writeTrace(k, [1'f32, 2], channelType = ct)
       let raw = w.finishBytes()
@@ -278,13 +305,18 @@ proc main*() =
 
   block stamped_resize:
     const Cs = 3 * SegdBlockSize
-    for (stamped, start, finish) in [(true, 0'i32, 0'i32), (true, 2500'i32, 4500'i32),
-        (false, 0'i32, 3000'i32)]:
+    for (stamped, start, finish) in [
+      (true, 0'i32, 0'i32), (true, 2500'i32, 4500'i32), (false, 0'i32, 3000'i32)
+    ]:
       var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
       for offset in [0, 60]:
         var k = initTraceKeys()
         k.record = 1
-        k.time = if stamped: ShotTime + float64(offset) else: ShotTime
+        k.time =
+          if stamped:
+            ShotTime + float64(offset)
+          else:
+            ShotTime
         k.t0Ms = if stamped: 2.5 else: 0.0
         w.writeTrace(k, [1'f32, 2])
       var src = w.finishBytes()
@@ -293,8 +325,10 @@ proc main*() =
       var f = openSeismicBytes(src, "resize")
       for subset in [false, true]:
         var u = openSeismicWriterBytes(f, "resized")
-        if subset: u.startSubset(f, [1])
-        if not subset: u.writeTrace(f, 0, [1'f32, 2, 3])
+        if subset:
+          u.startSubset(f, [1])
+        if not subset:
+          u.writeTrace(f, 0, [1'f32, 2, 3])
         u.writeTrace(f, 1, [1'f32, 2, 3])
         let raw = u.finishBytes()
         doAssert beI32(raw, Cs + 12) == 3
@@ -302,7 +336,8 @@ proc main*() =
         doAssert beI32(raw, Cs + 8) == finish, "stamped end " & $beI32(raw, Cs + 8)
         var g = openSeismicBytes(raw, "resized", keys = true)
         doAssert g.len == (if subset: 1 else: 2)
-        doAssert g.maxSamples == 3 and g.traceKeys(g.len - 1).t0Ms == (if stamped: 2.5 else: 0.0)
+        doAssert g.maxSamples == 3 and
+          g.traceKeys(g.len - 1).t0Ms == (if stamped: 2.5 else: 0.0)
         g.close()
       f.close()
 
@@ -312,24 +347,30 @@ proc main*() =
     let legacyNamed = subsetTimeGather(0, [true, true, true], legacy = true)
     let legacyMixed = subsetTimeGather(0, [false, true, true], legacy = true)
     for (name, raw, kept, refused) in [
-        ("whole gather", gather, @[0, 1, 2], 0),
-        ("third shot alone", gather, @[2], 2),
-        ("single shot with override", single, @[0], 0),
-        ("0.28.0 named gather", legacyNamed, @[0, 1, 2], 0),
-        ("0.28.0 mixed gather", legacyMixed, @[0, 1, 2], 1)]:
+      ("whole gather", gather, @[0, 1, 2], 0),
+      ("third shot alone", gather, @[2], 2),
+      ("single shot with override", single, @[0], 0),
+      ("0.28.0 named gather", legacyNamed, @[0, 1, 2], 0),
+      ("0.28.0 mixed gather", legacyMixed, @[0, 1, 2], 1),
+    ]:
       var f = openSeismicBytes(raw, name)
-      defer: f.close()
+      defer:
+        f.close()
       var w = openSeismicWriterBytes(f, "patched")
       w.startSubset(f, kept, SubsetPatch(time: ShotTime + 1000.25))
       for i in kept:
         if i == refused:
-          expect("trace " & $i & " states its own shot"): w.writeTrace(f, i, SubsetRow)
+          expect("trace " & $i & " states its own shot"):
+            w.writeTrace(f, i, SubsetRow)
           break
         w.writeTrace(f, i, SubsetRow)
-      if refused != kept[0]: w.abandonRecord()
-      w.startSubset(f, toSeq(0..<f.len))
-      for i in 0..<f.len: w.writeTrace(f, i, SubsetRow)
-      doAssert w.finishBytes() == raw, name & ": output must contain only the next record"
+      if refused != kept[0]:
+        w.abandonRecord()
+      w.startSubset(f, toSeq(0 ..< f.len))
+      for i in 0 ..< f.len:
+        w.writeTrace(f, i, SubsetRow)
+      doAssert w.finishBytes() == raw,
+        name & ": output must contain only the next record"
 
   block continuous_cuts:
     let samples = [1'f32, 2, 3, 4, 5, 6]
@@ -344,7 +385,8 @@ proc main*() =
     var raw = source.finishBytes()
     block:
       var f = openSeismicBytes(raw, "stamped recording")
-      defer: f.close()
+      defer:
+        f.close()
       let e = f.traceEntry(0)
       let start = int(e.offset) + SegdTraceHeaderSize + SegdBlockSize
       let stop = int(e.offset) + int(e.headerBytes) - 1
@@ -352,19 +394,21 @@ proc main*() =
       doAssert at >= 0
       raw.putBeI64(start + at, 0) # The recording did not state a shot.
     var f = openSeismicBytes(raw, "continuous recording")
-    defer: f.close()
+    defer:
+      f.close()
     var w = openSeismicWriterBytes(f, "three cuts")
-    for i in 0..2:
+    for i in 0 .. 2:
       let time = ShotTime + float64(2 * i) / 1000
       k.srcLine = 9
       k.srcPoint = float64(33 + i)
       w.startSubset(f, [0], SubsetPatch(fileNumber: i + 1, time: time))
       w.writeTrace(f, 0, samples.toOpenArray(2 * i, 2 * i + 1), k)
     var g = openSeismicBytes(w.finishBytes(), "three cuts", keys = true)
-    defer: g.close()
+    defer:
+      g.close()
     doAssert g.len == 3 and g.recordCount == 3
-    let data = g.readTraces(0..2, float32)
-    for i in 0..2:
+    let data = g.readTraces(0 .. 2, float32)
+    for i in 0 .. 2:
       let keys = g.traceKeys(i)
       doAssert keys.record == float64(i + 1)
       doAssert keys.srcLine == 9 and keys.srcPoint == float64(33 + i)
@@ -387,7 +431,9 @@ proc main*() =
       k.intervalUs = 1000
       k.time = ShotTime + float64(i)
       k.t0Ms = 2.5
-      y.writeTrace(k, [1'f32, 2], [headerOverride("ext1.nanoseconds", 123_456_000 + i * 49_983)])
+      y.writeTrace(
+        k, [1'f32, 2], [headerOverride("ext1.nanoseconds", 123_456_000 + i * 49_983)]
+      )
     discard y.close()
     var src = openSeismic(segy, keys = true)
     doAssert src.len == Shots
@@ -401,11 +447,13 @@ proc main*() =
     var stamped = 0
     for i in 0 ..< Shots:
       doAssert d.traceKeys(i).firstSampleUs == src.traceKeys(i).firstSampleUs
-      if d.traceKeys(i).timeOrigin == toFirstSample: inc stamped
+      if d.traceKeys(i).timeOrigin == toFirstSample:
+        inc stamped
     doAssert stamped == 0, $stamped & " of " & $Shots & " records hold a 0x42 block"
     # Two 3-block headers, then the trace header, THE#1 and the samples: no more.
-    doAssert getFileSize(segd) == Shots * (6 * SegdBlockSize + SegdTraceHeaderSize +
-      SegdBlockSize + dataBytes(sd8058, 2))
+    doAssert getFileSize(segd) ==
+      Shots *
+      (6 * SegdBlockSize + SegdTraceHeaderSize + SegdBlockSize + dataBytes(sd8058, 2))
     d.close()
     doAssert convertFile(segd, back).count(sevError) == 0
     var b = openSeismic(back, keys = true)
@@ -415,17 +463,22 @@ proc main*() =
       let want = (int64(ShotTime) + i) * 1_000_000 + int64(round(float64(ns) / 1000))
       let got = b.traceKeys(i)
       doAssert got.t0Ms == 2.5
-      doAssert got.firstSampleUs.get == want + 2500, "shot " & $i & " is " &
-        $(got.firstSampleUs.get - want - 2500) & " us late"
+      doAssert got.firstSampleUs.get == want + 2500,
+        "shot " & $i & " is " & $(got.firstSampleUs.get - want - 2500) & " us late"
     b.close()
     src.close()
 
   block record_clocks:
     type SecondClock = enum
-      copied, undated, copiedFloat, unknownDelay, otherSet
+      copied
+      undated
+      copiedFloat
+      unknownDelay
+      otherSet
 
-    proc timedKeys(origin: TimeOrigin, time: float64, clockUs: int64,
-        delayUs: int): TraceKeys =
+    proc timedKeys(
+        origin: TimeOrigin, time: float64, clockUs: int64, delayUs: int
+    ): TraceKeys =
       result = initTraceKeys()
       result.time = time
       result.t0Ms = float64(delayUs) / 1000
@@ -443,43 +496,69 @@ proc main*() =
           let sameSet = mode notin {unknownDelay, otherSet}
           let ct = if sameSet: sctSeismic else: sctEm
           let headerBytes = (if sameSet: 6 else: 9) * SegdBlockSize
-          let plainBytes = headerBytes +
+          let plainBytes =
+            headerBytes +
             2 * (SegdTraceHeaderSize + SegdBlockSize + dataBytes(sd8058, 2))
-          for i in 0..<400:
+          for i in 0 ..< 400:
             let useOptions = origin == toNone and mode == undated and i == 0
             let clock = fallback + float64(i) * 1.000_123_456_7
             let seconds = floor(clock)
             # File keys keep the exact fraction, even if scaling the entire
             # float to microseconds would round that fraction differently.
-            let zeroUs = case origin
-              of toNone: int64(round(clock * 1e6))
-              of toHeaderSeconds: int64(seconds) * 1_000_000
-              else: int64(seconds) * 1_000_000 + int64(round((clock - seconds) * 1e6))
+            let zeroUs =
+              case origin
+              of toNone:
+                int64(round(clock * 1e6))
+              of toHeaderSeconds:
+                int64(seconds) * 1_000_000
+              else:
+                int64(seconds) * 1_000_000 + int64(round((clock - seconds) * 1e6))
             let firstDelay = if mode == unknownDelay and i mod 2 == 0: 0 else: DelayUs
-            let secondDelay = case mode
+            let secondDelay =
+              case mode
               of unknownDelay: 0
               of otherSet: OtherDelayUs
               else: firstDelay
-            let firstTime = case origin
-              of toFirstSample: clock + float64(firstDelay) / 1e6
-              of toHeaderSeconds: seconds
-              else: clock
-            let firstClock = if origin == toFirstSample: zeroUs + firstDelay else: zeroUs
+            let firstTime =
+              case origin
+              of toFirstSample:
+                clock + float64(firstDelay) / 1e6
+              of toHeaderSeconds:
+                seconds
+              else:
+                clock
+            let firstClock =
+              if origin == toFirstSample:
+                zeroUs + firstDelay
+              else:
+                zeroUs
             var first = timedKeys(origin, firstTime, firstClock, firstDelay)
-            if firstDelay == 0: first.t0Ms = NaN
-            if useOptions: first.time = NaN
+            if firstDelay == 0:
+              first.t0Ms = NaN
+            if useOptions:
+              first.time = NaN
             var second = first
             case mode
-            of copied: discard
-            of copiedFloat: second = timedKeys(toNone, first.time, 0, secondDelay)
-            of undated: second.time = NaN
+            of copied:
+              discard
+            of copiedFloat:
+              second = timedKeys(toNone, first.time, 0, secondDelay)
+            of undated:
+              second.time = NaN
             of unknownDelay, otherSet:
-              let secondTime = if origin == toFirstSample:
+              let secondTime =
+                if origin == toFirstSample:
                   clock + float64(secondDelay) / 1e6
-                else: firstTime
-              let secondClock = if origin == toFirstSample: zeroUs + secondDelay else: zeroUs
+                else:
+                  firstTime
+              let secondClock =
+                if origin == toFirstSample:
+                  zeroUs + secondDelay
+                else:
+                  zeroUs
               second = timedKeys(origin, secondTime, secondClock, secondDelay)
-              if mode == unknownDelay: second.t0Ms = NaN
+              if mode == unknownDelay:
+                second.t0Ms = NaN
             first.record = float64(i + 1)
             second.record = first.record
             w.writeTrace(first, [1'f32, 2])
@@ -502,7 +581,8 @@ proc main*() =
             doAssert f.traceKeys(2 * i).timeOrigin == toRecordTimeZero and
               f.traceKeys(2 * i + 1).timeOrigin == toRecordTimeZero,
               label & ": unexpected 0x42 block"
-          doAssert raw.len == zeros.len * plainBytes, label & ": unexpected header bytes"
+          doAssert raw.len == zeros.len * plainBytes,
+            label & ": unexpected header bytes"
           f.close()
 
   block distinct_exact_clocks:
@@ -511,7 +591,7 @@ proc main*() =
     # Two nanosecond clocks around a rounding midpoint can share one float.
     const Clock = 1_709_273_228.123_456_5
     var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
-    for offset in 0..1:
+    for offset in 0 .. 1:
       var k = initTraceKeys()
       k.record = 1
       k.time = Clock
@@ -520,7 +600,7 @@ proc main*() =
       w.writeTrace(k, [1'f32, 2])
     let raw = w.finishBytes()
     var at = 6 * SegdBlockSize
-    for offset in 0..1:
+    for offset in 0 .. 1:
       doAssert raw[at + 9] == 4, "exact clocks 1 us apart must keep both stamps"
       at += SegdTraceHeaderSize + 2 * SegdBlockSize
       doAssert beI64(raw, at) == utcUsToGpsUs(ZeroUs + offset)
@@ -541,14 +621,15 @@ proc main*() =
         k.record = 1
         k.time = float64(zeroUs) / 1e6
         k.t0Ms = float64(delayUs) / 1000
-        if known: k.noteRecordedTime(toRecordTimeZero, zeroUs)
+        if known:
+          k.noteRecordedTime(toRecordTimeZero, zeroUs)
         var w = openSeismicWriterBytes(opts(2, units = cuUnknown))
         w.writeTrace(k, [1'f32, 2])
         var f = openSeismicBytes(w.finishBytes(), "leap", keys = true)
         let got = f.traceKeys(0)
         doAssert f.index.segdRecords[0].gh3.timeZero == utcUsToGpsUs(zeroUs),
           "record zero is off by " &
-          $(f.index.segdRecords[0].gh3.timeZero - utcUsToGpsUs(zeroUs)) & " us"
+            $(f.index.segdRecords[0].gh3.timeZero - utcUsToGpsUs(zeroUs)) & " us"
         doAssert got.timeOrigin == toFirstSample
         doAssert got.t0Ms == float64(delayUs) / 1000
         doAssert got.firstSampleUs.get == zeroUs + delayUs
@@ -569,7 +650,8 @@ proc main*() =
       (dead, sctSeismic),
       (shot(2, 1, false), sctTimeBreak),
       (shot(2, 1, false), sctSourceRefSweep),
-      (shot(7, 1, true), sctSeismic)]
+      (shot(7, 1, true), sctSeismic),
+    ]
     # Record 7: stations only, no coordinates.
     var bare = plan[4][0]
     bare.srcX = NaN
@@ -580,7 +662,8 @@ proc main*() =
     bare.rcvZ = NaN
     for i, item in plan:
       var k = item[0]
-      if i == 4: k = bare
+      if i == 4:
+        k = bare
       let row = samples(4, float32(i + 1))
       w.writeTrace(k, row, channelType = item[1])
       keys.add k
@@ -601,23 +684,31 @@ proc main*() =
       doAssert same(g.srcX, k.srcX) and same(g.srcY, k.srcY) and same(g.srcZ, k.srcZ)
       doAssert same(g.rcvLine, k.rcvLine) and same(g.rcvPoint, k.rcvPoint)
       doAssert same(g.rcvX, k.rcvX) and same(g.rcvY, k.rcvY) and same(g.rcvZ, k.rcvZ)
-      let want = if types[i] == sctSeismic and k.status == tsDead: tsDead
-        elif types[i] == sctSeismic: tsLive
-        else: tsAuxiliary
+      let want =
+        if types[i] == sctSeismic and k.status == tsDead:
+          tsDead
+        elif types[i] == sctSeismic:
+          tsLive
+        else:
+          tsAuxiliary
       doAssert g.status == want
       doAssert int(f.traceEntry(i).channelType) == ord(types[i])
-      if k.component != 0: doAssert g.component == k.component
+      if k.component != 0:
+        doAssert g.component == k.component
       let y = f.readTraces(i .. i)
-      for j in 0 ..< 4: doAssert y[0, j] == rows[i][j]
+      for j in 0 ..< 4:
+        doAssert y[0, j] == rows[i][j]
     # Channel sets: seismic, time break, reference sweep in record 0; seismic in record 1.
     var got: seq[int]
-    for c in f.channelSets: got.add c.channelType
+    for c in f.channelSets:
+      got.add c.channelType
     doAssert got == @[0x10, 0x20, 0x96, 0x10]
     f.close()
 
   block dead_feet_and_caller_crs:
     let path = tmp / "feet.sgd"
-    let crs = "((SEG: Location Data ver 3.0))\nLocation Data Stanza ID = 1\nCRS name = local\n"
+    let crs =
+      "((SEG: Location Data ver 3.0))\nLocation Data Stanza ID = 1\nCRS name = local\n"
     var w = openOut(path, opts(2, units = cuFeet, crs = crs))
     var k = shot(1, 1, true)
     k.status = tsDead
@@ -667,7 +758,8 @@ proc main*() =
     var d = openOut(tmp / "shot.sgd", opts(n))
     for i in 0 ..< f.len:
       let k = f.traceKeys(i)
-      for j in 0 ..< n: row[j] = x[i, j]
+      for j in 0 ..< n:
+        row[j] = x[i, j]
       y.writeTrace(k, row)
       d.writeTrace(k, row, channelType = types[i])
     discard y.close()
@@ -685,7 +777,8 @@ proc main*() =
       doAssert b.status == a.status
       doAssert int(g.traceEntry(i).channelType) == ord(types[i])
       let z = g.readTraces(i .. i)
-      for j in 0 ..< n: doAssert z[0, j] == x[i, j]
+      for j in 0 ..< n:
+        doAssert z[0, j] == x[i, j]
     var sy = openSeismic(tmp / "shot.sgy", keys = true)
     doAssert sy.kind == skSegy and sy.len == f.len
     doAssert sy.traceKeys(3).rcvX == f.traceKeys(3).rcvX
@@ -715,21 +808,36 @@ proc main*() =
   block refusals:
     let path = tmp / "bad.sgd"
     expect("3.0 or 3.1"):
-      discard openOut(path, SegdOutputOptions(revision: SegdRevision(major: 2, minor: 0),
-        sampleIntervalUs: 1000, numSamples: 4))
+      discard openOut(
+        path,
+        SegdOutputOptions(
+          revision: SegdRevision(major: 2, minor: 0),
+          sampleIntervalUs: 1000,
+          numSamples: 4,
+        ),
+      )
     expect("not defined in Rev"):
-      discard openOut(path, SegdOutputOptions(revision: SegdRevision(major: 3, minor: 0),
-        format: sd9058, sampleIntervalUs: 1000, numSamples: 4))
+      discard openOut(
+        path,
+        SegdOutputOptions(
+          revision: SegdRevision(major: 3, minor: 0),
+          format: sd9058,
+          sampleIntervalUs: 1000,
+          numSamples: 4,
+        ),
+      )
     expect("whole number of microseconds"):
       discard openOut(path, SegdOutputOptions(sampleIntervalUs: 1000.5, numSamples: 4))
     expect("at least 1"):
       discard openOut(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 0))
     expect("groups of 4"):
-      discard openOut(path, SegdOutputOptions(format: sd8015, sampleIntervalUs: 1000,
-          numSamples: 2))
+      discard openOut(
+        path, SegdOutputOptions(format: sd8015, sampleIntervalUs: 1000, numSamples: 2)
+      )
     expect("metres or feet"):
-      discard openOut(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
-        units: cuDegrees))
+      discard openOut(
+        path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, units: cuDegrees)
+      )
     var w = openOut(path, opts(4))
     let row = samples(4, 1)
     var k = shot(3, 1, true)
@@ -840,8 +948,10 @@ proc main*() =
     f.close()
     # A window longer than the field's 2^32 - 1 µs is refused when the writer opens.
     expect("longer than"):
-      discard openOut(tmp / "huge.sgd", SegdOutputOptions(sampleIntervalUs: 1000,
-        numSamples: 5_000_000))
+      discard openOut(
+        tmp / "huge.sgd",
+        SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 5_000_000),
+      )
     doAssert not fileExists(tmp / "huge.sgd")
 
   block infinite_coordinates:
@@ -878,7 +988,8 @@ proc main*() =
     let descs = f.index.segdRecords[0].scanTypes[0].descriptorsRev3
     doAssert descs.len == 2
     for d in descs:
-      for ch in d.description: doAssert ch == ' ', "description holds " & $ord(ch)
+      for ch in d.description:
+        doAssert ch == ' ', "description holds " & $ord(ch)
     f.close()
 
   block lengths_are_n_times_dt:
@@ -907,8 +1018,10 @@ proc main*() =
     d1.close()
     var ys = openSeismic(tmp / "len2000.sgy", keys = true)
     doAssert ys.summary.samplesPerTrace == 1000
-    var b = openOut(tmp / "len2000b.sgd", opts(ys.summary.samplesPerTrace,
-      dt = ys.summary.sampleIntervalUs))
+    var b = openOut(
+      tmp / "len2000b.sgd",
+      opts(ys.summary.samplesPerTrace, dt = ys.summary.sampleIntervalUs),
+    )
     b.writeTrace(k2, samples(1000, 1)) # the SEG-Y keys carry no source line
     discard b.close()
     ys.close()
@@ -936,8 +1049,13 @@ proc main*() =
     # 62.5 µs for 1). Other intervals are 0xFF, with the µs value in General
     # Header #2. Without that, 2500 µs wrote 40 in the short field; the reader
     # read the interval from the channel set, so it did not notice.
-    for (dt, short) in [(2500.0, 0xFF'u8), (3000.0, 0xFF'u8), (10000.0, 0xFF'u8),
-        (2000.0, 32'u8), (4000.0, 64'u8)]:
+    for (dt, short) in [
+      (2500.0, 0xFF'u8),
+      (3000.0, 0xFF'u8),
+      (10000.0, 0xFF'u8),
+      (2000.0, 32'u8),
+      (4000.0, 64'u8),
+    ]:
       let path = tmp / ("scan" & $int(dt) & ".sgd")
       var w = openOut(path, opts(2, dt = dt))
       var k = shot(1, 1, true)
@@ -994,7 +1112,8 @@ proc main*() =
     var f = openSeismic(path, keys = true)
     doAssert f.len == 1 and f.summary.coordinateUnits == cuUnknown
     f.close()
-    let crs = "((SEG: Location Data ver 3.0))\nLocation Data Stanza ID = 1\nCRS name = local\n"
+    let crs =
+      "((SEG: Location Data ver 3.0))\nLocation Data Stanza ID = 1\nCRS name = local\n"
     var c = openOut(tmp / "crs_unknown.sgd", opts(2, units = cuUnknown, crs = crs))
     c.writeTrace(shot(1, 1, true), samples(2, 1))
     discard c.close()
@@ -1198,7 +1317,9 @@ proc main*() =
       doAssert g.rcvLine == 100 and g.rcvPoint == 200 and g.rcvIndex == 1
       doAssert g.srcLine == 1 and g.srcPoint == 99.5 and g.srcIndex == 1
       let y = f.readTraces(i .. i)
-      for j in 0 ..< 4: doAssert y[0, j] == rows[i][j]
+      for j in 0 ..< 4:
+        doAssert y[0, j] == rows[i][j]
     f.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

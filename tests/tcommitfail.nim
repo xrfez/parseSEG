@@ -26,7 +26,8 @@ proc main*() =
 
   var bytes = newSeq[byte](4 * BlockBytes)
 
-  for i in 0 ..< bytes.len: bytes[i] = byte(i mod 251 + 1)
+  for i in 0 ..< bytes.len:
+    bytes[i] = byte(i mod 251 + 1)
 
   writeBytes(path, bytes)
 
@@ -55,7 +56,8 @@ proc main*() =
     doAssert not c.holds(2 * BlockBytes, 3 * BlockBytes)
     doAssert c.hold(2 * BlockBytes, 3 * BlockBytes, h) == rsCut # the next commits
     doAssert c.holds(2 * BlockBytes, 3 * BlockBytes)
-    for i in 2 * BlockBytes ..< 3 * BlockBytes: doAssert c.region[i] == 0, $i
+    for i in 2 * BlockBytes ..< 3 * BlockBytes:
+      doAssert c.region[i] == 0, $i
     h.drop()
 
   block straddling_the_cut:
@@ -91,12 +93,16 @@ proc main*() =
     doAssert ed.log.len == 1 and "could not be read" in ed.log[0].msg, $ed.log
     failCommits.store(1)
     let at = ed.file.traceEntry(0).offset
-    doAssert not ed.writeBytes(at, [1'u8, 2], "trace 0 bytes", Location(file: p, trace: 0))
+    doAssert not ed.writeBytes(
+      at, [1'u8, 2], "trace 0 bytes", Location(file: p, trace: 0)
+    )
     doAssert ed.log.len == 2 and "trace 0 bytes: " in ed.log[1].msg, $ed.log
-    doAssert ed.file.stopCause == scNone and ed.setTraceField(last, "trace.sourceX", 4242)
+    doAssert ed.file.stopCause == scNone and
+      ed.setTraceField(last, "trace.sourceX", 4242)
     doAssert ed.endBatch(), $ed.log
     ed.close()
 
   echo "tcommitfail: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

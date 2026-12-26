@@ -31,16 +31,14 @@ import std/[atomics, locks]
 import ./[niftext, years]
 
 const
-  LeapStartOffset* = -9
-    ## GPS−UTC in whole seconds before the leap of 1972-06-30.
+  LeapStartOffset* = -9 ## GPS−UTC in whole seconds before the leap of 1972-06-30.
   MaxLeapBytes = 1 shl 20
   YearMin = -9999
   YearMax = 9999
   GpsEpoch = (year: 1980, month: 1, day: 6)
 
 type
-  LeapDate* = object
-    ## A UTC calendar date (proleptic Gregorian).
+  LeapDate* = object ## A UTC calendar date (proleptic Gregorian).
     year*, month*, day*: int ## Month and day count from 1.
 
   LeapSecond* = object
@@ -60,24 +58,31 @@ type
     table: ptr Published
     next: ptr RetiredTable
 
-static: doAssert sizeof(Published) mod alignof(LeapSecond) == 0
+static:
+  doAssert sizeof(Published) mod alignof(LeapSecond) == 0
 
 func isLeapYear(y: int): bool =
   (y mod 4 == 0 and y mod 100 != 0) or (y mod 400 == 0)
 
 func isRealDate(y, m, d: int): bool =
-  if y notin YearMin .. YearMax or m notin 1 .. 12 or d notin 1 ..
-      31: return false
+  if y notin YearMin .. YearMax or m notin 1 .. 12 or d notin 1 .. 31:
+    return false
   let dim = [0, 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  let last = if m == 2 and isLeapYear(y): 29 else: dim[m]
+  let last =
+    if m == 2 and isLeapYear(y):
+      29
+    else:
+      dim[m]
   d <= last
 
-func isRealDate(d: LeapDate): bool {.inline.} = isRealDate(d.year, d.month, d.day)
+func isRealDate(d: LeapDate): bool {.inline.} =
+  isRealDate(d.year, d.month, d.day)
 
 func dateAfter(y, m, d, oy, om, od: int): bool =
   (y, m, d) > (oy, om, od)
 
-func dateText(y, m, d: int): string = $y & "-" & $m & "-" & $d
+func dateText(y, m, d: int): string =
+  $y & "-" & $m & "-" & $d
 
 func dateStart(y, m, d: int): int64 =
   daysFromCivil(y, m, d) * 86400
@@ -92,16 +97,18 @@ func oneApart(a, b: int): bool =
 
 proc validate(t: LeapTable, problems: var seq[string]) =
   if not isRealDate(t.checkedTo):
-    problems.add "checkedTo " & dateText(t.checkedTo.year, t.checkedTo.month,
-      t.checkedTo.day) & " is not a real date"
+    problems.add "checkedTo " &
+      dateText(t.checkedTo.year, t.checkedTo.month, t.checkedTo.day) &
+      " is not a real date"
   if t.entries.len == 0:
     problems.add "leap table has no entries"
     return
   let first = t.entries[0]
   if not isRealDate(first.year, first.month, first.day):
     problems.add "not a real date: " & dateText(first.year, first.month, first.day)
-  elif dateAfter(first.year, first.month, first.day, GpsEpoch.year,
-      GpsEpoch.month, GpsEpoch.day):
+  elif dateAfter(
+    first.year, first.month, first.day, GpsEpoch.year, GpsEpoch.month, GpsEpoch.day
+  ):
     problems.add "first entry " & dateText(first.year, first.month, first.day) &
       " is after 1980-01-06"
   if not offsetInRange(first.gpsMinusUtc):
@@ -115,13 +122,12 @@ proc validate(t: LeapTable, problems: var seq[string]) =
     if not isRealDate(e.year, e.month, e.day):
       problems.add "not a real date: " & dateText(e.year, e.month, e.day)
     if not dateAfter(e.year, e.month, e.day, prev.year, prev.month, prev.day):
-      problems.add "dates are not in order: " & dateText(e.year, e.month,
-          e.day) &
+      problems.add "dates are not in order: " & dateText(e.year, e.month, e.day) &
         " is not after " & dateText(prev.year, prev.month, prev.day)
     if not offsetInRange(e.gpsMinusUtc):
       problems.add "offset " & $e.gpsMinusUtc & " is outside -1000..1000"
-    if not oneApart(e.gpsMinusUtc, prev.gpsMinusUtc) and
-        offsetInRange(e.gpsMinusUtc) and offsetInRange(prev.gpsMinusUtc):
+    if not oneApart(e.gpsMinusUtc, prev.gpsMinusUtc) and offsetInRange(e.gpsMinusUtc) and
+        offsetInRange(prev.gpsMinusUtc):
       let step = e.gpsMinusUtc - prev.gpsMinusUtc
       problems.add "leap step is " & $step & ", not +1 or -1"
 
@@ -131,19 +137,23 @@ proc readLeap(n: var NifIn, problems: var seq[string]): LeapSecond =
   while true:
     let t = n.next
     case t.kind
-    of ntClose: break
-    of ntEof: n.docError("unexpected end of the document")
+    of ntClose:
+      break
+    of ntEof:
+      n.docError("unexpected end of the document")
     of ntOpen:
       case t.s
       of "date":
-        if gotDate: problems.add "leap has two dates"
+        if gotDate:
+          problems.add "leap has two dates"
         result.year = int(n.expectInt("year"))
         result.month = int(n.expectInt("month"))
         result.day = int(n.expectInt("day"))
         n.expectClose("date")
         gotDate = true
       of "gpsMinusUtc":
-        if gotOff: problems.add "leap has two offsets"
+        if gotOff:
+          problems.add "leap has two offsets"
         result.gpsMinusUtc = int(n.expectInt("gpsMinusUtc"))
         n.expectClose("gpsMinusUtc")
         gotOff = true
@@ -152,8 +162,10 @@ proc readLeap(n: var NifIn, problems: var seq[string]): LeapSecond =
         n.skipTree(1)
     else:
       problems.add "unexpected token in leap"
-  if not gotDate: problems.add "leap is missing a date"
-  if not gotOff: problems.add "leap is missing gpsMinusUtc"
+  if not gotDate:
+    problems.add "leap is missing a date"
+  if not gotOff:
+    problems.add "leap is missing gpsMinusUtc"
 
 proc readBody(n: var NifIn, problems: var seq[string]): LeapTable =
   var sawVersion = false
@@ -161,18 +173,23 @@ proc readBody(n: var NifIn, problems: var seq[string]): LeapTable =
   while true:
     let t = n.next
     case t.kind
-    of ntClose: break
-    of ntEof: n.docError("unexpected end of the document")
+    of ntClose:
+      break
+    of ntEof:
+      n.docError("unexpected end of the document")
     of ntOpen:
       case t.s
       of "version":
-        if sawVersion: problems.add "version is repeated"
+        if sawVersion:
+          problems.add "version is repeated"
         let v = n.expectInt("version")
-        if v != 1: problems.add "version is " & $v & ", not 1"
+        if v != 1:
+          problems.add "version is " & $v & ", not 1"
         n.expectClose("version")
         sawVersion = true
       of "checkedTo":
-        if sawChecked: problems.add "checkedTo is repeated"
+        if sawChecked:
+          problems.add "checkedTo is repeated"
         result.checkedTo.year = int(n.expectInt("year"))
         result.checkedTo.month = int(n.expectInt("month"))
         result.checkedTo.day = int(n.expectInt("day"))
@@ -185,8 +202,10 @@ proc readBody(n: var NifIn, problems: var seq[string]): LeapTable =
         n.skipTree(1)
     else:
       problems.add "unexpected token in leapSeconds"
-  if not sawVersion: problems.add "version is missing"
-  if not sawChecked: problems.add "checkedTo is missing"
+  if not sawVersion:
+    problems.add "version is missing"
+  if not sawChecked:
+    problems.add "checkedTo is missing"
 
 proc readDoc(n: var NifIn, problems: var seq[string]): LeapTable =
   var t = n.next
@@ -199,8 +218,9 @@ proc readDoc(n: var NifIn, problems: var seq[string]): LeapTable =
   if n.next.kind != ntEof:
     problems.add "unexpected token after leapSeconds"
 
-proc parseLeapTable*(nifText: string): tuple[table: LeapTable, problems: seq[string]]
-    {.raises: [].} =
+proc parseLeapTable*(
+    nifText: string
+): tuple[table: LeapTable, problems: seq[string]] {.raises: [].} =
   ## Parses a leap-second document. Validation failures and malformed NIF are
   ## `problems`, never exceptions. A document longer than 1 MB is refused.
   ## `table` may be partial when `problems` is not empty.
@@ -220,8 +240,9 @@ proc parseLeapTable*(nifText: string): tuple[table: LeapTable, problems: seq[str
 func leapTableNif*(t: LeapTable): string =
   ## `t` as a version-1 leap-second document. `parseLeapTable` of the result
   ## is `t` when `t` is valid.
-  result = "(leapSeconds\n  (version 1)\n  (checkedTo " &
-    $t.checkedTo.year & " " & $t.checkedTo.month & " " & $t.checkedTo.day & ")\n"
+  result =
+    "(leapSeconds\n  (version 1)\n  (checkedTo " & $t.checkedTo.year & " " &
+    $t.checkedTo.month & " " & $t.checkedTo.day & ")\n"
   for e in t.entries:
     result.add "  (leap (date " & $e.year & " " & $e.month & " " & $e.day &
       ") (gpsMinusUtc " & $e.gpsMinusUtc & "))\n"
@@ -239,16 +260,23 @@ proc withLeap*(t: LeapTable, date: LeapDate, step = 1): LeapTable =
   if step notin [-1, 1]:
     raise newException(ValueError, "leap step must be +1 or -1, not " & $step)
   if not isRealDate(date) or date.day != 1:
-    raise newException(ValueError, "a leap second takes effect at 00:00:00 UTC" &
-      " on the first of a month, not " & dateText(date.year, date.month, date.day))
+    raise newException(
+      ValueError,
+      "a leap second takes effect at 00:00:00 UTC" & " on the first of a month, not " &
+        dateText(date.year, date.month, date.day),
+    )
   let last = t.entries[^1]
   if not dateAfter(date.year, date.month, date.day, last.year, last.month, last.day):
-    raise newException(ValueError, "leap date must be after " &
-      dateText(last.year, last.month, last.day))
+    raise newException(
+      ValueError, "leap date must be after " & dateText(last.year, last.month, last.day)
+    )
   result = t
-  result.entries.add LeapSecond(year: date.year, month: date.month,
+  result.entries.add LeapSecond(
+    year: date.year,
+    month: date.month,
     day: date.day,
-    gpsMinusUtc: last.gpsMinusUtc + step)
+    gpsMinusUtc: last.gpsMinusUtc + step,
+  )
 
 proc allocPublished(t: LeapTable): ptr Published =
   let n = t.entries.len
@@ -259,9 +287,10 @@ proc allocPublished(t: LeapTable): ptr Published =
   p.day = t.checkedTo.day
   p.count = n
   if n > 0:
-    let ents = cast[ptr UncheckedArray[LeapSecond]](
-      cast[uint](raw) + uint(sizeof(Published)))
-    for i in 0 ..< n: ents[i] = t.entries[i]
+    let ents =
+      cast[ptr UncheckedArray[LeapSecond]](cast[uint](raw) + uint(sizeof(Published)))
+    for i in 0 ..< n:
+      ents[i] = t.entries[i]
   result = p
 
 proc entriesOf(p: ptr Published): ptr UncheckedArray[LeapSecond] {.inline.} =
@@ -273,7 +302,8 @@ proc copyPublished(p: ptr Published): LeapTable =
   result.entries = newSeq[LeapSecond](n)
   if n > 0:
     let ents = entriesOf(p)
-    for i in 0 ..< n: result.entries[i] = ents[i]
+    for i in 0 ..< n:
+      result.entries[i] = ents[i]
 
 var
   # Raw pointers keep the tables reachable through process teardown.
@@ -329,7 +359,8 @@ proc leapKnownAt*(utcUs: int64): bool {.gcsafe, raises: [].} =
   ## end of `currentLeapTable.checkedTo`. Converters still return the last
   ## offset after that date; this is how a caller warns.
   var sec = utcUs div 1_000_000
-  if utcUs mod 1_000_000 < 0: dec sec
+  if utcUs mod 1_000_000 < 0:
+    dec sec
   let p = loadSlot(currentSlot)
   sec < dateStart(p.year, p.month, p.day) + 86400
 
@@ -343,14 +374,15 @@ proc leapOffsetAt*(unixSec: int64): int {.gcsafe, raises: [].} =
   for i in 0 ..< p.count:
     if dateStart(ents[i].year, ents[i].month, ents[i].day) <= unixSec:
       result = ents[i].gpsMinusUtc
-    else: break
+    else:
+      break
 
 const embeddedLeapNif = staticRead("../../../data/leapseconds.nif")
 
 proc installDefault() =
   let parsed = parseLeapTable(embeddedLeapNif)
-  doAssert parsed.problems.len == 0, (
-    if parsed.problems.len > 0: parsed.problems[0] else: "")
+  doAssert parsed.problems.len == 0,
+    (if parsed.problems.len > 0: parsed.problems[0] else: "")
   initLock(publicationLock)
   defaultSlot = allocPublished(parsed.table)
   currentSlot.store(cast[pointer](defaultSlot), moRelease)

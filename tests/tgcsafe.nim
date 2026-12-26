@@ -18,18 +18,22 @@ import parseSEG
 import ./utils/testutils
 
 proc openFile(path: string): SeismicFile =
-  {.cast(gcsafe).}: result = openSeismic(path)
+  {.cast(gcsafe).}:
+    result = openSeismic(path)
 
 proc readAll(path: string): int {.gcsafe.} =
   ## Every trace of `path` through prefetchers; the traces taken.
   var f = openFile(path)
   var p = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16)
   var c: PrefetchChunk[float32]
-  while p.nextInto(c): result += c.count
+  while p.nextInto(c):
+    result += c.count
   p.close() # a statement
   doAssert p.close(initDuration(seconds = 1)), "a closed prefetcher closes again"
-  var q = newPrefetcher[float32](f, @[f.len - 1, 0], closeTimeout = initDuration(seconds = 5))
-  while q.next(c): result += c.count
+  var q =
+    newPrefetcher[float32](f, @[f.len - 1, 0], closeTimeout = initDuration(seconds = 5))
+  while q.next(c):
+    result += c.count
   discard q.close()
   doAssert reapPrefetchers() == 0
   var dropped = newPrefetcher[float32](f, 0 ..< f.len) # its destructor closes it
@@ -75,4 +79,5 @@ proc main*() =
 
   echo "tgcsafe: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

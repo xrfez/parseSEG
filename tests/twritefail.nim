@@ -29,7 +29,8 @@ proc liveKeys(): TraceKeys =
 
 proc isEmptyDir(dir: string): bool =
   result = dirExists(dir)
-  for _ in walkDir(dir): return false
+  for _ in walkDir(dir):
+    return false
 
 when defined(posix):
   import std/posix
@@ -56,7 +57,8 @@ when defined(posix):
     finally:
       limitFileSize(-1)
     doAssert raised, dst & ": no IOError under a limit of " & $limit & " bytes"
-    doAssert not fileExists(dst), dst & " was installed, " & $getFileSize(dst) & " bytes"
+    doAssert not fileExists(dst),
+      dst & " was installed, " & $getFileSize(dst) & " bytes"
     noTempFiles()
 
   proc writeLike(src, dst: string) =
@@ -64,7 +66,8 @@ when defined(posix):
     var f = openSeismic(src)
     var w = openSeismicWriter(dst, like = f)
     let x = f.readTraces(0 ..< f.len)
-    for i in 0 ..< f.len: w.writeTrace(f, i, x, i)
+    for i in 0 ..< f.len:
+      w.writeTrace(f, i, x, i)
     discard w.close()
 
   proc readOnlyBehind(path: string) =
@@ -75,13 +78,15 @@ when defined(posix):
     var hit = 0
     for _, p in walkDir("/proc/self/fd"):
       let name = extractFilename(p)
-      if name == $int(ro): discard
+      if name == $int(ro):
+        discard
       elif expandSymlink(p) == abs:
         let fd = cint(parseInt(name))
         doAssert dup2(ro, fd) == fd, "dup2 failed for " & name
         inc hit
     discard posix.close(ro)
     doAssert hit == 1, "descriptors for " & abs & ": " & $hit
+
 else:
   discard
 
@@ -91,18 +96,26 @@ proc main*() =
   block a_directory_as_destination_is_refused_before_any_work:
     let dir = tmp / "taken.sgy"
     createDir(dir)
-    doAssertRaises(IOError): discard openSeismicWriter(dir, SegyOutputOptions())
+    doAssertRaises(IOError):
+      discard openSeismicWriter(dir, SegyOutputOptions())
     for name in ["survey.sgy", "shot.sgd", "line.sg2"]:
       var f = openSeismic(demoDir() / name)
-      doAssertRaises(IOError): discard openSeismicWriter(dir, like = f)
+      doAssertRaises(IOError):
+        discard openSeismicWriter(dir, like = f)
       for target in [skSegy, skSegd, skSeg2]:
-        if not (name == "survey.sgy" and target == skSegd): # SEG-Y to SEG-D: unsupported
+        if not (name == "survey.sgy" and target == skSegd):
+          # SEG-Y to SEG-D: unsupported
           var calls = 0
-          let log = convertFile(demoDir() / name, dir, ConvertOptions(target: target),
-            proc (done, total: int64): bool =
+          let log = convertFile(
+            demoDir() / name,
+            dir,
+            ConvertOptions(target: target),
+            proc(done, total: int64): bool =
               inc calls
-              true)
-          doAssert log.isFatal and log.has("is a directory", sevFatal), name & ": " & $log
+              true,
+          )
+          doAssert log.isFatal and log.has("is a directory", sevFatal),
+            name & ": " & $log
           doAssert calls == 0, name & " to " & $target & ": the input was read first"
     doAssert isEmptyDir(dir)
     noTempFiles()
@@ -119,7 +132,8 @@ proc main*() =
       doAssert false, "close returned"
     except IOError as e:
       doAssert "cannot move the output into place" in e.msg, e.msg
-    doAssertRaises(ValueError): discard w.close() # closed
+    doAssertRaises(ValueError):
+      discard w.close() # closed
     doAssert isEmptyDir(dst)
     noTempFiles()
     removeDir(dst)
@@ -132,13 +146,19 @@ proc main*() =
     doAssert r.readTrace(t)
     let sink = openDiskSink(tmp / "order.sgd")
     var w = openSegdWriter(sink)
-    doAssertRaises(ValueError): w.writeTrace(t)        # no record in progress
-    doAssertRaises(ValueError): w.endRecord()
-    doAssertRaises(ValueError): w.setRev3Trailer(@[])
+    doAssertRaises(ValueError):
+      w.writeTrace(t) # no record in progress
+    doAssertRaises(ValueError):
+      w.endRecord()
+    doAssertRaises(ValueError):
+      w.setRev3Trailer(@[])
     w.writeRecordHeaders(r.record)
-    doAssertRaises(ValueError): w.writeRecordHeaders(r.record) # a record inside a record
-    doAssertRaises(ValueError): w.setRev3Trailer(@[])   # a Rev 2 record
-    doAssertRaises(ValueError): w.close()
+    doAssertRaises(ValueError):
+      w.writeRecordHeaders(r.record) # a record inside a record
+    doAssertRaises(ValueError):
+      w.setRev3Trailer(@[]) # a Rev 2 record
+    doAssertRaises(ValueError):
+      w.close()
     w.writeTrace(t)
     w.endRecord()
     w.close()
@@ -156,7 +176,8 @@ proc main*() =
     w.abandon()
     w.abandon() # a closed writer: nothing to do
     w.close()
-    doAssertRaises(ValueError): w.writeTrace(t, [1'f32])
+    doAssertRaises(ValueError):
+      w.writeTrace(t, [1'f32])
     let b = readFile(path)
     doAssert b[6] == '\0' and b[7] == '\0' # the trace count was never written
     removeFile(path)
@@ -168,14 +189,27 @@ proc main*() =
     let sink = openDiskSink(path)
     var want = ""
     var seed = 1'u32
-    for n in [0, 1, 239, 240, 8240, SinkBufferSize - 9000, 5, SinkBufferSize, SinkBufferSize + 7,
-        3, 2 * SinkBufferSize, 70000]:
+    for n in [
+      0,
+      1,
+      239,
+      240,
+      8240,
+      SinkBufferSize - 9000,
+      5,
+      SinkBufferSize,
+      SinkBufferSize + 7,
+      3,
+      2 * SinkBufferSize,
+      70000,
+    ]:
       var rec = newSeq[byte](n)
       for b in rec.mitems:
         seed = seed * 1664525'u32 + 1013904223'u32
         b = byte(seed shr 24)
       sink.writeRecord(rec)
-      for b in rec: want.add char(b)
+      for b in rec:
+        want.add char(b)
       doAssert sink.offset == want.len
     sink.writeTapeMark() # not stored
     doAssert getFileSize(path) < want.len # the tail is still in the buffer
@@ -195,9 +229,11 @@ proc main*() =
         let dst = tmp / "full.sgy"
         let x = newSeq[float32](ns)
         failsUnder(3600 + traces * (240 + 4 * ns) - 900, dst):
-          var w = openSeismicWriter(dst,
-            SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0)))
-          for t in 0 ..< traces: w.writeTrace(liveKeys(), x)
+          var w = openSeismicWriter(
+            dst, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+          )
+          for t in 0 ..< traces:
+            w.writeTrace(liveKeys(), x)
           discard w.close()
       for name in ["survey.sgy", "shot.sgd", "line.sg2"]:
         let src = demoDir() / name
@@ -206,11 +242,17 @@ proc main*() =
         let size = int(getFileSize(dst))
         doAssert size == getFileSize(src), name
         removeFile(dst)
-        failsUnder(size - 900, dst): writeLike(src, dst)
+        failsUnder(size - 900, dst):
+          writeLike(src, dst)
 
     block a_failed_last_flush_is_fatal_for_convertFile:
-      for (name, target) in [("survey.sgy", skSegy), ("record.sgd", skSegd), ("shot.sgd", skSegd),
-          ("survey.sgy", skSeg2), ("line.sg2", skSegy)]:
+      for (name, target) in [
+        ("survey.sgy", skSegy),
+        ("record.sgd", skSegd),
+        ("shot.sgd", skSegd),
+        ("survey.sgy", skSeg2),
+        ("line.sg2", skSegy),
+      ]:
         let src = demoDir() / name
         let dst = tmp / ("conv_" & name & "." & $target)
         let opts = ConvertOptions(target: target)
@@ -220,7 +262,8 @@ proc main*() =
         limitFileSize(size - 900)
         let log = convertFile(src, dst, opts)
         limitFileSize(-1)
-        doAssert log.isFatal, dst & ": a file " & $(size - 900) & " bytes short is not fatal"
+        doAssert log.isFatal,
+          dst & ": a file " & $(size - 900) & " bytes short is not fatal"
         doAssert not fileExists(dst), dst
         noTempFiles()
 
@@ -236,13 +279,17 @@ proc main*() =
         try:
           for t in 0 ..< 1000:
             if failedAt < 0:
-              try: w.writeTrace(liveKeys(), x)
-              except IOError: failedAt = t
+              try:
+                w.writeTrace(liveKeys(), x)
+              except IOError:
+                failedAt = t
         finally:
           limitFileSize(-1)
         doAssert failedAt > 0, "4 MB were written under a limit of 1.5 MiB"
-        doAssertRaises(ValueError): w.writeTrace(liveKeys(), x)
-        doAssertRaises(ValueError): discard w.close()
+        doAssertRaises(ValueError):
+          w.writeTrace(liveKeys(), x)
+        doAssertRaises(ValueError):
+          discard w.close()
         doAssert not fileExists(dst)
         noTempFiles()
       block like_an_input:
@@ -256,12 +303,15 @@ proc main*() =
           for pass in 0 ..< 3: # 1.65 MB each
             for i in 0 ..< f.len:
               if not failed:
-                try: w.writeTrace(f, i, x, i)
-                except IOError: failed = true
+                try:
+                  w.writeTrace(f, i, x, i)
+                except IOError:
+                  failed = true
         finally:
           limitFileSize(-1)
         doAssert failed, "5 MB were written under a limit of 1.5 MiB"
-        doAssertRaises(ValueError): discard w.close()
+        doAssertRaises(ValueError):
+          discard w.close()
         doAssert not fileExists(dst)
         noTempFiles()
 
@@ -274,14 +324,18 @@ proc main*() =
       try:
         for i in 0 ..< 12:
           if failedAt < 0:
-            try: sink.writeRecord(rec)
-            except IOError: failedAt = i
+            try:
+              sink.writeRecord(rec)
+            except IOError:
+              failedAt = i
       finally:
         limitFileSize(-1)
       doAssert failedAt > 0, "3.6 MB were written under a limit of 1.5 MiB"
       # With room again, the missing bytes are still missing.
-      doAssertRaises(IOError): sink.writeRecord(rec)
-      doAssertRaises(IOError): sink.close()
+      doAssertRaises(IOError):
+        sink.writeRecord(rec)
+      doAssertRaises(IOError):
+        sink.close()
       removeFile(path)
 
     block a_failed_record_flush_before_patching_stays_failed:
@@ -293,11 +347,14 @@ proc main*() =
       if written < data.len:
         limitFileSize(written)
         try:
-          doAssertRaises(IOError): sink.patch(0, [0xA5'u8])
+          doAssertRaises(IOError):
+            sink.patch(0, [0xA5'u8])
         finally:
           limitFileSize(-1)
-        doAssert readFile(path)[0] == '\0', "the patch ran after the record flush failed"
-        doAssertRaises(IOError): sink.close()
+        doAssert readFile(path)[0] == '\0',
+          "the patch ran after the record flush failed"
+        doAssertRaises(IOError):
+          sink.close()
         sink.close()
       else:
         sink.close()
@@ -313,15 +370,20 @@ proc main*() =
       doAssert getFileSize(path) == SinkBufferSize
       readOnlyBehind(path)
       var data = newSeq[byte](400)
-      for i in 0 ..< data.len: data[i] = 0xA5
-      doAssertRaises(IOError): sink.patch(3200, data)
+      for i in 0 ..< data.len:
+        data[i] = 0xA5
+      doAssertRaises(IOError):
+        sink.patch(3200, data)
       let b = readFile(path)
       doAssert b.len == SinkBufferSize and b[3200 ..< 3600] == newString(400),
         "the refused patch reached the file"
-      doAssertRaises(IOError): sink.writeRecord([0'u8])
-      doAssertRaises(IOError): sink.close()
+      doAssertRaises(IOError):
+        sink.writeRecord([0'u8])
+      doAssertRaises(IOError):
+        sink.close()
       removeFile(path)
   else:
     echo "twritefail: the disk-full blocks need POSIX (RLIMIT_FSIZE); skipped"
 
-when isMainModule: main()
+when isMainModule:
+  main()

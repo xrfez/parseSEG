@@ -39,8 +39,11 @@ proc fieldValue*(f: SegyFile, t: SegyTrace, name: string): Option[float64] =
   ## traces of the common values, use a `GeometryReader`.
   var x: float64
   withRawHeaders(f.byteOrder, t, h):
-    result = if planValue(initFieldPlan(f.layoutOf, name), h, f.byteOrder, x): some(x)
-             else: none(float64)
+    result =
+      if planValue(initFieldPlan(f.layoutOf, name), h, f.byteOrder, x):
+        some(x)
+      else:
+        none(float64)
 
 func initGeometryReader*(f: SegyFile): GeometryReader =
   ## Resolves the file's layout for `geometry`.
@@ -56,13 +59,27 @@ proc geometry*(g: GeometryReader, t: SegyTrace): TraceGeometry =
   ## The common values of trace `t` of the file `g` was made for.
   withRawHeaders(g.planOrder, t, h):
     let v = geometryValues(g, h)
-    result = TraceGeometry(fieldRecord: v[gfFfid], channel: v[gfChan],
-      energySourcePoint: v[gfEspnum], ensemble: v[gfCdp], traceInEnsemble: v[gfCdptrc],
-      inline: v[gfIline], crossline: v[gfXline], offset: v[gfOffset],
-      sourceX: v[gfShtX], sourceY: v[gfShtY], groupX: v[gfRecX], groupY: v[gfRecY],
-      cdpX: v[gfCdpX], cdpY: v[gfCdpY], receiverElevation: v[gfRelev],
-      sourceSurfaceElevation: v[gfSelev], sourceDepth: v[gfSdepth],
-      coordinateUnits: v[gfCoorunit], shotpoint: v[gfSp])
+    result = TraceGeometry(
+      fieldRecord: v[gfFfid],
+      channel: v[gfChan],
+      energySourcePoint: v[gfEspnum],
+      ensemble: v[gfCdp],
+      traceInEnsemble: v[gfCdptrc],
+      inline: v[gfIline],
+      crossline: v[gfXline],
+      offset: v[gfOffset],
+      sourceX: v[gfShtX],
+      sourceY: v[gfShtY],
+      groupX: v[gfRecX],
+      groupY: v[gfRecY],
+      cdpX: v[gfCdpX],
+      cdpY: v[gfCdpY],
+      receiverElevation: v[gfRelev],
+      sourceSurfaceElevation: v[gfSelev],
+      sourceDepth: v[gfSdepth],
+      coordinateUnits: v[gfCoorunit],
+      shotpoint: v[gfSp],
+    )
 
 proc geometry*(f: SegyFile, t: SegyTrace): TraceGeometry =
   ## The common values of trace `t`, resolved through the file's layout. For

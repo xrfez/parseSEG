@@ -13,17 +13,17 @@ const
     ## The sample files (`exampleFiles/`). They are not in the public
     ## repository (their redistribution rights are unknown): tests that need
     ## them skip when they are missing (`haveSamples`, `sampleBlock`).
-  sampleNames* = ["63.sgd", "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy",
-    "inova_rev30_5traces.sgd"]
+  sampleNames* =
+    ["63.sgd", "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy", "inova_rev30_5traces.sgd"]
     ## The sample files the tests use (the 65 MB INOVA file is optional on top).
 
 proc samplesPresent(): bool =
   for n in sampleNames:
-    if not fileExists(exampleDir / n): return false
+    if not fileExists(exampleDir / n):
+      return false
   true
 
-let haveSamples* = samplesPresent()
-  ## Every file of `sampleNames` is on disk.
+let haveSamples* = samplesPresent() ## Every file of `sampleNames` is on disk.
 
 proc skipped*(what: string) =
   ## Reports a test block skipped because the sample files are missing.
@@ -62,8 +62,10 @@ proc sampleOr*(name: string): string =
   ## `shot.sgd`, `BO_3D-Inglewood_rev21_v7.sgy`: `survey.sgy`). Only for
   ## tests whose checks hold for any file of the kind (round trips,
   ## equivalences), not for values of one sample.
-  if haveSamples: return exampleDir / name
-  let stand = case name
+  if haveSamples:
+    return exampleDir / name
+  let stand =
+    case name
     of "63.sgd": "record.sgd"
     of "inova_rev30_5traces.sgd": "shot.sgd"
     of "BO_3D-Inglewood_rev21_v7.sgy": "survey.sgy"
@@ -75,7 +77,8 @@ proc hasSeismicKind(path: string): bool =
   const DetectionBytes = 3728 # Includes a SEG-Y tape label and both headers.
   var head = newSeq[byte](DetectionBytes)
   let file = open(path)
-  defer: file.close()
+  defer:
+    file.close()
   head.setLen(file.readBytes(head, 0, head.len))
   result = detectKind(head) != skUnknown
 
@@ -90,7 +93,12 @@ proc inputFiles*(): seq[string] =
   ## Lists recognized seismic files and files named in `sampleNames` from the
   ## sample directory if the samples are present, or from the demo directory otherwise.
   ## Other files of unknown format are excluded.
-  inputFiles(if haveSamples: exampleDir else: demoDir())
+  inputFiles(
+    if haveSamples:
+      exampleDir
+    else:
+      demoDir()
+  )
 
 proc scratchDir*(name: string): string =
   ## `getTempDir() / name`, emptied: a previous run's files are removed.
@@ -101,7 +109,8 @@ proc scratchDir*(name: string): string =
 proc toBytes*(s: string): seq[byte] =
   ## The bytes of `s`.
   result = newSeq[byte](s.len)
-  for i, c in s: result[i] = byte(c)
+  for i, c in s:
+    result[i] = byte(c)
 
 proc readBytes*(path: string): seq[byte] =
   ## The whole file at `path`.
@@ -110,10 +119,12 @@ proc readBytes*(path: string): seq[byte] =
 proc writeBytes*(path: string, b: openArray[byte]) =
   ## Writes `b` as the whole file at `path`.
   var s = newString(b.len)
-  for i, c in b: s[i] = char(c)
+  for i, c in b:
+    s[i] = char(c)
   writeFile(path, s)
 
 proc has*(log: DiagLog, text: string, sev: Severity): bool =
   ## Some diagnostic of severity `sev` has `text` in its message.
   for d in log:
-    if d.severity == sev and text in d.msg: return true
+    if d.severity == sev and text in d.msg:
+      return true

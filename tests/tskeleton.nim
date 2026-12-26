@@ -86,7 +86,9 @@ proc strictWalk(path: string, rows: seq[seq[float32]]) =
   var n = 0
   while off < raw.len:
     doAssert off + SegdTraceHeaderSize <= raw.len, "header past end at " & $off
-    let hdr = decodeBlock[SegdTraceHeader](raw.toOpenArrayByte(off, off + SegdTraceHeaderSize - 1))
+    let hdr = decodeBlock[SegdTraceHeader](
+      raw.toOpenArrayByte(off, off + SegdTraceHeaderSize - 1)
+    )
     let cs = channelSetNumber(hdr)
     doAssert cs >= 1 and cs <= descs.len
     let the = int(descs[cs - 1].traceHeaderExtensions)
@@ -106,10 +108,14 @@ proc strictWalk(path: string, rows: seq[seq[float32]]) =
 
 proc optsOf(name: string): SegdOutputOptions =
   result = SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: ShotTime)
-  if name == "feet": result.units = cuFeet
-  if name == "crs": result.crsText = "((OGP:P1/11 CRS))\nHC,1,6,1,local\n"
-  if name == "fmt": result.format = sd8038
-  if name == "units": result.units = cuUnknown
+  if name == "feet":
+    result.units = cuFeet
+  if name == "crs":
+    result.crsText = "((OGP:P1/11 CRS))\nHC,1,6,1,local\n"
+  if name == "fmt":
+    result.format = sd8038
+  if name == "units":
+    result.units = cuUnknown
 
 proc writeOpt(name: string, body: proc(w: var SeismicWriter)) =
   var w = openSeismicWriter(tmp / (name & ".sgd"), optsOf(name))
@@ -123,12 +129,23 @@ proc main*() =
     # Shots at T, T+60s, T+120s, plus a trace with no source, every trace
     # oriented. Before the skeleton the counts were 10, 11, 11, 6.
     let path = tmp / "rg.sgd"
-    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
-      time: ShotTime, receiverGather: true))
-    let att = some(initTraceOrientation(0.1'f32, 0.2'f32, 0.3'f32, orientationType = 1,
-      rotationApplied = true))
-    let keys = [node(1, 30, 0, true), node(2, 40, 60, true), node(3, 50, 120, true),
-      node(4, 0, 90, false)]
+    var w = openSeismicWriter(
+      path,
+      SegdOutputOptions(
+        sampleIntervalUs: 1000, numSamples: 2, time: ShotTime, receiverGather: true
+      ),
+    )
+    let att = some(
+      initTraceOrientation(
+        0.1'f32, 0.2'f32, 0.3'f32, orientationType = 1, rotationApplied = true
+      )
+    )
+    let keys = [
+      node(1, 30, 0, true),
+      node(2, 40, 60, true),
+      node(3, 50, 120, true),
+      node(4, 0, 90, false),
+    ]
     var rows: seq[seq[float32]]
     for i, k in keys:
       let row = @[float32(i + 1), float32(10 + i)]
@@ -160,9 +177,12 @@ proc main*() =
 
   block mixed_orientation:
     let path = tmp / "mix.sgd"
-    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
-      time: ShotTime))
-    let att = some(initTraceOrientation(0.1'f32, 0, 0, orientationType = 1, rotationApplied = true))
+    var w = openSeismicWriter(
+      path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, time: ShotTime)
+    )
+    let att = some(
+      initTraceOrientation(0.1'f32, 0, 0, orientationType = 1, rotationApplied = true)
+    )
     w.writeTrace(shot(1, 1, true), @[1'f32], orientation = att)
     w.writeTrace(shot(1, 2, true), @[2'f32])
     try:
@@ -171,11 +191,16 @@ proc main*() =
     except ValueError as e:
       doAssert e.msg.find("sctSeismic") >= 0, e.msg
       doAssert e.msg.find("trace channel 2") >= 0, e.msg
-      doAssert e.msg.find("give every trace of a channel set an orientation, or none") >= 0, e.msg
+      doAssert e.msg.find("give every trace of a channel set an orientation, or none") >=
+        0, e.msg
     doAssert not fileExists(path)
     # A receiver gather, the first trace the one without an orientation.
-    var r = openSeismicWriter(tmp / "mixrg.sgd", SegdOutputOptions(sampleIntervalUs: 1000,
-      numSamples: 1, time: ShotTime, receiverGather: true))
+    var r = openSeismicWriter(
+      tmp / "mixrg.sgd",
+      SegdOutputOptions(
+        sampleIntervalUs: 1000, numSamples: 1, time: ShotTime, receiverGather: true
+      ),
+    )
     r.writeTrace(node(3, 10, 0, true), @[1'f32])
     r.writeTrace(node(4, 20, 60, true), @[2'f32], orientation = att)
     try:
@@ -183,7 +208,8 @@ proc main*() =
       doAssert false, "expected ValueError"
     except ValueError as e:
       doAssert e.msg.find("trace channel 3") >= 0, e.msg
-      doAssert e.msg.find("give every trace of a channel set an orientation, or none") >= 0, e.msg
+      doAssert e.msg.find("give every trace of a channel set an orientation, or none") >=
+        0, e.msg
 
   block uniform_option_sets:
     # Uniform shot gathers use the set start alone, without a Timestamp per trace.
@@ -200,68 +226,83 @@ proc main*() =
       ("aux", 520'i64, 1499397074'u32),
       ("frac", 548'i64, 2389173852'u32),
       ("units", 292'i64, 2801480871'u32),
-      ("three", 876'i64, 2751081897'u32)]
+      ("three", 876'i64, 2751081897'u32),
+    ]
     writeOpt("bare"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
         w.writeTrace(shot(2, 2, true), @[5'f32, 6, 7, 8])
-        w.writeTrace(shot(2, 3, false), @[9'f32, 10, 11, 12], channelType = sctTimeBreak)
+        w.writeTrace(
+          shot(2, 3, false), @[9'f32, 10, 11, 12], channelType = sctTimeBreak
+        )
     writeOpt("norcv"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
-        a.rcvX = NaN; a.rcvY = NaN; a.rcvZ = NaN
+        a.rcvX = NaN
+        a.rcvY = NaN
+        a.rcvZ = NaN
         var b = shot(2, 2, true)
-        b.rcvX = NaN; b.rcvY = NaN; b.rcvZ = NaN
+        b.rcvX = NaN
+        b.rcvY = NaN
+        b.rcvZ = NaN
         w.writeTrace(a, @[1'f32, 2, 3, 4])
         w.writeTrace(b, @[5'f32, 6, 7, 8])
     writeOpt("nosrc"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
-        a.srcX = NaN; a.srcY = NaN; a.srcZ = NaN
+        a.srcX = NaN
+        a.srcY = NaN
+        a.srcZ = NaN
         var b = shot(2, 2, true)
-        b.srcX = NaN; b.srcY = NaN; b.srcZ = NaN
+        b.srcX = NaN
+        b.srcY = NaN
+        b.srcZ = NaN
         w.writeTrace(a, @[1'f32, 2, 3, 4])
         w.writeTrace(b, @[5'f32, 6, 7, 8])
     writeOpt("feet"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
     writeOpt("crs"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
     writeOpt("tworec"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
         w.writeTrace(shot(5, 1, true), @[5'f32, 6, 7, 8])
     writeOpt("dead"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
         a.status = tsDead
         w.writeTrace(a, @[1'f32, 2, 3, 4])
     writeOpt("natime"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
         a.time = NaN
         w.writeTrace(a, @[1'f32, 2, 3, 4])
     writeOpt("fmt"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
     writeOpt("aux"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, false), @[1'f32, 2, 3, 4], channelType = sctTimeBreak)
         w.writeTrace(shot(2, 2, false), @[5'f32, 6, 7, 8], channelType = sctTimeBreak)
     writeOpt("frac"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
         a.rcvPoint = 200.25
         w.writeTrace(a, @[1'f32, 2, 3, 4])
     writeOpt("units"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         var a = shot(2, 1, true)
-        a.srcX = NaN; a.srcY = NaN; a.srcZ = NaN
-        a.rcvX = NaN; a.rcvY = NaN; a.rcvZ = NaN
+        a.srcX = NaN
+        a.srcY = NaN
+        a.srcZ = NaN
+        a.rcvX = NaN
+        a.rcvY = NaN
+        a.rcvZ = NaN
         w.writeTrace(a, @[1'f32, 2, 3, 4])
     writeOpt("three"):
-      proc (w: var SeismicWriter) =
+      proc(w: var SeismicWriter) =
         w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
         w.writeTrace(shot(2, 1, false), @[5'f32, 6, 7, 8], channelType = sctTimeBreak)
         w.writeTrace(shot(2, 1, false), @[9'f32, 10, 11, 12], channelType = sctUpHole)
@@ -272,4 +313,5 @@ proc main*() =
 
   echo "tskeleton ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

@@ -15,41 +15,61 @@ import ./utils/testutils
 proc nastyBlob(n: int): seq[byte] =
   ## Binary data full of things a careless walker would trip on.
   result = newSeq[byte](n)
-  for i in 0..<n: result[i] = byte((i * 7919) mod 256)
+  for i in 0 ..< n:
+    result[i] = byte((i * 7919) mod 256)
   let traps = ["((SEG:EndText))", "<segydescblock>", "((SEG:UserData))"]
   var p = 0
   for t in traps:
     if p + t.len <= n:
-      for i, c in t: result[p + i] = byte(c)
+      for i, c in t:
+        result[p + i] = byte(c)
     p += 3200 - 16
-  for i in 1000..<min(1400, n): result[i] = 0 # a NUL run
+  for i in 1000 ..< min(1400, n):
+    result[i] = 0 # a NUL run
 
 proc desc(label, format: string): UserDataBlock =
-  UserDataBlock(version: "1", dataFormat: format, dataLabel: label,
-    description: "test attachment " & label, creationTime: "2026-11-07 12:00:00Z",
-    creator: "parseSEG tests")
+  UserDataBlock(
+    version: "1",
+    dataFormat: format,
+    dataLabel: label,
+    description: "test attachment " & label,
+    creationTime: "2026-11-07 12:00:00Z",
+    creator: "parseSEG tests",
+  )
 
-proc makeFile(ext, trailer: ExtendedTextHeader, nExt: int16, nTrailer: int32): SegyData =
+proc makeFile(
+    ext, trailer: ExtendedTextHeader, nExt: int16, nTrailer: int32
+): SegyData =
   ## A Rev 2.1 file with 3 fixed-length traces of 4 int16 samples.
   var f = SegyFile(byteOrder: boBig, format: some(sfInt16))
   f.text = initTextHeader(teAscii)
-  f.binary = SegyBinaryHeader(segyMajor: 2, segyMinor: 1, formatCode: 3, sampleInterval: 500,
-    samplesPerTrace: 4, fixedLengthTraces: 1, numExtTextHeaders: nExt,
-    numTrailerRecords: nTrailer, byteOrderMarker: ByteOrderMarker)
+  f.binary = SegyBinaryHeader(
+    segyMajor: 2,
+    segyMinor: 1,
+    formatCode: 3,
+    sampleInterval: 500,
+    samplesPerTrace: 4,
+    fixedLengthTraces: 1,
+    numExtTextHeaders: nExt,
+    numTrailerRecords: nTrailer,
+    byteOrderMarker: ByteOrderMarker,
+  )
   f.extended = ext
   f.trailer = trailer
   result.file = f
-  for k in 0..<3:
+  for k in 0 ..< 3:
     var t = SegyTrace(index: k, numSamples: 4)
     t.header.traceSeqFile = int32(k + 1)
     t.header.numSamples = 4
     t.samples = newSeq[byte](8)
-    for i in 0..<4: putNum(t.samples, 2 * i, int16(10 * k + i), boBig)
+    for i in 0 ..< 4:
+      putNum(t.samples, 2 * i, int16(10 * k + i), boBig)
     result.traces.add t
 
 proc write(d: SegyData, sink: RecordSink) =
   var w = openSegyWriter(sink, d.file, initSegyWriteOptions(d.file))
-  for t in d.traces: w.writeTrace(t)
+  for t in d.traces:
+    w.writeTrace(t)
   w.close()
   sink.close()
 
@@ -59,7 +79,8 @@ proc write(d: SegyData, path: string, opts: SegyWriteOptions): DiagLog =
   let sink = openDiskSink(path)
   try:
     var w = openSegyWriter(sink, d.file, opts)
-    for t in d.traces: w.writeTrace(t)
+    for t in d.traces:
+      w.writeTrace(t)
     w.close()
     result = w.log
   finally:
@@ -67,18 +88,24 @@ proc write(d: SegyData, path: string, opts: SegyWriteOptions): DiagLog =
 
 proc warned(log: DiagLog, text: string): bool =
   for e in log:
-    if e.severity == sevWarning and text in e.msg: return true
+    if e.severity == sevWarning and text in e.msg:
+      return true
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegyuserdata")
 
   let items = @[
-    UserDataItem(desc: desc("SurvPars", "text-xml"),
-      data: toBytes("<survey><area>Test</area></survey>")),
+    UserDataItem(
+      desc: desc("SurvPars", "text-xml"),
+      data: toBytes("<survey><area>Test</area></survey>"),
+    ),
     UserDataItem(desc: desc("Blob", "bin-le-other"), data: nastyBlob(10_000)),
     UserDataItem(desc: desc("Empty", "text-us-ascii"), data: newSeq[byte]()),
-    UserDataItem(desc: desc("ObsLog", "text-iso-8859-1"),
-      data: toBytes("11:38 Start of line\r\n12:03 Missed shots\r\n"))]
+    UserDataItem(
+      desc: desc("ObsLog", "text-iso-8859-1"),
+      data: toBytes("11:38 Start of line\r\n12:03 Missed shots\r\n"),
+    ),
+  ]
 
   block user_data_in_extended_header_with_variable_count:
     var ext = initExtendedTextHeader()
@@ -112,7 +139,11 @@ proc main*() =
     for nTrailer in [-1'i32, 0]:
       var tr = initExtendedTextHeader()
       tr.addUserData(items, "UserHeader")
-      let n = if nTrailer == 0: int32(tr.recordCount) else: nTrailer
+      let n =
+        if nTrailer == 0:
+          int32(tr.recordCount)
+        else:
+          nTrailer
       var ext = initExtendedTextHeader()
       ext.addEndText()
       let d = makeFile(ext, tr, 1, n)
@@ -135,8 +166,10 @@ proc main*() =
     first.blockSize = 0
     let firstXmlLen = toDescXml(first).len + 2 # blocksize grows from "0" to 3 digits
     let n1 = 3200 - 40 - header.len - firstXmlLen
-    let two = @[UserDataItem(desc: desc("A", "bin-x"), data: nastyBlob(n1)),
-      UserDataItem(desc: desc("B", "text-x"), data: toBytes("hello"))]
+    let two = @[
+      UserDataItem(desc: desc("A", "bin-x"), data: nastyBlob(n1)),
+      UserDataItem(desc: desc("B", "text-x"), data: toBytes("hello")),
+    ]
     var tr = initExtendedTextHeader()
     tr.addUserData(two)
     doAssert tr.userData.len == 2
@@ -147,7 +180,8 @@ proc main*() =
   block spec_style_stanza_with_line_break:
     # The spec examples put a line break after the stanza name and use the
     # Rev 1 style name.
-    var text = "((SEG:User Data ver 1.0))\r\n<segydescblock>\r\n  <version>1</version>\r\n" &
+    var text =
+      "((SEG:User Data ver 1.0))\r\n<segydescblock>\r\n  <version>1</version>\r\n" &
       "  <blocksize>5</blocksize>\r\n  <dataformat>text-us-ascii</dataformat>\r\n" &
       "  <datalabel>Tiny</datalabel>\r\n  <creationtime>2015-10-03 00:00:00Z</creationtime>\r\n" &
       "  <creator>DataProc</creator>\r\n</segydescblock>HELLO"
@@ -156,10 +190,12 @@ proc main*() =
     var h = initExtendedTextHeader()
     h.add rec
     doAssert h.userData.len == 1 and h.issues.len == 0
-    doAssert h.userData[0].dataLabel == "Tiny" and h.userDataBytes(h.userData[0]) == toBytes("HELLO")
+    doAssert h.userData[0].dataLabel == "Tiny" and
+      h.userDataBytes(h.userData[0]) == toBytes("HELLO")
 
   block malformed_description_is_reported:
-    var rec = toBytes("((SEG:UserData))<segydescblock><version>1</version></segydescblock>xx")
+    var rec =
+      toBytes("((SEG:UserData))<segydescblock><version>1</version></segydescblock>xx")
     rec.setLen 3200
     var h = initExtendedTextHeader()
     h.add rec
@@ -169,8 +205,12 @@ proc main*() =
   block retention_limit_indexes_without_holding:
     let big = nastyBlob(100_000)
     var tr = initExtendedTextHeader()
-    tr.addUserData(@[UserDataItem(desc: desc("Big", "bin-tar"), data: big),
-      UserDataItem(desc: desc("After", "text-x"), data: toBytes("tail"))])
+    tr.addUserData(
+      @[
+        UserDataItem(desc: desc("Big", "bin-tar"), data: big),
+        UserDataItem(desc: desc("After", "text-x"), data: toBytes("tail")),
+      ]
+    )
     var ext = initExtendedTextHeader()
     ext.addEndText()
     let d = makeFile(ext, tr, 1, int32(tr.recordCount))
@@ -182,25 +222,32 @@ proc main*() =
     doAssert not t.isComplete and t.recordCount == tr.recordCount
     doAssert t.userData.len == 2 and t.userData[0].blockSize == 100_000
     doAssert not t.isRetained(t.userData[0])
-    doAssertRaises ValueError: discard t.userDataBytes(t.userData[0])
+    doAssertRaises ValueError:
+      discard t.userDataBytes(t.userData[0])
     extractUserData(path, t.userData[0], tmp / "big.bin")
     doAssert readBytes(tmp / "big.bin") == big
     extractUserData(path, t.userData[1], tmp / "after.bin")
     doAssert readBytes(tmp / "after.bin") == toBytes("tail")
     var sawInfo = false
     for x in e.log:
-      if x.severity == sevInfo and x.loc.field == "trailer": sawInfo = true
+      if x.severity == sevInfo and x.loc.field == "trailer":
+        sawInfo = true
     doAssert sawInfo
     # A partly held file cannot be rewritten from memory.
     doAssertRaises SegFormatError:
-      discard openSegyWriter(openDiskSink(tmp / "nope.sgy"), e.file,
-        initSegyWriteOptions(e.file, lenient = true))
+      discard openSegyWriter(
+        openDiskSink(tmp / "nope.sgy"),
+        e.file,
+        initSegyWriteOptions(e.file, lenient = true),
+      )
 
   block huge_declared_attachment_is_bounded:
     # A 5 GB attachment declared in a 30 KB file: the read stops at the end of
     # the file without allocating gigabytes.
     var tr = initExtendedTextHeader()
-    tr.addUserData(@[UserDataItem(desc: desc("Huge", "bin-tar"), data: nastyBlob(20_000))])
+    tr.addUserData(
+      @[UserDataItem(desc: desc("Huge", "bin-tar"), data: nastyBlob(20_000))]
+    )
     var ext = initExtendedTextHeader()
     ext.addEndText()
     let d = makeFile(ext, tr, 1, -1)
@@ -211,7 +258,8 @@ proc main*() =
     let at = s.find("<blocksize>20000</blocksize>")
     doAssert at > 0
     let patchedText = "<blocksize>5000000000</blocksize>"
-    var s2 = s[0 ..< at] & patchedText & s[at + "<blocksize>20000</blocksize>".len .. ^1]
+    var s2 =
+      s[0 ..< at] & patchedText & s[at + "<blocksize>20000</blocksize>".len .. ^1]
     # Keep the record layout: drop as many bytes from the end as were added.
     s2.setLen s.len
     writeFile(path, s2)
@@ -221,14 +269,15 @@ proc main*() =
     doAssert e.file.trailer.userData.len == 0
     var warned = false
     for x in e.log:
-      if x.severity == sevWarning and "beyond the end of the file" in x.msg: warned = true
+      if x.severity == sevWarning and "beyond the end of the file" in x.msg:
+        warned = true
     doAssert warned
 
   block tape_image_round_trip:
     var tr = initExtendedTextHeader()
     tr.addUserData(items)
     var ext = initExtendedTextHeader()
-    ext.addUserData(items[0..1])
+    ext.addUserData(items[0 .. 1])
     ext.addEndText()
     let d = makeFile(ext, tr, -1, -1)
     let tap = tmp / "userdata.tap"
@@ -244,21 +293,27 @@ proc main*() =
 
   block segyreview2_f6_user_data_overrun_is_reported:
     # Count 2: record 1 declares a 4000-byte block, record 2 is EndText.
-    var rec = toBytes("((SEG:UserData))<segydescblock><version>1</version>" &
-      "<blocksize>4000</blocksize><datalabel>Big</datalabel></segydescblock>")
+    var rec = toBytes(
+      "((SEG:UserData))<segydescblock><version>1</version>" &
+        "<blocksize>4000</blocksize><datalabel>Big</datalabel></segydescblock>"
+    )
     rec.setLen 3200
     var ext = initExtendedTextHeader()
     ext.add rec
     ext.addEndText()
     let path = tmp / "overrun.sgy"
-    discard makeFile(ext, initExtendedTextHeader(), 2, 0).write(path, SegyWriteOptions(lenient: true))
+    discard makeFile(ext, initExtendedTextHeader(), 2, 0).write(
+        path, SegyWriteOptions(lenient: true)
+      )
     let d = readSegy(path)
     doAssert d.traces.len == 3
     doAssert d.log.warned("runs into the final ((SEG:EndText))")
     let b = d.file.extended.userData[0]
     doAssert b.blockSize == 4000 and b.available < 4000
-    doAssertRaises ValueError: discard d.file.extended.userDataBytes(b)
-    doAssertRaises ValueError: extractUserData(path, b, tmp / "x.bin")
+    doAssertRaises ValueError:
+      discard d.file.extended.userDataBytes(b)
+    doAssertRaises ValueError:
+      extractUserData(path, b, tmp / "x.bin")
 
   block segyreview2_f7_corrupt_lengths_do_not_swallow_traces:
     var ext = initExtendedTextHeader()
@@ -267,7 +322,9 @@ proc main*() =
     ext.add rec
     ext.addEndText()
     let path = tmp / "hugebytes.sgy"
-    discard makeFile(ext, initExtendedTextHeader(), -1, 0).write(path, SegyWriteOptions(lenient: true))
+    discard makeFile(ext, initExtendedTextHeader(), -1, 0).write(
+        path, SegyWriteOptions(lenient: true)
+      )
     let d = readSegy(path)
     doAssert d.traces.len == 3 and d.log.warned("beyond the end of the file")
     # An unterminated description block followed by EndText and traces.
@@ -278,13 +335,20 @@ proc main*() =
     ext2.add r2
     ext2.addEndText()
     let path2 = tmp / "unclosed.sgy"
-    discard makeFile(ext2, initExtendedTextHeader(), -1, 0).write(path2, SegyWriteOptions(lenient: true))
+    discard makeFile(ext2, initExtendedTextHeader(), -1, 0).write(
+        path2, SegyWriteOptions(lenient: true)
+      )
     let d2 = readSegy(path2)
     doAssert d2.traces.len == 3 and not d2.log.isFatal
 
   block segyreview2_f10_long_first_description_block:
-    var desc = UserDataBlock(version: "1", dataFormat: "text-x", dataLabel: "Long",
-      description: repeat("a", 5000), creator: "t")
+    var desc = UserDataBlock(
+      version: "1",
+      dataFormat: "text-x",
+      dataLabel: "Long",
+      description: repeat("a", 5000),
+      creator: "t",
+    )
     var tr = initExtendedTextHeader()
     tr.addUserData(@[UserDataItem(desc: desc, data: toBytes("payload"))])
     var ext = initExtendedTextHeader()
@@ -293,6 +357,8 @@ proc main*() =
     discard makeFile(ext, tr, 1, -1).write(path, SegyWriteOptions())
     let d = readSegy(path)
     doAssert d.traces.len == 3 and d.file.trailer.userData.len == 1
-    doAssert d.file.trailer.userDataBytes(d.file.trailer.userData[0]) == toBytes("payload")
+    doAssert d.file.trailer.userDataBytes(d.file.trailer.userData[0]) ==
+      toBytes("payload")
 
-when isMainModule: main()
+when isMainModule:
+  main()

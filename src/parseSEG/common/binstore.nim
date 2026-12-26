@@ -19,14 +19,12 @@ import std/[macros, options, typetraits]
 import ./errors
 
 type
-  BinWriter* = object
-    ## Writes a snapshot to a file through a buffer.
+  BinWriter* = object ## Writes a snapshot to a file through a buffer.
     f: File
     buf: seq[byte]
     written: int64
 
-  BinReader* = object
-    ## Reads a snapshot from memory (a mapped file).
+  BinReader* = object ## Reads a snapshot from memory (a mapped file).
     p: ptr UncheckedArray[byte]
     pos, len: int
 
@@ -47,7 +45,8 @@ proc describe(t: NimNode, s: var string, seen: var seq[string]) =
     proc fields(n: NimNode, s: var string, seen: var seq[string]) =
       case n.kind
       of nnkRecList:
-        for c in n: fields(c, s, seen)
+        for c in n:
+          fields(c, s, seen)
       of nnkIdentDefs:
         for i in 0 ..< n.len - 2:
           s.add " " & $n[i] & "="
@@ -55,26 +54,33 @@ proc describe(t: NimNode, s: var string, seen: var seq[string]) =
       of nnkRecCase:
         s.add " case"
         fields(n[0], s, seen)
-        for b in n[1 .. ^1]: fields(b[^1], s, seen)
+        for b in n[1 .. ^1]:
+          fields(b[^1], s, seen)
       of nnkOfBranch, nnkElse:
         fields(n[^1], s, seen)
       of nnkSym:
         s.add " " & $n & "="
         describe(n.getTypeInst, s, seen)
-      of nnkEmpty, nnkNilLit: discard
-      else: error("schemaOf: unsupported object part " & $n.kind, n)
+      of nnkEmpty, nnkNilLit:
+        discard
+      else:
+        error("schemaOf: unsupported object part " & $n.kind, n)
+
     fields(impl[2], s, seen)
     s.add "}"
   of nnkEnumTy:
     s.add "enum("
-    for f in impl[1 .. ^1]: s.add $f & ","
+    for f in impl[1 .. ^1]:
+      s.add $f & ","
     s.add ")"
   of nnkBracketExpr:
     s.add "[" & impl[0].repr
     for a in impl[1 .. ^1]:
       s.add ","
-      if a.kind == nnkInfix or a.kind in nnkLiterals: s.add a.repr
-      else: describe(a, s, seen)
+      if a.kind == nnkInfix or a.kind in nnkLiterals:
+        s.add a.repr
+      else:
+        describe(a, s, seen)
     s.add "]"
   of nnkTupleTy:
     s.add "("
@@ -117,13 +123,15 @@ proc flush*(w: var BinWriter) =
 proc putRaw(w: var BinWriter, p: pointer, n: int) =
   if n >= FlushAt:
     w.flush()
-    if w.f.writeBuffer(p, n) != n: raise newException(IOError, "cannot write the index cache")
+    if w.f.writeBuffer(p, n) != n:
+      raise newException(IOError, "cannot write the index cache")
     w.written += n
   elif n > 0:
     let at = w.buf.len
     w.buf.setLen at + n
     copyMem(addr w.buf[at], p, n)
-    if w.buf.len >= FlushAt: w.flush()
+    if w.buf.len >= FlushAt:
+      w.flush()
 
 func written*(w: BinWriter): int64 {.inline.} =
   ## Bytes written so far, buffered ones included.
@@ -134,23 +142,31 @@ proc put*[T](w: var BinWriter, x: T) =
   when T is object and not supportsCopyMem(T) or T is object and compiles(x.isSome):
     when compiles(x.isSome): # Option
       w.put x.isSome
-      if x.isSome: w.put x.get
+      if x.isSome:
+        w.put x.get
     else:
-      for _, v in fieldPairs(x): w.put v
+      for _, v in fieldPairs(x):
+        w.put v
   elif T is string or T is seq:
     w.put int64(x.len)
     when supportsCopyMem(typeof(x[0])):
-      if x.len > 0: w.putRaw(addr x[0], x.len * sizeof(x[0]))
+      if x.len > 0:
+        w.putRaw(addr x[0], x.len * sizeof(x[0]))
     else:
-      for e in x: w.put e
+      for e in x:
+        w.put e
   elif T is array:
-    when supportsCopyMem(T): w.putRaw(addr x, sizeof(x))
+    when supportsCopyMem(T):
+      w.putRaw(addr x, sizeof(x))
     else:
-      for e in x: w.put e
+      for e in x:
+        w.put e
   elif T is tuple:
-    for v in fields(x): w.put v
+    for v in fields(x):
+      w.put v
   elif T is object: # plain memory
-    for _, v in fieldPairs(x): w.put v
+    for _, v in fieldPairs(x):
+      w.put v
   elif supportsCopyMem(T): # numbers, enums, bools, chars, sets, ranges, distinct
     w.putRaw(addr x, sizeof(x))
   else:
@@ -167,7 +183,7 @@ func atEnd*(r: BinReader): bool {.inline.} =
   r.pos == r.len
 
 when defined(parseSegCacheZeroHook):
-  var afterSeqLen*: proc () {.raises: [].}
+  var afterSeqLen*: proc() {.raises: [].}
     ## Tests: called once, after the next seq's length is read and before its
     ## body, then cleared. Nil does nothing.
 
@@ -175,14 +191,17 @@ proc short() {.noinline, noreturn.} =
   raiseFormat("the index cache is shorter than its contents")
 
 proc getRaw(r: var BinReader, p: pointer, n: int) =
-  if n < 0 or n > r.len - r.pos: short()
-  if n > 0: copyMem(p, addr r.p[r.pos], n)
+  if n < 0 or n > r.len - r.pos:
+    short()
+  if n > 0:
+    copyMem(p, addr r.p[r.pos], n)
   r.pos += n
 
 proc getLen(r: var BinReader, elem: int): int =
   var n: int64
   r.getRaw(addr n, sizeof(n))
-  if n < 0 or n > int64(r.len - r.pos) div max(elem, 1): short()
+  if n < 0 or n > int64(r.len - r.pos) div max(elem, 1):
+    short()
   int(n)
 
 proc get*[T](r: var BinReader, x: var T) =
@@ -206,7 +225,12 @@ proc get*[T](r: var BinReader, x: var T) =
         {.cast(uncheckedAssign).}:
           v = move tmp
   elif T is string or T is seq:
-    let n = r.getLen(when supportsCopyMem(typeof(x[0])): sizeof(x[0]) else: 1)
+    let n = r.getLen(
+      when supportsCopyMem(typeof(x[0])):
+        sizeof(x[0])
+      else:
+        1
+    )
     when defined(parseSegCacheZeroHook):
       if afterSeqLen != nil:
         let h = afterSeqLen
@@ -214,17 +238,23 @@ proc get*[T](r: var BinReader, x: var T) =
         h()
     x.setLen n
     when supportsCopyMem(typeof(x[0])):
-      if n > 0: r.getRaw(addr x[0], n * sizeof(x[0]))
+      if n > 0:
+        r.getRaw(addr x[0], n * sizeof(x[0]))
     else:
-      for e in x.mitems: r.get e
+      for e in x.mitems:
+        r.get e
   elif T is array:
-    when supportsCopyMem(T): r.getRaw(addr x, sizeof(x))
+    when supportsCopyMem(T):
+      r.getRaw(addr x, sizeof(x))
     else:
-      for e in x.mitems: r.get e
+      for e in x.mitems:
+        r.get e
   elif T is tuple:
-    for v in fields(x): r.get v
+    for v in fields(x):
+      r.get v
   elif T is object:
-    for _, v in fieldPairs(x): r.get v
+    for _, v in fieldPairs(x):
+      r.get v
   elif supportsCopyMem(T):
     r.getRaw(addr x, sizeof(x))
   else:
@@ -241,11 +271,15 @@ func checksum*(p: ptr UncheckedArray[byte], n: int, seed = 0'u64): uint64 =
   ## A fast 64-bit checksum of `n` bytes at `p` (four multiply-xor lanes;
   ## detects corruption, not tampering).
   const k = 0x9E3779B97F4A7C15'u64
-  var h = [seed xor 0x243F6A8885A308D3'u64, seed xor 0x13198A2E03707344'u64,
-    seed xor 0xA4093822299F31D0'u64, seed xor 0x082EFA98EC4E6C89'u64]
+  var h = [
+    seed xor 0x243F6A8885A308D3'u64,
+    seed xor 0x13198A2E03707344'u64,
+    seed xor 0xA4093822299F31D0'u64,
+    seed xor 0x082EFA98EC4E6C89'u64,
+  ]
   var i = 0
   while i + 32 <= n:
-    for l in 0..3:
+    for l in 0 .. 3:
       var w: uint64
       copyMem(addr w, addr p[i + 8 * l], 8)
       h[l] = (h[l] xor w) * k
@@ -256,4 +290,5 @@ func checksum*(p: ptr UncheckedArray[byte], n: int, seed = 0'u64): uint64 =
     tail = (tail xor uint64(p[i])) * k
     inc i
   result = tail
-  for l in 0..3: result = (result xor h[l]) * k xor (result shr 29)
+  for l in 0 .. 3:
+    result = (result xor h[l]) * k xor (result shr 29)

@@ -39,19 +39,22 @@ const
   NotWindowsMarker = "## Not on Windows:"
   keepGoing = defined(windows)
 
-proc fatal(msg: string) = quit "FAILURE " & msg
+proc fatal(msg: string) =
+  quit "FAILURE " & msg
 
 proc markedSeparate(path: string): bool =
   ## True when `path` has a `# test-separate:` line. Seen failing with that
   ## line ignored: a marked file was compiled into the aggregate.
   for line in lines(path):
-    if line.strip.startsWith(SeparateMarker): return true
+    if line.strip.startsWith(SeparateMarker):
+      return true
   false
 
 proc markedNotWindows(path: string): bool =
   ## True when `path` has a `## Not on Windows:` line (with a reason).
   for line in lines(path):
-    if line.strip.startsWith(NotWindowsMarker): return true
+    if line.strip.startsWith(NotWindowsMarker):
+      return true
   false
 
 proc exec(cmd: string) =
@@ -71,9 +74,9 @@ proc tryExec(cmd: string): bool =
 # the CPU target the CLI ships with, and `-d:parseSegNoMapGuard` (`nim
 # testNoGuard`: no SIGBUS handler).
 const mode =
-   (when defined(danger): " -d:danger"
-   elif defined(release): " -d:release"
-   else: "") & (when defined(cpuV3): " -d:cpuV3" else: "") &
+  (when defined(danger): " -d:danger"
+  elif defined(release): " -d:release"
+  else: "") & (when defined(cpuV3): " -d:cpuV3" else: "") &
   (when defined(parseSegNoMapGuard): " -d:parseSegNoMapGuard" else: "") &
   (when defined(parseSegUnmapped): " -d:parseSegUnmapped" else: "") &
   (when defined(parseSegReadCacheStress): " -d:parseSegReadCacheStress" else: "")
@@ -81,7 +84,8 @@ const mode =
 proc nimString(s: string): string =
   result = "\""
   for c in s:
-    if c == '\\' or c == '"': result.add '\\'
+    if c == '\\' or c == '"':
+      result.add '\\'
     result.add c
   result.add '"'
 
@@ -94,10 +98,15 @@ proc testFiles(testDir: string, forWindows = defined(windows)): seq[string] =
 proc crossFlags(root: string): string =
   ## The flags of a build for x86_64-windows-gnu with `zig cc`
   ## (`tools/zigcc`, or a `zigcc` on the PATH).
-  if findExe("zig").len == 0: fatal "--cross-windows needs zig on the PATH"
+  if findExe("zig").len == 0:
+    fatal "--cross-windows needs zig on the PATH"
   let found = findExe("zigcc")
-  let cc = quoteShell(if found.len > 0: found
-    else: root / "tools" / (when defined(windows): "zigcc.cmd" else: "zigcc"))
+  let cc = quoteShell(
+    if found.len > 0:
+      found
+    else:
+      root / "tools" / (when defined(windows): "zigcc.cmd" else: "zigcc")
+  )
   " --os:windows --cpu:amd64 --cc:clang --clang.exe:" & cc & " --clang.linkerexe:" & cc &
     " --passC:\"-target x86_64-windows-gnu -Werror=incompatible-pointer-types\"" &
     " --passL:\"-target x86_64-windows-gnu\""
@@ -154,14 +163,18 @@ proc checkMarkers(testDir: string) =
   writeFile(tmp, "## note\nproc main*() = discard\n")
   doAssert not markedNotWindows(tmp), "an unmarked file was marked"
   removeFile(tmp)
-  doAssert markedNotWindows(testDir / "tcutshort.nim"), "tcutshort lost its Not on Windows line"
-  for name in ["tcommitfail.nim", "tguardslot.nim", "tkeyfields.nim", "tprefetch.nim",
-      "tblockedclose.nim", "tboundedclose.nim", "treadwait.nim", "tunmapped.nim",
-      "tcutshort.nim", "tconvert.nim", "twinguard.nim", "twinguardslot.nim",
-      "tcachezero.nim", "tgeomflush.nim"]:
+  doAssert markedNotWindows(testDir / "tcutshort.nim"),
+    "tcutshort lost its Not on Windows line"
+  for name in [
+    "tcommitfail.nim", "tguardslot.nim", "tkeyfields.nim", "tprefetch.nim",
+    "tblockedclose.nim", "tboundedclose.nim", "treadwait.nim", "tunmapped.nim",
+    "tcutshort.nim", "tconvert.nim", "twinguard.nim", "twinguardslot.nim",
+    "tcachezero.nim", "tgeomflush.nim",
+  ]:
     doAssert markedSeparate(testDir / name), name & " lost its test-separate line"
 
-proc stem(path: string): string = path.extractFilename.changeFileExt("")
+proc stem(path: string): string =
+  path.extractFilename.changeFileExt("")
 
 when isMainModule:
   let root = getCurrentDir()
@@ -186,59 +199,76 @@ when isMainModule:
   if wanted.len > 0:
     var picked: seq[string] = @[]
     for w in wanted:
-      let name = if w.endsWith(".nim"): w else: w & ".nim"
+      let name =
+        if w.endsWith(".nim"):
+          w
+        else:
+          w & ".nim"
       var found = ""
       for f in files:
-        if f.extractFilename == name: found = f
-      if found.len == 0: fatal "no such test: " & w
+        if f.extractFilename == name:
+          found = f
+      if found.len == 0:
+        fatal "no such test: " & w
       picked.add found
     files = picked
-  let cache = getTempDir() / ("parseseg_tests" & (if cross: "_windows" else: "") &
-    mode.replace(" -d:", "_"))
+  let cache =
+    getTempDir() /
+    ("parseseg_tests" & (if cross: "_windows" else: "") & mode.replace(" -d:", "_"))
   createDir(cache)
   let compiler = getCurrentCompilerExe().quoteShell
   if cross:
     # Its own nimcache for each program: the host's build of the same file
     # must not meet objects made for another system.
-    let flags = " c --hints:off" & mode & crossFlags(root) & " --outdir:" & quoteShell(cache)
+    let flags =
+      " c --hints:off" & mode & crossFlags(root) & " --outdir:" & quoteShell(cache)
     var built = 0
     var aggregated: seq[string] = @[]
     for f in files:
       if separateAll or markedSeparate(f):
-        exec compiler & flags & " --nimcache:" & quoteShell(cache / "nimcache" / stem(f)) &
-          " " & quoteShell(f)
+        exec compiler & flags & " --nimcache:" & quoteShell(
+          cache / "nimcache" / stem(f)
+        ) & " " & quoteShell(f)
         inc built
       else:
         aggregated.add stem(f)
     if aggregated.len > 0:
       writeCfg(cache, root)
       writeAggregate(cache, aggregated)
-      exec compiler & flags & " --nimcache:" & quoteShell(cache / "nimcache" / "alltests") &
-        " " & quoteShell(cache / "alltests.nim")
-    echo built + aggregated.len, " test files built for Windows (x86_64-windows-gnu, zig cc) in ",
-      cache, "; none was run."
+      exec compiler & flags & " --nimcache:" &
+        quoteShell(cache / "nimcache" / "alltests") & " " &
+        quoteShell(cache / "alltests.nim")
+    echo built + aggregated.len,
+      " test files built for Windows (x86_64-windows-gnu, zig cc) in ",
+      cache,
+      "; none was run."
     quit 0
   var aggregate: seq[string] = @[]
   var alone: seq[string] = @[]
   for f in files:
-    if separateAll or markedSeparate(f): alone.add f
-    else: aggregate.add f
+    if separateAll or markedSeparate(f):
+      alone.add f
+    else:
+      aggregate.add f
   var bin = ""
   if aggregate.len > 0:
     # Every aggregable test, not only the names on the command line: one
     # compile, then a process per test.
     var names: seq[string] = @[]
     for f in testFiles(testDir):
-      if not markedSeparate(f): names.add stem(f)
+      if not markedSeparate(f):
+        names.add stem(f)
     writeCfg(cache, root)
     writeAggregate(cache, names)
     bin = cache / "alltests"
-    exec compiler & " c --hints:off" & mode & " --outdir:" & quoteShell(cache) &
-      " -o:" & quoteShell(bin) & " " & quoteShell(cache / "alltests.nim")
+    exec compiler & " c --hints:off" & mode & " --outdir:" & quoteShell(cache) & " -o:" &
+      quoteShell(bin) & " " & quoteShell(cache / "alltests.nim")
     let (listed, code) = execCmdEx(quoteShell(bin) & " --list")
-    if code != 0: fatal "alltests --list"
+    if code != 0:
+      fatal "alltests --list"
     for n in names:
-      if n notin listed.splitLines: fatal "alltests --list omitted " & n
+      if n notin listed.splitLines:
+        fatal "alltests --list omitted " & n
   var failed: seq[string] = @[]
   for f in files:
     let ok =
@@ -249,7 +279,8 @@ when isMainModule:
         tryExec quoteShell(bin) & " " & stem(f)
     if not ok:
       failed.add f.extractFilename
-      if not keepOn: fatal f.extractFilename
+      if not keepOn:
+        fatal f.extractFilename
   if failed.len > 0:
     echo "FAILED test files (", failed.len, " of ", files.len, "): ", failed.join(" ")
     quit 1

@@ -69,7 +69,8 @@ type
     ## and an EBCDIC textual header.
     revision*: SegyRevision = SegyRevision(major: 2, minor: 1)
     byteOrder*: ByteOrder = boBig ## Little-endian and pair-swapped need Rev 2.
-    format*: SegyTargetFormat = st5 ## The sample format; `stKeep` means 5 (IEEE float32).
+    format*: SegyTargetFormat = st5
+      ## The sample format; `stKeep` means 5 (IEEE float32).
     textEncoding*: TextEncoding = teEbcdic
     text*: seq[string]
       ## Textual header lines, cards 1-38 (longer ones are cut to the card,
@@ -84,7 +85,8 @@ type
       ## With a non-empty `fullText`, true (the default) sets cards 39 and 40
       ## to the standard revision and end-marker strings for `revision`.
       ## False writes `fullText` untouched. Ignored when `fullText` is empty.
-    traceSorting*: int16 = 0 ## Binary 3229-3230: 1 as recorded, 2 CDP ensembles, 4 stack, ...
+    traceSorting*: int16 = 0
+      ## Binary 3229-3230: 1 as recorded, 2 CDP ensembles, 4 stack, ...
     measurementSystem*: int16 = 0 ## Binary 3255-3256: 1 metres, 2 feet, 0 unknown.
     binaryOverrides*: seq[HeaderOverride]
       ## Further binary file header fields by name, `binary.<field>` (see
@@ -158,8 +160,7 @@ type
       ## 8024, 8042 and 8044.
     sampleIntervalUs*: float64
       ## Sample interval in µs, a whole number, written into every channel set.
-    numSamples*: int
-      ## Samples of every trace. A channel set has this one count.
+    numSamples*: int ## Samples of every trace. A channel set has this one count.
     units*: CoordinateUnits = cuMeters
       ## Metres or feet. With an empty `crsText`, written as a P1/11 axis
       ## record, which `summary.coordinateUnits` reads. Coordinates are not
@@ -189,7 +190,7 @@ type
       ## Spec §4.19: 0 unknown, 1 true north, 2 cable direction, 3 sensor
       ## housing, 4 survey, 5 magnetic north, 9 other.
     refOrientationValid*: bool ## Byte 26: the reference orientation is valid.
-    rotationApplied*: bool     ## Byte 27: bytes 1-12 are already applied to the samples.
+    rotationApplied*: bool ## Byte 27: bytes 1-12 are already applied to the samples.
     rotationNorthApplied*: bool
       ## Byte 28: already rotated to true north. The spec requires
       ## `rotationApplied` as well.
@@ -201,17 +202,31 @@ func headerOverride*(name: string, value: FieldValue): HeaderOverride {.inline.}
   ## A `HeaderOverride` of field `name`.
   HeaderOverride(name: name, value: value)
 
-func headerOverride*(name: string, value: SomeNumber | string): HeaderOverride {.inline.} =
+func headerOverride*(
+    name: string, value: SomeNumber | string
+): HeaderOverride {.inline.} =
   ## A `HeaderOverride` of field `name` with a plain number or text.
   HeaderOverride(name: name, value: toFieldValue(value))
 
-func initTraceOrientation*(rotationX, rotationY, rotationZ: float32,
-    referenceOrientation: float32 = 0, orientationType: uint8 = 0,
-    refOrientationValid = false, rotationApplied = false,
-    rotationNorthApplied = false, time = NaN): TraceOrientation {.inline.} =
+func initTraceOrientation*(
+    rotationX, rotationY, rotationZ: float32,
+    referenceOrientation: float32 = 0,
+    orientationType: uint8 = 0,
+    refOrientationValid = false,
+    rotationApplied = false,
+    rotationNorthApplied = false,
+    time = NaN,
+): TraceOrientation {.inline.} =
   ## An orientation to pass to `writeTrace`. `time` of NaN uses the trace's
   ## shot time.
-  TraceOrientation(rotationX: rotationX, rotationY: rotationY, rotationZ: rotationZ,
-    referenceOrientation: referenceOrientation, orientationType: orientationType,
-    refOrientationValid: refOrientationValid, rotationApplied: rotationApplied,
-    rotationNorthApplied: rotationNorthApplied, time: time)
+  TraceOrientation(
+    rotationX: rotationX,
+    rotationY: rotationY,
+    rotationZ: rotationZ,
+    referenceOrientation: referenceOrientation,
+    orientationType: orientationType,
+    refOrientationValid: refOrientationValid,
+    rotationApplied: rotationApplied,
+    rotationNorthApplied: rotationNorthApplied,
+    time: time,
+  )

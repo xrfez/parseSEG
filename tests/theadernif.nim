@@ -17,7 +17,8 @@ proc fresh(name: string): string =
   result = tmp / name
   copyFile(ex / name, result)
   for j in [result & ".edits.nif", result & ".j.nif"]:
-    if fileExists(j): removeFile(j)
+    if fileExists(j):
+      removeFile(j)
 
 proc exportOf(path, to: string, raw = true) =
   var f = openSeismic(path)
@@ -43,7 +44,14 @@ when defined(linux):
     var n = 0
     limitFileSize(100)
     try:
-      result = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) = inc n))
+      result = importHeaders(
+        p,
+        doc,
+        ImportOptions(
+          onChange: proc(c: HeaderChange) =
+            inc n
+        ),
+      )
     finally:
       limitFileSize(-1)
     seen = n
@@ -52,23 +60,37 @@ proc main*() =
   tmp = scratchDir("parseseg_theadernif")
 
   sampleBlock round_trips_change_nothing:
-    for n in ["BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy", "63.sgd", "inova_rev30_5traces.sgd"]:
+    for n in [
+      "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy", "63.sgd", "inova_rev30_5traces.sgd"
+    ]:
       let p = fresh(n)
       exportOf(p, tmp / "rt.nif")
       let r = importHeaders(p, tmp / "rt.nif")
-      doAssert r.applied == 0 and r.refused == 0 and not r.log.hasErrors, n & " " & $r.log
+      doAssert r.applied == 0 and r.refused == 0 and not r.log.hasErrors,
+        n & " " & $r.log
       doAssert readFile(p) == readFile(ex / n), n
 
   sampleBlock hostile_documents_are_diagnostics:
     let p = fresh("63.sgd")
-    for (doc, what) in [("", "empty"), ("(headers (trace 0 (block trace (f traceNumber 1E))))", "bad number"),
-        ("(headers (trace 0 (block trace (f traceNumber 1.5E+))))", "bad number"),
-        ("(headers@zzzzzzzzzzzzzzzzzzzz)", "line information"),
-        ("(headers (trace 0 (block trace (f traceNumber 64@99999999999))))", "line information"),
-        ("(headers (trace 99999999999999999999 (block trace)))", "out-of-range integer"),
-        (repeat("(", 500), "expected (headers"), ("(headers " & repeat("(x ", 100), "nesting"),
-        ("(headers (trace 0 (block trace (f traceNumber \"\\zz\"))))", "bad string escape"),
-        ("\x00\x01\x02garbage", "unexpected character"), ("(headers (trace 0", "end of the document")]:
+    for (doc, what) in [
+      ("", "empty"),
+      ("(headers (trace 0 (block trace (f traceNumber 1E))))", "bad number"),
+      ("(headers (trace 0 (block trace (f traceNumber 1.5E+))))", "bad number"),
+      ("(headers@zzzzzzzzzzzzzzzzzzzz)", "line information"),
+      (
+        "(headers (trace 0 (block trace (f traceNumber 64@99999999999))))",
+        "line information",
+      ),
+      ("(headers (trace 99999999999999999999 (block trace)))", "out-of-range integer"),
+      (repeat("(", 500), "expected (headers"),
+      ("(headers " & repeat("(x ", 100), "nesting"),
+      (
+        "(headers (trace 0 (block trace (f traceNumber \"\\zz\"))))",
+        "bad string escape",
+      ),
+      ("\x00\x01\x02garbage", "unexpected character"),
+      ("(headers (trace 0", "end of the document"),
+    ]:
       writeFile(tmp / "h.nif", doc)
       let r = importHeaders(p, tmp / "h.nif")
       doAssert r.log.isFatal and r.applied == 0, what & ": " & $r.log
@@ -77,7 +99,10 @@ proc main*() =
 
   sampleBlock last_entry_wins_and_exact_floats:
     let p = fresh("63.sgd")
-    writeFile(tmp / "dup.nif", "(headers (record 0 (block gh1 (f fileNumber 1) (f fileNumber 63))))")
+    writeFile(
+      tmp / "dup.nif",
+      "(headers (record 0 (block gh1 (f fileNumber 1) (f fileNumber 63))))",
+    )
     var r = importHeaders(p, tmp / "dup.nif")
     var f = openSeismic(p)
     doAssert f.recordField(0, "gh1.fileNumber").intVal == 63
@@ -90,10 +115,14 @@ proc main*() =
     var e = openEditor(p, p & ".j.nif")
     doAssert e.setTraceField(0, "ext1.extReceiverLineNumber", 0.0)
     e.close()
-    writeFile(tmp / "z.nif", "(headers (trace 0 (block ext1 (f extReceiverLineNumber -0.0))))")
+    writeFile(
+      tmp / "z.nif", "(headers (trace 0 (block ext1 (f extReceiverLineNumber -0.0))))"
+    )
     r = importHeaders(p, tmp / "z.nif", ImportOptions(dryRun: true))
     doAssert r.applied == 1, $r.log
-    writeFile(tmp / "z0.nif", "(headers (trace 0 (block ext1 (f extReceiverLineNumber 0.0))))")
+    writeFile(
+      tmp / "z0.nif", "(headers (trace 0 (block ext1 (f extReceiverLineNumber 0.0))))"
+    )
     doAssert importHeaders(p, tmp / "z0.nif", ImportOptions(dryRun: true)).applied == 0
 
   sampleBlock documents_for_another_file:
@@ -110,7 +139,10 @@ proc main*() =
     exportOf(p, tmp / "doc.nif")
     doAssertRaises(ValueError):
       var f = openSeismic(p)
-      try: exportHeaders(f, p) finally: f.close()
+      try:
+        exportHeaders(f, p)
+      finally:
+        f.close()
     doAssert readFile(p) == readFile(ex / "63.sgd")
     var r = importHeaders(p, tmp / "doc.nif", ImportOptions(outPath: tmp / "doc.nif"))
     doAssert r.log.has("the output is the document", sevFatal)
@@ -137,14 +169,16 @@ proc main*() =
     let p = fresh("63.sgd")
     exportOf(ex / "BO_3D-Inglewood_rev21_v7.sgy", tmp / "big.nif")
     let r = importHeaders(p, tmp / "big.nif", ImportOptions(force: true, dryRun: true))
-    doAssert r.log.len < 100 and r.log.has("more entries name fields", sevError), $r.log.len
+    doAssert r.log.len < 100 and r.log.has("more entries name fields", sevError),
+      $r.log.len
 
   sampleBlock scaffold_escapes_and_ranges:
     # Unassigned SEG-Y bytes with awkward text, and a binary byte in 3507-3600.
     let p = fresh("BO_3D-Inglewood_rev21_v7.sgy")
     var b = readFile(p)
     let text = "O'B(\"R;\\)"
-    for i, c in text: b[333200 + 180 + i] = c # trace 0 (after 103 extended text records), bytes 181...
+    for i, c in text:
+      b[333200 + 180 + i] = c # trace 0 (after 103 extended text records), bytes 181...
     b[3200 + 340] = '\x07'
     writeFile(p, b)
     let reg = VendorRegistry()
@@ -157,7 +191,8 @@ proc main*() =
     var reg2 = VendorRegistry()
     reg2.addMap m
     doAssert scaffoldVendorMap(p, reg2).len == 0
-    doAssert "(at 333)" in nif and "(at 101)" in nif # 3533-3600 and 3301-3500, 1-based in 400
+    doAssert "(at 333)" in nif and "(at 101)" in nif
+      # 3533-3600 and 3301-3500, 1-based in 400
     doAssert scaffoldVendorMap(ex / "BO_3D-Inglewood_rev21_v7.sgy", reg).toNif == ""
 
   when defined(linux):
@@ -171,20 +206,27 @@ proc main*() =
       # The last entry changes: only the final sync (`endBatch`) journals it.
       let last = d.rfind("(f sourceMeasurementUnit 0)")
       let tail = d.find(")", d.find("(f headerName", last)) + 1
-      writeFile(tmp / "sync2.nif", d[0 ..< last] & "(f sourceMeasurementUnit 3)" & d[tail .. ^1])
+      writeFile(
+        tmp / "sync2.nif", d[0 ..< last] & "(f sourceMeasurementUnit 3)" & d[tail .. ^1]
+      )
       var seen = 0
       var r = importLimited(p, tmp / "sync2.nif", seen)
-      doAssert seen == 1 and r.applied == 0 and r.refused == 1, $r.applied & " " & $r.log
+      doAssert seen == 1 and r.applied == 0 and r.refused == 1,
+        $r.applied & " " & $r.log
       doAssert r.log.has("1 accepted edits were not written", sevFatal)
-      doAssert readFile(p) == readFile(ex / name) and not readFile(p & ".edits.nif").contains("(edit")
+      doAssert readFile(p) == readFile(ex / name) and
+        not readFile(p & ".edits.nif").contains("(edit")
       # A change followed by more fields of the same header: since 13.2 they
       # are read with the pending edit laid over the map, without a sync, so
       # the import runs to the end and the failed final sync drops the edit.
       p = fresh(name)
       let g = d.find("(f groupX ")
-      writeFile(tmp / "sync3.nif", d[0 ..< g] & "(f groupX 901" & d[d.find(")", g) .. ^1])
+      writeFile(
+        tmp / "sync3.nif", d[0 ..< g] & "(f groupX 901" & d[d.find(")", g) .. ^1]
+      )
       r = importLimited(p, tmp / "sync3.nif", seen)
-      doAssert seen == 1 and r.applied == 0 and r.refused == 1, $r.applied & " " & $r.log
+      doAssert seen == 1 and r.applied == 0 and r.refused == 1,
+        $r.applied & " " & $r.log
       doAssert r.log.has("1 accepted edits were not written", sevFatal), $r.log
       doAssert not r.log.has("fields the file does not have", sevError)
       doAssert readFile(p) == readFile(ex / name)
@@ -203,23 +245,39 @@ proc main*() =
       # cut before anything asks the size (the dry run's header field, the
       # real import's `current` field), and that read ends the program there
       # (docs/guide/viewer.md).
-      for dry in (when defined(parseSegUnmapped) or defined(parseSegNoMapGuard):
-          newSeq[bool]() else: @[true, false]):
+      for dry in (
+        when defined(parseSegUnmapped) or defined(parseSegNoMapGuard):
+          newSeq[bool]()
+        else: @[true, false]
+      ):
         let p = tmp / "cut.sgy"
         copyFile(demoDir() / "survey.sgy", p)
-        if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+        if fileExists(p & ".edits.nif"):
+          removeFile(p & ".edits.nif")
         var f = openSeismic(p)
         let last = f.len - 1
         f.close()
         let doc = tmp / "cut.nif"
-        writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901)),
-          initHeaderChange(hsTrace, last, "trace.sourceX", toFieldValue(902))], doc)
+        writeHeaderPatch(
+          [
+            initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901)),
+            initHeaderChange(hsTrace, last, "trace.sourceX", toFieldValue(902)),
+          ],
+          doc,
+        )
         let half = getFileSize(p) div 2
         var seen = 0
-        let r = importHeaders(p, doc, ImportOptions(dryRun: dry,
-            onChange: proc (c: HeaderChange) =
-          inc seen
-          doAssert truncate(p.cstring, Off(half)) == 0))
+        let r = importHeaders(
+          p,
+          doc,
+          ImportOptions(
+            dryRun: dry,
+            onChange: proc(c: HeaderChange) =
+              inc seen
+              doAssert truncate(p.cstring, Off(half)) == 0
+            ,
+          ),
+        )
         let what = (if dry: "dry run: " else: "") & $r.log
         var stops = 0
         for d in r.log:
@@ -229,8 +287,11 @@ proc main*() =
             inc stops
         doAssert seen == 1 and stops >= 1, what
         for d in r.log:
-          if d.severity == sevFatal: doAssert d.loc.file == p, what # close's line too
-        if dry: doAssert r.applied == 1 and r.refused == 0, what
+          if d.severity == sevFatal:
+            doAssert d.loc.file == p, what
+            # close's line too
+        if dry:
+          doAssert r.applied == 1 and r.refused == 0, what
         else:
           doAssert r.applied == 0 and r.refused == 1, what
           doAssert not r.log.has("journal could not be synced", sevFatal), what
@@ -241,14 +302,25 @@ proc main*() =
     # failing with the re-raise removed: no fatal diagnostic at all.
     let p = tmp / "whole.sgy"
     let doc = tmp / "whole.nif"
-    writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901))], doc)
-    for (e, code) in [((ref CatchableError)(newException(IOError, "own words")), dcIo),
-        (newException(SegTruncatedError, "own words"), dcValidation)]:
+    writeHeaderPatch(
+      [initHeaderChange(hsTrace, 0, "trace.sourceX", toFieldValue(901))], doc
+    )
+    for (e, code) in [
+      ((ref CatchableError)(newException(IOError, "own words")), dcIo),
+      (newException(SegTruncatedError, "own words"), dcValidation),
+    ]:
       copyFile(demoDir() / "survey.sgy", p)
-      if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+      if fileExists(p & ".edits.nif"):
+        removeFile(p & ".edits.nif")
       let err = e
-      let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) =
-        raise err))
+      let r = importHeaders(
+        p,
+        doc,
+        ImportOptions(
+          onChange: proc(c: HeaderChange) =
+            raise err
+        ),
+      )
       var found = false
       for d in r.log:
         if d.severity == sevFatal and d.msg == "own words":
@@ -262,15 +334,26 @@ proc main*() =
     # with such no-ops left out of the count (applied 0, refused 1).
     let p = tmp / "noop.sgd"
     copyFile(demoDir() / "shot.sgd", p)
-    if fileExists(p & ".edits.nif"): removeFile(p & ".edits.nif")
+    if fileExists(p & ".edits.nif"):
+      removeFile(p & ".edits.nif")
     let doc = tmp / "noop.nif"
-    writeHeaderPatch([initHeaderChange(hsTrace, 0, "trace.firstTimingWord",
-      toFieldValue(0.0001))], doc)
+    writeHeaderPatch(
+      [initHeaderChange(hsTrace, 0, "trace.firstTimingWord", toFieldValue(0.0001))], doc
+    )
     var seen = 0
-    let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) = inc seen))
-    doAssert seen == 1 and r.applied == 1 and r.refused == 0 and not r.log.hasErrors, $r.log
+    let r = importHeaders(
+      p,
+      doc,
+      ImportOptions(
+        onChange: proc(c: HeaderChange) =
+          inc seen
+      ),
+    )
+    doAssert seen == 1 and r.applied == 1 and r.refused == 0 and not r.log.hasErrors,
+      $r.log
     doAssert readFile(p) == readFile(demoDir() / "shot.sgd")
 
   echo "theadernif: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

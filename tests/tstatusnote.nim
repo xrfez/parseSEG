@@ -53,9 +53,11 @@ proc main*() =
     first.noteGuardStatus(Detached)
     var ed = openEditor(move f)
     doAssert ed.file.unsafeGuard != first, "openEditor(f) did not remap"
-    doAssert ed.file.unsafeGuard.guardStatus == Detached, "the editor's map lost the status"
+    doAssert ed.file.unsafeGuard.guardStatus == Detached,
+      "the editor's map lost the status"
     var r = release(move ed)
     doAssert r.unsafeGuard.guardStatus == Detached, "the released file lost the status"
     r.close()
 
-when isMainModule: main()
+when isMainModule:
+  main()

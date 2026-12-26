@@ -3,7 +3,9 @@
 
 import std/[assertions, os, strutils, times]
 
-import parseSEG/common/[endians, bcd, ibmfloat, ebcdic, errors, diagnostics, outputfile, years]
+import
+  parseSEG/common/
+    [endians, bcd, ibmfloat, ebcdic, errors, diagnostics, outputfile, years]
 
 proc main*() =
   block endian_roundtrip:
@@ -60,10 +62,13 @@ proc main*() =
 
   block ibm_roundtrip:
     # IBM keeps 21-24 significant bits, so a round trip is within 2^-21 relative.
-    for x in [1e-30'f32, 3.14159'f32, -2.5e10'f32, 7.0'f32, 1.17549435e-38'f32,
-        3.4028235e38'f32, -1e-44'f32]:
+    for x in [
+      1e-30'f32, 3.14159'f32, -2.5e10'f32, 7.0'f32, 1.17549435e-38'f32,
+      3.4028235e38'f32, -1e-44'f32,
+    ]:
       let y = ibmToFloat32(float32ToIbm(x))
-      doAssert abs(float64(y) - float64(x)) <= abs(float64(x)) * 1.0e-6, $x & " -> " & $y
+      doAssert abs(float64(y) - float64(x)) <= abs(float64(x)) * 1.0e-6,
+        $x & " -> " & $y
     # Values exactly representable in IBM must round-trip exactly.
     for x in [1.0'f32, 15.0'f32, 16.0'f32, -255.5'f32, 0.0625'f32]:
       doAssert ibmToFloat32(float32ToIbm(x)) == x
@@ -71,10 +76,12 @@ proc main*() =
   block ebcdic_roundtrip:
     doAssert decodeEbcdic([0xC3'u8, 0xF1, 0x40, 0xC3, 0xD3, 0xC9, 0xC5, 0xD5, 0xE3]) ==
       "C1 CLIENT"
-    doAssert encodeEbcdic("C40 END TEXTUAL HEADER") == @[0xC3'u8, 0xF4, 0xF0, 0x40,
-      0xC5, 0xD5, 0xC4, 0x40, 0xE3, 0xC5, 0xE7, 0xE3, 0xE4, 0xC1, 0xD3, 0x40,
-      0xC8, 0xC5, 0xC1, 0xC4, 0xC5, 0xD9]
-    for i in 0..255:
+    doAssert encodeEbcdic("C40 END TEXTUAL HEADER") ==
+      @[
+        0xC3'u8, 0xF4, 0xF0, 0x40, 0xC5, 0xD5, 0xC4, 0x40, 0xE3, 0xC5, 0xE7, 0xE3, 0xE4,
+        0xC1, 0xD3, 0x40, 0xC8, 0xC5, 0xC1, 0xC4, 0xC5, 0xD9,
+      ]
+    for i in 0 .. 255:
       doAssert latin1ToEbcdic[ebcdicToLatin1[i]] == uint8(i)
 
   block output_files_through_tmp:
@@ -113,10 +120,11 @@ proc main*() =
   block civil_days_match_std_times:
     # `daysFromCivil` (the keys' per-trace date) against `std/times` for the
     # first and last day of every month of years 1-9999.
-    for y in 1..9999:
-      for m in 1..12:
+    for y in 1 .. 9999:
+      for m in 1 .. 12:
         for d in [1, getDaysInMonth(Month(m), y)]:
           let want = dateTime(y, Month(m), MonthdayRange(d), zone = utc()).toTime.toUnix
           doAssert daysFromCivil(y, m, d) * 86400 == want, $y & "-" & $m & "-" & $d
 
-when isMainModule: main()
+when isMainModule:
+  main()

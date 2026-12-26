@@ -94,7 +94,8 @@ proc rel(rec: int64, srcPoint, rcvLine: float64, rev = sps21): string =
   encodeSps(r, rev)
 
 proc lines(records: openArray[string], eol = "\n"): string =
-  for r in records: result.add r & eol
+  for r in records:
+    result.add r & eol
 
 proc line_verdicts() =
   for rev in [sps10, sps21]:
@@ -103,7 +104,7 @@ proc line_verdicts() =
     let cols = specPointColumns(rev)
     var warned = good
     warned[cols[pfIndex].first - 1] = '0'
-    let bad = good[0..<(cols[pfEasting].first - 1)]
+    let bad = good[0 ..< (cols[pfEasting].first - 1)]
     for readAs in [sraLetter, sraReceivers]:
       var records = [h00, "North block", "", good, warned, bad, "EOF", good]
       if readAs == sraReceivers:
@@ -114,29 +115,49 @@ proc line_verdicts() =
         let opts = SpsOptions(revision: rev, readAs: readAs, headerLines: headerLines)
         let textPreview = previewSps(text, opts, maxLines = 7)
         let streamPreview = previewSps(newStringStream(text), opts, maxLines = 7)
-        let header = if headerLines == 0 and readAs != sraLetter: lvUnread
-                     else: lvNone
+        let header = if headerLines == 0 and readAs != sraLetter: lvUnread else: lvNone
         let title = if headerLines == 0: lvUnread else: lvNone
-        let expected = [header, title, lvNone, lvData, lvWarned,
-          lvUnread, lvNone]
+        let expected = [header, title, lvNone, lvData, lvWarned, lvUnread, lvNone]
         for p in [textPreview, streamPreview]:
           doAssert p.truncated and p.lines.len == expected.len
           for i, verdict in expected:
             doAssert p.lines[i].verdict == verdict,
-              records[i] & " has verdict " & $p.lines[i].verdict & ", expected " & $verdict
+              records[i] & " has verdict " & $p.lines[i].verdict & ", expected " &
+                $verdict
 
-    let records = [h00, "H01 North block", "North block", "C note", " ", "", "EOF",
-      "R broken", "X broken", good, warned, bad, rel(7, 201, 3000, rev), "\x00\x01\x02"]
+    let records = [
+      h00,
+      "H01 North block",
+      "North block",
+      "C note",
+      " ",
+      "",
+      "EOF",
+      "R broken",
+      "X broken",
+      good,
+      warned,
+      bad,
+      rel(7, 201, 3000, rev),
+      "\x00\x01\x02",
+    ]
     var rng = initRand(65)
     for i in 0 ..< 2_000:
       var text = ""
-      for j in 0 ..< rng.rand(1..20):
+      for j in 0 ..< rng.rand(1 .. 20):
         text.add rng.sample(records) & "\n"
-      let opts = SpsOptions(revision: rev, readAs: rng.rand(sraLetter..sraRelation),
-        headerLines: rng.rand(0..5), skipBinary: rng.rand(0..1) == 1)
-      let maxLines = rng.rand(0..20)
-      let p = if i mod 2 == 0: previewSps(text, opts, maxLines)
-              else: previewSps(newStringStream(text), opts, maxLines)
+      let opts = SpsOptions(
+        revision: rev,
+        readAs: rng.rand(sraLetter .. sraRelation),
+        headerLines: rng.rand(0 .. 5),
+        skipBinary: rng.rand(0 .. 1) == 1,
+      )
+      let maxLines = rng.rand(0 .. 20)
+      let p =
+        if i mod 2 == 0:
+          previewSps(text, opts, maxLines)
+        else:
+          previewSps(newStringStream(text), opts, maxLines)
       var totals: array[SpsLineVerdict, int]
       for line in p.lines:
         inc totals[line.verdict]
@@ -171,36 +192,60 @@ proc csReadData(s: Stream, buffer: pointer, bufLen: int): int =
   result = c.inner.readData(buffer, bufLen)
   c.read += result
 
-proc csSetPosition(s: Stream, pos: int) = CountingStream(s).inner.setPosition(pos)
+proc csSetPosition(s: Stream, pos: int) =
+  CountingStream(s).inner.setPosition(pos)
 
-proc csGetPosition(s: Stream): int = CountingStream(s).inner.getPosition
+proc csGetPosition(s: Stream): int =
+  CountingStream(s).inner.getPosition
 
-proc csAtEnd(s: Stream): bool = CountingStream(s).inner.atEnd
+proc csAtEnd(s: Stream): bool =
+  CountingStream(s).inner.atEnd
 
 proc newCountingStream(text: string): CountingStream =
-  CountingStream(inner: newStringStream(text), readDataImpl: csReadData,
-    setPositionImpl: csSetPosition, getPositionImpl: csGetPosition, atEndImpl: csAtEnd)
+  CountingStream(
+    inner: newStringStream(text),
+    readDataImpl: csReadData,
+    setPositionImpl: csSetPosition,
+    getPositionImpl: csGetPosition,
+    atEndImpl: csAtEnd,
+  )
 
 proc points_and_relations() =
   block rev21_receivers:
-    let p = previewSps(lines([H00v21, pt(pkReceiver, 3000, 101, 400000.5, 6200000.5),
-      pt(pkReceiver, 3000, 102, 400010.5, 6200000.5)]))
+    let p = previewSps(
+      lines(
+        [
+          H00v21,
+          pt(pkReceiver, 3000, 101, 400000.5, 6200000.5),
+          pt(pkReceiver, 3000, 102, 400010.5, 6200000.5),
+        ]
+      )
+    )
     doAssert p.revision == sps21 and p.revisionDeclared and p.layout == tlLines
-    doAssert p.lines.len == 3 and p.lines[0].kind == slHeader and p.lines[0].recordType == 'H'
+    doAssert p.lines.len == 3 and p.lines[0].kind == slHeader and
+      p.lines[0].recordType == 'H'
     doAssert p.lines[0].fields.len == 0 and p.headerLines == 1 and p.headerOthers == 0
     let l = p.lines[2]
     doAssert l.number == 3 and l.kind == slPoint and l.recordType == 'R' and l.reads
     doAssert l.fields.len == SpsPointField.high.ord + 1
-    doAssert l[pfPoint].name == "point" and l[pfPoint].columns == Columns(first: 12, last: 21)
+    doAssert l[pfPoint].name == "point" and
+      l[pfPoint].columns == Columns(first: 12, last: 21)
     doAssert l[pfPoint].text == "102.00" and l[pfPoint].value == 102
     doAssert l[pfEasting].value == 400010.5 and l[pfEasting].text == "400010.5"
     doAssert l[pfCode].text == "G1" and l[pfCode].value.isNaN
     doAssert l[pfIndex].value == 1 and l[pfDay].value == 123 and l[pfTime].value == 91530
-    doAssert l[pfWater].text == "" and l[pfWater].value.isNaN and l[pfWater].problem == ""
+    doAssert l[pfWater].text == "" and l[pfWater].value.isNaN and
+      l[pfWater].problem == ""
     doAssert p.dataLines == 2 and p.unreadLines == 0 and not p.truncated
   block rev10_sources_without_h:
-    let p = previewSps(lines([pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10),
-      pt(pkSource, 12, 8, 500000.0, 6000025.0, sps10)]))
+    let p = previewSps(
+      lines(
+        [
+          pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10),
+          pt(pkSource, 12, 8, 500000.0, 6000025.0, sps10),
+        ]
+      )
+    )
     doAssert p.revision == sps10 and not p.revisionDeclared # voted by the records
     let l = p.lines[1]
     doAssert l.kind == slPoint and l.recordType == 'S' and l.reads
@@ -221,10 +266,16 @@ proc points_and_relations() =
     doAssert p.revision == sps10 and not p.revisionDeclared
 
 proc header_rows_detected() =
-  let data = [pt(pkReceiver, 3000, 101, 400000.5, 6200000.5),
-    pt(pkReceiver, 3000, 102, 400010.5, 6200000.5)]
-  let text = lines(@["North block survey", "", "C a comment", H00v21,
-    "H01 Description of survey area  north"] & @data)
+  let data = [
+    pt(pkReceiver, 3000, 101, 400000.5, 6200000.5),
+    pt(pkReceiver, 3000, 102, 400010.5, 6200000.5),
+  ]
+  let text = lines(
+    @[
+      "North block survey", "", "C a comment", H00v21,
+      "H01 Description of survey area  north",
+    ] & @data
+  )
   block detected:
     let p = previewSps(text)
     # The title is not a record: unread, and above the first data line.
@@ -241,7 +292,9 @@ proc header_rows_detected() =
       if given >= 5:
         doAssert p.lines[2].kind == slHeaderLine and p.lines[3].kind == slHeader
         doAssert p.unreadLines == 0
-      if given == 6: doAssert p.lines[5].kind == slHeaderLine # an R line in the block
+      if given == 6:
+        doAssert p.lines[5].kind == slHeaderLine
+        # an R line in the block
   block none_reads:
     # Both start with a record letter: points with no coordinates, unread
     # lines and no data.
@@ -252,8 +305,10 @@ proc header_rows_detected() =
 proc picked_columns_and_kind() =
   let cols = shiftedColumns()
   doAssert check(cols, sraReceivers).len == 0
-  let recs = [pt(pkReceiver, 3000, 101, 400000.5, 6200000.5).shifted,
-    pt(pkReceiver, 3000, 102, 400010.5, 6200010.5).shifted]
+  let recs = [
+    pt(pkReceiver, 3000, 101, 400000.5, 6200000.5).shifted,
+    pt(pkReceiver, 3000, 102, 400010.5, 6200010.5).shifted,
+  ]
   let text = lines(@["Receivers of line 3000"] & @recs)
   let opts = SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21)
   block before_header:
@@ -280,8 +335,10 @@ proc picked_columns_and_kind() =
     for c in rc.mitems:
       c.first -= 1
       c.last -= 1
-    let p = previewSps(lines([x[1 .. ^1]]), SpsOptions(relationColumns: some(rc),
-      readAs: sraRelation, revision: sps21))
+    let p = previewSps(
+      lines([x[1 .. ^1]]),
+      SpsOptions(relationColumns: some(rc), readAs: sraRelation, revision: sps21),
+    )
     doAssert p.lines[0].kind == slRelation and p.lines[0].recordType == 'X'
     doAssert p.lines[0][rfRecord].value == 7 and p.lines[0].reads
 
@@ -330,7 +387,8 @@ proc bad_fields_said() =
 
 proc lines_bounded() =
   var recs = @[H00v21]
-  for i in 0 ..< 10: recs.add pt(pkReceiver, 3000, float64(101 + i), 400000.5, 6200000.5)
+  for i in 0 ..< 10:
+    recs.add pt(pkReceiver, 3000, float64(101 + i), 400000.5, 6200000.5)
   let text = lines(recs)
   doAssert previewSps(text, maxLines = 11).lines.len == 11
   doAssert not previewSps(text, maxLines = 11).truncated
@@ -340,7 +398,8 @@ proc lines_bounded() =
   doAssert p.dataLines == 3
   # A large file: its head is read, never the rest; the stream is rewound.
   var big = text
-  for i in 0 ..< 60_000: big.add pt(pkReceiver, 3001, float64(i), 400000.5, 6200000.5) & "\n"
+  for i in 0 ..< 60_000:
+    big.add pt(pkReceiver, 3001, float64(i), 400000.5, 6200000.5) & "\n"
   let s = newCountingStream(big)
   s.setPosition(0)
   let b = previewSps(s)
@@ -396,7 +455,8 @@ proc warned_station_is_data() =
     let p = previewSps(newStringStream(text))
     doAssert p.headerLines == 1, $p.headerLines
     doAssert p.dataLines == 3 and p.warnedLines == 1 and p.unreadLines == 0
-    for i in 1 .. 3: doAssert p.lines[i].kind == slPoint
+    for i in 1 .. 3:
+      doAssert p.lines[i].kind == slPoint
     doAssert p.lines[1][pfIndex].value == 0 and not p.lines[1].reads
     doAssert "point index 0 is not 1-9" in p.lines[1][pfIndex].problem
     doAssert p.lines[2].reads and p.lines[3].reads
@@ -410,12 +470,13 @@ proc warned_station_is_data() =
     let p = previewSps(text)
     doAssert p.headerLines == 3 and p.headerLines < p.lines.len, $p.headerLines
     doAssert p.dataLines == 3 and p.warnedLines == 3 and p.unreadLines == 0
-    for i in 3 .. 5: doAssert p.lines[i].kind == slPoint and not p.lines[i].reads
+    for i in 3 .. 5:
+      doAssert p.lines[i].kind == slPoint and not p.lines[i].reads
     doAssert parseSps(text).points.len == 3
 
   block title_blanks_above_warned:
-    let text = lines(["North block survey", "", "", H00v21, station(0, 101),
-      station(1, 102)])
+    let text =
+      lines(["North block survey", "", "", H00v21, station(0, 101), station(1, 102)])
     let p = previewSps(text)
     doAssert p.headerLines == 4 and p.headerOthers == 1, $p.headerLines
     doAssert p.lines[4].kind == slPoint and not p.lines[4].reads
@@ -426,7 +487,8 @@ proc warned_station_is_data() =
     # line count. There is no first data line, so none are above one.
     let head = lines(["North block", "", H00v21, "C only"])
     let p = previewSps(head, maxLines = 4)
-    doAssert p.dataLines == 0 and p.warnedLines == 0 and p.headerLines == 0 and p.unreadLines == 1
+    doAssert p.dataLines == 0 and p.warnedLines == 0 and p.headerLines == 0 and
+      p.unreadLines == 1
     let cut = previewSps(lines([H00v21, "C comment", station(1, 101)]), maxLines = 2)
     doAssert cut.truncated and cut.dataLines == 0 and cut.headerLines == 0
 
@@ -442,8 +504,10 @@ proc warned_station_is_data() =
       p.dayOfYear = 123
       (p.hour, p.minute, p.second) = (9, 15, 30)
       encodeSps(p, sps21).shifted
+
     let text = lines(["", letterless(0, 101), letterless(1, 102), letterless(1, 103)])
-    let opts = SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21)
+    let opts =
+      SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21)
     let p = previewSps(text, opts)
     doAssert p.headerLines == 1, $p.headerLines
     doAssert p.lines[1].kind == slPoint and not p.lines[1].reads
@@ -478,17 +542,24 @@ proc bad_ranges_raise() =
     var msg = ""
     try:
       let opts = SpsOptions(pointColumns: some(cols))
-      discard (if stream: previewSps(newStringStream(text), opts) else: previewSps(text, opts))
+      discard (
+        if stream: previewSps(newStringStream(text), opts)
+        else: previewSps(text, opts)
+      )
     except ValueError as e:
       msg = e.msg
     doAssert "easting (columns 48-57) overlaps northing (columns 56-65)" in msg, msg
   let p = previewSps(text)
-  doAssertRaises(ValueError): discard p.lines[0][pfEasting]
-  doAssertRaises(ValueError): discard p.lines[1][rfRecord]
+  doAssertRaises(ValueError):
+    discard p.lines[0][pfEasting]
+  doAssertRaises(ValueError):
+    discard p.lines[1][rfRecord]
 
-func same(a, b: float64): bool = (a.isNaN and b.isNaN) or a == b
+func same(a, b: float64): bool =
+  (a.isNaN and b.isNaN) or a == b
 
-func whole(v: int64): float64 = (if v == MissingInt: NaN else: float64(v))
+func whole(v: int64): float64 =
+  (if v == MissingInt: NaN else: float64(v))
 
 proc agree(text: string, opts = SpsOptions()): int =
   ## Asserts that every line of `text` previews as `parseSps` reads it with
@@ -507,34 +578,60 @@ proc agree(text: string, opts = SpsOptions()): int =
       doAssert e.kind == sePoint
       let r = f.points[e.at]
       doAssert l.recordType == ($r.kind)[0]
-      let want = [pfLine: r.line, pfPoint: r.point, pfIndex: float64(r.index), pfCode: NaN,
-        pfStatic: r.staticCorrection, pfDepth: r.pointDepth, pfDatum: r.seismicDatum,
-        pfUphole: r.upholeTime, pfWater: r.waterDepth, pfEasting: r.easting,
-        pfNorthing: r.northing, pfElevation: r.elevation,
+      let want = [
+        pfLine: r.line,
+        pfPoint: r.point,
+        pfIndex: float64(r.index),
+        pfCode: NaN,
+        pfStatic: r.staticCorrection,
+        pfDepth: r.pointDepth,
+        pfDatum: r.seismicDatum,
+        pfUphole: r.upholeTime,
+        pfWater: r.waterDepth,
+        pfEasting: r.easting,
+        pfNorthing: r.northing,
+        pfElevation: r.elevation,
         pfDay: (if r.dayOfYear == -1: NaN else: float64(r.dayOfYear)),
-        pfTime: (if r.hour < 0: NaN else: float64(r.hour * 10000 + r.minute * 100 + r.second))]
+        pfTime:
+          (if r.hour < 0: NaN
+          else: float64(r.hour * 10000 + r.minute * 100 + r.second)),
+      ]
       for field, v in want:
-        doAssert same(l[field].value, v), $l.number & " " & $field & " " & $l[field].value
+        doAssert same(l[field].value, v),
+          $l.number & " " & $field & " " & $l[field].value
       doAssert l[pfLine].text == r.lineName and l[pfPoint].text == r.pointName
       doAssert l[pfCode].text == r.code
     of slRelation:
       doAssert e.kind == seRelation
       let r = f.relations[e.at]
       doAssert l.recordType == r.recordType
-      let want = [rfTape: NaN, rfRecord: whole(r.fieldRecord),
-        rfRecordIncrement: float64(r.recordIncrement), rfInstrument: NaN, rfSrcLine: r.srcLine,
-        rfSrcPoint: r.srcPoint, rfSrcIndex: float64(r.srcIndex),
-        rfFromChannel: whole(r.fromChannel), rfToChannel: whole(r.toChannel),
-        rfChannelIncrement: float64(r.channelIncrement), rfRcvLine: r.rcvLine,
-        rfFromReceiver: r.fromReceiver, rfToReceiver: r.toReceiver,
-        rfRcvIndex: float64(r.rcvIndex)]
+      let want = [
+        rfTape: NaN,
+        rfRecord: whole(r.fieldRecord),
+        rfRecordIncrement: float64(r.recordIncrement),
+        rfInstrument: NaN,
+        rfSrcLine: r.srcLine,
+        rfSrcPoint: r.srcPoint,
+        rfSrcIndex: float64(r.srcIndex),
+        rfFromChannel: whole(r.fromChannel),
+        rfToChannel: whole(r.toChannel),
+        rfChannelIncrement: float64(r.channelIncrement),
+        rfRcvLine: r.rcvLine,
+        rfFromReceiver: r.fromReceiver,
+        rfToReceiver: r.toReceiver,
+        rfRcvIndex: float64(r.rcvIndex),
+      ]
       for field, v in want:
-        doAssert same(l[field].value, v), $l.number & " " & $field & " " & $l[field].value
+        doAssert same(l[field].value, v),
+          $l.number & " " & $field & " " & $l[field].value
       doAssert l[rfTape].text == r.fieldTape and l[rfSrcLine].text == r.srcLineName
       doAssert l[rfFromReceiver].text == r.fromReceiverName
-    of slHeader: doAssert e.kind == seHeader
-    of slComment: doAssert e.kind == seComment
-    of slHeaderLine, slOther: doAssert e.kind == seOther
+    of slHeader:
+      doAssert e.kind == seHeader
+    of slComment:
+      doAssert e.kind == seComment
+    of slHeaderLine, slOther:
+      doAssert e.kind == seOther
   var problems = 0
   for d in f.log:
     if '.' in d.loc.field: # a field's
@@ -550,7 +647,8 @@ proc agree(text: string, opts = SpsOptions()): int =
   var said = 0
   for l in p.lines:
     for field in l.fields:
-      if field.problem.len > 0: said += field.problem.split("; ").len
+      if field.problem.len > 0:
+        said += field.problem.split("; ").len
   doAssert said == problems # no field problem the reader does not have
   problems
 
@@ -573,14 +671,31 @@ proc preview_agrees_with_reader() =
   let noNorth = pt(pkReceiver, 3000, 102, 400000.5, NaN)
   var withTab = r
   withTab[49] = '\t'
-  let points21 = lines([H00v21, "C receivers", r, badEasting, badTime, lateTime, badIndex,
-    badDay, noLine, noNorth, withTab, r[0 .. 59], "", "Qunknown", "EOF"])
+  let points21 = lines(
+    [
+      H00v21,
+      "C receivers",
+      r,
+      badEasting,
+      badTime,
+      lateTime,
+      badIndex,
+      badDay,
+      noLine,
+      noNorth,
+      withTab,
+      r[0 .. 59],
+      "",
+      "Qunknown",
+      "EOF",
+    ]
+  )
   var named = pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10)
   named[1 .. 4] = "L12A"
   var badSrc = pt(pkSource, 12, 8, 500000.0, 6000000.0, sps10)
   badSrc[50] = '#'
-  let points10 = lines([pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10), named, badSrc],
-    "\r\n")
+  let points10 =
+    lines([pt(pkSource, 12, 7, 500000.0, 6000000.0, sps10), named, badSrc], "\r\n")
   let x = rel(7, 201, 3000)
   var noRecord = x
   noRecord[7 .. 14] = repeat(' ', 8)
@@ -601,10 +716,15 @@ proc preview_agrees_with_reader() =
   doAssert agree(lines([H00v21, "R\0\0binary"]), SpsOptions(skipBinary: true)) == 0
   # Picked columns and a forced kind.
   let cols = shiftedColumns()
-  var o = SpsOptions(pointColumns: some(cols), readAs: sraReceivers, revision: sps21,
-    headerLines: 1)
-  let moved = lines(["Receivers of line 3000", r.shifted, badEasting.shifted,
-    noNorth.shifted, badTime.shifted])
+  var o = SpsOptions(
+    pointColumns: some(cols), readAs: sraReceivers, revision: sps21, headerLines: 1
+  )
+  let moved = lines(
+    [
+      "Receivers of line 3000", r.shifted, badEasting.shifted, noNorth.shifted,
+      badTime.shifted,
+    ]
+  )
   seen += agree(moved, o)
   o.headerLines = 0
   seen += agree(moved, o) # the title read as a receiver that does not read
@@ -613,8 +733,11 @@ proc preview_agrees_with_reader() =
   for c in rc.mitems:
     c.first -= 1
     c.last -= 1
-  seen += agree(lines([x[1 .. ^1], backwards[1 .. ^1], "EOF"]), SpsOptions(
-    relationColumns: some(rc), readAs: sraRelation, revision: sps21))
+  seen +=
+    agree(
+      lines([x[1 .. ^1], backwards[1 .. ^1], "EOF"]),
+      SpsOptions(relationColumns: some(rc), readAs: sraRelation, revision: sps21),
+    )
   doAssert seen > 40 # the corpus has problems to compare
 
 proc station(kind: char, i, index: int, rev: SpsRevision): string =
@@ -653,15 +776,16 @@ proc kept(f: SpsFile, kind: char, rev: SpsRevision): bool =
   if kind == 'X':
     result = f.points.len == 0 and f.relations.len == 3
     for i, r in f.relations:
-      result = result and r.fieldRecord == 7 + i and r.srcPoint == 201.0 + float64(i) and
+      result =
+        result and r.fieldRecord == 7 + i and r.srcPoint == 201.0 + float64(i) and
         r.toChannel == 240 and r.rcvLine == 3000.0
   else:
     let k = if kind == 'R': pkReceiver else: pkSource
     result = f.relations.len == 0 and f.points.len == 3
     for i, p in f.points:
-      result = result and p.kind == k and p.line == 3000.0 and
-        p.point == 101.0 + float64(i) and p.easting == 400000.5 + 10 * float64(i) and
-        p.northing == 6200000.5
+      result =
+        result and p.kind == k and p.line == 3000.0 and p.point == 101.0 + float64(i) and
+        p.easting == 400000.5 + 10 * float64(i) and p.northing == 6200000.5
 
 proc header_rows_table() =
   # Every built input: a title (none, one with no record letter, ones that
@@ -669,24 +793,34 @@ proc header_rows_table() =
   # blank line), the kind by letter or forced on a letterless file, the
   # first or every station with a warning, both revisions, R, S and X.
   # parseSps given the proposed header rows keeps exactly the stations.
-  const titles = ["", "Line 3000", "Receivers of line 3000", "Sources of line 4000",
-    "X records of the north block", "Original survey, north block"]
+  const titles = [
+    "", "Line 3000", "Receivers of line 3000", "Sources of line 4000",
+    "X records of the north block", "Original survey, north block",
+  ]
   var built = 0
   for rev in [sps10, sps21]:
     let h00 = if rev == sps10: H00v10 else: H00v21
     let h01 = "H01 Description of survey area  north"
     for title in titles:
       for hs in [newSeq[string](), @[h00, h01], @[h00, "", h01]]:
-        for (kind, readAs) in [('R', sraReceivers), ('S', sraSources), ('X', sraRelation)]:
+        for (kind, readAs) in [
+          ('R', sraReceivers), ('S', sraSources), ('X', sraRelation)
+        ]:
           for letterless in [false, true]:
             for warned in 0 .. 2: # none, the first, every station
               var recs = newSeq[string]()
               for i in 0 .. 2:
                 let index = if warned == 2 or (warned == 1 and i == 0): 0 else: 1
                 let s = station(kind, i, index, rev)
-                recs.add(if letterless: s[1 .. ^1] else: s)
+                recs.add(
+                  if letterless:
+                    s[1 .. ^1]
+                  else:
+                    s
+                )
               var head = newSeq[string]()
-              if title.len > 0: head.add title
+              if title.len > 0:
+                head.add title
               head.add hs
               let text = lines(head & recs)
               var opts = SpsOptions(revision: rev)
@@ -698,9 +832,10 @@ proc header_rows_table() =
                 rc.movedLeft
                 (opts.pointColumns, opts.relationColumns) = (some(pc), some(rc))
               let p = previewSps(text, opts)
-              let what = $rev & " " & kind & " letterless " & $letterless & " warned " &
-                $warned & ": " & title & " / " & $hs.len & " H lines: header " &
-                $p.headerLines & ", data " & $p.dataLines
+              let what =
+                $rev & " " & kind & " letterless " & $letterless & " warned " & $warned &
+                ": " & title & " / " & $hs.len & " H lines: header " & $p.headerLines &
+                ", data " & $p.dataLines
               doAssert p.headerLines == head.len, what
               doAssert p.dataLines == 3, what
               opts.headerLines = p.headerLines
@@ -709,8 +844,12 @@ proc header_rows_table() =
   doAssert built == 2 * 6 * 3 * 3 * 2 * 3
   # No line is data: a CSV by letter and forced, a file whose easting and
   # northing are one column right of the ranges, a file with no coordinates.
-  let csv = lines(["kind,line,point,easting,northing", "R,3000,101,400000.5,6200000.5",
-    "R,3000,102,400010.5,6200000.5"])
+  let csv = lines(
+    [
+      "kind,line,point,easting,northing", "R,3000,101,400000.5,6200000.5",
+      "R,3000,102,400010.5,6200000.5",
+    ]
+  )
   for rev in [sps10, sps21]:
     for readAs in [sraLetter, sraReceivers]:
       let p = previewSps(csv, SpsOptions(revision: rev, readAs: readAs))
@@ -733,7 +872,8 @@ proc header_rows_known_misses() =
   # read passes it over and counts it, and keeps the stations with them.
   var blank = station('R', 0, 1, sps21)
   blank = blank[0 .. 45] & repeat(' ', 19) & blank[65 .. ^1]
-  let first = lines([H00v21, blank, station('R', 1, 1, sps21), station('R', 2, 1, sps21)])
+  let first =
+    lines([H00v21, blank, station('R', 1, 1, sps21), station('R', 2, 1, sps21)])
   let p = previewSps(first)
   doAssert p.headerLines == 2 and p.dataLines == 2 and p.unreadLines == 1
   doAssert parseSps(first).points.len == 3
@@ -742,17 +882,26 @@ proc header_rows_known_misses() =
   # a number is data, so the proposal stops above the digit ruler: it holds
   # numbers there in both revisions, letter column kept or not. Accepted,
   # the rulers below it are read as stations. The note has no coordinates.
-  let rulers = [H00v10, "H01 Description of survey area  north",
+  let rulers = [
+    H00v10,
+    "H01 Description of survey area  north",
     "H26 " & "5678901234".repeat(7) & "567890",
     "H26          1         2         3         4         5         6         7",
-    "H26 a note on the receivers"]
+    "H26 a note on the receivers",
+  ]
   for (rev, moved, want) in [(sps10, true, 2), (sps21, true, 2), (sps21, false, 2)]:
     var pc = specPointColumns(rev)
-    if moved: pc.movedLeft
+    if moved:
+      pc.movedLeft
     var recs = @rulers
     for i in 0 .. 2:
       let s = station('R', i, 1, rev)
-      recs.add(if moved: s[1 .. ^1] else: " " & s[1 .. ^1])
+      recs.add(
+        if moved:
+          s[1 .. ^1]
+        else:
+          " " & s[1 .. ^1]
+      )
     let text = lines(recs)
     var opts = SpsOptions(revision: rev, readAs: sraReceivers, pointColumns: some(pc))
     let q = previewSps(text, opts)
@@ -764,13 +913,16 @@ proc header_rows_known_misses() =
   # A header longer than `maxLines`: the preview holds no data line and is
   # truncated, so a window previews further before it refuses.
   var long = @[H00v21]
-  for i in 0 ..< 220: long.add "H26 survey notes, line " & $i
-  for i in 0 .. 2: long.add station('R', i, 1, sps21)
+  for i in 0 ..< 220:
+    long.add "H26 survey notes, line " & $i
+  for i in 0 .. 2:
+    long.add station('R', i, 1, sps21)
   let head = lines(long)
   let cut = previewSps(head)
   doAssert cut.truncated and cut.dataLines == 0 and cut.headerLines == 0
   let further = previewSps(head, maxLines = 400)
-  doAssert not further.truncated and further.dataLines == 3 and further.headerLines == 221
+  doAssert not further.truncated and further.dataLines == 3 and
+    further.headerLines == 221
 
 proc point_coordinates_are_data() =
   # A point line is data when easting and northing hold values, whatever the
@@ -781,8 +933,10 @@ proc point_coordinates_are_data() =
   proc hurt(rec: string, rev: SpsRevision, field: SpsPointField, letter: bool): string =
     let cols = specPointColumns(rev)[field]
     result = rec
-    for i in cols.first - 1 .. min(cols.last - 1, result.high): result[i] = ' '
-    if letter: result[cols.first - 1] = 'L'
+    for i in cols.first - 1 .. min(cols.last - 1, result.high):
+      result[i] = ' '
+    if letter:
+      result[cols.first - 1] = 'L'
 
   for kind in [pkReceiver, pkSource]:
     let id = if kind == pkReceiver: 'R' else: 'S'
@@ -796,26 +950,35 @@ proc point_coordinates_are_data() =
           let p = previewSps(text)
           let what = $id & " " & $rev & " " & $field & " letter " & $letter
           doAssert p.headerLines == 1, what & ": header " & $p.headerLines
-          doAssert p.dataLines == 2 and p.unreadLines == 0, what & ": data " & $p.dataLines &
-            " unread " & $p.unreadLines
+          doAssert p.dataLines == 2 and p.unreadLines == 0,
+            what & ": data " & $p.dataLines & " unread " & $p.unreadLines
           let nameWarns = not (rev == sps10 and letter)
-          doAssert p.warnedLines == (if nameWarns: 1 else: 0), what & ": warned " & $p.warnedLines
+          doAssert p.warnedLines == (if nameWarns: 1 else: 0),
+            what & ": warned " & $p.warnedLines
           let l = p.lines[1]
-          doAssert l[pfEasting].value == 400000.5 and l[pfNorthing].value == 6200000.5, what
-          let want = if letter: "not a number: 'L'"
-                     elif field == pfLine: "no line"
-                     else: "no point"
-          if nameWarns: doAssert want in l[field].problem, what & ": " & l[field].problem
+          doAssert l[pfEasting].value == 400000.5 and l[pfNorthing].value == 6200000.5,
+            what
+          let want =
+            if letter:
+              "not a number: 'L'"
+            elif field == pfLine:
+              "no line"
+            else:
+              "no point"
+          if nameWarns:
+            doAssert want in l[field].problem, what & ": " & l[field].problem
           let f = parseSps(text, "", SpsOptions(headerLines: p.headerLines))
           doAssert f.points.len == 2, what & ": points " & $f.points.len
           doAssert f.points[0].kind == kind and f.points[0].easting == 400000.5 and
             f.points[0].northing == 6200000.5, what
-          doAssert f.points[1].easting == 400010.0 and f.points[1].northing == 6200000.5, what
+          doAssert f.points[1].easting == 400010.0 and f.points[1].northing == 6200000.5,
+            what
           if nameWarns:
             var said = false
             let named = $id & "." & $field
             for d in f.log:
-              if d.severity == sevWarning and want in d.msg and d.loc.field == named: said = true
+              if d.severity == sevWarning and want in d.msg and d.loc.field == named:
+                said = true
             doAssert said, what & ": " & $f.log
 
 proc main*() =
@@ -834,4 +997,5 @@ proc main*() =
   header_rows_known_misses()
   point_coordinates_are_data()
 
-when isMainModule: main()
+when isMainModule:
+  main()

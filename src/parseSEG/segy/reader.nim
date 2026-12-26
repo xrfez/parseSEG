@@ -55,20 +55,19 @@ const
     ## stanzas and User Data are only indexed; extract attachments from disk.
 
 type
-  SegyFile* = object
-    ## The file-level part of a SEG-Y file.
-    tapeLabel*: seq[byte]           ## Raw 128-byte label, or empty.
-    text*: SegyTextHeader           ## The 3200-byte textual header.
-    binary*: SegyBinaryHeader       ## The binary file header, decoded.
+  SegyFile* = object ## The file-level part of a SEG-Y file.
+    tapeLabel*: seq[byte] ## Raw 128-byte label, or empty.
+    text*: SegyTextHeader ## The 3200-byte textual header.
+    binary*: SegyBinaryHeader ## The binary file header, decoded.
     revision*: SegyRevision
       ## The revision whose rules were applied (`rulesRevision`); the raw
       ## bytes are `binary.revision`.
-    extended*: ExtendedTextHeader   ## Extended textual header records.
-    trailer*: ExtendedTextHeader    ## Rev 2 data trailer records.
-    byteOrder*: ByteOrder           ## Byte order of binary fields and samples.
-    byteOrderDeclared*: bool        ## The Rev 2 marker declared `byteOrder`.
-    format*: Option[SampleFormat]   ## None when the format code is undefined.
-    firstTraceOffset*: int64        ## Medium offset of the first trace.
+    extended*: ExtendedTextHeader ## Extended textual header records.
+    trailer*: ExtendedTextHeader ## Rev 2 data trailer records.
+    byteOrder*: ByteOrder ## Byte order of binary fields and samples.
+    byteOrderDeclared*: bool ## The Rev 2 marker declared `byteOrder`.
+    format*: Option[SampleFormat] ## None when the format code is undefined.
+    firstTraceOffset*: int64 ## Medium offset of the first trace.
     stanzaNames*: seq[string]
       ## The entry names of the file's own Layout stanza: a vendor map's layout does
       ## not replace them (`overlayLayout`).
@@ -76,29 +75,28 @@ type
       ## Effective trace header layout: the revision's standard layout with
       ## the file's Layout stanza merged over it. Empty for files built in
       ## memory (`layoutOf` then gives the standard layout).
-    binaryAsRead: seq[byte]         ## Raw binary header as read; empty for new files.
-    extendedAsRead: Hash            ## Hash of the extended records as read.
-    extendedAsReadLen: int          ## -1 for new files.
-    trailerAsRead: Hash             ## Hash of the trailer records as read.
+    binaryAsRead: seq[byte] ## Raw binary header as read; empty for new files.
+    extendedAsRead: Hash ## Hash of the extended records as read.
+    extendedAsReadLen: int ## -1 for new files.
+    trailerAsRead: Hash ## Hash of the trailer records as read.
     trailerAsReadLen: int
 
   SegyTrace* = object
     ## One trace record. `readTrace` reuses the buffers of the `SegyTrace` it
     ## is given, so a loop over one variable allocates once.
-    header*: SegyTraceHeader        ## The standard 240-byte trace header, decoded.
-    hasExt1*: bool                  ## The trace has Rev 2 additional headers.
-    ext1*: SegyTraceHeaderExt1      ## Trace Header Extension 1, valid when `hasExt1`.
+    header*: SegyTraceHeader ## The standard 240-byte trace header, decoded.
+    hasExt1*: bool ## The trace has Rev 2 additional headers.
+    ext1*: SegyTraceHeaderExt1 ## Trace Header Extension 1, valid when `hasExt1`.
     proprietary*: seq[byte]
       ## Raw proprietary 240-byte headers after Ext1, in the file's byte order
       ## (their layout is user-defined; see `headerBlockName`).
-    numSamples*: int                ## Samples in `samples`.
-    sampleInterval*: float64        ## Effective sample interval (µs for time data).
-    samples*: seq[byte]             ## Raw sample bytes in the file's byte order.
-    index*: int                     ## 0-based trace index in the file.
-    offset*: int64                  ## Medium offset of the trace header.
+    numSamples*: int ## Samples in `samples`.
+    sampleInterval*: float64 ## Effective sample interval (µs for time data).
+    samples*: seq[byte] ## Raw sample bytes in the file's byte order.
+    index*: int ## 0-based trace index in the file.
+    offset*: int64 ## Medium offset of the trace header.
 
-  SegyReader* = object
-    ## Streaming reader state; create with `openSegy`.
+  SegyReader* = object ## Streaming reader state; create with `openSegy`.
     file: SegyFile
     log: DiagLog
     input: PushbackInput
@@ -108,10 +106,11 @@ type
     lastTraceSeen: bool
     ext1Warned: bool
     maxRetained: int
-    byteStream: bool     ## The source has no record boundaries (disk): offsets are file offsets.
-    mediumSize: int64    ## File size for disk sources, -1 if unknown.
+    byteStream: bool
+      ## The source has no record boundaries (disk): offsets are file offsets.
+    mediumSize: int64 ## File size for disk sources, -1 if unknown.
     done: bool
-    headersOnly: bool    ## Skip sample bytes (`SegyTrace.samples` stays empty).
+    headersOnly: bool ## Skip sample bytes (`SegyTrace.samples` stays empty).
     fixedMismatches: int
       ## Fixed-length traces whose own ns/dt disagree (logged up to `MaxRepeats`).
     zeroSampleTraces: int
@@ -135,11 +134,14 @@ proc overlayLayout*(r: var SegyReader, entries: openArray[LayoutEntry]): bool =
   ## before any trace is read. Returns whether any entry went in.
   var own: seq[LayoutEntry]
   for e in entries:
-    if e.name notin r.file.stanzaNames: own.add e
+    if e.name notin r.file.stanzaNames:
+      own.add e
   result = own.len > 0
   if result:
-    r.file.layout = merge(r.file.layout, TraceLayout(name: r.file.layout.name,
-      desc: r.file.layout.desc, entries: own))
+    r.file.layout = merge(
+      r.file.layout,
+      TraceLayout(name: r.file.layout.name, desc: r.file.layout.desc, entries: own),
+    )
 
 func log*(r: SegyReader): lent DiagLog {.inline.} =
   ## Every diagnostic of the read so far.
@@ -182,32 +184,58 @@ proc readExtendedHeader(r: var SegyReader, count: int, checkText: bool) =
   # (count -1, or a count implied by the first-trace offset), a record that
   # is neither text, a stanza start nor binary stanza data ends the header
   # early: it is pushed back and read as a trace.
-  template f: untyped = r.file
+  template f(): untyped =
+    r.file
+
   var rec = newSeq[byte](TextHeaderSize)
   while f.extended.needsMore(count):
     let start = r.offset
     let got = r.readAvail(rec)
     if got < TextHeaderSize:
-      raiseTruncated("extended textual record " & $f.extended.recordCount & " has " & $got &
-        " of " & $TextHeaderSize & " bytes", r.offset)
+      raiseTruncated(
+        "extended textual record " & $f.extended.recordCount & " has " & $got & " of " &
+          $TextHeaderSize & " bytes",
+        r.offset,
+      )
     if checkText and not f.extended.inBinaryStanza and not startsStanza(rec) and
         not f.extended.continuesUserData(rec) and not looksLikeText(rec):
       r.unread(rec)
-      r.log.report(sevWarning, dcInconsistent, "extended textual header ends after " &
-        $f.extended.recordCount & " records: the record at this offset is not text " &
-        "(missing ((SEG:EndText)) or a wrong count)", start, r.loc(field = "extended"))
+      r.log.report(
+        sevWarning,
+        dcInconsistent,
+        "extended textual header ends after " & $f.extended.recordCount &
+          " records: the record at this offset is not text " &
+          "(missing ((SEG:EndText)) or a wrong count)",
+        start,
+        r.loc(field = "extended"),
+      )
       break
     f.extended.add(rec, if r.byteStream: start else: -1)
 
-proc reportIssues(r: var SegyReader, h: ExtendedTextHeader, start: int64, field: string) =
+proc reportIssues(
+    r: var SegyReader, h: ExtendedTextHeader, start: int64, field: string
+) =
   # Walker issues become warnings. Stream offsets map to file offsets on disk.
   for i in h.issues:
-    r.log.report(sevWarning, dcBadValue, i.msg, if r.byteStream: start + i.pos else: -1,
-      r.loc(field = field))
+    r.log.report(
+      sevWarning,
+      dcBadValue,
+      i.msg,
+      if r.byteStream:
+        start + i.pos
+      else:
+        -1,
+      r.loc(field = field),
+    )
   if not h.isComplete:
-    r.log.report(sevInfo, dcValidation, field & ": " & $h.recordCount & " records exceed the " &
-      "retention limit; stanzas and User Data are indexed but not held in memory",
-      start, r.loc(field = field))
+    r.log.report(
+      sevInfo,
+      dcValidation,
+      field & ": " & $h.recordCount & " records exceed the " &
+        "retention limit; stanzas and User Data are indexed but not held in memory",
+      start,
+      r.loc(field = field),
+    )
 
 proc labelBeforePlainText(r: var SegyReader, text: openArray[byte]): bool =
   # After 128 bytes that look like a tape label and 3200 that are not card
@@ -226,7 +254,9 @@ proc labelBeforePlainText(r: var SegyReader, text: openArray[byte]): bool =
 
 proc readFileHeaders(r: var SegyReader) =
   # Fills r.file as it goes, so whatever was read survives a later failure.
-  template f: untyped = r.file
+  template f(): untyped =
+    r.file
+
   let head = r.readBlock(TapeLabelSize)
   var textBytes: seq[byte]
   if looksLikeTapeLabel(head):
@@ -235,7 +265,9 @@ proc readFileHeaders(r: var SegyReader) =
       f.tapeLabel = head
     else:
       # Not a label after all: the textual header started at byte 0.
-      r.unread(textBytes.toOpenArray(TextHeaderSize - TapeLabelSize, TextHeaderSize - 1))
+      r.unread(
+        textBytes.toOpenArray(TextHeaderSize - TapeLabelSize, TextHeaderSize - 1)
+      )
       textBytes.setLen TextHeaderSize - TapeLabelSize
       textBytes = head & textBytes
   else:
@@ -246,9 +278,17 @@ proc readFileHeaders(r: var SegyReader) =
   if not startsWithC(textBytes):
     # Blank, zero-filled or free text: common enough, and read all the same,
     # but only the binary header then says that this is SEG-Y.
-    r.log.report(sevInfo, dcBadValue, "the textual header is not card text (it does not " &
-      "start with C); the file is read by its binary header",
-      if r.byteStream: int64(labelLen) else: -1, r.loc(field = "text"))
+    r.log.report(
+      sevInfo,
+      dcBadValue,
+      "the textual header is not card text (it does not " &
+        "start with C); the file is read by its binary header",
+      if r.byteStream:
+        int64(labelLen)
+      else:
+        -1,
+      r.loc(field = "text"),
+    )
 
   let binOffset = r.offset
   let bin = r.readBlock(BinaryHeaderSize)
@@ -261,29 +301,55 @@ proc readFileHeaders(r: var SegyReader) =
   let rev = f.revision
   template binLoc(specByte: int, name: string): untyped =
     (binOffset + (specByte - 3201), r.loc(field = "binary." & name))
+
   if not det.plausible:
     let (o, l) = binLoc(3225, "formatCode")
-    r.log.report(sevWarning, dcByteOrder, "no byte order gives a defined format code; " &
-      "reading as " & $det.order, o, l)
+    r.log.report(
+      sevWarning,
+      dcByteOrder,
+      "no byte order gives a defined format code; " & "reading as " & $det.order,
+      o,
+      l,
+    )
   elif not det.fromMarker and det.order != boBig:
     let (o, l) = binLoc(3297, "byteOrderMarker")
-    r.log.report(sevInfo, dcByteOrder, "byte order inferred as " & $det.order &
-      " (no byte-order marker)", o, l)
+    r.log.report(
+      sevInfo,
+      dcByteOrder,
+      "byte order inferred as " & $det.order & " (no byte-order marker)",
+      o,
+      l,
+    )
   f.binary.validate(r.log, sevWarning, r.loc(), binOffset)
 
   f.format = toSampleFormat(int(f.binary.formatCode))
   if f.format.isSome:
     if f.byteOrder == boPairSwapped and sampleSize(f.format.get) == 3:
       let (o, l) = binLoc(3225, "formatCode")
-      r.log.report(sevError, dcUnsupportedFormat, "3-byte samples cannot be pair-swapped; " &
-        "samples are kept raw", o, l)
+      r.log.report(
+        sevError,
+        dcUnsupportedFormat,
+        "3-byte samples cannot be pair-swapped; " & "samples are kept raw",
+        o,
+        l,
+      )
   else:
     let (o, l) = binLoc(3225, "formatCode")
-    r.log.report(sevFatal, dcUnsupportedFormat, "format code " & $f.binary.formatCode &
-      " is undefined, so trace lengths are unknown", o, l)
+    r.log.report(
+      sevFatal,
+      dcUnsupportedFormat,
+      "format code " & $f.binary.formatCode &
+        " is undefined, so trace lengths are unknown",
+      o,
+      l,
+    )
 
   # Extended textual header records. Rev 0 has none.
-  var count = if rev.major == 0: 0 else: int(f.binary.numExtTextHeaders)
+  var count =
+    if rev.major == 0:
+      0
+    else:
+      int(f.binary.numExtTextHeaders)
   var fromOffset = false
   let fto = f.binary.firstTraceOffset
   if rev.major >= 2 and fto != 0:
@@ -291,20 +357,36 @@ proc readFileHeaders(r: var SegyReader) =
     let (o, l) = binLoc(3521, "firstTraceOffset")
     if fto < base or (fto - base) mod TextHeaderSize != 0 or
         (fto - base) div TextHeaderSize > MaxExtendedRecords:
-      r.log.report(sevWarning, dcBadValue, "first trace offset " & $fto &
-        " is not 3600 + a plausible multiple of 3200; ignored", o, l)
+      r.log.report(
+        sevWarning,
+        dcBadValue,
+        "first trace offset " & $fto &
+          " is not 3600 + a plausible multiple of 3200; ignored",
+        o,
+        l,
+      )
     else:
       let n = int((fto - base) div TextHeaderSize)
       if count > 0 and count != n:
-        r.log.report(sevWarning, dcInconsistent, "first trace offset implies " & $n &
-          " extended records, the count says " & $count & "; using the offset", o, l)
+        r.log.report(
+          sevWarning,
+          dcInconsistent,
+          "first trace offset implies " & $n & " extended records, the count says " &
+            $count & "; using the offset",
+          o,
+          l,
+        )
       count = n
       fromOffset = true
-  if count < -1: count = 0 # already reported by validate
-  f.extended = initExtendedTextHeader(rev1Lines = rev.major < 2, maxRetained = r.maxRetained)
-  f.trailer = initExtendedTextHeader(rev1Lines = rev.major < 2, maxRetained = r.maxRetained)
+  if count < -1:
+    count = 0 # already reported by validate
+  f.extended =
+    initExtendedTextHeader(rev1Lines = rev.major < 2, maxRetained = r.maxRetained)
+  f.trailer =
+    initExtendedTextHeader(rev1Lines = rev.major < 2, maxRetained = r.maxRetained)
   let extStart = r.offset
-  if r.mediumSize >= 0: f.extended.streamLimit = r.mediumSize - extStart
+  if r.mediumSize >= 0:
+    f.extended.streamLimit = r.mediumSize - extStart
   try:
     r.readExtendedHeader(count, checkText = count == -1 or fromOffset)
   finally:
@@ -316,21 +398,35 @@ proc readFileHeaders(r: var SegyReader) =
     let st = f.extended.stanzas[li]
     try:
       if st.dataEnd - st.dataStart > MaxLayoutBytes:
-        raise newException(ValueError, "Layout stanza of " & $(st.dataEnd - st.dataStart) &
-          " bytes exceeds " & $MaxLayoutBytes)
+        raise newException(
+          ValueError,
+          "Layout stanza of " & $(st.dataEnd - st.dataStart) & " bytes exceeds " &
+            $MaxLayoutBytes,
+        )
       let own = parseLayout(f.extended.stanzaText(st))
       f.layout = merge(f.layout, own)
       for e in own.entries:
-        if e.name notin f.stanzaNames: f.stanzaNames.add e.name
+        if e.name notin f.stanzaNames:
+          f.stanzaNames.add e.name
     except ValueError as e:
-      r.log.report(sevWarning, dcBadValue, e.msg & "; using the standard layout",
-        extStart + st.headerStart, r.loc(field = "extended.layout"))
+      r.log.report(
+        sevWarning,
+        dcBadValue,
+        e.msg & "; using the standard layout",
+        extStart + st.headerStart,
+        r.loc(field = "extended.layout"),
+      )
   f.extendedAsRead = hash(f.extended.data)
   f.extendedAsReadLen = f.extended.data.len
   if SegyRevision(major: 2, minor: 1) <= rev and count > 0 and not f.extended.hasEndText:
-    r.log.report(sevWarning, dcBadValue, "the last extended textual record is not " &
-      "((SEG:EndText)) (required since the Rev 2.1 clarification)",
-      r.offset - TextHeaderSize, r.loc(field = "extended"))
+    r.log.report(
+      sevWarning,
+      dcBadValue,
+      "the last extended textual record is not " &
+        "((SEG:EndText)) (required since the Rev 2.1 clarification)",
+      r.offset - TextHeaderSize,
+      r.loc(field = "extended"),
+    )
   f.firstTraceOffset = r.offset
 
 func isBinaryAsRead*(f: SegyFile): bool =
@@ -346,8 +442,10 @@ func isBinaryAsRead*(f: SegyFile): bool =
 func layoutOf*(f: SegyFile): lent TraceLayout =
   ## The file's effective layout, or the standard one of its revision for a
   ## file built in memory.
-  if f.layout.entries.len > 0: result = f.layout
-  else: result = standardLayout(f.binary.rulesRevision)
+  if f.layout.entries.len > 0:
+    result = f.layout
+  else:
+    result = standardLayout(f.binary.rulesRevision)
 
 func binaryAsRead*(f: SegyFile): lent seq[byte] {.inline.} =
   ## The raw binary header bytes as read (in `byteOrder`); empty for files
@@ -365,8 +463,9 @@ func isTrailerAsRead*(f: SegyFile): bool =
   f.binaryAsRead.len == BinaryHeaderSize and f.trailer.data.len == f.trailerAsReadLen and
     (f.trailerAsReadLen == 0 or hash(f.trailer.data) == f.trailerAsRead)
 
-proc openSegy*(src: RecordSource, maxRetained = DefaultMaxRetained,
-    headersOnly = false): SegyReader =
+proc openSegy*(
+    src: RecordSource, maxRetained = DefaultMaxRetained, headersOnly = false
+): SegyReader =
   ## Reads the file headers from `src`, positioned at the start of a SEG-Y
   ## file. Check `log.isFatal` for a file whose traces cannot be read.
   ## Whatever headers were read before a failure are kept in `file`.
@@ -376,9 +475,16 @@ proc openSegy*(src: RecordSource, maxRetained = DefaultMaxRetained,
   ## With `headersOnly`, `readTrace` skips the sample bytes (seeking on disk,
   ## reading and discarding on tape): `samples` stays empty, `numSamples` and
   ## the offsets are set, and a trace cut short still ends the read.
-  result = SegyReader(input: initPushbackInput(src), name: src.name, maxRetained: maxRetained,
-    byteStream: not src.hasRecordBoundaries, mediumSize: -1, headersOnly: headersOnly)
-  if headersOnly: result.input.cursor.preferSmallReads()
+  result = SegyReader(
+    input: initPushbackInput(src),
+    name: src.name,
+    maxRetained: maxRetained,
+    byteStream: not src.hasRecordBoundaries,
+    mediumSize: -1,
+    headersOnly: headersOnly,
+  )
+  if headersOnly:
+    result.input.cursor.preferSmallReads()
   if result.byteStream:
     try:
       result.mediumSize = fileSizeShared(src.name)
@@ -387,7 +493,8 @@ proc openSegy*(src: RecordSource, maxRetained = DefaultMaxRetained,
   # A failure here, and in `readTrace`, ends the read: always a fatal entry.
   if not result.log.tryRecordFatal(result.loc(), result.readFileHeaders()):
     result.done = true
-  if result.log.isFatal: result.done = true
+  if result.log.isFatal:
+    result.done = true
 
 # ------------------------------------------------------------------ traces --
 
@@ -404,8 +511,11 @@ proc readTrailer(r: var SegyReader) =
       let at = r.offset
       let got = r.readAvail(rec)
       if got < TextHeaderSize:
-        raiseTruncated("trailer record " & $r.file.trailer.recordCount & " has " & $got &
-          " of " & $TextHeaderSize & " bytes", r.offset)
+        raiseTruncated(
+          "trailer record " & $r.file.trailer.recordCount & " has " & $got & " of " &
+            $TextHeaderSize & " bytes",
+          r.offset,
+        )
       r.file.trailer.add(rec, if r.byteStream: at else: -1)
   finally:
     r.file.trailer.finish()
@@ -413,8 +523,13 @@ proc readTrailer(r: var SegyReader) =
     r.file.trailerAsReadLen = r.file.trailer.data.len
     r.reportIssues(r.file.trailer, start, "trailer")
   if expected > 0 and r.file.trailer.recordCount < expected:
-    r.log.report(sevWarning, dcTruncated, "expected " & $expected & " trailer records, found " &
-      $r.file.trailer.recordCount, r.offset, r.loc(field = "trailer"))
+    r.log.report(
+      sevWarning,
+      dcTruncated,
+      "expected " & $expected & " trailer records, found " & $r.file.trailer.recordCount,
+      r.offset,
+      r.loc(field = "trailer"),
+    )
 
 proc trailerStartsHere(r: var SegyReader): bool =
   # Looks ahead one record: a trailer record starts with a stanza header and
@@ -428,40 +543,67 @@ proc trailerStartsHere(r: var SegyReader): bool =
 
 proc checkEnd(r: var SegyReader) =
   # Called once the traces have ended: checks the declared counts.
-  template b: untyped = r.file.binary
+  template b(): untyped =
+    r.file.binary
+
   if r.file.revision.major >= 2:
     if b.numTraces != 0 and uint64(r.tracesRead) < b.numTraces:
-      r.log.report(sevWarning, dcInconsistent, "the binary header declares " & $b.numTraces &
-        " traces, the file has " & $r.tracesRead, r.offset, r.loc(field = "binary.numTraces"))
+      r.log.report(
+        sevWarning,
+        dcInconsistent,
+        "the binary header declares " & $b.numTraces & " traces, the file has " &
+          $r.tracesRead,
+        r.offset,
+        r.loc(field = "binary.numTraces"),
+      )
     if b.numTrailerRecords > 0 and r.file.trailer.recordCount == 0:
-      r.log.report(sevWarning, dcTruncated, "the binary header declares " &
-        $b.numTrailerRecords & " trailer records, the file has none", r.offset,
-        r.loc(field = "trailer"))
+      r.log.report(
+        sevWarning,
+        dcTruncated,
+        "the binary header declares " & $b.numTrailerRecords &
+          " trailer records, the file has none",
+        r.offset,
+        r.loc(field = "trailer"),
+      )
   if r.atData:
-    r.log.report(sevWarning, dcInconsistent, "data follows the last trace", r.offset, r.loc())
+    r.log.report(
+      sevWarning, dcInconsistent, "data follows the last trace", r.offset, r.loc()
+    )
 
 proc summarize(r: var SegyReader) =
   # Counts the per-trace diagnostics that were not logged.
   if r.fixedMismatches > MaxRepeats:
-    r.log.report(sevInfo, dcValidation, $(r.fixedMismatches - MaxRepeats) & " more warnings " &
-      "for trace.numSamples (fixed-length mismatch) were not logged", loc = r.loc(
-      field = "trace.numSamples"))
+    r.log.report(
+      sevInfo,
+      dcValidation,
+      $(r.fixedMismatches - MaxRepeats) & " more warnings " &
+        "for trace.numSamples (fixed-length mismatch) were not logged",
+      loc = r.loc(field = "trace.numSamples"),
+    )
   if r.zeroSampleTraces > MaxRepeats:
-    r.log.report(sevInfo, dcValidation, $(r.zeroSampleTraces - MaxRepeats) & " more traces " &
-      "with 0 samples were sized from the binary header (not logged)", loc = r.loc(
-      field = "trace.numSamples"))
+    r.log.report(
+      sevInfo,
+      dcValidation,
+      $(r.zeroSampleTraces - MaxRepeats) & " more traces " &
+        "with 0 samples were sized from the binary header (not logged)",
+      loc = r.loc(field = "trace.numSamples"),
+    )
 
 func isExt1Name(b: openArray[byte]): bool =
   # "SEG00001" in ASCII or EBCDIC at bytes 233-240.
   const ascii = "SEG00001"
   var a, e = true
   for i, c in ascii:
-    if b[232 + i] != byte(c): a = false
-    if b[232 + i] != latin1ToEbcdic[uint8(c)]: e = false
+    if b[232 + i] != byte(c):
+      a = false
+    if b[232 + i] != latin1ToEbcdic[uint8(c)]:
+      e = false
   a or e
 
 proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
-  template f: untyped = r.file
+  template f(): untyped =
+    r.file
+
   let order = f.byteOrder
   t.index = r.tracesRead
   t.offset = r.offset
@@ -491,11 +633,20 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
       t.ext1 = decodeTraceHeaderExt1(r.rawExt1, order)
     if not r.ext1Warned and not isExt1Name(r.rawExt1):
       r.ext1Warned = true
-      r.log.report(sevWarning, dcBadValue, "the first additional trace header is not named " &
-        "SEG00001; reading it as Trace Header Extension 1 anyway (reported once)",
-        t.offset + TraceHeaderSize + 232, r.loc(t.index, "ext1.headerName"))
+      r.log.report(
+        sevWarning,
+        dcBadValue,
+        "the first additional trace header is not named " &
+          "SEG00001; reading it as Trace Header Extension 1 anyway (reported once)",
+        t.offset + TraceHeaderSize + 232,
+        r.loc(t.index, "ext1.headerName"),
+      )
     let declared = t.ext1.numAddlTraceHeaders
-    let k = if declared != 0: int64(declared) else: int64(f.binary.maxAddlTraceHeaders)
+    let k =
+      if declared != 0:
+        int64(declared)
+      else:
+        int64(f.binary.maxAddlTraceHeaders)
     if k > 1:
       r.readInto(t.proprietary, (k - 1) * TraceHeaderSize)
     extNs = t.ext1.extNumSamples
@@ -503,18 +654,32 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
     if (t.ext1.lastTraceFlag and LastInFile) != 0:
       r.lastTraceSeen = true
 
-  let traceNs = if extNs != 0: int(extNs) else: int(t.header.numSamples)
-  let traceDt = if usableExtInterval(extDt): extDt else: float64(t.header.sampleInterval)
+  let traceNs =
+    if extNs != 0:
+      int(extNs)
+    else:
+      int(t.header.numSamples)
+  let traceDt =
+    if usableExtInterval(extDt):
+      extDt
+    else:
+      float64(t.header.sampleInterval)
   if f.revision.major >= 1 and f.binary.fixedLengthTraces == 1:
     t.numSamples = int(f.binary.effectiveSamplesPerTrace)
     t.sampleInterval = f.binary.effectiveSampleInterval
-    let mismatch = f.revision.major < 2 and
-      (traceNs != t.numSamples or traceDt != t.sampleInterval)
-    if mismatch: inc r.fixedMismatches
+    let mismatch =
+      f.revision.major < 2 and (traceNs != t.numSamples or traceDt != t.sampleInterval)
+    if mismatch:
+      inc r.fixedMismatches
     if mismatch and r.fixedMismatches <= MaxRepeats:
-      r.log.report(sevWarning, dcInconsistent, "fixed-length file, but this trace has " &
-        $traceNs & " samples at " & $traceDt & " (binary header: " & $t.numSamples & " at " &
-        $t.sampleInterval & ")", t.offset + 114, r.loc(t.index, "trace.numSamples"))
+      r.log.report(
+        sevWarning,
+        dcInconsistent,
+        "fixed-length file, but this trace has " & $traceNs & " samples at " & $traceDt &
+          " (binary header: " & $t.numSamples & " at " & $t.sampleInterval & ")",
+        t.offset + 114,
+        r.loc(t.index, "trace.numSamples"),
+      )
   elif traceNs == 0 and f.binary.effectiveSamplesPerTrace != 0:
     # Rev 0 sized traces by tape block, and writers of every revision that
     # rely on the binary header leave bytes 115-116 at 0 (segy_rev0.md
@@ -524,12 +689,19 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
     t.sampleInterval = if traceDt != 0: traceDt else: f.binary.effectiveSampleInterval
     inc r.zeroSampleTraces
     if r.zeroSampleTraces <= MaxRepeats:
-      r.log.report(sevWarning, dcInconsistent, "the trace header gives 0 samples; using the " &
-        "binary header's " & $t.numSamples, t.offset + 114, r.loc(t.index, "trace.numSamples"))
+      r.log.report(
+        sevWarning,
+        dcInconsistent,
+        "the trace header gives 0 samples; using the " & "binary header's " &
+          $t.numSamples,
+        t.offset + 114,
+        r.loc(t.index, "trace.numSamples"),
+      )
   else:
     t.numSamples = traceNs
     t.sampleInterval = traceDt
-  let nbytes = int64(t.numSamples) * sampleSize(f.format.get) # known: else the read is fatal
+  let nbytes = int64(t.numSamples) * sampleSize(f.format.get)
+    # known: else the read is fatal
   if r.headersOnly:
     t.samples.setLen 0
     r.skipExactly(nbytes)
@@ -538,10 +710,14 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
   inc r.tracesRead
 
 proc nextTrace(r: var SegyReader, t: var SegyTrace): bool =
-  template b: untyped = r.file.binary
+  template b(): untyped =
+    r.file.binary
+
   let rev2 = r.file.revision.major >= 2
-  if r.lastTraceSeen or (rev2 and b.numTraces != 0 and uint64(r.tracesRead) >= b.numTraces):
-    if rev2 and b.numTrailerRecords != 0: r.readTrailer()
+  if r.lastTraceSeen or
+      (rev2 and b.numTraces != 0 and uint64(r.tracesRead) >= b.numTraces):
+    if rev2 and b.numTrailerRecords != 0:
+      r.readTrailer()
     result = false
   elif not r.atData:
     result = false # tape mark or end of data
@@ -565,7 +741,8 @@ proc readTrace*(r: var SegyReader, t: var SegyTrace): bool =
     result = true
   else:
     r.done = true
-    if ok: discard r.log.tryRecord(r.loc(), r.checkEnd())
+    if ok:
+      discard r.log.tryRecord(r.loc(), r.checkEnd())
     r.summarize()
     result = false
 
@@ -581,8 +758,9 @@ func tracesRead*(r: SegyReader): int {.inline.} =
   ## Traces read so far.
   r.tracesRead
 
-proc decodeInto*[T: SampleType](file: SegyFile, trace: SegyTrace, t: var Tensor[T],
-    row: int) =
+proc decodeInto*[T: SampleType](
+    file: SegyFile, trace: SegyTrace, t: var Tensor[T], row: int
+) =
   ## Decodes the trace's samples into row `row` of `t`. Raises like
   ## `decodeSamples` (`SegFormatError` for an undecodable format).
   if file.format.isNone:
@@ -590,23 +768,25 @@ proc decodeInto*[T: SampleType](file: SegyFile, trace: SegyTrace, t: var Tensor[
   let fmt = file.format.get
   if trace.samples.len < trace.numSamples * sampleSize(fmt):
     raiseFormat("trace " & $trace.index & " holds no samples (read with headersOnly)")
-  t.decodeTrace(row, fmt, trace.samples, min(trace.numSamples, t.shape[1]), file.byteOrder)
+  t.decodeTrace(
+    row, fmt, trace.samples, min(trace.numSamples, t.shape[1]), file.byteOrder
+  )
 
 # ---------------------------------------------------------------------------
 # Whole-file convenience.
 
-type
-  SegyData* = object
-    ## A whole SEG-Y file in memory: headers, raw traces and decoded samples.
-    file*: SegyFile ## The file-level headers.
-    traces*: seq[SegyTrace] ## Every trace read, in file order.
-    samples*: Tensor[float32]
-      ## `[traces, maxSamples]`; shorter traces are zero-padded and
-      ## undecodable ones stay zero (each has a diagnostic).
-    log*: DiagLog ## The reader's diagnostics.
+type SegyData* = object
+  ## A whole SEG-Y file in memory: headers, raw traces and decoded samples.
+  file*: SegyFile ## The file-level headers.
+  traces*: seq[SegyTrace] ## Every trace read, in file order.
+  samples*: Tensor[float32]
+    ## `[traces, maxSamples]`; shorter traces are zero-padded and
+    ## undecodable ones stay zero (each has a diagnostic).
+  log*: DiagLog ## The reader's diagnostics.
 
-proc readSegy*(src: RecordSource, maxRetained = DefaultMaxRetained,
-    headersOnly = false): SegyData =
+proc readSegy*(
+    src: RecordSource, maxRetained = DefaultMaxRetained, headersOnly = false
+): SegyData =
   ## Reads every trace of the SEG-Y file at the current position of `src`
   ## into memory. Meant for small files and tests; it holds the file twice
   ## (raw and decoded).
@@ -620,14 +800,19 @@ proc readSegy*(src: RecordSource, maxRetained = DefaultMaxRetained,
   while r.readTrace(t):
     maxNs = max(maxNs, t.numSamples)
     result.traces.add t
-  result.samples = newTraceTensor[float32](result.traces.len, if headersOnly: 0 else: maxNs)
+  result.samples =
+    newTraceTensor[float32](result.traces.len, if headersOnly: 0 else: maxNs)
   if not headersOnly:
-    for i in 0..<result.traces.len:
-      discard r.log.tryRecord(r.loc(i), r.file.decodeInto(result.traces[i], result.samples, i))
+    for i in 0 ..< result.traces.len:
+      discard r.log.tryRecord(
+        r.loc(i), r.file.decodeInto(result.traces[i], result.samples, i)
+      )
   result.file = ensureMove r.file
   result.log = ensureMove r.log
 
-proc readSegy*(path: string, maxRetained = DefaultMaxRetained, headersOnly = false): SegyData =
+proc readSegy*(
+    path: string, maxRetained = DefaultMaxRetained, headersOnly = false
+): SegyData =
   ## Reads a SEG-Y disk file into memory; see `readSegy(RecordSource)`. A file
   ## that cannot be opened gives a fatal diagnostic.
   var src: RecordSource
@@ -650,11 +835,17 @@ proc extractUserData*(path: string, b: UserDataBlock, dest: string) =
   ## failure, the final flush and close of `dest` included, or a short file.
   ## Writes into an existing `dest`; a failed write leaves the file incomplete.
   if b.mediumOffset < 0:
-    raise newException(ValueError, "User Data block '" & b.dataLabel &
-      "' has no file offset (it was not read from a disk file)")
+    raise newException(
+      ValueError,
+      "User Data block '" & b.dataLabel &
+        "' has no file offset (it was not read from a disk file)",
+    )
   if b.available < b.blockSize:
-    raise newException(ValueError, "User Data block '" & b.dataLabel & "' declares " &
-      $b.blockSize & " bytes, but only " & $b.available & " are inside the records")
+    raise newException(
+      ValueError,
+      "User Data block '" & b.dataLabel & "' declares " & $b.blockSize &
+        " bytes, but only " & $b.available & " are inside the records",
+    )
   var src, dst: File = nil
   if not openShared(src, path, fmRead):
     raise newException(IOError, "cannot open for reading: " & path)
@@ -668,8 +859,9 @@ proc extractUserData*(path: string, b: UserDataBlock, dest: string) =
       while left > 0:
         let n = int(min(left, ReadChunk))
         if src.readBuffer(addr buf[0], n) != n:
-          raise newException(IOError, path & ": file ends inside User Data block '" &
-            b.dataLabel & "'")
+          raise newException(
+            IOError, path & ": file ends inside User Data block '" & b.dataLabel & "'"
+          )
         if dst.writeBuffer(addr buf[0], n) != n:
           raise newException(IOError, "write failed: " & dest)
         left -= n

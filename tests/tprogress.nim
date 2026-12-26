@@ -20,7 +20,7 @@ type Calls = ref object
   cancelAt: int ## Return false on this call (1-based); 0 never.
 
 proc hook(c: Calls): Progress =
-  result = proc (done, total: int64): bool =
+  result = proc(done, total: int64): bool =
     c.done.add done
     c.total.add total
     c.cancelAt == 0 or c.done.len < c.cancelAt
@@ -32,24 +32,29 @@ proc checkCalls(c: Calls, size: int64, what: string) =
   for i, d in c.done:
     doAssert c.total[i] == size, what & ": total " & $c.total[i] & " != " & $size
     doAssert d in 0'i64 .. size, what & ": " & $d
-    if i > 0: doAssert d >= c.done[i - 1], what & ": not monotonic " & $c.done
+    if i > 0:
+      doAssert d >= c.done[i - 1], what & ": not monotonic " & $c.done
   doAssert c.done[^1] == size, what & ": last " & $c.done[^1]
-  doAssert c.done.len <= (int(size div ProgressStep) + 2) * 6, what & ": " & $c.done.len & " calls"
+  doAssert c.done.len <= (int(size div ProgressStep) + 2) * 6,
+    what & ": " & $c.done.len & " calls"
 
 proc cancelled(log: DiagLog): bool =
   if log.isFatal:
     for d in log:
-      if d.code == dcCancelled and d.severity == sevFatal: return true
+      if d.code == dcCancelled and d.severity == sevFatal:
+        return true
 
 proc leftovers(dir: string): seq[string] =
   for p in walkDir(dir):
-    if p.path.endsWith(".tmp"): result.add p.path
+    if p.path.endsWith(".tmp"):
+      result.add p.path
 
 proc mapped(path: string): bool =
   when defined(linux):
     let full = expandFilename(path)
     for line in readFile("/proc/self/maps").splitLines:
-      if line.endsWith(full): return true
+      if line.endsWith(full):
+        return true
 
 # --------------------------------------------------------------- convert --
 
@@ -64,8 +69,11 @@ proc targets(input: string): seq[(string, ConvertOptions)] =
   if f.kind != skSegy:
     result.add ("d21.sgd", r21)
     result.add ("d30.sgd", r30)
-  if f.kind == skSegd: result.add ("f5.sgy", ConvertOptions(format: st5))
-  if f.len > 65535: result.setLen 0 # not a SEG-2 target; skip the real file's 2 GB writes
+  if f.kind == skSegd:
+    result.add ("f5.sgy", ConvertOptions(format: st5))
+  if f.len > 65535:
+    result.setLen 0
+    # not a SEG-2 target; skip the real file's 2 GB writes
 
 proc main*() =
   let tmp = scratchDir("parseseg_tprogress")
@@ -83,7 +91,8 @@ proc main*() =
     let x = src.readTraces(0 ..< src.len)
     var w = openSeismicWriter(big, like = src)
     for k in 0 ..< 5:
-      for i in 0 ..< src.len: w.writeTrace(src, i, x, i)
+      for i in 0 ..< src.len:
+        w.writeTrace(src, i, x, i)
     doAssert not w.close().isFatal
     src.close()
 
@@ -105,7 +114,8 @@ proc main*() =
 
   let real = exampleDir / "00000151_12900_11300.sgd" # git-ignored: may be missing
 
-  if fileExists(real): inputs.add real
+  if fileExists(real):
+    inputs.add real
 
   # ------------------------------------------------------------------ open --
 
@@ -115,8 +125,11 @@ proc main*() =
       let c = Calls()
       var f = openSeismic(p, keys = true, progress = c.hook)
       c.checkCalls(size, p)
-      if size > 3 * ProgressStep: doAssert c.done.len >= 3, p & ": " & $c.done
-      if p == big: doAssert c.done.len in 8..11, $c.done.len # 1000 traces, 8 MB: per MiB
+      if size > 3 * ProgressStep:
+        doAssert c.done.len >= 3, p & ": " & $c.done
+      if p == big:
+        doAssert c.done.len in 8 .. 11, $c.done.len
+        # 1000 traces, 8 MB: per MiB
       var plain = openSeismic(p, keys = true)
       doAssert plain.index.entries == f.index.entries and $plain.log == $f.log, p
       doAssert plain.index.codecs == f.index.codecs and plain.len == f.len, p
@@ -157,13 +170,15 @@ proc main*() =
         let name = p.extractFilename & "." & ext
         let plainOut = tmp / ("plain_" & name)
         let plain = convertFile(p, plainOut, o)
-        if plain.isFatal: continue # a pairing the converter refuses (e.g. > 65535 SEG-2 traces)
+        if plain.isFatal:
+          continue # a pairing the converter refuses (e.g. > 65535 SEG-2 traces)
         let c = Calls()
         let hooked = tmp / ("hooked_" & name)
         let log = convertFile(p, hooked, o, c.hook)
         doAssert not log.isFatal, name & ": " & $log
         c.checkCalls(size, name)
-        doAssert readFile(hooked) == readFile(plainOut), name & ": output differs with a hook"
+        doAssert readFile(hooked) == readFile(plainOut),
+          name & ": output differs with a hook"
         for at in [1, 2]:
           let x = Calls(cancelAt: at)
           let cancelled = tmp / ("cancel_" & name)
@@ -181,7 +196,8 @@ proc main*() =
     c.checkCalls(size, "convertSegdRevision")
     let x = Calls(cancelAt: 2)
     let log = convertSegdRevision(inova, tmp / "rev_c.sgd", o, x.hook)
-    doAssert log.isFatal and log.count(sevFatal) == 1 and not fileExists(tmp / "rev_c.sgd"), $log
+    doAssert log.isFatal and log.count(sevFatal) == 1 and
+      not fileExists(tmp / "rev_c.sgd"), $log
     # The stream converters report against the source's size.
     let src = openDiskSource(big)
     let sink = openDiskSink(tmp / "stream.sgy")
@@ -248,4 +264,5 @@ proc main*() =
 
   echo "tprogress: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

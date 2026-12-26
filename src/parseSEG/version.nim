@@ -17,7 +17,11 @@ proc nimbleVersion(): string {.compileTime.} =
   var root = here
   for _ in 1 .. 3: # version.nim, parseSEG/, src/
     let cut = root.rfind('/')
-    root = if cut >= 0: root[0 ..< cut] else: "."
+    root =
+      if cut >= 0:
+        root[0 ..< cut]
+      else:
+        "."
   let path = root & "/parseSEG.nimble"
   if fileExists(path):
     for line in staticRead(path).splitLines:

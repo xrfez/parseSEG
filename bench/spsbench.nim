@@ -17,7 +17,8 @@ import parseSEG
 const DefaultRecords = 200_000
 
 proc header(): string =
-  encodeSps(SpsHeader(code: "00", description: "SPS format version", data: "SPS 2.1;")) & "\n"
+  encodeSps(SpsHeader(code: "00", description: "SPS format version", data: "SPS 2.1;")) &
+    "\n"
 
 proc genPoints(path: string, kind: SpsPointKind, n: int) =
   var text = header()
@@ -68,20 +69,32 @@ proc parse(path, mode: string) =
   elif mode != "default":
     quit "mode: default or spec", QuitFailure
   let f = parseSps(readFile(path), path, opts)
-  echo path, ": ", f.points.len, " points, ", f.relations.len, " relations, ", f.log.len,
+  echo path,
+    ": ", f.points.len, " points, ", f.relations.len, " relations, ", f.log.len,
     " diagnostics"
 
 proc main() =
   let args = commandLineParams()
   if args.len >= 2 and args[0] == "gen":
-    let n = if args.len > 2: parseInt(args[2]) else: DefaultRecords
+    let n =
+      if args.len > 2:
+        parseInt(args[2])
+      else:
+        DefaultRecords
     createDir(args[1])
     genPoints(args[1] / "bench.r", pkReceiver, n)
     genPoints(args[1] / "bench.s", pkSource, n)
     genRelations(args[1] / "bench.x", n)
   elif args.len >= 2 and args[0] == "parse":
-    parse(args[1], if args.len > 2: args[2] else: "default")
+    parse(
+      args[1],
+      if args.len > 2:
+        args[2]
+      else:
+        "default",
+    )
   else:
     quit "spsbench gen DIR [records] | spsbench parse FILE [default|spec]", QuitFailure
 
-when isMainModule: main()
+when isMainModule:
+  main()

@@ -8,36 +8,39 @@ import std/[math, options]
 type
   TraceStatus* = enum
     ## What a trace holds (`TraceKeys.status`).
-    tsUnknown   ## The headers do not say (SEG-Y trace code 0, -1 or an optional code).
-    tsLive      ## Seismic data.
-    tsDead      ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2
-                ## and the codes of a vendor map's `(deadTraceEdit)`, SEG-2 `TRACE_TYPE DEAD`).
-    tsAuxiliary ## Not seismic data: SEG-Y time break, uphole, sweep, timing, water break,
-                ## gun signature, vibrator and velocity/depth pair codes; SEG-D channel types
-                ## other than seismic (and EM); SEG-2 `TEST_DATA` and `UPHOLE`.
+    tsUnknown ## The headers do not say (SEG-Y trace code 0, -1 or an optional code).
+    tsLive ## Seismic data.
+    tsDead
+      ## Dead or intentionally zeroed (SEG-Y codes 2 and 3, SEG-D trace edit 1 and 2
+      ## and the codes of a vendor map's `(deadTraceEdit)`, SEG-2 `TRACE_TYPE DEAD`).
+    tsAuxiliary
+      ## Not seismic data: SEG-Y time break, uphole, sweep, timing, water break,
+      ## gun signature, vibrator and velocity/depth pair codes; SEG-D channel types
+      ## other than seismic (and EM); SEG-2 `TEST_DATA` and `UPHOLE`.
 
   TraceCodeRev* = enum
     ## The SEG-Y revision a `TraceKeys.traceCode` is numbered in.
     tcrCaller ## The caller's code, in the numbering of the file it is written to.
-    tcrRev0   ## Read from a Rev 0 file (codes 1-8 defined).
-    tcrRev1   ## Read from a Rev 1 file (codes 1-22 defined).
-    tcrRev2   ## Read from a Rev 2 file (codes 1-41 defined).
+    tcrRev0 ## Read from a Rev 0 file (codes 1-8 defined).
+    tcrRev1 ## Read from a Rev 1 file (codes 1-22 defined).
+    tcrRev2 ## Read from a Rev 2 file (codes 1-41 defined).
 
   SensorClass* = enum
     ## Which SPS receiver point-code letter a trace matches (`sensorClass`).
-    scUnknown = "unknown"       ## Sensor not identified: matches no letter.
+    scUnknown = "unknown" ## Sensor not identified: matches no letter.
     scHydrophone = "hydrophone" ## Pressure / hydrophone: `H*`.
-    scGeophone = "geophone"     ## Geophone or particle motion: `G*`.
-    scOther = "other"           ## Another identified receiver: `R*`.
+    scGeophone = "geophone" ## Geophone or particle motion: `G*`.
+    scOther = "other" ## Another identified receiver: `R*`.
 
   TimeOrigin* = enum
     ## Where `TraceKeys.time` came from. `toNone` for keys a caller built
     ## (`initTraceKeys`) and when the headers did not give a time.
-    toNone           ## Unknown, or not recorded.
+    toNone ## Unknown, or not recorded.
     toFirstSample ## SEG-D Rev 3 Timestamp (0x42) plus first timing word and skew.
     toRecordTimeZero ## SEG-D Rev 3 GH#3 time zero (microseconds).
-    toHeaderSeconds  ## Header clock of whole seconds (SEG-D GH#1, SEG-Y without a fraction).
-    toHeaderSubsec   ## Header clock with a sub-second part (SEG-Y nanoseconds).
+    toHeaderSeconds
+      ## Header clock of whole seconds (SEG-D GH#1, SEG-Y without a fraction).
+    toHeaderSubsec ## Header clock with a sub-second part (SEG-Y nanoseconds).
 
   TraceKeys* = object
     ## Geometry of one trace (NaN / 0 where unknown), 184 bytes. SEG-Y values
@@ -46,27 +49,30 @@ type
     ## not to a later one; a Position in the trace extensions that follows no
     ## source description is the receiver's, even when the only source
     ## description is in the general header.
-    record*: float64     ## SEG-Y field record number; SEG-D file number.
-    ensemble*: float64   ## SEG-Y ensemble (CDP) number; NaN for SEG-D.
-    offset*: float64     ## SEG-Y source-receiver offset; NaN for SEG-D.
+    record*: float64 ## SEG-Y field record number; SEG-D file number.
+    ensemble*: float64 ## SEG-Y ensemble (CDP) number; NaN for SEG-D.
+    offset*: float64 ## SEG-Y source-receiver offset; NaN for SEG-D.
     srcLine*, srcPoint*: float64
       ## The source station. SEG-Y has a point only (the energy source point,
       ## or the scaled shotpoint when that is the same point with its
       ## fraction), unless the file's Layout stanza names `sht_line`,
       ## `sht_point`, `sht_index` (as a SEG-D file converted by this library
       ## does).
-    srcX*, srcY*: float64 ## Source position, scaled, in the file's (or survey's) coordinate units.
+    srcX*, srcY*: float64
+      ## Source position, scaled, in the file's (or survey's) coordinate units.
     rcvLine*, rcvPoint*: float64
       ## The receiver station; SEG-Y: only from a Layout stanza's `rec_line`,
       ## `rec_point`, `rec_index`.
     rcvX*, rcvY*: float64 ## Receiver position, as `srcX`, `srcY`.
-    srcZ*, rcvZ*: float64 ## Source and receiver elevation (SEG-Y scaled; SEG-D coordinate 3).
-    cmpX*, cmpY*: float64 ## Midpoint: SEG-Y CDP X/Y, else halfway between source and receiver.
-    srcIndex*: int16     ## SEG-D source point index.
-    rcvIndex*: int16     ## SEG-D receiver point index.
+    srcZ*, rcvZ*: float64
+      ## Source and receiver elevation (SEG-Y scaled; SEG-D coordinate 3).
+    cmpX*, cmpY*: float64
+      ## Midpoint: SEG-Y CDP X/Y, else halfway between source and receiver.
+    srcIndex*: int16 ## SEG-D source point index.
+    rcvIndex*: int16 ## SEG-D receiver point index.
     depthIndex*, reshootIndex*: uint8 ## SEG-D Rev 3 THE#1 bytes 10 and 8.
-    sensorType*: uint8   ## SEG-D THE#1 byte 21.
-    component*: uint8    ## Distinguishes the components of one station (see module doc).
+    sensorType*: uint8 ## SEG-D THE#1 byte 21.
+    component*: uint8 ## Distinguishes the components of one station (see module doc).
     traceCode*: int16
       ## SEG-Y trace identification code (the layout's `trctype`: bytes 29-30
       ## unless a Layout stanza moves it) as stored; 0 when unknown and for
@@ -117,10 +123,29 @@ type
 
 func initTraceKeys*(): TraceKeys =
   ## All values unknown.
-  TraceKeys(record: NaN, ensemble: NaN, offset: NaN, srcLine: NaN, srcPoint: NaN, srcX: NaN,
-    srcY: NaN, rcvLine: NaN, rcvPoint: NaN, rcvX: NaN, rcvY: NaN, srcZ: NaN, rcvZ: NaN,
-    cmpX: NaN, cmpY: NaN, channel: NaN, time: NaN, t0Ms: NaN, intervalUs: NaN, inline: NaN,
-    crossline: NaN)
+  TraceKeys(
+    record: NaN,
+    ensemble: NaN,
+    offset: NaN,
+    srcLine: NaN,
+    srcPoint: NaN,
+    srcX: NaN,
+    srcY: NaN,
+    rcvLine: NaN,
+    rcvPoint: NaN,
+    rcvX: NaN,
+    rcvY: NaN,
+    srcZ: NaN,
+    rcvZ: NaN,
+    cmpX: NaN,
+    cmpY: NaN,
+    channel: NaN,
+    time: NaN,
+    t0Ms: NaN,
+    intervalUs: NaN,
+    inline: NaN,
+    crossline: NaN,
+  )
 
 const
   OriginBits = 3
@@ -130,7 +155,8 @@ const
   ErrorShift = OriginBits + 25
   ErrorBias = 8
 
-static: doAssert sizeof(TraceKeys) == 184
+static:
+  doAssert sizeof(TraceKeys) == 184
 
 func timeOrigin*(k: TraceKeys): TimeOrigin {.inline.} =
   ## Where `time` came from. `toNone` for keys a caller built and when the
@@ -152,11 +178,13 @@ proc noteRecordedTime*(k: var TraceKeys, origin: TimeOrigin, utcUs: int64) =
   let base = float64(floorDiv(utcUs, WindowUs.int64)) * WindowSeconds
   let offset = (k.time - base) - float64(sub) * 1e-6
   let error = round(offset / clockStep(k.time))
-  k.timePack = uint32(origin.ord) or (uint32(sub) shl OriginBits) or
+  k.timePack =
+    uint32(origin.ord) or (uint32(sub) shl OriginBits) or
     (uint32(int(error + ErrorBias) and 15) shl ErrorShift)
 
 func recordedUs(k: TraceKeys): Option[int64] {.inline.} =
-  if k.timeOrigin == toNone or k.time.isNaN: return none(int64)
+  if k.timeOrigin == toNone or k.time.isNaN:
+    return none(int64)
   let sub = int64((k.timePack and ((1'u32 shl ErrorShift) - 1)) shr OriginBits)
   let fraction = float64(sub) * 1e-6
   # Recover the nearest window even if the float crossed its boundary.
@@ -171,7 +199,8 @@ func recordedUs(k: TraceKeys): Option[int64] {.inline.} =
     result = some(int64(round(k.time * 1e6)))
 
 func delayUs(k: TraceKeys): Option[int64] {.inline.} =
-  if k.t0Ms.isNaN: return none(int64)
+  if k.t0Ms.isNaN:
+    return none(int64)
   some(int64(round(k.t0Ms * 1000.0)))
 
 func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
@@ -188,10 +217,13 @@ func firstSampleUs*(k: TraceKeys): Option[int64] {.inline.} =
   ## A SEG-D Rev 3 Timestamp includes the first timing word and sample skew.
   ## Relative Timestamps have no UTC clock. Time-drift blocks are ignored.
   let rec = k.recordedUs
-  if rec.isNone: return none(int64)
-  if k.timeOrigin == toFirstSample: return rec
+  if rec.isNone:
+    return none(int64)
+  if k.timeOrigin == toFirstSample:
+    return rec
   let extra = k.delayUs
-  if extra.isNone: return none(int64)
+  if extra.isNone:
+    return none(int64)
   some(rec.get + extra.get)
 
 func sampleTimeUs*(k: TraceKeys, n: int64): Option[int64] =
@@ -199,7 +231,8 @@ func sampleTimeUs*(k: TraceKeys, n: int64): Option[int64] =
   ## `n` sample intervals, rounded to the nearest microsecond. None when the
   ## first-sample UTC time or the interval is unknown.
   let t0 = k.firstSampleUs
-  if t0.isNone or k.intervalUs.isNaN: return none(int64)
+  if t0.isNone or k.intervalUs.isNaN:
+    return none(int64)
   some(t0.get + int64(round(float64(n) * k.intervalUs)))
 
 func sampleAtUs*(k: TraceKeys, us: int64): float64 =
@@ -208,7 +241,8 @@ func sampleAtUs*(k: TraceKeys, us: int64): float64 =
   ## The inverse of `sampleTimeUs` when `n` times the interval is a whole
   ## number of microseconds.
   let t0 = k.firstSampleUs
-  if t0.isNone or k.intervalUs.isNaN or k.intervalUs == 0.0: return NaN
+  if t0.isNone or k.intervalUs.isNaN or k.intervalUs == 0.0:
+    return NaN
   float64(us - t0.get) / k.intervalUs
 
 func isSeismic*(k: TraceKeys): bool {.inline.} =
@@ -233,7 +267,11 @@ func classOfSegd(t: uint8): SensorClass {.inline.} =
 func classOfSegy(code: int, rev: TraceCodeRev): SensorClass {.inline.} =
   # Rev 2 bit 14 is the interpolated flag, not part of the identification.
   # Rev 0, Rev 1 and a caller-supplied code are used as stored.
-  let base = if rev == tcrRev2 and code >= 0: code and 0x3FFF else: code
+  let base =
+    if rev == tcrRev2 and code >= 0:
+      code and 0x3FFF
+    else:
+      code
   case base
   of 11: scHydrophone
   of 12 .. 17, 39 .. 41: scGeophone
@@ -260,8 +298,10 @@ func sensorClass*(k: TraceKeys): SensorClass =
   ## 39-41 rotational pitch, roll and yaw (geophone); 27-38 electric and
   ## magnetic field components (other). Anything else, including 0, -1 and
   ## 1 (seismic, sensor not named), is unknown.
-  if k.sensorType != 0: return classOfSegd(k.sensorType)
-  if k.traceCode != 0: return classOfSegy(int(k.traceCode), k.traceCodeRev)
+  if k.sensorType != 0:
+    return classOfSegd(k.sensorType)
+  if k.traceCode != 0:
+    return classOfSegy(int(k.traceCode), k.traceCodeRev)
   classOfSegy(int(k.component), tcrCaller)
 
 func deriveGeometry*(k: var TraceKeys, overwrite = false) =

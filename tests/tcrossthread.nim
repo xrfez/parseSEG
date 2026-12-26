@@ -17,13 +17,12 @@ import parseSEG
 
 import ./utils/testutils
 
-type
-  Job = object
-    path: string
-    file: ptr SeismicFile    # moved out of the job's thread
-    prefetch: bool           # also read through a prefetcher on the job's thread
-    keys: bool
-    roots: Atomic[int]       # ORC's possible cycle roots on the job's thread at its end
+type Job = object
+  path: string
+  file: ptr SeismicFile # moved out of the job's thread
+  prefetch: bool # also read through a prefetcher on the job's thread
+  keys: bool
+  roots: Atomic[int] # ORC's possible cycle roots on the job's thread at its end
 
 proc opener(j: ptr Job) {.thread.} =
   {.cast(gcsafe).}: # the record layer's methods are not known to be GC-safe
@@ -32,7 +31,8 @@ proc opener(j: ptr Job) {.thread.} =
       var p = newPrefetcher[float32](j.file[], 0 ..< j.file[].len, chunkTraces = 16)
       var c: PrefetchChunk[float32]
       var n = 0
-      while p.nextInto(c): n += c.count
+      while p.nextInto(c):
+        n += c.count
       doAssert n == j.file[].len
       p.close()
   let roots = GC_prepareOrc()
@@ -41,7 +41,8 @@ proc opener(j: ptr Job) {.thread.} =
   # anything was listed and unlisted on it: std/xmlparser's StringStream,
   # reading the Layout stanza of `survey.sgy`, does that. A collection with
   # an empty list frees it; without one LSan reports it when the process ends.
-  if roots == 0: GC_runOrc()
+  if roots == 0:
+    GC_runOrc()
 
 proc openOn(path: string, prefetch, keys: bool): (ptr SeismicFile, int) =
   ## Opens `path` on a thread of its own; the file, moved to the caller, and
@@ -63,7 +64,8 @@ proc main*() =
   block open_on_a_thread_close_on_another:
     for (prefetch, keys) in [(false, false), (true, false), (false, true), (true, true)]:
       let (slot, roots) = openOn(survey, prefetch, keys)
-      doAssert roots == 0, "the opening thread lists " & $roots & " possible cycle roots"
+      doAssert roots == 0,
+        "the opening thread lists " & $roots & " possible cycle roots"
       doAssert slot[].len == 200 and slot[].readTraces(0 ..< 4).shape == [4, 2001]
       slot[].close()
       release(slot)
@@ -73,13 +75,15 @@ proc main*() =
     # first, so the prefetcher's pin releases the map.
     let (slot, roots) = openOn(survey, false, false)
     doAssert roots == 0
-    var p = newPrefetcher[float32](slot[], 0 ..< slot[].len, chunkTraces = 32, workers = 2)
+    var p =
+      newPrefetcher[float32](slot[], 0 ..< slot[].len, chunkTraces = 32, workers = 2)
     var c: PrefetchChunk[float32]
     doAssert p.next(c) and c.count == 32
     slot[].close()
     release(slot)
     var n = c.count
-    while p.next(c): n += c.count
+    while p.next(c):
+      n += c.count
     doAssert n == 200
     p.close()
 
@@ -100,6 +104,7 @@ proc main*() =
       sink: DiskSink
       tapeOut: TapeImageSink
       roots: Atomic[int]
+
     let dir = getTempDir() / "parseseg_tcrossthread"
     createDir(dir)
     copyFile(survey, dir / "survey.sgy") # `demoDir` is a global: not for the thread
@@ -124,18 +129,24 @@ proc main*() =
         proc touch(x: RecordSource): int {.noinline.} =
           var held = @[x] # a counted copy of the ref (a plain `let` is a borrow)
           held[0].name.len
+
         proc touch(x: RecordSink): int {.noinline.} =
           var held = @[x]
           held[0].name.len
+
         proc touch(x: ImageTape): int {.noinline.} =
           var held = @[x]
           held[0].name.len
+
         var n = 0
         for _ in 1 .. 3:
-          n += touch(m.disk) + touch(m.mem) + touch(m.tapeIn) + touch(m.sink) + touch(m.tapeOut)
+          n +=
+            touch(m.disk) + touch(m.mem) + touch(m.tapeIn) + touch(m.sink) +
+            touch(m.tapeOut)
           n += touch(m.image)
         doAssert n > 0
       m.roots.store(GC_prepareOrc())
+
     let m = createShared(Made)
     var th: Thread[ptr Made]
     createThread(th, make, m)
@@ -159,6 +170,7 @@ proc main*() =
           doAssert false
         except IOError, OSError:
           discard
+
     failedOpens(10) # warm up
     GC_fullCollect()
     let before = getOccupiedMem()
@@ -169,4 +181,5 @@ proc main*() =
 
   echo "tcrossthread: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

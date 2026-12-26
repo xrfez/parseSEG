@@ -16,17 +16,17 @@ import ./linespans
 type
   TextLayout* = enum
     ## How the records of a survey file are stored.
-    tlLines = "lines"        ## Terminated by LF, CR LF or a lone CR.
-    tlFixed80 = "fixed80"    ## Fixed 80-byte ASCII records, no terminators.
-    tlEbcdic80 = "ebcdic80"  ## Fixed 80-byte EBCDIC records (tape copies).
+    tlLines = "lines" ## Terminated by LF, CR LF or a lone CR.
+    tlFixed80 = "fixed80" ## Fixed 80-byte ASCII records, no terminators.
+    tlEbcdic80 = "ebcdic80" ## Fixed 80-byte EBCDIC records (tape copies).
 
   TextRecord* = object
     ## One record as read: its text (without the terminator, EBCDIC already
     ## translated) and where it starts.
     text*: string
     offset*: int64 ## Byte offset of the record in the stream.
-    index*: int    ## 0-based record (line) number; the pieces of a cut line share it.
-    crlf*: bool    ## The line ended in CR LF (`tlLines`).
+    index*: int ## 0-based record (line) number; the pieces of a cut line share it.
+    crlf*: bool ## The line ended in CR LF (`tlLines`).
     terminated*: bool ## A line terminator followed (always true for fixed records).
     cut*: bool
       ## The line was longer than `MaxLineBytes` and was cut there; the rest
@@ -35,7 +35,8 @@ type
 
 const
   CardWidth* = 80 ## Columns of a card image.
-  MaxLineBytes* = 65536 ## Longer "lines" are cut (a binary file, or fixed records with a stray LF).
+  MaxLineBytes* = 65536
+    ## Longer "lines" are cut (a binary file, or fixed records with a stray LF).
 
 proc detectLayout*(head: openArray[char]): TextLayout =
   ## Guesses the storage from the first bytes of a file: any CR or LF means
@@ -45,11 +46,16 @@ proc detectLayout*(head: openArray[char]): TextLayout =
   var ebcdicBlanks, asciiBlanks, high = 0
   for c in head:
     case c
-    of '\n', '\r': return tlLines
-    of '\x40': inc ebcdicBlanks
-    of ' ': inc asciiBlanks
-    elif ord(c) >= 0x81: inc high
-    else: discard
+    of '\n', '\r':
+      return tlLines
+    of '\x40':
+      inc ebcdicBlanks
+    of ' ':
+      inc asciiBlanks
+    elif ord(c) >= 0x81:
+      inc high
+    else:
+      discard
   if ebcdicBlanks > asciiBlanks and ebcdicBlanks + high > head.len div 4:
     result = tlEbcdic80
 
@@ -64,7 +70,8 @@ iterator textRecords*(s: Stream, layout: TextLayout): TextRecord =
     var buf: string
     for span in lineSpans(s, buf, MaxLineBytes):
       rec.text.setLen(span.hi - span.lo + 1)
-      if rec.text.len > 0: copyMem(addr rec.text[0], addr buf[span.lo], rec.text.len)
+      if rec.text.len > 0:
+        copyMem(addr rec.text[0], addr buf[span.lo], rec.text.len)
       rec.offset = span.offset
       rec.index = span.index
       rec.crlf = span.crlf
@@ -76,9 +83,11 @@ iterator textRecords*(s: Stream, layout: TextLayout): TextRecord =
     while true:
       let offset = int64(s.getPosition)
       let n = s.readData(buf[0].addr, CardWidth)
-      if n <= 0: break
-      var text = buf[0..<n]
-      if layout == tlEbcdic80: text = decodeEbcdic(text.toOpenArrayByte(0, n - 1))
+      if n <= 0:
+        break
+      var text = buf[0 ..< n]
+      if layout == tlEbcdic80:
+        text = decodeEbcdic(text.toOpenArrayByte(0, n - 1))
       rec.text = text
       rec.offset = offset
       rec.terminated = true
@@ -98,8 +107,6 @@ proc openLayout*(s: Stream): TextLayout =
 const MissingInt* = low(int64)
   ## An `Iw` integer field that was blank (e.g. `SpsRelation.fieldRecord`).
 
-type
-  SurveyText* = object
-    ## A survey file written to a string (`spsText`, `p1Text`).
-    text*: string ## The records, as the file would hold them.
-    log*: DiagLog ## The writer's diagnostics.
+type SurveyText* = object ## A survey file written to a string (`spsText`, `p1Text`).
+  text*: string ## The records, as the file would hold them.
+  log*: DiagLog ## The writer's diagnostics.

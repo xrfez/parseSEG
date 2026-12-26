@@ -35,8 +35,11 @@ import std/[assertions, os, osproc, sequtils, streams, strutils, times]
 
 import parseSEG
 
-from parseSEG/model/traceindex import unsafeMemory, unsafeCache, stopCause, stopSeen
-  # the map's address, an unmapped file's cache, the stop's cause
+from parseSEG/model/traceindex import
+  unsafeMemory,
+  unsafeCache,
+  stopCause,
+  stopSeen # the map's address, an unmapped file's cache, the stop's cause
 from parseSEG/private/mapguard import StopCause
 from parseSEG/model/edit import writeBytes, batching
 import parseSEG/private/readcache
@@ -52,13 +55,17 @@ else:
 # `setrlimit` then got resource 0 and the child was killed instead of faulting.
 var rlimitCore {.importc: "RLIMIT_CORE", header: "<sys/resource.h>".}: cint
 when defined(linux):
-  var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo",
-    header: "<sys/syscall.h>".}: clong
+  var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo", header: "<sys/syscall.h>".}:
+    clong
   # gettid() is declared only under _GNU_SOURCE; SYS_gettid is not.
   var sysGettid {.importc: "SYS_gettid", header: "<sys/syscall.h>".}: clong
   proc syscall(n: clong): clong {.importc, header: "<unistd.h>", varargs.}
 
-var tmp: typeof(scratchDir(if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort"))
+var tmp: typeof(
+  scratchDir(
+    if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort"
+  )
+)
 
 var copies: typeof(0)
 
@@ -78,16 +85,19 @@ proc sampleEnd(f: SeismicFile, i: int): int64 =
 proc pastCut(f: SeismicFile, size: int64): seq[int] =
   ## The traces whose samples reach past a cut at `size`.
   for i in 0 ..< f.len:
-    if f.sampleEnd(i) > size: result.add i
+    if f.sampleEnd(i) > size:
+      result.add i
 
 proc zeroRow(t: Tensor[float32], r: int): bool =
   for c in 0 ..< t.shape[1]:
-    if t[r, c] != 0: return false
+    if t[r, c] != 0:
+      return false
   true
 
 proc sameRow(a: Tensor[float32], ra: int, b: Tensor[float32], rb: int): bool =
   for c in 0 ..< a.shape[1]:
-    if a[ra, c] != b[rb, c]: return false
+    if a[ra, c] != b[rb, c]:
+      return false
   true
 
 const guarded = not defined(parseSegNoMapGuard)
@@ -96,8 +106,9 @@ const guarded = not defined(parseSegNoMapGuard)
   ## in children here (`without_the_guard_a_read_past_a_cut_ends_the_program`),
   ## and the calls made once `cutShort` found the cut must not fault.
 
-proc c_sigaction(sig: cint, act, old: ptr Sigaction): cint {.
-  importc: "sigaction", header: "<signal.h>".}
+proc c_sigaction(
+  sig: cint, act, old: ptr Sigaction
+): cint {.importc: "sigaction", header: "<signal.h>".}
 
 proc busAction(): pointer =
   ## The `SIGBUS` handler installed now.
@@ -113,7 +124,8 @@ when defined(linux):
   # cut after the Nth successful `pwrite`, and reads that fail over a range (armed
   # at once, or after the Nth successful `pwrite`). Off unless armed.
   {.passL: "-ldl".}
-  {.emit: """/*INCLUDESECTION*/
+  {.
+    emit: """/*INCLUDESECTION*/
   #include <dlfcn.h>
   #include <errno.h>
   #include <pthread.h>
@@ -121,8 +133,10 @@ when defined(linux):
   #include <sys/stat.h>
   #include <sys/types.h>
   #include <unistd.h>
-  """.}
-  {.emit: """
+  """
+  .}
+  {.
+    emit: """
   void parsesegOnSync(void);
   static int (*parsesegRealFstat)(int, struct stat *) = 0;
   static int (*parsesegRealFsync)(int) = 0;
@@ -234,9 +248,12 @@ when defined(linux):
   static void parsesegFailReads(long long from, long long to) {
     parsesegFailReadsFrom = from; parsesegFailReadsTo = to;
   }
-  """.}
-  proc blindC(dev: Dev, ino: Ino, size: Off, handlerSees, byPath: cint) {.
-    importc: "parsesegBlind", nodecl.}
+  """
+  .}
+  proc blindC(
+    dev: Dev, ino: Ino, size: Off, handlerSees, byPath: cint
+  ) {.importc: "parsesegBlind", nodecl.}
+
   proc armSyncC(dev: Dev, ino: Ino) {.importc: "parsesegArmSync", nodecl.}
   proc failWritesC(a, b: int64) {.importc: "parsesegFailWrites", nodecl.}
   proc armCutC(after, size: int64) {.importc: "parsesegArmCut", nodecl.}
@@ -264,7 +281,8 @@ when defined(linux):
 
   proc onSync() {.exportc: "parsesegOnSync", cdecl.} =
     cut(cutAtSync.path, cutAtSync.size)
-    if cutAtSync.cache != nil: cutAtSync.cache.dropUnpinned()
+    if cutAtSync.cache != nil:
+      cutAtSync.cache.dropUnpinned()
 
   proc blindSize(path: string, handlerSees: bool, byPath = false) =
     ## From now on a size check of `path` reports its size now; with
@@ -274,7 +292,8 @@ when defined(linux):
     doAssert stat(path.cstring, st) == 0
     blindC(st.st_dev, st.st_ino, st.st_size, cint(ord(handlerSees)), cint(ord(byPath)))
 
-  proc unblind() = blindC(Dev(0), Ino(0), Off(0), 0, 0)
+  proc unblind() =
+    blindC(Dev(0), Ino(0), Off(0), 0, 0)
 
   proc armSync(journal, path: string, size: int64, cache: ptr ReadCache) =
     ## The next sync of `journal` first cuts `path` to `size`.
@@ -286,17 +305,32 @@ when defined(linux):
   proc manyTraces(path: string, traces: int, fixedLength = false) =
     ## A SEG-Y file of `traces` short traces (10 float samples each);
     ## `fixedLength`: its binary header says so (the interval is the binary's).
-    var f = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig, format: some(sfFloat32),
-      revision: SegyRevision(major: 1), extended: initExtendedTextHeader(),
-      trailer: initExtendedTextHeader())
-    f.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: 10,
-      sampleInterval: 1000, measurementSystem: 1, fixedLengthTraces: int16(ord(fixedLength)))
+    var f = SegyFile(
+      text: initTextHeader(teEbcdic),
+      byteOrder: boBig,
+      format: some(sfFloat32),
+      revision: SegyRevision(major: 1),
+      extended: initExtendedTextHeader(),
+      trailer: initExtendedTextHeader(),
+    )
+    f.binary = SegyBinaryHeader(
+      formatCode: 5,
+      segyMajor: 1,
+      samplesPerTrace: 10,
+      sampleInterval: 1000,
+      measurementSystem: 1,
+      fixedLengthTraces: int16(ord(fixedLength)),
+    )
     let sink = openDiskSink(path)
     var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
     for i in 0 ..< traces:
       var t = SegyTrace(numSamples: 10, sampleInterval: 1000, samples: newSeq[byte](40))
-      t.header = SegyTraceHeader(fieldRecord: 10, traceNumberInField: int32(i + 1),
-        numSamples: 10, sampleInterval: 1000)
+      t.header = SegyTraceHeader(
+        fieldRecord: 10,
+        traceNumberInField: int32(i + 1),
+        numSamples: 10,
+        sampleInterval: 1000,
+      )
       w.writeTrace(t)
     w.close()
     sink.close()
@@ -334,13 +368,19 @@ when defined(linux):
     let shrink = $scShrink
     let failed = $scReadFailed
     var cell = 0
-    for (access, cause) in [(faMapped, failed), (faMapped, shrink), (faUnmapped, shrink)]:
-      for door in ["endBatch", "close", "release", "setFileField", "rollback", "autoflush",
-          "geometry", "unbatched"]:
+    for (access, cause) in [
+      (faMapped, failed), (faMapped, shrink), (faUnmapped, shrink)
+    ]:
+      for door in [
+        "endBatch", "close", "release", "setFileField", "rollback", "autoflush",
+        "geometry", "unbatched",
+      ]:
         for later in [false, true]:
           if not (later and door == "unbatched"):
             inc cell
-            let what = $access & ", " & cause & ", " & door & (if later: ", later" else: ", first")
+            let what =
+              $access & ", " & cause & ", " & door &
+              (if later: ", later" else: ", first")
             let p = tmp / ("stopwrites_" & $cell & ".sgy")
             copyFile(model, p)
             var f = openSeismic(p, keys = true, opts = OpenOptions(access: access))
@@ -348,20 +388,37 @@ when defined(linux):
             var ed = openEditor(move f)
             let journal = ed.journalPath
             let revision = ed.file.keysRevision
-            let lows = if door == "autoflush": toSeq(0 ..< low) elif later: @[0] else: @[]
-            let order = if later: lows & @[high] else: @[high] & lows
+            let lows =
+              if door == "autoflush":
+                toSeq(0 ..< low)
+              elif later:
+                @[0]
+              else:
+                @[]
+            let order =
+              if later:
+                lows & @[high]
+              else:
+                @[high] & lows
             var n = order.len
             case door
             of "geometry":
               for t in order:
                 ix.keys[t].rcvX = float64(1_000_000 + t)
                 ix.keys[t].rcvY = 2_000_000
-            of "unbatched": discard
+            of "unbatched":
+              discard
             else:
               ed.beginBatch()
-              let made = if door == "autoflush": order[0 ..^ 2] else: order
-              for t in made: doAssert ed.setTraceField(t, "trace.sourceX", 424242 + t), what
-              if door == "setFileField": inc n
+              let made =
+                if door == "autoflush":
+                  order[0 ..^ 2]
+                else:
+                  order
+              for t in made:
+                doAssert ed.setTraceField(t, "trace.sourceX", 424242 + t), what
+              if door == "setFileField":
+                inc n
             let k = n - (if later: lows.len else: 0) # edits that did not reach the file
             if access == faUnmapped:
               # No read-ahead past a write's hold: a stream of writes reads
@@ -372,54 +429,72 @@ when defined(linux):
             armSync(journal, p, cutSize, ed.file.unsafeCache)
             var closeMsg = ""
             case door
-            of "endBatch": doAssert not ed.endBatch(), what
+            of "endBatch":
+              doAssert not ed.endBatch(), what
             of "close", "release":
               try:
-                if door == "close": ed.close() else: discard release(move ed)
+                if door == "close":
+                  ed.close()
+                else:
+                  discard release(move ed)
                 doAssert false, what & ": no IOError"
               except IOError as e:
                 closeMsg = e.msg
-            of "setFileField": doAssert not ed.setFileField("binary.jobId", 77), what
-            of "rollback": doAssert ed.rollbackJournal().isFatal, what
+            of "setFileField":
+              doAssert not ed.setFileField("binary.jobId", 77), what
+            of "rollback":
+              doAssert ed.rollbackJournal().isFatal, what
             of "autoflush":
-              doAssert not ed.setTraceField(order[^1], "trace.sourceX", 424242 + order[^1]), what
+              doAssert not ed.setTraceField(
+                order[^1], "trace.sourceX", 424242 + order[^1]
+              ), what
             of "geometry":
               # Only the trace below the cut is counted, with its own fields.
               let c = ed.writeGeometry(ix)
               let landed = if later: 1 else: 0
-              doAssert c.traces == landed and c.receiverXy == landed and c.sourceXy == 0, what &
-                ": " & $c
-            of "unbatched": doAssert not ed.setTraceField(high, "trace.sourceX", 4242), what
-            else: doAssert false
+              doAssert c.traces == landed and c.receiverXy == landed and c.sourceXy == 0,
+                what & ": " & $c
+            of "unbatched":
+              doAssert not ed.setTraceField(high, "trace.sourceX", 4242), what
+            else:
+              doAssert false
             unblind()
             doAssert cutAtSync.path.len > 0 and getFileSize(p) == cutSize,
               what & ": never cut, or grown back after the stop: " & $getFileSize(p)
             cutAtSync = ("", 0'i64, nil)
             let now = readFile(p)
-            if later: doAssert now != original[0 ..< cutSize], what & ": nothing landed"
-            else: doAssert now == original[0 ..< cutSize], what & ": written after the stop"
+            if later:
+              doAssert now != original[0 ..< cutSize], what & ": nothing landed"
+            else:
+              doAssert now == original[0 ..< cutSize], what & ": written after the stop"
             var jlog: DiagLog
             doAssert readJournal(journal, jlog).len == n and jlog.len == 0, what
             let words = $k & " of " & $n & " edits did not reach the file: " & cause
             if door != "release":
               doAssert ed.edits == n, what & ": edits " & $ed.edits
               if door notin ["close"]:
-                doAssert ed.file.keysRevision == revision, what & ": refreshed after the stop"
+                doAssert ed.file.keysRevision == revision,
+                  what & ": refreshed after the stop"
                 # The batch left open ends with no second line: the stop is said.
-                if ed.batching: doAssert not ed.endBatch(), what
+                if ed.batching:
+                  doAssert not ed.endBatch(), what
                 # writeGeometry adds its own: the traces it did not write.
                 if door == "geometry":
-                  doAssert ed.log.len == 2 and ed.log.has("1 traces' geometry was not written",
-                    sevFatal), what & ": " & $ed.log
-                else: doAssert ed.log.len == 1, what & ": " & $ed.log
-                doAssert not ed.setTraceField(1, "trace.sourceX", 5), what & ": edit after the stop"
+                  doAssert ed.log.len == 2 and
+                    ed.log.has("1 traces' geometry was not written", sevFatal),
+                    what & ": " & $ed.log
+                else:
+                  doAssert ed.log.len == 1, what & ": " & $ed.log
+                doAssert not ed.setTraceField(1, "trace.sourceX", 5),
+                  what & ": edit after the stop"
               var lines = 0
               for d in ed.log:
                 doAssert "discarded" notin d.msg, what & ": " & $ed.log
                 if "did not reach the file" in d.msg:
                   inc lines
                   doAssert words & " (the journal has them)" in d.msg and
-                    d.code == (if cause == shrink: dcTruncated else: dcIo), what & ": " & $ed.log
+                    d.code == (if cause == shrink: dcTruncated else: dcIo),
+                    what & ": " & $ed.log
               doAssert lines == 1, what & ": " & $ed.log
               if door != "close":
                 try:
@@ -427,8 +502,8 @@ when defined(linux):
                   doAssert false, what & ": close ignored the stop"
                 except IOError as e:
                   closeMsg = e.msg
-            doAssert words in closeMsg and journal in closeMsg and "discarded" notin closeMsg,
-              what & ": " & closeMsg
+            doAssert words in closeMsg and journal in closeMsg and
+              "discarded" notin closeMsg, what & ": " & closeMsg
 
   proc aStopAtTheSyncDropsTheEditWhole() =
     ## A cut that the size check right after the journal sync sees (before
@@ -451,16 +526,22 @@ when defined(linux):
           ed.beginBatch()
           doAssert ed.setTraceField(0, "trace.sourceX", 5), what
         armSync(ed.journalPath, p, size, nil)
-        if batched: doAssert not ed.endBatch(), what
-        else: doAssert not ed.setTraceField(0, "trace.sourceX", 5), what
-        doAssert cutAtSync.path.len > 0 and getFileSize(p) == size, what & ": never synced"
+        if batched:
+          doAssert not ed.endBatch(), what
+        else:
+          doAssert not ed.setTraceField(0, "trace.sourceX", 5), what
+        doAssert cutAtSync.path.len > 0 and getFileSize(p) == size,
+          what & ": never synced"
         cutAtSync = ("", 0'i64, nil)
         doAssert ed.edits == 0, what & ": " & $ed.edits
-        doAssert readFile(ed.journalPath) == journal, what & ": the journal kept the edit"
+        doAssert readFile(ed.journalPath) == journal,
+          what & ": the journal kept the edit"
         doAssert readFile(p) == original[0 ..< size], what
         doAssert ed.log.len == 1 and ed.log[0].code == dcTruncated and
-          ("Pending edits were discarded (1)" in ed.log[0].msg) == batched, what & ": " & $ed.log
-        doAssertRaises(IOError): ed.close()
+          ("Pending edits were discarded (1)" in ed.log[0].msg) == batched,
+          what & ": " & $ed.log
+        doAssertRaises(IOError):
+          ed.close()
 
   proc aReadThatMeetsTheStopIsNoEdit(pageSize: int64) =
     ## A batched edit whose read of the header (or the bytes) meets a cut no
@@ -479,16 +560,22 @@ when defined(linux):
       doAssert ed.setTraceField(0, "trace.sourceX", 5)
       blindSize(p, handlerSees = false)
       cut(p, pageSize * 4)
-      let ok = if raw:
-          ed.writeBytes(entry.offset, bytes, "raw trace", Location(file: p, trace: last))
-        else: ed.setTraceField(last, "trace.sourceX", 123456789)
+      let ok =
+        if raw:
+          ed.writeBytes(
+            entry.offset, bytes, "raw trace", Location(file: p, trace: last)
+          )
+        else:
+          ed.setTraceField(last, "trace.sourceX", 123456789)
       doAssert not ok and ed.file.readFailed, $raw & ": an edit made from a zero page"
       doAssert not ed.endBatch()
       unblind()
       doAssert ed.edits == 0 and readFile(ed.journalPath) == journal, $raw
       doAssert ed.log.len == 1 and ed.log[0].code == dcIo and
-        "a read failed. Pending edits were discarded (1)" in ed.log[0].msg, $raw & ": " & $ed.log
-      doAssertRaises(IOError): ed.close()
+        "a read failed. Pending edits were discarded (1)" in ed.log[0].msg,
+        $raw & ": " & $ed.log
+      doAssertRaises(IOError):
+        ed.close()
 
   proc aKeyRefreshThatMeetsTheStop() =
     ## A keyed binary edit lands, then its refresh of every trace's keys
@@ -509,12 +596,19 @@ when defined(linux):
       cut(p, 65536) # past the binary header, before the last trace
       doAssert ed.setFileField("binary.sampleInterval", 4000), $ed.log
       unblind()
-      let cause = if handlerSees: $scShrink else: $scReadFailed
-      doAssert ed.file.index.keys[last].record == record, "keys stored from the zero page"
-      doAssert ed.file.index.segyIntervalUs == interval, "interval stored after the stop"
+      let cause =
+        if handlerSees:
+          $scShrink
+        else:
+          $scReadFailed
+      doAssert ed.file.index.keys[last].record == record,
+        "keys stored from the zero page"
+      doAssert ed.file.index.segyIntervalUs == interval,
+        "interval stored after the stop"
       doAssert ed.log.len == 1 and "were not refreshed" in ed.log[0].msg and
         cause in ed.log[0].msg, $ed.log
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   proc aReplayThatMeetsTheStop() =
     ## A rollback whose last read meets a cut no size check saw ends there:
@@ -537,7 +631,8 @@ when defined(linux):
     doAssert r.isFatal and "a read failed during the replay" in $r, $r
     doAssert "neither the original" notin $r, $r
     doAssert ed.file.keysRevision == revision, "refreshed after the stop"
-    doAssertRaises(IOError): ed.close()
+    doAssertRaises(IOError):
+      ed.close()
 
   proc aReloadAfterUndoMeetsTheStop(pageSize: int64) =
     ## Multi-record SEG-D: undo or redo of an edit below a cut the size check
@@ -564,15 +659,26 @@ when defined(linux):
       doAssert ed.file.index.segdRecords[0].offset + 32 <= cutAt and rec1 >= cutAt
       blindSize(p, handlerSees = false)
       cut(p, cutAt)
-      let r = if undo: ed.rollbackJournal() else: ed.applyJournal()
+      let r =
+        if undo:
+          ed.rollbackJournal()
+        else:
+          ed.applyJournal()
       unblind()
-      let want = if undo: hour else: (hour + 1) mod 24
+      let want =
+        if undo:
+          hour
+        else:
+          (hour + 1) mod 24
       doAssert ed.file.index.segdRecords[0].gh1.hour == want, $undo
-      doAssert ed.file.index.segdRecords[1].gh1.formatCode == 8058, $undo & ": zero page"
+      doAssert ed.file.index.segdRecords[1].gh1.formatCode == 8058,
+        $undo & ": zero page"
       doAssert ed.file.index.segdRecords[1].sourceHeaders[0].sourcePointNumber ==
-        later.sourceHeaders[0].sourcePointNumber, $undo & ": source header from the zero page"
+        later.sourceHeaders[0].sourcePointNumber,
+        $undo & ": source header from the zero page"
       doAssert r.isFatal and "a read failed" in $r, $undo & ": " & $r
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   proc aRefreshThatMeetsTheStop(pageSize: int64) =
     ## A record edit whose write stays on a valid page, then whose read-back
@@ -592,7 +698,8 @@ when defined(linux):
         break
     doAssert copies > 0, "no GH#1 straddles a page with the hour before it"
     var data = newStringOfCap(copies * one.len)
-    for i in 0 ..< copies: data.add one
+    for i in 0 ..< copies:
+      data.add one
     let p = tmp / "refresh_straddle.sgd"
     writeFile(p, data)
     var ed = openEditor(openSeismic(p, keys = true))
@@ -610,11 +717,14 @@ when defined(linux):
     cutAtSync = ("", 0'i64, nil)
     doAssert ed.file.readFailed, "the read-back did not fault"
     doAssert ed.file.index.segdRecords[k].gh1.manufacturerCode == 20, "zero page"
-    doAssertRaises(IOError): ed.close()
+    doAssertRaises(IOError):
+      ed.close()
 
   proc closeStopped(ed: var HeaderEditor) =
-    try: ed.close()
-    except IOError: discard # the stop: close says so too
+    try:
+      ed.close()
+    except IOError:
+      discard # the stop: close says so too
 
   proc aFailedReadBackIsTheStop() =
     ## Unmapped, a read that fails after a write landed (the header re-read
@@ -718,10 +828,12 @@ when defined(linux):
         break
     doAssert copies > 0, "no record has its GH#1 and its source header on two pages"
     var data = newStringOfCap(copies * one.len)
-    for i in 0 ..< copies: data.add one
+    for i in 0 ..< copies:
+      data.add one
     let p = tmp / "reload_source.sgd"
     writeFile(p, data)
-    var ed = openEditor(openSeismic(p, keys = true, opts = OpenOptions(access: faMapped)))
+    var ed =
+      openEditor(openSeismic(p, keys = true, opts = OpenOptions(access: faMapped)))
     let k = copies - 1
     let rec = ed.file.index.segdRecords[k]
     let cutAt = (rec.offset + 2 * SegdBlockSize) and not (pageSize - 1)
@@ -737,7 +849,8 @@ when defined(linux):
     doAssert r.isFatal, $r
     doAssert ed.file.index.segdRecords[k].sourceHeaders[0].sourcePointNumber == point,
       "source header from the zero page"
-    doAssertRaises(IOError): ed.close()
+    doAssertRaises(IOError):
+      ed.close()
 
   proc aPlainWriteErrorMissesOnlyItsSpan() =
     ## Unmapped, a `pwrite` that fails with the file whole is no stop: only
@@ -800,20 +913,27 @@ when defined(linux):
         failWritesFrom(-1)
         doAssert c.sourceXy == 0 and c.sourceZ == 0, what & ": " & $c
         if sole:
-          doAssert c.traces == 0 and c.receiverXy == 0 and c.receiverZ == 0, what & ": " & $c
+          doAssert c.traces == 0 and c.receiverXy == 0 and c.receiverZ == 0,
+            what & ": " & $c
         else:
-          doAssert c.traces == 2 and c.receiverXy == 1 and c.receiverZ == 1, what & ": " & $c
-        doAssert ed.log.has("1 traces' geometry was not written", sevFatal), what & ": " & $ed.log
+          doAssert c.traces == 2 and c.receiverXy == 1 and c.receiverZ == 1,
+            what & ": " & $c
+        doAssert ed.log.has("1 traces' geometry was not written", sevFatal),
+          what & ": " & $ed.log
         doAssert ed.batching == nested, what
-        if nested: doAssert ed.endBatch(), what & ": " & $ed.log
-        doAssertRaises(IOError): ed.close()
+        if nested:
+          doAssert ed.endBatch(), what & ": " & $ed.log
+        doAssertRaises(IOError):
+          ed.close()
         var o = openSeismic(p, keys = true)
         doAssert o.traceKeys(1).srcX != 3_000_000, what & ": the failed write landed"
         if nested:
-          doAssert o.traceField(3, "trace.fieldRecord").intVal == 77, what & ": caller edit"
+          doAssert o.traceField(3, "trace.fieldRecord").intVal == 77,
+            what & ": caller edit"
         if not sole:
           doAssert o.traceKeys(0).rcvX == 1_000_000 and o.traceKeys(2).rcvZ == 55, what
-        else: doAssert nested or readFile(p) == original, what
+        else:
+          doAssert nested or readFile(p) == original, what
         o.close()
 
   proc geometryAfterAStopReadsTheSpansBack() =
@@ -846,9 +966,11 @@ when defined(linux):
       c = ed.writeGeometry(ix)
     finally:
       resetIoHooks()
-    doAssert c.sourceXy == 1 and c.receiverXy == 0 and c.receiverZ == 0 and c.traces == 1, $c
+    doAssert c.sourceXy == 1 and c.receiverXy == 0 and c.receiverZ == 0 and c.traces == 1,
+      $c
     doAssert ed.log.has("2 traces' geometry was not written", sevFatal), $ed.log
-    doAssertRaises(IOError): ed.close()
+    doAssertRaises(IOError):
+      ed.close()
     doAssert getFileSize(p) == cutAt, "the file was grown back past the stop"
     var o = openSeismic(p, keys = true)
     doAssert o.len == 2, "the cut trace is still in the file"
@@ -874,8 +996,10 @@ when defined(linux):
     var ix = f.index
     proc traceFrom(at: int64): int =
       for t in 0 ..< f.len:
-        if f.traceEntry(t).offset >= at: return t
+        if f.traceEntry(t).offset >= at:
+          return t
       -1
+
     let t0 = 0
     let t1 = traceFrom(span)
     let t2 = traceFrom(2 * span)
@@ -896,11 +1020,16 @@ when defined(linux):
       c = ed.writeGeometry(ix)
     finally:
       resetIoHooks()
-    doAssert c.traces == 0 and c.receiverXy == 0 and c.sourceXy == 0 and c.receiverZ == 0, $c
+    doAssert c.traces == 0 and c.receiverXy == 0 and c.sourceXy == 0 and c.receiverZ == 0,
+      $c
     doAssert ed.log.has("3 traces' geometry was not written", sevFatal), $ed.log
-    doAssert ed.log.has("3 traces' geometry was not written or not confirmed (2 may be " &
-      "in the file: reading them back failed)", sevFatal), $ed.log
-    doAssertRaises(IOError): ed.close()
+    doAssert ed.log.has(
+      "3 traces' geometry was not written or not confirmed (2 may be " &
+        "in the file: reading them back failed)",
+      sevFatal,
+    ), $ed.log
+    doAssertRaises(IOError):
+      ed.close()
     doAssert getFileSize(p) == cutAt, "the file was grown back past the stop"
     var o = openSeismic(p, keys = true)
     doAssert o.traceKeys(t1).srcX == 3_000_000, "the later write did not land"
@@ -936,7 +1065,8 @@ when defined(linux):
       doAssert cutAtSync.path.len > 0 and getFileSize(p) == cutAt,
         what & ": never cut, or grown back: " & $getFileSize(p)
       cutAtSync = ("", 0'i64, nil)
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   proc aFaultOnTheBinaryUpdate() =
     ## `copyWithGeometry` of a SEG-Y file without traces, in metres, joined
@@ -953,15 +1083,21 @@ when defined(linux):
     var g = initSurveyGeometry()
     g.gridUnit = GridUnit(name: "feet", metres: 0.3048006096)
     var cuts = 0
-    let r = copyWithGeometry(src, dst, g, progress = proc (done, total: int64): bool =
-      if done == total and cuts == 0:
-        try:
-          for t in walkFiles(dst & ".*.tmp"):
-            blindSize(t, handlerSees = false, byPath = true)
-            cut(t, 0)
-            inc cuts
-        except CatchableError: discard
-      true)
+    let r = copyWithGeometry(
+      src,
+      dst,
+      g,
+      progress = proc(done, total: int64): bool =
+        if done == total and cuts == 0:
+          try:
+            for t in walkFiles(dst & ".*.tmp"):
+              blindSize(t, handlerSees = false, byPath = true)
+              cut(t, 0)
+              inc cuts
+          except CatchableError:
+            discard
+        true,
+    )
     unblind()
     doAssert cuts == 1
     doAssert r.log.isFatal and not r.log.has("geometry written", sevInfo) and
@@ -1003,11 +1139,29 @@ when defined(linux):
       ("write two of two", @[0, high], 1, true, 1, 1, 2, 1),
       ("write one of two", @[high, 0], 1, true, 0, 2, 2, 2),
       ("the sync, before any write", @[0, high], 1, false, 0, 2, 2, 2),
-      ("the automatic flush's first write", @[high] & lows, 1, true, 0, 4096, 4095, 4096),
+      (
+        "the automatic flush's first write",
+        @[high] & lows,
+        1,
+        true,
+        0,
+        4096,
+        4095,
+        4096,
+      ),
       ("the automatic flush's last write", lows & @[high], 1, true, 4095, 1, 4095, 1),
-      ("the write after an automatic flush", lows & @[4095, high], 4096, true, 4096, 1, 4097,
-        1),
-      ("no stop", lows & @[4095, 4096], 0, true, 4097, 0, 4097, 0)]
+      (
+        "the write after an automatic flush",
+        lows & @[4095, high],
+        4096,
+        true,
+        4096,
+        1,
+        4097,
+        1,
+      ),
+      ("no stop", lows & @[4095, 4096], 0, true, 4097, 0, 4097, 0),
+    ]
     let shrink = $scShrink
     var cell = 0
     for cause in [$scReadFailed, shrink]:
@@ -1019,27 +1173,38 @@ when defined(linux):
           copyFile(model, p)
           var changes: seq[HeaderChange]
           for t in order:
-            changes.add initHeaderChange(hsTrace, t, "trace.sourceX", toFieldValue(424242 + t))
+            changes.add initHeaderChange(
+              hsTrace, t, "trace.sourceX", toFieldValue(424242 + t)
+            )
           let doc = tmp / ("stopimport_" & $cell & ".nif")
           writeHeaderPatch(changes, doc)
-          if blind: blindSize(p, handlerSees = cause == shrink)
+          if blind:
+            blindSize(p, handlerSees = cause == shrink)
           var seen = 0
           let at = armAt
-          let r = importHeaders(p, doc, ImportOptions(onChange: proc (c: HeaderChange) =
-            inc seen
-            if seen == at: armSync(p & ".edits.nif", p, cutSize, nil)))
+          let r = importHeaders(
+            p,
+            doc,
+            ImportOptions(
+              onChange: proc(c: HeaderChange) =
+                inc seen
+                if seen == at:
+                  armSync(p & ".edits.nif", p, cutSize, nil)
+            ),
+          )
           unblind()
           let wasCut = cutAtSync.path.len > 0
           cutAtSync = ("", 0'i64, nil)
           doAssert r.applied == applied and r.refused == refused and seen == calls,
             what & ": applied " & $r.applied & ", refused " & $r.refused & ", onChange " &
-            $seen & ": " & $r.log
+              $seen & ": " & $r.log
           if armAt > 0:
             doAssert wasCut and getFileSize(p) == cutSize,
               what & ": never cut, or grown back after the stop: " & $getFileSize(p)
             doAssert r.log.isFatal and
               r.log.has($missed & " accepted edits were not written", sevFatal) and
-              not r.log.has(" " & $missed & " accepted edits", sevFatal), what & ": " & $r.log
+              not r.log.has(" " & $missed & " accepted edits", sevFatal),
+              what & ": " & $r.log
           else:
             doAssert not r.log.hasErrors, what & ": " & $r.log
 
@@ -1071,7 +1236,9 @@ proc main*() =
 
     quit 0
 
-  tmp = scratchDir(if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort")
+  tmp = scratchDir(
+    if paramCount() == 1: "parseseg_tcutshort_child" else: "parseseg_tcutshort"
+  )
 
   createDir(tmp)
 
@@ -1105,7 +1272,8 @@ proc main*() =
       cut(p, 1000)
       let mem = cast[ptr UncheckedArray[byte]](m.mem)
       var sum = 0
-      for i in countup(0, m.size - 1, 512): sum += int(mem[i])
+      for i in countup(0, m.size - 1, 512):
+        sum += int(mem[i])
       echo "survived ", sum # never reached: the fault is not parseSEG's
       f.close()
       quit 0
@@ -1120,14 +1288,16 @@ proc main*() =
         proc openWhileCut(p: string) =
           let size = getFileSize(p)
           var done = false
-          let hook: Progress = proc (walked, total: int64): bool =
+          let hook: Progress = proc(walked, total: int64): bool =
             if not done:
               cut(p, size div 4)
               done = true
             true
-          var f = openSeismic(p, keys = true, progress = hook,
-            opts = OpenOptions(verify: vfFull))
+          var f = openSeismic(
+            p, keys = true, progress = hook, opts = OpenOptions(verify: vfFull)
+          )
           f.close()
+
         openWhileCut(p)
         echo "survived"
         quit 0
@@ -1140,12 +1310,17 @@ proc main*() =
         discard f.readTracesInto(0 ..< f.len, t)
       of "prefetch":
         var pf = newPrefetcher[float32](f, 0 ..< f.len)
-        for c in pf.chunks: discard
+        for c in pf.chunks:
+          discard
         pf.close()
-      of "header": discard f.traceHeaders(last)
-      of "keys": discard f.traceKeys(last - 3 .. last)
-      of "field": discard f.traceField(last, "trace.sourceX")
-      of "bytes": discard f.copyBytes(f.traceEntry(last).offset, 240)
+      of "header":
+        discard f.traceHeaders(last)
+      of "keys":
+        discard f.traceKeys(last - 3 .. last)
+      of "field":
+        discard f.traceField(last, "trace.sourceX")
+      of "bytes":
+        discard f.copyBytes(f.traceEntry(last).offset, 240)
       of "editor":
         f.close()
         let q = fresh("survey.sgy")
@@ -1153,7 +1328,8 @@ proc main*() =
         cut(q, getFileSize(q) div 2)
         discard ed.setTraceField(last, "trace.sourceX", toFieldValue(5))
         ed.close()
-      else: doAssert false, what
+      else:
+        doAssert false, what
       echo "survived"
       quit 0
     when defined(linux):
@@ -1167,9 +1343,11 @@ proc main*() =
         info.si_signo = SIGBUS
         info.si_code = -1 # SI_QUEUE: sent by a program
         info.si_addr = addr f.unsafeMemory[f.len div 2 * 1000] # inside the map
-        doAssert syscall(sysTgSigqueueinfo, getpid(), Pid(syscall(sysGettid)),
-          clong(SIGBUS), addr info) == 0
-        echo "survived; cutShort=", f.cutShort # never reached: the signal was sent, not a fault
+        doAssert syscall(
+          sysTgSigqueueinfo, getpid(), Pid(syscall(sysGettid)), clong(SIGBUS), addr info
+        ) == 0
+        echo "survived; cutShort=", f.cutShort
+          # never reached: the signal was sent, not a fault
         f.close()
         quit 0
 
@@ -1188,11 +1366,14 @@ proc main*() =
       var log: DiagLog
       doAssert f.readTracesInto(0 ..< f.len, t, log) == gone.len
       doAssert log.len == gone.len
-      for d in log: doAssert d.code == dcTruncated and d.severity == sevError
+      for d in log:
+        doAssert d.code == dcTruncated and d.severity == sevError
       doAssert "cut short" in log[0].msg, log[0].msg
       for i in 0 ..< f.len:
-        if i in gone: doAssert t.zeroRow(i), "trace " & $i & " is past the cut"
-        else: doAssert sameRow(t, i, whole, i), "trace " & $i & " was in the file"
+        if i in gone:
+          doAssert t.zeroRow(i), "trace " & $i & " is past the cut"
+        else:
+          doAssert sameRow(t, i, whole, i), "trace " & $i & " was in the file"
       doAssert f.cutShort
       # A list, newest first, into failed rows (positions in the list, in order).
       let picks = toSeq(countdown(f.len - 1, 0, 3))
@@ -1201,16 +1382,21 @@ proc main*() =
       doAssert f.readTracesInto(picks, u, failedRows) == failedRows.len
       var expected: seq[int]
       for k, i in picks:
-        if i in gone: expected.add k
-        else: doAssert sameRow(u, k, whole, i)
+        if i in gone:
+          expected.add k
+        else:
+          doAssert sameRow(u, k, whole, i)
       doAssert failedRows == expected, $failedRows & " " & $expected
       # A new tensor, and a sample window: with a log, zero rows; without one,
       # `SegTruncatedError` (as for any trace that cannot be decoded).
       var wlog: DiagLog
       let w = f.readTraces(gone[0] - 2 .. gone[0] + 2, 100 .. 199, wlog)
-      doAssert w.shape == [5, 100] and not w.zeroRow(0) and w.zeroRow(2) and w.zeroRow(4)
+      doAssert w.shape == [5, 100] and not w.zeroRow(0) and w.zeroRow(2) and w.zeroRow(
+        4
+      )
       doAssert wlog.len == 3
-      doAssertRaises(SegTruncatedError): discard f.readTraces(gone[0] .. gone[0])
+      doAssertRaises(SegTruncatedError):
+        discard f.readTraces(gone[0] .. gone[0])
       f.close()
 
   block cut_inside_the_last_page:
@@ -1222,7 +1408,10 @@ proc main*() =
     # asked the OS, `k` fails on its own.
     # Without the guard, "together" and "prefetch" fault: the read reaches a page
     # past the new end that no call has found yet.
-    for mode in (if guarded: @["together", "prefetch", "alone", "asked"] else: @["alone", "asked"]):
+    for mode in (
+      if guarded: @["together", "prefetch", "alone", "asked"]
+      else: @["alone", "asked"]
+    ):
       let p = fresh("survey.sgy")
       var f = openSeismic(p)
       let whole = f.readTraces(0 ..< f.len)
@@ -1270,8 +1459,13 @@ proc main*() =
       var f = openSeismic(p)
       let whole = f.readTraces(0 ..< f.len)
       let size = getFileSize(p) div 2
-      var pf = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 8, depth = 2,
-        maxRingBytes = 2 * 8 * f.maxSamples * 4)
+      var pf = newPrefetcher[float32](
+        f,
+        0 ..< f.len,
+        chunkTraces = 8,
+        depth = 2,
+        maxRingBytes = 2 * 8 * f.maxSamples * 4,
+      )
       doAssert pf.depth == 2
       var c: PrefetchChunk[float32]
       doAssert pf.next(c) and c.failed == 0
@@ -1279,7 +1473,8 @@ proc main*() =
       let gone = f.pastCut(size)
       var failedTraces: seq[int]
       while pf.next(c):
-        for d in c.log: doAssert d.code == dcTruncated
+        for d in c.log:
+          doAssert d.code == dcTruncated
         doAssert c.log.len == c.failed and c.failedRows.len == c.failed
         for r in 0 ..< c.count:
           let i = c.first + r
@@ -1295,7 +1490,8 @@ proc main*() =
       var q = newPrefetcher[float32](f, sel, chunkTraces = 16, workers = 2)
       var failedSel: seq[int]
       while q.next(c):
-        for r in c.failedRows: failedSel.add q.traceAt(c.first + r)
+        for r in c.failedRows:
+          failedSel.add q.traceAt(c.first + r)
       q.close()
       doAssert failedSel == sel.filterIt(it in gone), $failedSel
       f.close()
@@ -1312,32 +1508,51 @@ proc main*() =
           let last {.inject.} = f.len - 1
           cut(p, getFileSize(p) div 2)
           doAssert f.traceHeaders(0).len > 0 # before the cut: answered, nothing seen yet
-          doAssertRaises(SegTruncatedError): body
-          doAssertRaises(SegTruncatedError): discard f.traceHeaders(0)
+          doAssertRaises(SegTruncatedError):
+            body
+          doAssertRaises(SegTruncatedError):
+            discard f.traceHeaders(0)
           doAssert f.cutShort
           f.close()
-      meets: discard f.traceHeaders(last)
-      meets: discard f.traceKeys(last - 3 .. last)
-      meets: discard f.traceField(last, "trace.sourceX")
-      meets: discard f.traceFieldColumn("trace.cdpX", 0 .. last)
-      meets: discard f.copyBytes(f.traceEntry(last).offset, 240)
-      meets: discard f.traceStatics(last - 1 .. last)
-      meets: discard f.startTimeMs(last)
-      meets: f.ensureKeys()
-      meets: discard f.sortTraces(["trace.sourceX"])
+
+      meets:
+        discard f.traceHeaders(last)
+      meets:
+        discard f.traceKeys(last - 3 .. last)
+      meets:
+        discard f.traceField(last, "trace.sourceX")
+      meets:
+        discard f.traceFieldColumn("trace.cdpX", 0 .. last)
+      meets:
+        discard f.copyBytes(f.traceEntry(last).offset, 240)
+      meets:
+        discard f.traceStatics(last - 1 .. last)
+      meets:
+        discard f.startTimeMs(last)
+      meets:
+        f.ensureKeys()
+      meets:
+        discard f.sortTraces(["trace.sourceX"])
 
   block calls_after_a_cut_was_found:
     let p = fresh("survey.sgy")
     var f = openSeismic(p)
     cut(p, getFileSize(p) div 3)
     doAssert f.cutShort
-    doAssertRaises(SegTruncatedError): discard f.traceHeaders(0)
-    doAssertRaises(SegTruncatedError): discard f.fileHeaders()
-    doAssertRaises(SegTruncatedError): discard f.recordHeaders(0)
-    doAssertRaises(SegTruncatedError): discard f.fileField("binary.formatCode")
-    doAssertRaises(SegTruncatedError): discard f.findTraceField(0, "trace.sourceX")
-    doAssertRaises(SegTruncatedError): discard f.copyBytes(0, 16)
-    doAssertRaises(SegTruncatedError): discard f.traceKeys(0 .. 1)
+    doAssertRaises(SegTruncatedError):
+      discard f.traceHeaders(0)
+    doAssertRaises(SegTruncatedError):
+      discard f.fileHeaders()
+    doAssertRaises(SegTruncatedError):
+      discard f.recordHeaders(0)
+    doAssertRaises(SegTruncatedError):
+      discard f.fileField("binary.formatCode")
+    doAssertRaises(SegTruncatedError):
+      discard f.findTraceField(0, "trace.sourceX")
+    doAssertRaises(SegTruncatedError):
+      discard f.copyBytes(0, 16)
+    doAssertRaises(SegTruncatedError):
+      discard f.traceKeys(0 .. 1)
     doAssertRaises(SegTruncatedError):
       f.exportHeaders(tmp / "cut.nif")
     doAssert not fileExists(tmp / "cut.nif")
@@ -1350,17 +1565,23 @@ proc main*() =
     doAssert gone.len > 0
     var all = newTraceTensor[float32](f.len, f.maxSamples)
     var failedRows: seq[int]
-    doAssert f.readTracesInto(0 ..< f.len, all, failedRows) == gone.len and failedRows == gone
+    doAssert f.readTracesInto(0 ..< f.len, all, failedRows) == gone.len and
+      failedRows == gone
     var pf = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16)
     var fromPf: seq[int]
     for c in pf.chunks:
-      for r in c.failedRows: fromPf.add c.first + r
+      for r in c.failedRows:
+        fromPf.add c.first + r
     pf.close()
     doAssert fromPf == gone, $fromPf
-    doAssertRaises(SegTruncatedError): discard f.traceField(f.len - 1, "trace.sourceX")
-    doAssertRaises(SegTruncatedError): discard f.traceFieldColumn("trace.cdpX", 0 ..< f.len)
-    doAssertRaises(SegTruncatedError): discard f.traceStatics(0 ..< f.len)
-    doAssertRaises(SegTruncatedError): discard f.startTimeMs(f.len - 1)
+    doAssertRaises(SegTruncatedError):
+      discard f.traceField(f.len - 1, "trace.sourceX")
+    doAssertRaises(SegTruncatedError):
+      discard f.traceFieldColumn("trace.cdpX", 0 ..< f.len)
+    doAssertRaises(SegTruncatedError):
+      discard f.traceStatics(0 ..< f.len)
+    doAssertRaises(SegTruncatedError):
+      discard f.startTimeMs(f.len - 1)
     f.close()
     doAssert not f.cutShort # closed
     block:
@@ -1372,7 +1593,8 @@ proc main*() =
       doAssert not ed.setTraceField(ed.file.len - 1, "trace.sourceX", toFieldValue(5))
       doAssert not ed.setTraceField(0, "trace.sourceX", toFieldValue(5))
       doAssert "cut short" in ed.log[ed.log.len - 1].msg
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard
     block a_fault_on_a_shrink_outlives_regrowth:
@@ -1388,9 +1610,11 @@ proc main*() =
       doAssert f.readTracesInto(0 ..< f.len, t, log) > 0 # a fault: no size check
       writeFile(p, original)
       var ed = openEditor(move f, tmp / "regrown.edits.nif")
-      doAssert not ed.setTraceField(0, "trace.sourceX", toFieldValue(5)), "edit after regrowth"
+      doAssert not ed.setTraceField(0, "trace.sourceX", toFieldValue(5)),
+        "edit after regrowth"
       doAssert ed.log[ed.log.len - 1].code == dcTruncated, $ed.log
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
       doAssert readFile(p) == original
 
     block non_regular_size_is_unknown:
@@ -1403,7 +1627,7 @@ proc main*() =
         doAssert stat(path.cstring, st) == 0
         var ends: array[2, cint]
         doAssert pipe(ends) == 0
-        for fd in cint(3)..cint(4096):
+        for fd in cint(3) .. cint(4096):
           var s: Stat
           if fstat(fd, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino:
             doAssert dup2(ends[0], fd) == fd
@@ -1413,7 +1637,8 @@ proc main*() =
         doAssert not f.cutShort, "pipe size counted as shrink"
         if access == faMapped:
           cut(path, pageSize)
-          doAssertRaises(SegTruncatedError): discard f.traceHeaders(f.len - 1)
+          doAssertRaises(SegTruncatedError):
+            discard f.traceHeaders(f.len - 1)
           doAssert f.readFailed and not f.cutShort, "fault mistook pipe for shrink"
         f.close()
 
@@ -1435,7 +1660,8 @@ proc main*() =
       var fd = cint(-1)
       for i in cint(3) .. cint(4096):
         var s: Stat
-        if fstat(i, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino: fd = i
+        if fstat(i, s) == 0 and s.st_dev == st.st_dev and s.st_ino == st.st_ino:
+          fd = i
       doAssert fd >= 0, "parseSEG keeps the file's descriptor open"
       let saved = dup(fd)
       doAssert saved >= 0
@@ -1450,7 +1676,8 @@ proc main*() =
       doAssert f.readTracesInto(0 ..< f.len, t, log) == f.pastCut(at).len
       doAssert f.readFailed and not f.cutShort, "failure reported as shrink"
       doAssert log.len > 0
-      for d in log: doAssert d.code == dcIo and "I/O error" in d.msg, $d
+      for d in log:
+        doAssert d.code == dcIo and "I/O error" in d.msg, $d
       try:
         discard f.traceHeaders(f.len - 1)
         doAssert false, "a header past the failed read"
@@ -1494,11 +1721,14 @@ proc main*() =
         var failedRows: seq[int]
         doAssert f.readTracesInto(0 ..< f.len, t, failedRows) == gone.len, name
         doAssert failedRows == gone and sameRow(t, 0, whole, 0)
-        doAssertRaises(SegTruncatedError): discard f.traceHeaders(f.len - 1)
+        doAssertRaises(SegTruncatedError):
+          discard f.traceHeaders(f.len - 1)
         if f.kind == skSeg2:
-          doAssertRaises(SegTruncatedError): discard f.seg2Trace(0)
+          doAssertRaises(SegTruncatedError):
+            discard f.seg2Trace(0)
         else:
-          doAssertRaises(SegTruncatedError): discard f.traceKeys(0 ..< f.len)
+          doAssertRaises(SegTruncatedError):
+            discard f.traceKeys(0 ..< f.len)
         f.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard
@@ -1509,7 +1739,7 @@ proc main*() =
         # True when the open raised for the cut its progress hook made.
         let size = getFileSize(p)
         var done = false
-        let hook: Progress = proc (walked, total: int64): bool =
+        let hook: Progress = proc(walked, total: int64): bool =
           if not done:
             cut(p, size div 4)
             done = true
@@ -1520,6 +1750,7 @@ proc main*() =
         except IOError as e:
           result = "cut short while it was opened" in e.msg
         doAssert done
+
       for (verify, keys) in [(vfFull, false), (vfSampled, true), (vfFull, true)]:
         doAssert openWhileCut(fresh("survey.sgy"), verify, keys), $verify & " " & $keys
 
@@ -1535,7 +1766,8 @@ proc main*() =
       doAssert ed.log.len >= 1 and "cut short" in ed.log[ed.log.len - 1].msg, $ed.log
       doAssert not ed.setTraceField(0, "trace.sourceX", toFieldValue(5))
       doAssert "cut short" in ed.log[ed.log.len - 1].msg
-      doAssertRaises(IOError): ed.close()
+      doAssertRaises(IOError):
+        ed.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard
     block record_reader:
@@ -1549,13 +1781,15 @@ proc main*() =
       let size = getFileSize(p) div 2
       cut(p, size)
       var n = 1
-      while r.readTrace(tr): inc n
+      while r.readTrace(tr):
+        inc n
       # The traces wholly before the cut, and no trace made of the zeros past it.
       var whole = 0
       block:
         var f = openSeismic(fresh("survey.sgy"))
         for i in 0 ..< f.len:
-          if f.sampleEnd(i) <= size: inc whole
+          if f.sampleEnd(i) <= size:
+            inc whole
         f.close()
       doAssert n == whole and src.readable == size and src.cutShort, $n & " " & $whole
       doAssert r.log.isFatal
@@ -1571,7 +1805,7 @@ proc main*() =
       proc convertWhileCut(src, dst: string, opts: ConvertOptions): DiagLog =
         let size = getFileSize(src)
         var done = false
-        let hook: Progress = proc (walked, total: int64): bool =
+        let hook: Progress = proc(walked, total: int64): bool =
           # Past the open (its walk is the first half): the writing pass.
           if not done and walked * 4 > total * 3:
             cut(src, size div 3)
@@ -1579,20 +1813,24 @@ proc main*() =
           true
         result = convertFile(src, dst, opts, hook)
         doAssert done, dst
+
       var od = ConvertOptions(target: skSegd)
       od.segd.revision = SegdRevision(major: 3, minor: 0)
       for (src, dst, opts) in [(big, "a.sgy", ConvertOptions()), (big, "b.sgd", od)]:
         let p = tmp / ("cut_" & dst)
         copyFile(src, p)
         let log = convertWhileCut(p, tmp / dst, opts)
-        doAssert log.isFatal and "cut short" in $log and not fileExists(tmp / dst), dst & ": " & $log
+        doAssert log.isFatal and "cut short" in $log and not fileExists(tmp / dst),
+          dst & ": " & $log
       block:
         let p = tmp / "cut_survey.sgy"
         let big2 = tmp / "big2.sgy"
-        doAssert not convertFile(big, big2, ConvertOptions()).isFatal # back to SEG-Y, 1.6 MB
+        doAssert not convertFile(big, big2, ConvertOptions()).isFatal
+          # back to SEG-Y, 1.6 MB
         copyFile(big2, p)
         let log = convertWhileCut(p, tmp / "c.sg2", o2)
-        doAssert log.isFatal and "cut short" in $log and not fileExists(tmp / "c.sg2"), $log
+        doAssert log.isFatal and "cut short" in $log and not fileExists(tmp / "c.sg2"),
+          $log
 
   when defined(linux) and guarded:
     block writes_that_meet_a_stop:
@@ -1636,8 +1874,10 @@ proc main*() =
     var f = openSeismic(fresh("survey.sgy"))
     discard f.readTraces(0 ..< f.len)
     f.close()
-    if guarded: doAssert busAction() != busBefore
-    else: doAssert busAction() == busBefore
+    if guarded:
+      doAssert busAction() != busBefore
+    else:
+      doAssert busAction() == busBefore
 
   when not guarded:
     block without_the_guard_a_read_past_a_cut_ends_the_program:
@@ -1647,13 +1887,15 @@ proc main*() =
       # size before they edit and refuse. Its reads (`writeGeometry`,
       # `current...Field`) are among them.
       for what in ["samples", "prefetch", "header", "keys", "field", "bytes", "open"]:
-        let child = startProcess(getAppFilename(), args = ["past:" & what],
-          options = {poStdErrToStdOut})
+        let child = startProcess(
+          getAppFilename(), args = ["past:" & what], options = {poStdErrToStdOut}
+        )
         let output = child.outputStream.readAll()
         let code = child.waitForExit()
         child.close()
-        doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
-          what & ": " & $code & ": " & output
+        doAssert "survived" notin output and (
+          code == 128 + SIGBUS or "SIGBUS" in output
+        ), what & ": " & $code & ": " & output
 
     block without_the_guard_the_editor_refuses_a_cut_file:
       # Without the guard the editor's size check (`stopped`, model/edit.nim)
@@ -1661,22 +1903,24 @@ proc main*() =
       # refusal is raised by `close` as `IOError`, and the program exits 1.
       # Seen failing with the editor's `stopped` check removed from
       # `editBlock`: the child ends with `SIGBUS`, not exit 1.
-      let child = startProcess(getAppFilename(), args = ["past:editor"],
-        options = {poStdErrToStdOut})
+      let child = startProcess(
+        getAppFilename(), args = ["past:editor"], options = {poStdErrToStdOut}
+      )
       let output = child.outputStream.readAll()
       let code = child.waitForExit()
       child.close()
       doAssert code == 1 and "survived" notin output and "SIGBUS" notin output and
-        "the file was cut short by another program while editing; open the file again" in output,
-        $code & ": " & output
+        "the file was cut short by another program while editing; open the file again" in
+        output, $code & ": " & output
 
   block a_fault_outside_parseSEG_still_ends_the_process:
     # The handler only takes faults in parseSEG's maps; any other goes to the
     # handler before it (here the default, or Nim's: the process ends).
-    let child = startProcess(getAppFilename(), args = ["foreign"],
-      options = {poStdErrToStdOut})
+    let child =
+      startProcess(getAppFilename(), args = ["foreign"], options = {poStdErrToStdOut})
     let t0 = epochTime()
-    while child.running and epochTime() - t0 < 30: sleep(20)
+    while child.running and epochTime() - t0 < 30:
+      sleep(20)
     if child.running:
       child.kill()
       doAssert false, "the foreign fault loops instead of ending the process"
@@ -1692,8 +1936,8 @@ proc main*() =
     # of taking it for a cut and zeroing half the map of an intact file. Seen
     # failing without the `si_code` check: "survived; cutShort=true".
     when defined(linux):
-      let child = startProcess(getAppFilename(), args = ["queued"],
-        options = {poStdErrToStdOut})
+      let child =
+        startProcess(getAppFilename(), args = ["queued"], options = {poStdErrToStdOut})
       let output = child.outputStream.readAll()
       let code = child.waitForExit()
       child.close()
@@ -1701,4 +1945,5 @@ proc main*() =
 
   echo "tcutshort: ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

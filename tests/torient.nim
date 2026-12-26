@@ -61,48 +61,102 @@ proc fileSum(path: string): uint32 =
     result = result * 16777619'u32 xor uint32(ord(c))
 
 proc writeBare(path: string) =
-  var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4,
-    time: ShotTime))
+  var w = openSeismicWriter(
+    path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: ShotTime)
+  )
   w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4])
   w.writeTrace(shot(2, 2, true), @[5'f32, 6, 7, 8])
   w.writeTrace(shot(2, 3, false), @[9'f32, 10, 11, 12], channelType = sctTimeBreak)
   discard w.close()
 
 proc att(x, y, z: float32, typ: uint8, time = NaN, north = false): TraceOrientation =
-  initTraceOrientation(x, y, z, referenceOrientation = 0.25'f32, orientationType = typ,
-    refOrientationValid = true, rotationApplied = true, rotationNorthApplied = north,
-    time = time)
+  initTraceOrientation(
+    x,
+    y,
+    z,
+    referenceOrientation = 0.25'f32,
+    orientationType = typ,
+    refOrientationValid = true,
+    rotationApplied = true,
+    rotationNorthApplied = north,
+    time = time,
+  )
 
 proc otherWriter(path: string) =
   # A file this library did not write: the Orientation block is the first
   # extension, ahead of the Timestamp block.
-  var r = SegdRecord(layout: slRev3, format: some(sd8058),
-    revision: SegdRevision(major: 3, minor: 0))
-  r.gh1 = SegdGeneralHeader1(fileNumber: 1, formatCode: 8058, year: 24,
-    additionalGhBlocks: 2, julianDay: 61, hour: 6, minute: 7, second: 8,
-    baseScanInterval16: 16, recordType: 8, recordLength: BcdAllF,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 1)
-  r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 1, revisionMajor: 3, revisionMinor: 0,
-    extRecordLength: 1000, blockType: BlockTypeGeneralHeader2)
-  r.gh3 = SegdGeneralHeader3(timeZero: unixToTimestamp(ShotTime),
-    blockType: BlockTypeGeneralHeader3)
-  var d = SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1,
-    channelType: 0x10, endTime: 1000, numSamples: 2, descaleMultiplier: 1.0,
-    channelsInSet: 1, samplingInterval: 1000, arrayForming: 1, traceHeaderExtensions: 3,
-    verticalStack: 1, blockType1: BlockTypeChannelSet1, blockType2: BlockTypeChannelSet2,
-    blockType3: BlockTypeChannelSet3)
-  for i in 0 ..< d.description.len: d.description[i] = ' '
+  var r = SegdRecord(
+    layout: slRev3, format: some(sd8058), revision: SegdRevision(major: 3, minor: 0)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 1,
+    formatCode: 8058,
+    year: 24,
+    additionalGhBlocks: 2,
+    julianDay: 61,
+    hour: 6,
+    minute: 7,
+    second: 8,
+    baseScanInterval16: 16,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+  )
+  r.gh2Rev3 = SegdGeneralHeader2Rev3(
+    extFileNumber: 1,
+    revisionMajor: 3,
+    revisionMinor: 0,
+    extRecordLength: 1000,
+    blockType: BlockTypeGeneralHeader2,
+  )
+  r.gh3 = SegdGeneralHeader3(
+    timeZero: unixToTimestamp(ShotTime), blockType: BlockTypeGeneralHeader3
+  )
+  var d = SegdChannelSetDescriptorRev3(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    channelType: 0x10,
+    endTime: 1000,
+    numSamples: 2,
+    descaleMultiplier: 1.0,
+    channelsInSet: 1,
+    samplingInterval: 1000,
+    arrayForming: 1,
+    traceHeaderExtensions: 3,
+    verticalStack: 1,
+    blockType1: BlockTypeChannelSet1,
+    blockType2: BlockTypeChannelSet2,
+    blockType3: BlockTypeChannelSet3,
+  )
+  for i in 0 ..< d.description.len:
+    d.description[i] = ' '
   r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[d])]
   var t = SegdTrace(layout: slRev3, index: 0, numSamples: 2)
-  t.header = SegdTraceHeader(fileNumber: 1, scanTypeNumber: 1, channelSetNumber: 1,
-    traceNumber: 1, traceHeaderExtensions: 3)
-  t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(numSamples: 2, sensorType: 2, depthIndex: 1,
-    blockType: BlockTypeTraceHeaderExt1))
-  let orient = SegdOrientation(rotationX: 0.75'f32, rotationY: -0.5'f32, rotationZ: 0.25'f32,
-    orientationType: 3, refOrientationValid: 1, rotationApplied: 1,
-    timestamp: unixToTimestamp(ShotTime + 1), blockType: BlockTypeOrientation)
-  let ts = SegdTimestampHeader(timeZeroOfData: unixToTimestamp(ShotTime),
-    blockType: 0x42'u8)
+  t.header = SegdTraceHeader(
+    fileNumber: 1,
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    traceNumber: 1,
+    traceHeaderExtensions: 3,
+  )
+  t.ext1Rev3 = some(
+    SegdTraceHeaderExt1Rev3(
+      numSamples: 2, sensorType: 2, depthIndex: 1, blockType: BlockTypeTraceHeaderExt1
+    )
+  )
+  let orient = SegdOrientation(
+    rotationX: 0.75'f32,
+    rotationY: -0.5'f32,
+    rotationZ: 0.25'f32,
+    orientationType: 3,
+    refOrientationValid: 1,
+    rotationApplied: 1,
+    timestamp: unixToTimestamp(ShotTime + 1),
+    blockType: BlockTypeOrientation,
+  )
+  let ts =
+    SegdTimestampHeader(timeZeroOfData: unixToTimestamp(ShotTime), blockType: 0x42'u8)
   t.extensions = @(orient.encoded) & @(ts.encoded)
   t.samples = newSeq[byte](dataBytes(sd8058, 2))
   encodeSamples(sd8058, @[1.0'f32, -1.0'f32], t.samples)
@@ -126,11 +180,19 @@ proc queryRecord(f: SeismicFile, record: int): Option[SegdOrientation] =
 proc orientFile(path: string, general: bool, second: bool, differ: bool) =
   # One trace. `general`: the Orientation block is in the general header.
   # `second`: another block after the first; `differ` makes it disagree.
-  var r = SegdRecord(layout: slRev3, format: some(sd8058),
-    revision: SegdRevision(major: 3, minor: 0))
-  let orient = SegdOrientation(rotationX: 0.3'f32, rotationY: 0, rotationZ: 0,
-    orientationType: 2, refOrientationValid: 1, rotationApplied: 1,
-    timestamp: unixToTimestamp(ShotTime), blockType: BlockTypeOrientation)
+  var r = SegdRecord(
+    layout: slRev3, format: some(sd8058), revision: SegdRevision(major: 3, minor: 0)
+  )
+  let orient = SegdOrientation(
+    rotationX: 0.3'f32,
+    rotationY: 0,
+    rotationZ: 0,
+    orientationType: 2,
+    refOrientationValid: 1,
+    rotationApplied: 1,
+    timestamp: unixToTimestamp(ShotTime),
+    blockType: BlockTypeOrientation,
+  )
   if general:
     r.generalBlocks.add @(orient.encoded)
     if second:
@@ -140,17 +202,37 @@ proc orientFile(path: string, general: bool, second: bool, differ: bool) =
         other.orientationType = 1
       r.generalBlocks.add @(other.encoded)
   let nOpt = r.generalBlocks.len div 32
-  r.gh1 = SegdGeneralHeader1(fileNumber: 1, formatCode: 8058, year: 24,
-    additionalGhBlocks: uint8(2 + nOpt), julianDay: 61, hour: 6, minute: 7, second: 8,
-    baseScanInterval16: 16, recordType: 8, recordLength: BcdAllF,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 1)
-  r.gh2Rev3 = SegdGeneralHeader2Rev3(extFileNumber: 1, revisionMajor: 3, revisionMinor: 0,
-    extRecordLength: 1000, blockType: BlockTypeGeneralHeader2)
-  r.gh3 = SegdGeneralHeader3(timeZero: unixToTimestamp(ShotTime),
-    blockType: BlockTypeGeneralHeader3)
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: 1,
+    formatCode: 8058,
+    year: 24,
+    additionalGhBlocks: uint8(2 + nOpt),
+    julianDay: 61,
+    hour: 6,
+    minute: 7,
+    second: 8,
+    baseScanInterval16: 16,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 1,
+  )
+  r.gh2Rev3 = SegdGeneralHeader2Rev3(
+    extFileNumber: 1,
+    revisionMajor: 3,
+    revisionMinor: 0,
+    extRecordLength: 1000,
+    blockType: BlockTypeGeneralHeader2,
+  )
+  r.gh3 = SegdGeneralHeader3(
+    timeZero: unixToTimestamp(ShotTime), blockType: BlockTypeGeneralHeader3
+  )
   var t = SegdTrace(layout: slRev3, index: 0, numSamples: 1)
-  t.ext1Rev3 = some(SegdTraceHeaderExt1Rev3(numSamples: 1, sensorType: 1, depthIndex: 1,
-    blockType: BlockTypeTraceHeaderExt1))
+  t.ext1Rev3 = some(
+    SegdTraceHeaderExt1Rev3(
+      numSamples: 1, sensorType: 1, depthIndex: 1, blockType: BlockTypeTraceHeaderExt1
+    )
+  )
   if not general:
     t.extensions.add orient.encoded
     if second:
@@ -160,14 +242,31 @@ proc orientFile(path: string, general: bool, second: bool, differ: bool) =
         other.orientationType = 1
       t.extensions.add other.encoded
   let the = uint8(1 + t.extensions.len div 32)
-  t.header = SegdTraceHeader(fileNumber: 1, scanTypeNumber: 1, channelSetNumber: 1,
-    traceNumber: 1, traceHeaderExtensions: the)
-  var d = SegdChannelSetDescriptorRev3(scanTypeNumber: 1, channelSetNumber: 1,
-    channelType: 0x10, endTime: 1000, numSamples: 1, descaleMultiplier: 1.0,
-    channelsInSet: 1, samplingInterval: 1000, arrayForming: 1, traceHeaderExtensions: the,
-    verticalStack: 1, blockType1: BlockTypeChannelSet1, blockType2: BlockTypeChannelSet2,
-    blockType3: BlockTypeChannelSet3)
-  for i in 0 ..< d.description.len: d.description[i] = ' '
+  t.header = SegdTraceHeader(
+    fileNumber: 1,
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    traceNumber: 1,
+    traceHeaderExtensions: the,
+  )
+  var d = SegdChannelSetDescriptorRev3(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    channelType: 0x10,
+    endTime: 1000,
+    numSamples: 1,
+    descaleMultiplier: 1.0,
+    channelsInSet: 1,
+    samplingInterval: 1000,
+    arrayForming: 1,
+    traceHeaderExtensions: the,
+    verticalStack: 1,
+    blockType1: BlockTypeChannelSet1,
+    blockType2: BlockTypeChannelSet2,
+    blockType3: BlockTypeChannelSet3,
+  )
+  for i in 0 ..< d.description.len:
+    d.description[i] = ' '
   r.scanTypes = @[SegdScanType(layout: slRev3, descriptorsRev3: @[d])]
   t.samples = newSeq[byte](dataBytes(sd8058, 1))
   encodeSamples(sd8058, [1.0'f32], t.samples)
@@ -191,21 +290,32 @@ proc main*() =
     doAssert getFileSize(path) == 876
     doAssert fileSum(path) == 1181273739'u32
     let again = tmp / "bare_none.sgd"
-    var w = openSeismicWriter(again, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4,
-      time: ShotTime))
-    w.writeTrace(shot(2, 1, true), @[1'f32, 2, 3, 4], orientation = none(TraceOrientation))
-    w.writeTrace(shot(2, 2, true), @[5'f32, 6, 7, 8], orientation = none(TraceOrientation))
-    w.writeTrace(shot(2, 3, false), @[9'f32, 10, 11, 12], channelType = sctTimeBreak,
-      orientation = none(TraceOrientation))
+    var w = openSeismicWriter(
+      again, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: ShotTime)
+    )
+    w.writeTrace(
+      shot(2, 1, true), @[1'f32, 2, 3, 4], orientation = none(TraceOrientation)
+    )
+    w.writeTrace(
+      shot(2, 2, true), @[5'f32, 6, 7, 8], orientation = none(TraceOrientation)
+    )
+    w.writeTrace(
+      shot(2, 3, false),
+      @[9'f32, 10, 11, 12],
+      channelType = sctTimeBreak,
+      orientation = none(TraceOrientation),
+    )
     discard w.close()
     doAssert readFile(path) == readFile(again)
 
   block round_trip:
     let path = tmp / "nodes.sgd"
-    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
-      time: ShotTime))
+    var w = openSeismicWriter(
+      path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2, time: ShotTime)
+    )
     let a = att(0.1'f32, -0.2'f32, 1.5'f32, 1)
-    let b = att(-1.25'f32, 0.0'f32, 3.141592'f32, 4, time = ShotTime + 12.5, north = true)
+    let b =
+      att(-1.25'f32, 0.0'f32, 3.141592'f32, 4, time = ShotTime + 12.5, north = true)
     let c = att(0.5'f32, 0.25'f32, -0.125'f32, 9)
     w.writeTrace(shot(3, 1, true), @[1'f32, 2], orientation = some(a))
     w.writeTrace(shot(3, 2, true), @[3'f32, 4], orientation = some(b))
@@ -252,8 +362,9 @@ proc main*() =
   block record_time_default:
     # A trace with no keys.time takes the record's time (the option).
     let path = tmp / "fallback.sgd"
-    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
-      time: ShotTime))
+    var w = openSeismicWriter(
+      path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, time: ShotTime)
+    )
     var k = shot(1, 1, true)
     k.time = NaN
     w.writeTrace(k, @[1'f32], orientation = some(att(0.0'f32, 1.0'f32, -1.0'f32, 2)))
@@ -264,18 +375,22 @@ proc main*() =
 
   block refusals:
     let path = tmp / "bad.sgd"
-    var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1,
-      time: ShotTime))
+    var w = openSeismicWriter(
+      path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 1, time: ShotTime)
+    )
     w.writeTrace(shot(1, 1, true), @[1'f32])
     expect("rotationX"):
-      w.writeTrace(shot(1, 2, true), @[2'f32],
-        orientation = some(att(float32(NaN), 0, 0, 1)))
+      w.writeTrace(
+        shot(1, 2, true), @[2'f32], orientation = some(att(float32(NaN), 0, 0, 1))
+      )
     expect("inf"):
-      w.writeTrace(shot(1, 2, true), @[2'f32],
-        orientation = some(att(0, float32(Inf), 0, 1)))
+      w.writeTrace(
+        shot(1, 2, true), @[2'f32], orientation = some(att(0, float32(Inf), 0, 1))
+      )
     expect("-inf"):
-      w.writeTrace(shot(1, 2, true), @[2'f32],
-        orientation = some(att(0, 0, float32(-Inf), 1)))
+      w.writeTrace(
+        shot(1, 2, true), @[2'f32], orientation = some(att(0, 0, float32(-Inf), 1))
+      )
     expect("referenceOrientation"):
       var bad = att(0.1'f32, 0.2'f32, 0.3'f32, 1)
       bad.referenceOrientation = NaN
@@ -285,8 +400,11 @@ proc main*() =
       north.rotationApplied = false
       w.writeTrace(shot(1, 2, true), @[2'f32], orientation = some(north))
     expect("orientation time"):
-      w.writeTrace(shot(1, 2, true), @[2'f32],
-        orientation = some(att(0.1'f32, 0.2'f32, 0.3'f32, 1, time = Inf)))
+      w.writeTrace(
+        shot(1, 2, true),
+        @[2'f32],
+        orientation = some(att(0.1'f32, 0.2'f32, 0.3'f32, 1, time = Inf)),
+      )
     w.writeTrace(shot(2, 1, true), @[4'f32], orientation = some(att(0.5'f32, 0, 0, 1)))
     discard w.close()
     var f = openSeismic(path)
@@ -296,8 +414,9 @@ proc main*() =
     f.close()
     var y = openSeismicWriter(tmp / "segy.sgy", SegyOutputOptions())
     expect("orientation"):
-      y.writeTrace(shot(1, 1, true), @[1'f32, 2, 3, 4],
-        orientation = some(att(0.1'f32, 0, 0, 1)))
+      y.writeTrace(
+        shot(1, 1, true), @[1'f32, 2, 3, 4], orientation = some(att(0.1'f32, 0, 0, 1))
+      )
     y.writeTrace(shot(1, 1, true), @[1'f32, 2, 3, 4])
     discard y.close()
 
@@ -363,4 +482,5 @@ proc main*() =
 
   echo "torient ok"
 
-when isMainModule: main()
+when isMainModule:
+  main()

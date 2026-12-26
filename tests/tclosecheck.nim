@@ -32,15 +32,16 @@ when defined(posix):
   import ./utils/filesizelimit
 
 type
-  WriteOutput = proc (dest: string): string {.closure.}
+  WriteOutput = proc(dest: string): string {.closure.}
   Target = enum
-    keptWhole   ## written beside the output and renamed when complete
+    keptWhole ## written beside the output and renamed when complete
     writtenInto ## written into the existing file, incomplete after a failure
 
 when defined(posix):
   proc openDescriptors(): int =
-    for fd in 0.cint..<64.cint:
-      if fcntl(fd, F_GETFD) != -1: inc result
+    for fd in 0.cint ..< 64.cint:
+      if fcntl(fd, F_GETFD) != -1:
+        inc result
 
   # std/syncio's flushFile ignores the error unless nimPreviewCheckedFlush is set.
   proc fflushFile(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
@@ -52,16 +53,18 @@ when defined(posix):
     result = now.st_dev == before.st_dev and now.st_ino == before.st_ino
 
 proc ioMessage(log: DiagLog): string =
-  doAssert log.count(sevFatal) <= 1, "more than one fatal diagnostic for one failed output"
+  doAssert log.count(sevFatal) <= 1,
+    "more than one fatal diagnostic for one failed output"
   for entry in log:
     if entry.severity == sevFatal and entry.code == dcIo:
       return entry.msg
 
 proc fatalMessage(log: DiagLog): string =
   for entry in log:
-    if entry.severity == sevFatal: result = entry.msg
+    if entry.severity == sevFatal:
+      result = entry.msg
 
-proc ioMessage(write: proc ()): string =
+proc ioMessage(write: proc()): string =
   try:
     write()
   except IOError as e:
@@ -77,8 +80,13 @@ proc cliMessage(args: varargs[string]): string =
   doAssert status in [0, 1], "unexpected CLI exit status " & $status
   result = if status == 1: "failed" else: ""
 
-proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string],
-    flushMessage = "write failed (close)", target = keptWhole) =
+proc checkOutput(
+    dir, name: string,
+    write: WriteOutput,
+    failures: var seq[string],
+    flushMessage = "write failed (close)",
+    target = keptWhole,
+) =
   let dest = dir / name
   doAssert write(dest).len == 0, name & ": normal write failed"
   when defined(posix):
@@ -92,8 +100,8 @@ proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string
           try:
             msg = write(dest)
           except IOError, OSError:
-            failures.add name & ": " & phase & " raised instead of returning a fatal log: " &
-              getCurrentExceptionMsg()
+            failures.add name & ": " & phase &
+              " raised instead of returning a fatal log: " & getCurrentExceptionMsg()
         if openDescriptors() != descriptors:
           failures.add name & ": " & phase & " left a file open"
         if msg.len == 0 or (phase == "final flush" and flushMessage notin msg):
@@ -108,8 +116,13 @@ proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string
         for part in walkFiles(dest & ".*.tmp"):
           failures.add name & ": " & phase & " left " & part.extractFilename
   if target == writtenInto:
-    failures.add replacedParts(dir, name, proc (path: string) =
-      doAssert write(path).len == 0, name & ": normal write failed")
+    failures.add replacedParts(
+      dir,
+      name,
+      proc(path: string) =
+        doAssert write(path).len == 0, name & ": normal write failed"
+      ,
+    )
   when defined(posix):
     # A folder that takes no new file, and a file that takes no write.
     let readOnly = dir / (name & "-readonly")
@@ -148,21 +161,37 @@ proc checkOutput(dir, name: string, write: WriteOutput, failures: var seq[string
 proc main*() =
   let dir = scratchDir("parseseg_tclosecheck")
   let src = dir / "input.sgy"
-  var header = SegyFile(text: initTextHeader(teEbcdic), byteOrder: boBig,
-    format: some(sfFloat32), extended: initExtendedTextHeader(), trailer: initExtendedTextHeader())
-  header.binary = SegyBinaryHeader(formatCode: 5, segyMajor: 1, samplesPerTrace: 10,
-    sampleInterval: 1000, measurementSystem: 1)
+  var header = SegyFile(
+    text: initTextHeader(teEbcdic),
+    byteOrder: boBig,
+    format: some(sfFloat32),
+    extended: initExtendedTextHeader(),
+    trailer: initExtendedTextHeader(),
+  )
+  header.binary = SegyBinaryHeader(
+    formatCode: 5,
+    segyMajor: 1,
+    samplesPerTrace: 10,
+    sampleInterval: 1000,
+    measurementSystem: 1,
+  )
   let sink = openDiskSink(src)
-  var writer = openSegyWriter(sink, header, initSegyWriteOptions(header, lenient = true))
-  for i in 0..<90:
+  var writer =
+    openSegyWriter(sink, header, initSegyWriteOptions(header, lenient = true))
+  for i in 0 ..< 90:
     var t = SegyTrace(numSamples: 10, sampleInterval: 1000, samples: newSeq[byte](40))
-    t.header = SegyTraceHeader(fieldRecord: 10, traceNumberInField: int32(i + 1),
-      numSamples: 10, sampleInterval: 1000)
+    t.header = SegyTraceHeader(
+      fieldRecord: 10,
+      traceNumberInField: int32(i + 1),
+      numSamples: 10,
+      sampleInterval: 1000,
+    )
     writer.writeTrace(t)
   writer.close()
   sink.close()
   var f = openSeismic(src)
-  defer: f.close()
+  defer:
+    f.close()
 
   var failures: seq[string]
   when defined(posix):
@@ -202,7 +231,8 @@ proc main*() =
           withStdioOutsideLimit:
             stdout.write "output of the body"
         except IOError:
-          failures.add "standard output under the size limit raised: " & getCurrentExceptionMsg()
+          failures.add "standard output under the size limit raised: " &
+            getCurrentExceptionMsg()
         if fflushFile(stdout) != 0:
           leftBuffered = true
         clearFileError(stdout)
@@ -226,14 +256,28 @@ proc main*() =
       doAssert close(fds[0]) == 0
       if count != "written before the redirect".len:
         failures.add "output written before the redirect did not reach standard output"
-  checkOutput(dir, "headers.nif", proc (dest: string): string =
-    ioMessage(proc () = exportHeaders(f, dest)), failures)
-  checkOutput(dir, "headers-cli.nif", proc (dest: string): string =
-    cliMessage("headers", "export", src, "-o", dest), failures, "failed")
+  checkOutput(
+    dir,
+    "headers.nif",
+    proc(dest: string): string =
+      ioMessage(
+        proc() =
+          exportHeaders(f, dest)
+      ),
+    failures,
+  )
+  checkOutput(
+    dir,
+    "headers-cli.nif",
+    proc(dest: string): string =
+      cliMessage("headers", "export", src, "-o", dest),
+    failures,
+    "failed",
+  )
 
   block failedRename:
     let dest = dir / "blocked-rename.nif"
-    let blockRename: Progress = proc (done, total: int64): bool =
+    let blockRename: Progress = proc(done, total: int64): bool =
       if done == total:
         try:
           createDir(dest)
@@ -247,35 +291,72 @@ proc main*() =
       failures.add "failed rename left " & part.extractFilename
 
   const spsHeader = "H00 SPS format version number   SPS 2.1;\n"
-  const p1Row = " CLT4960            12340B17543354N110445881E  155590  161670  85779197065028"
-  for (ext, input) in [("sps", spsHeader & repeat("H01 Statement of data\n", 500)),
-      ("p1", "H AREA\n" & repeat(p1Row & "\n", 150))]:
+  const p1Row =
+    " CLT4960            12340B17543354N110445881E  155590  161670  85779197065028"
+  for (ext, input) in [
+    ("sps", spsHeader & repeat("H01 Statement of data\n", 500)),
+    ("p1", "H AREA\n" & repeat(p1Row & "\n", 150)),
+  ]:
     let path = dir / ("survey." & ext)
     writeFile(path, input)
     if ext == "sps":
       let survey = readSps(path)
-      checkOutput(dir, "written.sps", proc (dest: string): string =
-        writeSps(survey, dest).ioMessage, failures)
+      checkOutput(
+        dir,
+        "written.sps",
+        proc(dest: string): string =
+          writeSps(survey, dest).ioMessage,
+        failures,
+      )
     else:
       let survey = readP1(path)
-      checkOutput(dir, "written.p1", proc (dest: string): string =
-        writeP1(survey, dest).ioMessage, failures)
-    checkOutput(dir, "cli." & ext, proc (dest: string): string =
-      cliMessage("survey", path, "-o", dest), failures, "failed")
+      checkOutput(
+        dir,
+        "written.p1",
+        proc(dest: string): string =
+          writeP1(survey, dest).ioMessage,
+        failures,
+      )
+    checkOutput(
+      dir,
+      "cli." & ext,
+      proc(dest: string): string =
+        cliMessage("survey", path, "-o", dest),
+      failures,
+      "failed",
+    )
 
   let patch = dir / "empty-patch.nif"
   writeFile(patch, "(headers)")
-  checkOutput(dir, "import.sgy", proc (dest: string): string =
-    importHeaders(src, patch, ImportOptions(outPath: dest)).log.fatalMessage, failures,
-    target = writtenInto)
-  checkOutput(dir, "import-cli.sgy", proc (dest: string): string =
-    cliMessage("headers", "import", src, patch, "-o", dest), failures, "failed", writtenInto)
+  checkOutput(
+    dir,
+    "import.sgy",
+    proc(dest: string): string =
+      importHeaders(src, patch, ImportOptions(outPath: dest)).log.fatalMessage,
+    failures,
+    target = writtenInto,
+  )
+  checkOutput(
+    dir,
+    "import-cli.sgy",
+    proc(dest: string): string =
+      cliMessage("headers", "import", src, patch, "-o", dest),
+    failures,
+    "failed",
+    writtenInto,
+  )
 
-  checkOutput(dir, "shared-copy.sgy", proc (dest: string): string =
-    try:
-      copyFileShared(src, dest)
-    except IOError, OSError:
-      result = getCurrentExceptionMsg(), failures, target = writtenInto)
+  checkOutput(
+    dir,
+    "shared-copy.sgy",
+    proc(dest: string): string =
+      try:
+        copyFileShared(src, dest)
+      except IOError, OSError:
+        result = getCurrentExceptionMsg(),
+    failures,
+    target = writtenInto,
+  )
 
   block shared_copy_content:
     let dest = dir / "shared-content.sgy"
@@ -283,29 +364,57 @@ proc main*() =
     copyFileShared(src, dest)
     doAssert readFile(dest) == readFile(src)
     when defined(windows):
-      doAssertRaises(IOError): copyFileShared(dir / "missing.sgy", dest)
+      doAssertRaises(IOError):
+        copyFileShared(dir / "missing.sgy", dest)
     else:
-      doAssertRaises(OSError): copyFileShared(dir / "missing.sgy", dest)
+      doAssertRaises(OSError):
+        copyFileShared(dir / "missing.sgy", dest)
     doAssert readFile(dest) == readFile(src), "a missing source changed the destination"
 
   let geometry = initSurveyGeometry()
-  checkOutput(dir, "copy.sgy", proc (dest: string): string =
-    copyWithGeometry(src, dest, geometry).log.ioMessage, failures)
-  let progress: Progress = proc (done, total: int64): bool = true
-  checkOutput(dir, "progress.sgy", proc (dest: string): string =
-    copyWithGeometry(src, dest, geometry, progress = progress).log.ioMessage, failures)
-  checkOutput(dir, "geometry-cli.sgy", proc (dest: string): string =
-    cliMessage("survey-apply", src, "--sps=" & (dir / "survey.sps"), "-o", dest), failures,
-    "failed")
+  checkOutput(
+    dir,
+    "copy.sgy",
+    proc(dest: string): string =
+      copyWithGeometry(src, dest, geometry).log.ioMessage,
+    failures,
+  )
+  let progress: Progress = proc(done, total: int64): bool =
+    true
+  checkOutput(
+    dir,
+    "progress.sgy",
+    proc(dest: string): string =
+      copyWithGeometry(src, dest, geometry, progress = progress).log.ioMessage,
+    failures,
+  )
+  checkOutput(
+    dir,
+    "geometry-cli.sgy",
+    proc(dest: string): string =
+      cliMessage("survey-apply", src, "--sps=" & (dir / "survey.sps"), "-o", dest),
+    failures,
+    "failed",
+  )
 
-  let attachment = UserDataBlock(dataLabel: "blob", blockSize: 13_000, available: 13_000,
-    mediumOffset: 0)
-  checkOutput(dir, "attachment.bin", proc (dest: string): string =
-    ioMessage(proc () = extractUserData(src, attachment, dest)), failures,
-    target = writtenInto)
+  let attachment = UserDataBlock(
+    dataLabel: "blob", blockSize: 13_000, available: 13_000, mediumOffset: 0
+  )
+  checkOutput(
+    dir,
+    "attachment.bin",
+    proc(dest: string): string =
+      ioMessage(
+        proc() =
+          extractUserData(src, attachment, dest)
+      ),
+    failures,
+    target = writtenInto,
+  )
 
   when defined(posix):
     doAssert dup2(keptErr, 2.cint) == 2 and close(keptErr) == 0
   doAssert failures.len == 0, failures.join("\n")
 
-when isMainModule: main()
+when isMainModule:
+  main()

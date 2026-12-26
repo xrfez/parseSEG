@@ -4,13 +4,22 @@
 
 func fullYear*(year: int): int {.inline.} =
   ## A two-digit year (0-99) as 1950-2049; any other year unchanged.
-  if year in 0..49: 2000 + year elif year in 50..99: 1900 + year else: year
+  if year in 0 .. 49:
+    2000 + year
+  elif year in 50 .. 99:
+    1900 + year
+  else:
+    year
 
 func daysFromCivil*(y, m, d: int): int64 {.inline.} =
   ## Days since 1970-01-01 of a proleptic Gregorian date (H. Hinnant's
   ## algorithm), integer only: what `std/times` gives, without building a
   ## `DateTime` (the SEG-Y keys make one date per trace).
-  let yy = if m <= 2: y - 1 else: y
+  let yy =
+    if m <= 2:
+      y - 1
+    else:
+      y
   let era = (if yy >= 0: yy else: yy - 399) div 400
   let yoe = yy - era * 400
   let mp = (m + 9) mod 12

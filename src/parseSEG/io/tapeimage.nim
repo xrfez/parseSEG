@@ -23,7 +23,8 @@ const
   TapMark = 0x0000_0000'u32
   TapEndOfMedium = 0xFFFF_FFFF'u32
   TapGap = 0xFFFF_FFFE'u32
-  TapHalfGap = 0xFFFE_FFFF'u32 # the second half of a gap marker, the first half of the next
+  TapHalfGap = 0xFFFE_FFFF'u32
+    # the second half of a gap marker, the first half of the next
   TapClassMask = 0xF000_0000'u32
 
 type
@@ -32,8 +33,7 @@ type
     f: File
     padOdd: bool
 
-  TapeImageSink* {.acyclic.} = ref object of RecordSink
-    ## Acyclic, as `TapeImageSource`.
+  TapeImageSink* {.acyclic.} = ref object of RecordSink ## Acyclic, as `TapeImageSource`.
     f: File
     padOdd: bool
     failed: bool
@@ -44,7 +44,7 @@ type
     padOdd: bool
     size, offset: int64
     marks: seq[int64] # header offsets of the marks on the BOT side of the head
-    blocks: int       # blocks passed in the current section; -1 after a backward seek
+    blocks: int # blocks passed in the current section; -1 after a backward seek
 
 func le32(b: openArray[byte]): uint32 =
   uint32(b[0]) or (uint32(b[1]) shl 8) or (uint32(b[2]) shl 16) or (uint32(b[3]) shl 24)
@@ -53,12 +53,14 @@ proc openImageFile(path: string): File =
   if not openShared(result, path, fmRead):
     raise newException(IOError, "cannot open for reading: " & path)
 
-proc openTapeImageSource*(path: string; padOdd = true): TapeImageSource =
+proc openTapeImageSource*(path: string, padOdd = true): TapeImageSource =
   ## Opens a tape image for reading. Raises `IOError` if it cannot be opened.
   ## `padOdd` false reads E11 images, whose odd records have no pad byte.
   TapeImageSource(f: openImageFile(path), name: path, padOdd: padOdd)
 
-proc readWord(f: File; offset: var int64; what: string; atEofOk: bool; word: var uint32): bool =
+proc readWord(
+    f: File, offset: var int64, what: string, atEofOk: bool, word: var uint32
+): bool =
   ## Reads a length word into `word`. Returns false at a clean end of file
   ## when `atEofOk`; raises `SegTruncatedError` on a partial word.
   var w: array[4, byte]
@@ -72,34 +74,40 @@ proc readWord(f: File; offset: var int64; what: string; atEofOk: bool; word: var
     word = le32(w)
     result = true
 
-proc readHeader(f: File; offset: var int64; word: var uint32): RecordKind =
+proc readHeader(f: File, offset: var int64, word: var uint32): RecordKind =
   while true:
     let start = offset
     let ok = readWord(f, offset, "a record header", atEofOk = true, word)
     if not ok or word == TapEndOfMedium:
       return rkEndOfData
     case word
-    of TapGap: discard
+    of TapGap:
+      discard
     of TapHalfGap:
       # Back to the middle of the word: the next gap marker starts there.
       setFilePos(f, -2, fspCur)
       offset -= 2
-    of TapMark: return rkTapeMark
+    of TapMark:
+      return rkTapeMark
     else:
       if (word and TapClassMask) != 0:
-        raiseUnlocatable(dcTapeLayout, "tape image record class 0x" & toHex(word shr 28, 1) &
-          " (bad or private record) is not supported", start)
+        raiseUnlocatable(
+          dcTapeLayout,
+          "tape image record class 0x" & toHex(word shr 28, 1) &
+            " (bad or private record) is not supported",
+          start,
+        )
       return rkData
 
-proc truncatedBlock(n: int; offset: int64) {.noreturn.} =
+proc truncatedBlock(n: int, offset: int64) {.noreturn.} =
   raiseTruncated("tape image ends inside a " & $n & "-byte record", offset)
 
-proc readPayload(f: File; offset: var int64; data: pointer; n: int) =
+proc readPayload(f: File, offset: var int64, data: pointer, n: int) =
   if readBuffer(f, data, n) < n:
     truncatedBlock(n, offset)
   offset += n
 
-proc readTrailer(f: File; offset: var int64; word: uint32; padOdd: bool) =
+proc readTrailer(f: File, offset: var int64, word: uint32, padOdd: bool) =
   if padOdd and (word and 1) == 1:
     var pad: byte
     if readBuffer(f, addr pad, 1) < 1:
@@ -109,11 +117,15 @@ proc readTrailer(f: File; offset: var int64; word: uint32; padOdd: bool) =
   let trailerOffset = offset
   discard readWord(f, offset, "a record trailer", atEofOk = false, trailer)
   if trailer != word:
-    raiseUnlocatable(dcTapeLayout, "tape image record trailer " & $trailer &
-      " does not match header " & $word, trailerOffset)
+    raiseUnlocatable(
+      dcTapeLayout,
+      "tape image record trailer " & $trailer & " does not match header " & $word,
+      trailerOffset,
+    )
 
-method readRecordImpl*(s: TapeImageSource; buf: var seq[byte]; maxLen: int): RecordKind {.
-    raises: [CatchableError].} =
+method readRecordImpl*(
+    s: TapeImageSource, buf: var seq[byte], maxLen: int
+): RecordKind {.raises: [CatchableError].} =
   ## Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image
   ## that ends inside a record and `SegUnlocatableError` for a bad record class or trailer
   ## word.
@@ -132,7 +144,7 @@ method close*(s: TapeImageSource) {.raises: [CatchableError].} =
     close(s.f)
     s.f = nil
 
-proc openImageTape*(path: string; padOdd = true): ImageTape =
+proc openImageTape*(path: string, padOdd = true): ImageTape =
   ## Opens an image at the beginning of tape. Use `padOdd = false` for E11 images.
   ## Read and spacing operations raise `IOError` with the file and byte on damaged framing.
   ## The size is taken here: an image that grows later reads as cut.
@@ -148,17 +160,18 @@ proc requireOpen(t: ImageTape) =
   if t.f == nil:
     raise newException(IOError, t.name & ": tape image is closed")
 
-proc imageError(t: ImageTape; offset: int64; message: string): ref IOError =
+proc imageError(t: ImageTape, offset: int64, message: string): ref IOError =
   newException(IOError, t.name & ": byte " & $offset & ": " & message)
 
-proc skipPayload(t: ImageTape; offset: var int64; n: int) =
+proc skipPayload(t: ImageTape, offset: var int64, n: int) =
   if t.size - offset < n:
     truncatedBlock(n, offset)
   offset += n
   setFilePos(t.f, offset)
 
-proc advance(t: ImageTape; buf: var openArray[byte]; n: var int;
-    reading: static bool): RecordKind =
+proc advance(
+    t: ImageTape, buf: var openArray[byte], n: var int, reading: static bool
+): RecordKind =
   # Commit the logical head only after processing a complete item.
   var offset = t.offset
   var word: uint32
@@ -172,8 +185,10 @@ proc advance(t: ImageTape; buf: var openArray[byte]; n: var int;
         if t.size - offset < len:
           truncatedBlock(len, offset)
         if len > buf.len:
-          raise newException(IOError, "block of " & $len &
-            " bytes exceeds the " & $buf.len & "-byte read buffer")
+          raise newException(
+            IOError,
+            "block of " & $len & " bytes exceeds the " & $buf.len & "-byte read buffer",
+          )
         readPayload(t.f, offset, addr buf[0], len)
       else:
         t.skipPayload(offset, len)
@@ -185,25 +200,27 @@ proc advance(t: ImageTape; buf: var openArray[byte]; n: var int;
       t.marks.add(offset - sizeof(uint32))
       t.blocks = 0
       t.offset = offset
-    of rkEndOfData: discard
+    of rkEndOfData:
+      discard
   except SegError as e:
     raise t.imageError(e.offset, e.msg)
   except IOError as e:
     raise t.imageError(offset, e.msg)
 
-method readBlock*(t: ImageTape; buf: var openArray[byte]; n: var int): RecordKind {.
-    raises: [CatchableError].} =
+method readBlock*(
+    t: ImageTape, buf: var openArray[byte], n: var int
+): RecordKind {.raises: [CatchableError].} =
   ## Reads a block or mark. A cut payload raises `IOError` before checking the buffer size.
   ## A block larger than `buf` raises `IOError` at the same position.
   n = 0
   t.requireOpen()
   result = t.advance(buf, n, reading = true)
 
-method writeBlock*(t: ImageTape; data: openArray[byte]) {.raises: [CatchableError].} =
+method writeBlock*(t: ImageTape, data: openArray[byte]) {.raises: [CatchableError].} =
   ## Raises `TapeProtectedError`: an image is read-only.
   raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
-method writeTapeMarks*(t: ImageTape; count: Positive) {.raises: [CatchableError].} =
+method writeTapeMarks*(t: ImageTape, count: Positive) {.raises: [CatchableError].} =
   ## Raises `TapeProtectedError`: an image is read-only.
   raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
@@ -214,7 +231,7 @@ method rewind*(t: ImageTape) {.raises: [CatchableError].} =
   t.marks.setLen(0)
   t.blocks = 0
 
-method spaceFiles*(t: ImageTape; count: int) {.raises: [CatchableError].} =
+method spaceFiles*(t: ImageTape, count: int) {.raises: [CatchableError].} =
   ## Skips forward past marks or backward to their BOT side.
   ## Raises `TapeEndError` if the image ends or begins before all marks are found.
   t.requireOpen()
@@ -224,15 +241,19 @@ method spaceFiles*(t: ImageTape; count: int) {.raises: [CatchableError].} =
     var left = count
     while left > 0:
       case t.advance(unused, n, reading = false)
-      of rkData: discard
-      of rkTapeMark: dec left
+      of rkData:
+        discard
+      of rkTapeMark:
+        dec left
       of rkEndOfData:
         raise newException(TapeEndError, t.name & ": end of data while spacing forward")
   elif count < 0:
     let target = t.marks.len + count
     if target < 0:
       t.rewind()
-      raise newException(TapeEndError, t.name & ": beginning of tape while spacing backward")
+      raise newException(
+        TapeEndError, t.name & ": beginning of tape while spacing backward"
+      )
     t.offset = t.marks[target]
     t.marks.setLen(target)
     t.blocks = -1
@@ -255,25 +276,35 @@ method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
   var word: uint32
   try:
     if t.blocks < 0:
-      offset = if t.marks.len == 0: 0'i64 else: t.marks[^1] + sizeof(uint32)
+      offset =
+        if t.marks.len == 0:
+          0'i64
+        else:
+          t.marks[^1] + sizeof(uint32)
       setFilePos(t.f, offset)
       var blocks = 0
       while offset < t.offset:
-        if readHeader(t.f, offset, word) != rkData: break
+        if readHeader(t.f, offset, word) != rkData:
+          break
         t.skipPayload(offset, int(word))
         readTrailer(t.f, offset, word, t.padOdd)
         inc blocks
       t.blocks = blocks
     offset = t.offset
     setFilePos(t.f, offset)
-    let atEndOfData = try:
+    let atEndOfData =
+      try:
         readHeader(t.f, offset, word) == rkEndOfData
       except SegError:
         false
-    result = TapeStatus(fileNumber: t.marks.len, blockNumber: t.blocks,
+    result = TapeStatus(
+      fileNumber: t.marks.len,
+      blockNumber: t.blocks,
       atBeginning: t.marks.len == 0 and t.blocks == 0,
       atTapeMark: t.marks.len != 0 and t.blocks == 0,
-      atEndOfData: atEndOfData, writeProtected: true)
+      atEndOfData: atEndOfData,
+      writeProtected: true,
+    )
   except SegError as e:
     raise t.imageError(e.offset, e.msg)
   except IOError as e:
@@ -285,7 +316,7 @@ method close*(t: ImageTape) {.raises: [CatchableError].} =
   t.f = nil
   t.marks = @[]
 
-proc openTapeImageSink*(path: string; padOdd = true): TapeImageSink =
+proc openTapeImageSink*(path: string, padOdd = true): TapeImageSink =
   ## Creates (or truncates) a tape image for writing. Raises `IOError` on failure.
   ## `padOdd` false writes E11 images, without a pad byte after odd records.
   var f: File
@@ -293,7 +324,7 @@ proc openTapeImageSink*(path: string; padOdd = true): TapeImageSink =
     raise newException(IOError, "cannot open for writing: " & path)
   TapeImageSink(f: f, name: path, padOdd: padOdd)
 
-proc writeBytes(s: TapeImageSink; p: pointer; n: int) =
+proc writeBytes(s: TapeImageSink, p: pointer, n: int) =
   try:
     if n > 0 and writeBuffer(s.f, p, n) != n:
       raise newException(IOError, "write failed: " & s.name)
@@ -302,16 +333,24 @@ proc writeBytes(s: TapeImageSink; p: pointer; n: int) =
     raise
   s.offset += n
 
-proc writeWord(s: TapeImageSink; w: uint32) =
-  var b = [byte(w and 0xFF), byte((w shr 8) and 0xFF), byte((w shr 16) and 0xFF),
-    byte(w shr 24)]
+proc writeWord(s: TapeImageSink, w: uint32) =
+  var b = [
+    byte(w and 0xFF),
+    byte((w shr 8) and 0xFF),
+    byte((w shr 16) and 0xFF),
+    byte(w shr 24),
+  ]
   s.writeBytes(addr b[0], 4)
 
-method writeRecordImpl*(s: TapeImageSink; data: openArray[byte]) {.raises: [CatchableError].} =
+method writeRecordImpl*(
+    s: TapeImageSink, data: openArray[byte]
+) {.raises: [CatchableError].} =
   ## Writes one record. Raises `SegFormatError` for an empty one or one over 268435455
   ## bytes, `IOError` on a write failure.
   if data.len == 0 or uint64(data.len) >= uint64(TapClassMask):
-    raiseFormat("tape image records must hold 1..268435455 bytes, got " & $data.len, s.offset)
+    raiseFormat(
+      "tape image records must hold 1..268435455 bytes, got " & $data.len, s.offset
+    )
   s.writeWord uint32(data.len)
   s.writeBytes(addr data[0], data.len)
   if s.padOdd and (data.len and 1) == 1:

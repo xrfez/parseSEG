@@ -36,29 +36,42 @@ func demultiplexedRecord*(rec: SegdRecord): SegdRecord =
 func windowSamples(rec: SegdRecord, c: SegdChannelSetDescriptor): int =
   # The trace length a reader gives a trace without extensions; -1 if none.
   let si = c.sampleIntervalMs(rec.gh1)
-  if si > 0: int(round((c.endTimeMs - c.startTimeMs) / si)) else: -1
+  if si > 0:
+    int(round((c.endTimeMs - c.startTimeMs) / si))
+  else:
+    -1
 
-proc fitTraceLengths(rec: var SegdRecord, traces: var seq[SegdTrace], log: var DiagLog,
-    loc: Location) =
+proc fitTraceLengths(
+    rec: var SegdRecord, traces: var seq[SegdTrace], log: var DiagLog, loc: Location
+) =
   # Traces whose scans give another length than their channel set window
   # get Trace Header Extension #1 with the sample count.
   var fitted: HashSet[(int, int)]
   for t in traces.mitems:
-    template c: untyped = rec.scanTypes[t.scanType].descriptors[t.channelSet]
+    template c(): untyped =
+      rec.scanTypes[t.scanType].descriptors[t.channelSet]
+
     if t.channelSet >= 0 and windowSamples(rec, c) != t.numSamples:
       if not fitted.containsOrIncl((t.scanType, t.channelSet)):
         c.traceHeaderExtensions = 1
         var l = loc
         l.channelSet = t.channelSet
-        log.report(sevInfo, dcMultiplexed, "scan type " & $(t.scanType + 1) & ", channel set " &
-          $(t.channelSet + 1) & ": the scans give " & $t.numSamples & " samples, the window " &
-          $windowSamples(rec, c) & "; the copy's traces carry Trace Header Extension #1 " &
-          "with the sample count", loc = l)
+        log.report(
+          sevInfo,
+          dcMultiplexed,
+          "scan type " & $(t.scanType + 1) & ", channel set " & $(t.channelSet + 1) &
+            ": the scans give " & $t.numSamples & " samples, the window " &
+            $windowSamples(rec, c) &
+            "; the copy's traces carry Trace Header Extension #1 " &
+            "with the sample count",
+          loc = l,
+        )
       t.header.traceHeaderExtensions = 1
       t.ext1 = some(SegdTraceHeaderExt1(samplesPerTrace: uint32(t.numSamples)))
 
-proc demultiplexSegd*(src: RecordSource, sink: RecordSink,
-    twosComplement8015 = false): DiagLog =
+proc demultiplexSegd*(
+    src: RecordSource, sink: RecordSink, twosComplement8015 = false
+): DiagLog =
   ## Copies the SEG-D stream at the current position of `src` to `sink`,
   ## demultiplexing its multiplexed records (see the module docs);
   ## demultiplexed records are copied unchanged. A multiplexed record is held
@@ -77,25 +90,29 @@ proc demultiplexSegd*(src: RecordSource, sink: RecordSink,
     var t: SegdTrace
     if r.record.multiplexed:
       var traces: seq[SegdTrace]
-      while r.readTrace(t): traces.add t
+      while r.readTrace(t):
+        traces.add t
       var rec = demultiplexedRecord(r.record)
       fitTraceLengths(rec, traces, copyLog, loc)
       let ok = copyLog.tryRecordFatal(loc):
         w.writeRecordHeaders(rec)
-        for x in traces: w.writeTrace(x)
+        for x in traces:
+          w.writeTrace(x)
         w.endRecord(rec.trailer)
       broken = not ok
     else:
       let ok = copyLog.tryRecordFatal(loc):
         w.writeRecordHeaders(r.record)
-        while r.readTrace(t): w.writeTrace(t)
+        while r.readTrace(t):
+          w.writeTrace(t)
         if r.record.isRev3:
           w.setRev3Trailer(r.record.trailerRev3)
           w.endRecord()
         else:
           w.endRecord(r.record.trailer)
       broken = not ok
-  if not broken: w.close()
+  if not broken:
+    w.close()
   result = r.log
   result.add copyLog # the writer's refusals, which `w.log` holds too
 

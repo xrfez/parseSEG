@@ -21,31 +21,38 @@ import ./utils/testutils
 
 proc toDisk(d: SegdData, path: string, opts = SegdWriteOptions()): DiagLog =
   let sink = openDiskSink(path)
-  try: result = writeSegd(sink, d, opts)
-  finally: sink.close()
+  try:
+    result = writeSegd(sink, d, opts)
+  finally:
+    sink.close()
 
 proc toTape(d: SegdData, path: string, opts = SegdWriteOptions()): DiagLog =
   let sink = openTapeImageSink(path)
-  try: result = writeSegd(sink, d, opts)
-  finally: sink.close()
+  try:
+    result = writeSegd(sink, d, opts)
+  finally:
+    sink.close()
 
 proc fromTape(path: string): SegdData =
   var src: RecordSource = openTapeImageSource(path)
-  try: result = readSegd(src)
-  finally: src.close()
+  try:
+    result = readSegd(src)
+  finally:
+    src.close()
 
 proc sameRecords(a, b: SegdData) =
   doAssert a.records.len == b.records.len
-  for i in 0..<a.records.len:
+  for i in 0 ..< a.records.len:
     let x = a.records[i]
     let y = b.records[i]
     doAssert x.record.gh1.encoded == y.record.gh1.encoded
     doAssert x.record.gh2.get.encoded == y.record.gh2.get.encoded
     doAssert x.traces.len == y.traces.len
-    for k in 0..<x.traces.len:
+    for k in 0 ..< x.traces.len:
       doAssert x.traces[k].header.encoded == y.traces[k].header.encoded
       doAssert x.traces[k].samples == y.traces[k].samples
-    if x.samples.size > 0 and y.samples.size > 0: # in-memory streams have raw bytes only
+    if x.samples.size > 0 and y.samples.size > 0:
+      # in-memory streams have raw bytes only
       doAssert x.samples == y.samples
 
 # ---------------------------------------------------- synthetic records --
@@ -55,53 +62,116 @@ proc makeRecord(fileNo: int, format: SegdSampleFormat, ns = 52): SegdRecordData 
   ## traces, no extensions: sized from the descriptor) and a seismic set (3
   ## traces, Ext1 plus one more extension); 1 skew block, 1 extended block,
   ## 1 general trailer block.
-  var r = SegdRecord(layout: slRev2, format: some(format),
-    revision: SegdRevision(major: 2, minor: 0))
-  r.gh1 = SegdGeneralHeader1(fileNumber: fileNo, formatCode: ord(format), year: 26,
-    additionalGhBlocks: 2, julianDay: 311, hour: 12, minute: 30, second: 5,
-    manufacturerCode: 9, baseScanInterval16: 32, recordType: 8, recordLength: BcdAllF,
-    scanTypesPerRecord: 1, channelSetsPerScanType: 2, skewBlocks: 1, extendedHeaderBlocks: 1,
-    externalHeaderBlocks: 0)
-  r.gh2 = some SegdGeneralHeader2(extFileNumber: uint32(fileNo), revisionMajor: 2,
-    generalTrailerBlocks: 1, extRecordLength: uint32(2 * ns), blockNumber: 2)
-  r.sourceHeaders = @[SegdGeneralHeaderN(sourceLineNumber: 1001.5, sourcePointNumber: -12.25,
-    sourcePointIndex: 1, blockNumber: 3, sourceSetNumber: 1)]
-  var aux = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 1, startTime: 0,
-    endTime: uint16(ns), channelCount: 2, channelType: 9, gainControl: 3,
-    traceHeaderExtensions: 0, verticalStack: 1, arrayForming: 1)
+  var r = SegdRecord(
+    layout: slRev2, format: some(format), revision: SegdRevision(major: 2, minor: 0)
+  )
+  r.gh1 = SegdGeneralHeader1(
+    fileNumber: fileNo,
+    formatCode: ord(format),
+    year: 26,
+    additionalGhBlocks: 2,
+    julianDay: 311,
+    hour: 12,
+    minute: 30,
+    second: 5,
+    manufacturerCode: 9,
+    baseScanInterval16: 32,
+    recordType: 8,
+    recordLength: BcdAllF,
+    scanTypesPerRecord: 1,
+    channelSetsPerScanType: 2,
+    skewBlocks: 1,
+    extendedHeaderBlocks: 1,
+    externalHeaderBlocks: 0,
+  )
+  r.gh2 = some SegdGeneralHeader2(
+    extFileNumber: uint32(fileNo),
+    revisionMajor: 2,
+    generalTrailerBlocks: 1,
+    extRecordLength: uint32(2 * ns),
+    blockNumber: 2,
+  )
+  r.sourceHeaders = @[
+    SegdGeneralHeaderN(
+      sourceLineNumber: 1001.5,
+      sourcePointNumber: -12.25,
+      sourcePointIndex: 1,
+      blockNumber: 3,
+      sourceSetNumber: 1,
+    )
+  ]
+  var aux = SegdChannelSetDescriptor(
+    scanTypeNumber: 1,
+    channelSetNumber: 1,
+    startTime: 0,
+    endTime: uint16(ns),
+    channelCount: 2,
+    channelType: 9,
+    gainControl: 3,
+    traceHeaderExtensions: 0,
+    verticalStack: 1,
+    arrayForming: 1,
+  )
   aux.mpFactor = -2.5
-  let seis = SegdChannelSetDescriptor(scanTypeNumber: 1, channelSetNumber: 2, startTime: 0,
-    endTime: uint16(ns), channelCount: 3, channelType: 1, gainControl: 3,
-    aliasFilterFreq: 200, aliasFilterSlope: 370, lowCutFreq: 3, lowCutSlope: 18,
-    traceHeaderExtensions: 2, verticalStack: 1, arrayForming: 1)
+  let seis = SegdChannelSetDescriptor(
+    scanTypeNumber: 1,
+    channelSetNumber: 2,
+    startTime: 0,
+    endTime: uint16(ns),
+    channelCount: 3,
+    channelType: 1,
+    gainControl: 3,
+    aliasFilterFreq: 200,
+    aliasFilterSlope: 370,
+    lowCutFreq: 3,
+    lowCutSlope: 18,
+    traceHeaderExtensions: 2,
+    verticalStack: 1,
+    arrayForming: 1,
+  )
   var skew = newSeq[byte](32)
-  for i in 0..<skew.len: skew[i] = byte(i)
+  for i in 0 ..< skew.len:
+    skew[i] = byte(i)
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[aux, seis], skew: skew)]
   r.extended = newSeq[byte](32)
-  for i in 0..<32: r.extended[i] = byte(200 + i mod 50)
+  for i in 0 ..< 32:
+    r.extended[i] = byte(200 + i mod 50)
   r.trailer = @[SegdTrailerBlock(trailerNumber: 1, channelType: 0xC)]
   r.traceCount = 5
   result.record = r
-  for k in 0..<5:
+  for k in 0 ..< 5:
     let isAux = k < 2
     var t = SegdTrace(index: k, numSamples: ns)
-    t.header = SegdTraceHeader(fileNumber: fileNo, scanTypeNumber: 1,
-      channelSetNumber: (if isAux: 1 else: 2), traceNumber: (if isAux: k + 1 else: k - 1),
-      traceHeaderExtensions: (if isAux: 0'u8 else: 2'u8), firstTimingWord: 0.0)
+    t.header = SegdTraceHeader(
+      fileNumber: fileNo,
+      scanTypeNumber: 1,
+      channelSetNumber: (if isAux: 1 else: 2),
+      traceNumber: (if isAux: k + 1 else: k - 1),
+      traceHeaderExtensions: (if isAux: 0'u8 else: 2'u8),
+      firstTimingWord: 0.0,
+    )
     if not isAux:
-      t.ext1 = some SegdTraceHeaderExt1(receiverLineNumber: 2000,
+      t.ext1 = some SegdTraceHeaderExt1(
+        receiverLineNumber: 2000,
         receiverPointNumber: int32(100 + k),
-        receiverPointIndex: 1, samplesPerTrace: uint32(ns), sensorType: 2)
+        receiverPointIndex: 1,
+        samplesPerTrace: uint32(ns),
+        sensorType: 2,
+      )
       t.extensions = newSeq[byte](32)
       t.extensions[0] = byte(k)
     var vals = newSeq[float64](ns)
-    for i in 0..<ns: vals[i] = float64((i mod 9) - 4) * (if format in {sd8036, sd8038, sd9036, sd9038}: 1000.0 else: 0.125)
+    for i in 0 ..< ns:
+      vals[i] =
+        float64((i mod 9) - 4) *
+        (if format in {sd8036, sd8038, sd9036, sd9038}: 1000.0 else: 0.125)
     t.samples = newSeq[byte](dataBytes(format, ns))
     encodeSamples(format, vals, t.samples)
     result.traces.add t
 
 proc makeStream(formats: openArray[SegdSampleFormat]): SegdData =
-  for i, f in formats: result.records.add makeRecord(100 + i, f)
+  for i, f in formats:
+    result.records.add makeRecord(100 + i, f)
 
 proc tocFile(entries = 0): string =
   ## A Table of Contents file: the 448-byte header and `entries` blank entries.
@@ -122,7 +192,8 @@ proc main*() =
     let r = d.records[0]
     doAssert r.record.revision == SegdRevision(major: 2, minor: 0)
     doAssert r.record.format == some(sd8058) and r.record.traceCount == 1
-    doAssert r.record.sourceHeaders.len == 1 and r.record.sourceHeaders[0].sourcePointNumber == 99.5
+    doAssert r.record.sourceHeaders.len == 1 and
+      r.record.sourceHeaders[0].sourcePointNumber == 99.5
     doAssert r.record.extended.len == 96 and r.record.external.len == 0
     doAssert r.traces.len == 1 and r.traces[0].numSamples == 1000
     doAssert r.traces[0].ext1.isSome and r.traces[0].extensions.len == 64
@@ -139,7 +210,8 @@ proc main*() =
   block synthetic_records_every_format_on_disk:
     var rev2Formats: seq[SegdSampleFormat]
     for f in segdSampleFormats:
-      if not f.isLittleEndian: rev2Formats.add f
+      if not f.isLittleEndian:
+        rev2Formats.add f
     let d = makeStream(rev2Formats)
     let path = tmp / "multi.sgd"
     doAssert d.toDisk(path).len == 0
@@ -148,13 +220,20 @@ proc main*() =
     doAssert e.records.len == rev2Formats.len
     for i, rd in e.records:
       doAssert rd.record.format == some(rev2Formats[i]) and rd.traces.len == 5
-      doAssert rd.record.trailer.len == 1 and rd.record.extended == d.records[i].record.extended
+      doAssert rd.record.trailer.len == 1 and
+        rd.record.extended == d.records[i].record.extended
       doAssert rd.record.scanTypes[0].skew == d.records[i].record.scanTypes[0].skew
       doAssert rd.record.scanTypes[0].descriptors[0].mpFactor == -2.5
       doAssert rd.record.sourceHeaders[0].sourcePointNumber == -12.25
-      doAssert rd.traces[0].numSamples == 52 and rd.traces[0].ext1.isNone # sized from the CSD
-      doAssert rd.traces[4].ext1.get.receiverPointNumber == 104 and rd.traces[4].extensions[0] == 4
-      doAssert rd.samples[3, 0] == float32(-4 * (if rd.record.format.get in {sd8036, sd8038, sd9036, sd9038}: 1000 else: 1)) /
+      doAssert rd.traces[0].numSamples == 52 and rd.traces[0].ext1.isNone
+        # sized from the CSD
+      doAssert rd.traces[4].ext1.get.receiverPointNumber == 104 and
+        rd.traces[4].extensions[0] == 4
+      doAssert rd.samples[3, 0] ==
+        float32(
+          -4 *
+            (if rd.record.format.get in {sd8036, sd8038, sd9036, sd9038}: 1000 else: 1)
+        ) /
         (if rd.record.format.get in {sd8036, sd8038, sd9036, sd9038}: 1'f32 else: 8'f32)
 
     # Rewriting what was read is byte-identical.
@@ -163,11 +242,13 @@ proc main*() =
 
   block tape_record_structure_with_label_and_marks:
     var d = makeStream([sd8058, sd8036, sd8015])
-    let text = align("1", 4) & "SD2.0" & "RECORD" & alignLeft("B1", 4) & align("0", 10) &
+    let text =
+      align("1", 4) & "SD2.0" & "RECORD" & alignLeft("B1", 4) & align("0", 10) &
       align("163", 10) & "07-NOV-2026" & align("TAPE01", 12) & spaces(6) & spaces(12) &
       alignLeft("CREW 7", 24) & spaces(14) & align("10", 10)
     var raw = newSeq[byte](128)
-    for i, c in text: raw[i] = byte(c)
+    for i, c in text:
+      raw[i] = byte(c)
     d.label = some(decodeLabel(raw))
     let tap = tmp / "record.tap"
     discard d.toTape(tap, SegdWriteOptions(tapeMarkPerRecord: true))
@@ -193,18 +274,21 @@ proc main*() =
 
   block fixrec_padding_on_tape_and_disk:
     var d = makeStream([sd8058, sd8024])
-    let text = align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align("4096", 10) &
+    let text =
+      align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align("4096", 10) &
       align("163", 10) & "07-NOV-2026" & align("TAPE02", 12) & spaces(6) & spaces(12) &
       alignLeft("CREW 7", 24) & spaces(14) & align("10", 10)
     var raw = newSeq[byte](128)
-    for i, c in text: raw[i] = byte(c)
+    for i, c in text:
+      raw[i] = byte(c)
     d.label = some(decodeLabel(raw))
     doAssert d.label.get.isFixedRecord and d.label.get.maxBlockSize == 4096
     let tap = tmp / "fixrec.tap"
     discard d.toTape(tap)
     var src: RecordSource = openTapeImageSource(tap)
     var buf: seq[byte]
-    while src.readRecord(buf) == rkData: doAssert buf.len == 4096
+    while src.readRecord(buf) == rkData:
+      doAssert buf.len == 4096
     src.close()
     let e = fromTape(tap)
     doAssert e.log.len == 0 and e.records.len == 2
@@ -219,20 +303,27 @@ proc main*() =
   block writer_refusals:
     var d = makeStream([sd8058])
     d.records[0].traces.setLen 4
-    doAssertRaises SegFormatError: discard d.toDisk(tmp / "short.sgd")
-    doAssert d.toDisk(tmp / "short.sgd", SegdWriteOptions(lenient: true)).count(sevWarning) == 1
+    doAssertRaises SegFormatError:
+      discard d.toDisk(tmp / "short.sgd")
+    doAssert d.toDisk(tmp / "short.sgd", SegdWriteOptions(lenient: true)).count(
+      sevWarning
+    ) == 1
     var e = makeStream([sd8058])
     e.records[0].traces[3].extensions.setLen 0 # header still says 2 extensions
-    doAssertRaises SegFormatError: discard e.toDisk(tmp / "the.sgd")
+    doAssertRaises SegFormatError:
+      discard e.toDisk(tmp / "the.sgd")
     var f = makeStream([sd8058])
     f.records[0].traces[4].numSamples = 40
-    doAssertRaises SegFormatError: discard f.toDisk(tmp / "ns.sgd")
+    doAssertRaises SegFormatError:
+      discard f.toDisk(tmp / "ns.sgd")
     var g = makeStream([sd8058])
     g.records[0].record.gh1.formatCode = 8036
-    doAssertRaises SegFormatError: discard g.toDisk(tmp / "fmt.sgd")
+    doAssertRaises SegFormatError:
+      discard g.toDisk(tmp / "fmt.sgd")
     var h = makeStream([sd8058])
     h.records[0].record.extended.setLen 40
-    doAssertRaises SegFormatError: discard h.toDisk(tmp / "ec.sgd")
+    doAssertRaises SegFormatError:
+      discard h.toDisk(tmp / "ec.sgd")
 
   sampleBlock damaged_input:
     let d = makeStream([sd8058, sd8058])
@@ -266,7 +357,8 @@ proc main*() =
     var b = readBytes(exampleDir / "63.sgd")
     b[27] = 0x99 # 99 scan types
     b[28] = 0xFF # channel sets in GH#2 ...
-    b[35] = 0xFF; b[36] = 0xFF # ... = 65535
+    b[35] = 0xFF
+    b[36] = 0xFF # ... = 65535
     writeBytes(tmp / "manycsd.sgd", b)
     let d = readSegd(tmp / "manycsd.sgd")
     doAssert d.log.isFatal and d.records.len == 0
@@ -277,7 +369,7 @@ proc main*() =
     # Every seismic trace disagrees with its descriptor's extension count.
     d.records[0].record.scanTypes[0].descriptors[1].traceHeaderExtensions = 3
     d.records[0].record.scanTypes[0].descriptors[1].channelCount = 40
-    for k in 5..<42:
+    for k in 5 ..< 42:
       var t = d.records[0].traces[4]
       t.index = k
       d.records[0].traces.add t
@@ -286,19 +378,28 @@ proc main*() =
     doAssert e.records[0].traces.len == 42
     var mismatch, summary = 0
     for x in e.log:
-      if x.loc.field == "trace.traceHeaderExtensions" and x.severity == sevWarning: inc mismatch
-      if "more warning diagnostics" in x.msg: inc summary
+      if x.loc.field == "trace.traceHeaderExtensions" and x.severity == sevWarning:
+        inc mismatch
+      if "more warning diagnostics" in x.msg:
+        inc summary
     doAssert mismatch == 5 and summary == 1
 
   block r4_r5_labels_from_fields_and_fixrec_bounds:
     var d = makeStream([sd8058])
-    d.label = some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
+    d.label = some SegdStorageUnitLabel(
+      storageUnitSeqNum: "1",
+      revision: "SD2.0",
       structure: "RECORD",
-      bindingEdition: "B1", producerOrgCode: "163", creationDate: "07-NOV-2026",
-      serialNumber: "T1", recordingEntityName: "CREW")
+      bindingEdition: "B1",
+      producerOrgCode: "163",
+      creationDate: "07-NOV-2026",
+      serialNumber: "T1",
+      recordingEntityName: "CREW",
+    )
     discard d.toDisk(tmp / "fieldlabel.sgd")
     let e = readSegd(tmp / "fieldlabel.sgd")
-    doAssert e.label.isSome and e.label.get.recordingEntityName == "CREW" and e.records.len == 1
+    doAssert e.label.isSome and e.label.get.recordingEntityName == "CREW" and
+      e.records.len == 1
     # Edited to FIXREC: the label written says FIXREC too.
     var f = e
     f.label.get.structure = "FIXREC"
@@ -310,21 +411,28 @@ proc main*() =
     for bad in [100'i64, 9_999_999_999]:
       var h = f
       h.label.get.maxBlockSize = bad
-      doAssertRaises SegFormatError: discard h.toDisk(tmp / "badblock.sgd")
+      doAssertRaises SegFormatError:
+        discard h.toDisk(tmp / "badblock.sgd")
     var n = f
     n.label.get.revision = "XX2.0"
-    doAssertRaises SegFormatError: discard n.toDisk(tmp / "badrev.sgd")
+    doAssertRaises SegFormatError:
+      discard n.toDisk(tmp / "badrev.sgd")
 
   block r6_r11_writer_recomputes_from_headers:
     var d = makeStream([sd8058])
-    d.records[0].record.scanTypes[0].descriptors[1].channelCount = 4 # 5 traces written, 6 announced
-    doAssertRaises SegFormatError: discard d.toDisk(tmp / "count.sgd")
+    d.records[0].record.scanTypes[0].descriptors[1].channelCount = 4
+      # 5 traces written, 6 announced
+    doAssertRaises SegFormatError:
+      discard d.toDisk(tmp / "count.sgd")
     var e = makeStream([sd8058])
     e.records[0].record.gh2.get.revisionMajor = 3
-    doAssertRaises SegFormatError: discard e.toDisk(tmp / "rev3w.sgd")
+    doAssertRaises SegFormatError:
+      discard e.toDisk(tmp / "rev3w.sgd")
     var f = makeStream([sd8058])
-    for i, c in "SD2.0": f.records[0].record.gh1.generalConstants[i] = byte(c) # bytes 5-9
-    doAssertRaises SegFormatError: discard f.toDisk(tmp / "lookslabel.sgd")
+    for i, c in "SD2.0":
+      f.records[0].record.gh1.generalConstants[i] = byte(c) # bytes 5-9
+    doAssertRaises SegFormatError:
+      discard f.toDisk(tmp / "lookslabel.sgd")
 
   block r9_negative_sample_count_is_fatal:
     var d = makeStream([sd8058])
@@ -334,27 +442,39 @@ proc main*() =
     doAssert e.log.isFatal and e.records[0].traces.len == 0
 
   sampleBlock r12_refused_bcd_leaves_the_buffer_untouched:
-    var g1 = decodeBlock[SegdGeneralHeader1](readBytes(exampleDir / "63.sgd")[0..31])
+    var g1 = decodeBlock[SegdGeneralHeader1](readBytes(exampleDir / "63.sgd")[0 .. 31])
     g1.fileNumber = 12345
     var b: array[32, byte]
-    for i in 0..31: b[i] = 0xAA
-    doAssertRaises SegFormatError: g1.encode(b)
-    doAssert b[0] == g1.raw[0] and b[1] == g1.raw[1] # raw copied, field not partly written
+    for i in 0 .. 31:
+      b[i] = 0xAA
+    doAssertRaises SegFormatError:
+      g1.encode(b)
+    doAssert b[0] == g1.raw[0] and b[1] == g1.raw[1]
+      # raw copied, field not partly written
 
   block fixrec_traces_do_not_cross_blocks:
     # Owner decision: in FIXREC, a trace that fits in a block starts a new block
     # rather than crossing a boundary (zero padding in between).
     var d = makeStream([sd8058, sd8058])
-    let text = align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align("1000", 10) &
+    let text =
+      align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align("1000", 10) &
       align("163", 10) & "07-NOV-2026" & align("TAPE03", 12) & spaces(6) & spaces(12) &
       alignLeft("CREW 7", 24) & spaces(14) & align("10", 10)
     var raw = newSeq[byte](128)
-    for i, c in text: raw[i] = byte(c)
+    for i, c in text:
+      raw[i] = byte(c)
     d.label = some(decodeLabel(raw))
     let traceBytes = 20 + 64 + 52 * 4 # a seismic trace: 292 bytes
     for path in [tmp / "nocross.tap", tmp / "nocross.sgd"]:
-      if path.endsWith(".tap"): discard d.toTape(path) else: discard d.toDisk(path)
-      let e = if path.endsWith(".tap"): fromTape(path) else: readSegd(path)
+      if path.endsWith(".tap"):
+        discard d.toTape(path)
+      else:
+        discard d.toDisk(path)
+      let e =
+        if path.endsWith(".tap"):
+          fromTape(path)
+        else:
+          readSegd(path)
       doAssert e.log.len == 0, $e.log[0]
       doAssert e.records.len == 2
       sameRecords(d, e)
@@ -362,32 +482,42 @@ proc main*() =
         for rd in e.records:
           for t in rd.traces:
             let startInBlock = t.offset mod 1000
-            doAssert startInBlock + (20 + 32 * int(t.header.traceHeaderExtensions) +
-              4 * t.numSamples) <= 1000, "trace " & $t.index & " crosses a block"
+            doAssert startInBlock +
+              (20 + 32 * int(t.header.traceHeaderExtensions) + 4 * t.numSamples) <= 1000,
+              "trace " & $t.index & " crosses a block"
     doAssert traceBytes < 1000
 
   block rev2_fixrec_every_gap_size:
     # Phase 5 review: gaps of 1..19 bytes before a trace (block sizes 290..380).
     for bs in 290'i64 .. 380:
       var d = makeStream([sd8058])
-      let text = align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align($bs, 10) &
+      let text =
+        align("1", 4) & "SD2.0" & "FIXREC" & alignLeft("B1", 4) & align($bs, 10) &
         align("163", 10) & "07-NOV-2026" & align("T", 12) & spaces(6) & spaces(12) &
         alignLeft("C", 24) & spaces(14) & align("1", 10)
       var raw = newSeq[byte](128)
-      for i, c in text: raw[i] = byte(c)
+      for i, c in text:
+        raw[i] = byte(c)
       d.label = some(decodeLabel(raw))
       for (path, tape) in [(tmp / "gap2.sgd", false), (tmp / "gap2.tap", true)]:
-        if tape: discard d.toTape(path) else: discard d.toDisk(path)
-        let e = if tape: fromTape(path) else: readSegd(path)
+        if tape:
+          discard d.toTape(path)
+        else:
+          discard d.toDisk(path)
+        let e =
+          if tape:
+            fromTape(path)
+          else:
+            readSegd(path)
         doAssert e.log.len == 0, "block " & $bs & ": " & $e.log[0]
         sameRecords(d, e)
         if not tape:
           let bytes = readBytes(path)
           let rawPath = tmp / "gap2-raw.sgd"
-          writeBytes(rawPath, bytes[0..<raw.len] & bytes[int(bs)..^1])
+          writeBytes(rawPath, bytes[0 ..< raw.len] & bytes[int(bs) ..^ 1])
           let compact = readSegd(rawPath)
-          doAssert compact.log.len == 0, "raw FIXREC trace gap at block size " & $bs &
-            "\n" & $compact.log
+          doAssert compact.log.len == 0,
+            "raw FIXREC trace gap at block size " & $bs & "\n" & $compact.log
           sameRecords(e, compact)
 
   block fixrec_raw_tape_copy:
@@ -396,8 +526,13 @@ proc main*() =
     let rawPath = tmp / "raw.sgd"
     let tapePath = tmp / "raw.tap"
     var d = makeStream([sd8058, sd8036, sd8058, sd8036, sd8058, sd8036])
-    d.label = some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
-      structure: "FIXREC", bindingEdition: "B1", maxBlockSize: blockBytes)
+    d.label = some SegdStorageUnitLabel(
+      storageUnitSeqNum: "1",
+      revision: "SD2.0",
+      structure: "FIXREC",
+      bindingEdition: "B1",
+      maxBlockSize: blockBytes,
+    )
     doAssert d.toDisk(paddedPath).len == 0
     let paddedBytes = readBytes(paddedPath)
     let labelBytes = d.label.get.raw.len
@@ -407,10 +542,11 @@ proc main*() =
       for at in countup(blockBytes, paddedBytes.len - blockBytes, blockBytes):
         sink.writeRecord(paddedBytes.toOpenArray(at, at + blockBytes - 1))
       sink.writeTapeMark(2)
-    finally: sink.close()
+    finally:
+      sink.close()
     let tape = fromTape(tapePath)
     doAssert tape.log.len == 0 and tape.records.len == 6
-    let rawBytes = paddedBytes[0..<labelBytes] & paddedBytes[blockBytes..^1]
+    let rawBytes = paddedBytes[0 ..< labelBytes] & paddedBytes[blockBytes ..^ 1]
     writeBytes(rawPath, rawBytes)
 
     let raw = readSegd(rawPath)
@@ -421,14 +557,18 @@ proc main*() =
     sameRecords(tape, raw)
     sameRecords(padded, raw)
     let shift = blockBytes - labelBytes
-    for i in 0..<raw.records.len:
+    for i in 0 ..< raw.records.len:
       doAssert raw.records[i].record.offset + shift == padded.records[i].record.offset
-      for j in 0..<raw.records[i].traces.len:
-        doAssert raw.records[i].traces[j].offset + shift == padded.records[i].traces[j].offset
+      for j in 0 ..< raw.records[i].traces.len:
+        doAssert raw.records[i].traces[j].offset + shift ==
+          padded.records[i].traces[j].offset
 
     let src = openDiskSource(rawPath)
-    let ix = try: buildIndex(src, skSegd, keys = true)
-             finally: src.close()
+    let ix =
+      try:
+        buildIndex(src, skSegd, keys = true)
+      finally:
+        src.close()
     doAssert ix.segdRecords.len == 6 and ix.entries.len == 30 and ix.log.len == 0
 
     var f = openSeismic(rawPath, keys = true)
@@ -439,40 +579,51 @@ proc main*() =
     doAssert f.log.len == 0 and p.log.len == 0
     doAssert f.index.entries == ix.entries and $f.index.keys == $ix.keys
     doAssert $f.index.keys == $p.index.keys
-    doAssert f.readTraces(0..<30) == p.readTraces(0..<30)
+    doAssert f.readTraces(0 ..< 30) == p.readTraces(0 ..< 30)
 
     var memory = openSeismicBytes(rawBytes, "raw.sgd", keys = true)
-    defer: memory.close()
+    defer:
+      memory.close()
     doAssert memory.log.len == 0 and memory.index.entries == f.index.entries
     doAssert $memory.index.keys == $f.index.keys
-    doAssert memory.readTraces(0..<30) == f.readTraces(0..<30)
+    doAssert memory.readTraces(0 ..< 30) == f.readTraces(0 ..< 30)
 
     for structure in ["RECORD", ""]:
-      d.label = if structure.len > 0: some SegdStorageUnitLabel(storageUnitSeqNum: "1",
-        revision: "SD2.0", structure: structure, maxBlockSize: blockBytes)
-        else: none(SegdStorageUnitLabel)
+      d.label =
+        if structure.len > 0:
+          some SegdStorageUnitLabel(
+            storageUnitSeqNum: "1",
+            revision: "SD2.0",
+            structure: structure,
+            maxBlockSize: blockBytes,
+          )
+        else:
+          none(SegdStorageUnitLabel)
       let path = tmp / (structure & "-variable.sgd")
       doAssert d.toDisk(path).len == 0
       let variable = readSegd(path)
       doAssert variable.label.isSome == (structure.len > 0) and variable.log.len == 0
       sameRecords(raw, variable)
       var g = openSeismic(path, keys = true)
-      defer: g.close()
+      defer:
+        g.close()
       doAssert g.log.len == 0 and $g.index.keys == $f.index.keys
-      doAssert g.readTraces(0..<30) == f.readTraces(0..<30)
+      doAssert g.readTraces(0 ..< 30) == f.readTraces(0 ..< 30)
 
     let cache = rawPath & ".pidx"
     f.saveIndex(cache)
     var cached = openSeismic(rawPath, keys = true, opts = OpenOptions(cache: cache))
-    defer: cached.close()
+    defer:
+      cached.close()
     doAssert cached.fromCache and cached.log.len == 0
-    doAssert cached.index.entries == f.index.entries and $cached.index.keys == $f.index.keys
-    doAssert cached.readTraces(0..<30) == f.readTraces(0..<30)
+    doAssert cached.index.entries == f.index.entries and
+      $cached.index.keys == $f.index.keys
+    doAssert cached.readTraces(0 ..< 30) == f.readTraces(0 ..< 30)
 
     let cutPath = tmp / "raw-cut.sgd"
     let cut = rawBytes.len - labelBytes
     doAssert cut mod blockBytes == 0
-    writeBytes(cutPath, rawBytes[0..<cut])
+    writeBytes(cutPath, rawBytes[0 ..< cut])
     let cutRaw = readSegd(cutPath)
     doAssert cutRaw.records.len == 6 and cutRaw.records[0].record.offset == labelBytes,
       "a cut FIXREC copy must still start after the 128-byte label"
@@ -485,43 +636,55 @@ proc main*() =
     var tocBlock = toBytes(tocFile())
     tocBlock.setLen(blockBytes)
     let tocPath = tmp / "raw-toc.sgd"
-    writeBytes(tocPath, rawBytes[0..<labelBytes] & tocBlock & rawBytes[labelBytes..^1])
+    writeBytes(
+      tocPath, rawBytes[0 ..< labelBytes] & tocBlock & rawBytes[labelBytes ..^ 1]
+    )
     let withToc = readSegd(tocPath)
     doAssert withToc.log.len == 0 and withToc.records.len == 6,
       "expected the TOC after the 128-byte FIXREC label"
     sameRecords(raw, withToc)
     var indexedToc = openSeismic(tocPath)
-    defer: indexedToc.close()
+    defer:
+      indexedToc.close()
     doAssert indexedToc.index.segdToc.len == 1
 
     let nonzeroPath = tmp / "nonzero-padding.sgd"
     # A format code after the label may belong to padding that resembles a header.
     for (fieldOffset, invalid) in [(0, 0xFA'u8), (27, 0xFF'u8)]:
       var nonzeroPadding = paddedBytes
-      for i in 0..<SegdBlockSize: nonzeroPadding[labelBytes + i] = paddedBytes[blockBytes + i]
+      for i in 0 ..< SegdBlockSize:
+        nonzeroPadding[labelBytes + i] = paddedBytes[blockBytes + i]
       nonzeroPadding[labelBytes + fieldOffset] = invalid
       writeBytes(nonzeroPath, nonzeroPadding)
       let withPadding = readSegd(nonzeroPath)
       doAssert withPadding.log.len == 0 and withPadding.records.len == 6,
-        "expected the first FIXREC header after nonzero label padding at field " & $fieldOffset
+        "expected the first FIXREC header after nonzero label padding at field " &
+          $fieldOffset
       sameRecords(raw, withPadding)
 
   block fixrec_short_label_padding:
     let path = tmp / "short-label-padding.sgd"
     for recordLength in [BcdAllF, 2]:
-      var d = SegdData(records: @[makeRecord(8058, sd8058)],
-        label: some SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
-          structure: "FIXREC", maxBlockSize: 130))
+      var d = SegdData(
+        records: @[makeRecord(8058, sd8058)],
+        label: some SegdStorageUnitLabel(
+          storageUnitSeqNum: "1",
+          revision: "SD2.0",
+          structure: "FIXREC",
+          maxBlockSize: 130,
+        ),
+      )
       d.records[0].record.gh1.recordLength = recordLength
       doAssert d.toDisk(path).len == 0
       let padded = readSegd(path)
       doAssert padded.log.len == 0 and padded.records.len == 1 and
         padded.records[0].record.offset == 130,
-        "expected the first FIXREC header at byte 130 with record length " & $recordLength
+        "expected the first FIXREC header at byte 130 with record length " &
+          $recordLength
       sameRecords(d, padded)
       let bytes = readBytes(path)
       let labelBytes = d.label.get.raw.len
-      writeBytes(path, bytes[0..<labelBytes] & bytes[130..^1])
+      writeBytes(path, bytes[0 ..< labelBytes] & bytes[130 ..^ 1])
       let compact = readSegd(path)
       doAssert compact.log.len == 0 and compact.records.len == 1 and
         compact.records[0].record.offset == labelBytes
@@ -529,8 +692,9 @@ proc main*() =
 
   block record_label_without_data:
     let path = tmp / "label-only.sgd"
-    let label = SegdStorageUnitLabel(storageUnitSeqNum: "1", revision: "SD2.0",
-      structure: "RECORD")
+    let label = SegdStorageUnitLabel(
+      storageUnitSeqNum: "1", revision: "SD2.0", structure: "RECORD"
+    )
     writeBytes(path, @(label.encoded))
     let d = readSegd(path)
     doAssert d.label.isSome and d.records.len == 0 and d.log.len == 0
@@ -539,10 +703,13 @@ proc main*() =
     # 12.3 C6: the record, its scan types and traces carry the Rev 0-2 layout,
     # `format` and `ext1` are Options, and the accessors resolve per layout.
     let d = readSegd(exampleDir / "63.sgd")
-    template rec: untyped = d.records[0].record
+    template rec(): untyped =
+      d.records[0].record
+
     doAssert rec.layout == slRev2 and not rec.isRev3 and rec.gh2.isSome
     doAssert rec.scanTypes[0].layout == slRev2 and rec.scanTypes[0].channelSetCount == 1
-    doAssert rec.fileNumber == rec.gh1.fileNumber and rec.headerBytes == 7 * 32 # GH#1-3, one CSD, 3 extended blocks
+    doAssert rec.fileNumber == rec.gh1.fileNumber and rec.headerBytes == 7 * 32
+      # GH#1-3, one CSD, 3 extended blocks
     let t = d.records[0].traces[0]
     doAssert t.layout == slRev2 and t.ext1.isSome
     let cs = rec.findChannelSet(t.header)
@@ -558,16 +725,20 @@ proc main*() =
       doAssert r.nextRecord() and r.record.incomplete and r.record.extended.len == 0
       var tr: SegdTrace
       doAssert r.readTrace(tr) and tr.numSamples == t.numSamples
-    finally: src.close()
+    finally:
+      src.close()
     # The writer refuses a trace of the other layout.
     let sink = openDiskSink(tmp / "layout.sgd")
     try:
       var w = openSegdWriter(sink)
       w.writeRecordHeaders(rec)
       doAssertRaises SegFormatError:
-        w.writeTrace(SegdTrace(layout: slRev3, header: t.header, numSamples: t.numSamples))
+        w.writeTrace(
+          SegdTrace(layout: slRev3, header: t.header, numSamples: t.numSamples)
+        )
       doAssert w.log.len == 1 and "layout" in w.log[0].msg
-    finally: sink.close()
+    finally:
+      sink.close()
 
   sampleBlock review_12_4:
     let d = readSegd(exampleDir / "63.sgd")
@@ -584,15 +755,23 @@ proc main*() =
         w.writeTrace(t)
         var found = false
         for x in w.log:
-          if "cannot be checked" in x.msg: found = true
+          if "cannot be checked" in x.msg:
+            found = true
         doAssert found, $w.log
-      finally: sink.close()
+      finally:
+        sink.close()
     # A lenient record whose scan type has the other layout: the trace's
     # declared sample count is unknown (-1), not a FieldDefect.
     block:
       var rec = d.records[0].record
-      rec.scanTypes[0] = SegdScanType(layout: slRev3, descriptorsRev3:
-        @[SegdChannelSetDescriptorRev3(channelSetNumber: uint16(channelSetNumber(t.header)))])
+      rec.scanTypes[0] = SegdScanType(
+        layout: slRev3,
+        descriptorsRev3: @[
+          SegdChannelSetDescriptorRev3(
+            channelSetNumber: uint16(channelSetNumber(t.header))
+          )
+        ],
+      )
       var t2 = t
       t2.ext1 = none(SegdTraceHeaderExt1)
       let sink = openDiskSink(tmp / "mixed.sgd")
@@ -602,13 +781,16 @@ proc main*() =
         w.writeTrace(t2)
         var found = false
         for x in w.log:
-          if "give -1 samples" in x.msg: found = true
+          if "give -1 samples" in x.msg:
+            found = true
         doAssert found, $w.log
-      finally: sink.close()
+      finally:
+        sink.close()
     # computeRev3Sizes needs a Rev 3 record.
     block:
       var rec = d.records[0].record
-      doAssertRaises(ValueError): rec.computeRev3Sizes([t])
+      doAssertRaises(ValueError):
+        rec.computeRev3Sizes([t])
     # A failed GH#1 read leaves no stale record behind.
     block:
       var b = readBytes(exampleDir / "63.sgd")
@@ -620,14 +802,18 @@ proc main*() =
         doAssert r.nextRecord() and r.record.scanTypes.len == 1
         doAssert not r.nextRecord()
         doAssert r.record.index == 1 and r.record.scanTypes.len == 0
-      finally: src.close()
+      finally:
+        src.close()
     # A Rev 2 external header obeys maxHeaderBytes like the extended one.
     block:
       var e = d
-      template rec: untyped = e.records[0].record
+      template rec(): untyped =
+        e.records[0].record
+
       rec.gh1.externalHeaderBlocks = 2
       rec.external = newSeq[byte](64)
-      for i in 0 ..< 64: rec.external[i] = byte(i)
+      for i in 0 ..< 64:
+        rec.external[i] = byte(i)
       let log = e.toDisk(tmp / "ext2.sgd")
       doAssert log.len == 0, $log
       doAssert readSegd(tmp / "ext2.sgd").records[0].record.external == rec.external
@@ -639,12 +825,14 @@ proc main*() =
         doAssert r.record.external.len == 0 and r.record.extended.len == 0
         var notes = 0
         for x in r.log:
-          if "exceed the in-memory limit" in x.msg: inc notes
+          if "exceed the in-memory limit" in x.msg:
+            inc notes
         doAssert notes == 2, $r.log
         r.maxHeaderBytes = 64
         var tr: SegdTrace
         doAssert r.readTrace(tr)
-      finally: src.close()
+      finally:
+        src.close()
 
   sampleBlock channel_set_hint_matches_the_search:
     # The reader tries the previous trace's channel set first (15.3-8); every
@@ -658,11 +846,14 @@ proc main*() =
           var t: SegdTrace
           while r.readTrace(t):
             let want = r.record.findChannelSet(t.header)
-            doAssert t.channelSet == (if want.isSome: want.get.channelSet else: -1), name
-            if want.isSome: doAssert t.scanType == want.get.scanType, name
+            doAssert t.channelSet == (if want.isSome: want.get.channelSet else: -1),
+              name
+            if want.isSome:
+              doAssert t.scanType == want.get.scanType, name
             inc traces
         doAssert traces > 0, name
-      finally: src.close()
+      finally:
+        src.close()
 
   block table_of_contents_files_between_records:
     # One or several TOC files before, between and after the records.
@@ -674,8 +865,11 @@ proc main*() =
     let second = whole[first.len .. ^1]
     doAssert whole[0 ..< first.len] == first
     let path = tmp / "toc_runs.sgd"
-    writeFile(path, tocFile() & tocFile(2) & first & tocFile() & tocFile() & tocFile(1) & second &
-      tocFile())
+    writeFile(
+      path,
+      tocFile() & tocFile(2) & first & tocFile() & tocFile() & tocFile(1) & second &
+        tocFile(),
+    )
     let src = openDiskSource(path)
     var r = openSegd(src)
     var files: seq[int64]
@@ -683,7 +877,8 @@ proc main*() =
     while r.nextRecord():
       files.add r.record.fileNumber
       var t: SegdTrace
-      while r.readTrace(t): inc traces
+      while r.readTrace(t):
+        inc traces
     src.close()
     doAssert r.log.len == 0, $r.log
     doAssert files == @[100'i64, 101] and traces == 2 * recs.records[0].traces.len
@@ -697,7 +892,8 @@ proc main*() =
     let path = tmp / "toc_many.sgd"
     let one = tocFile()
     var s = newStringOfCap(one.len * n)
-    for i in 0 ..< n: s.add one
+    for i in 0 ..< n:
+      s.add one
     writeFile(path, s)
     let src = openDiskSource(path)
     var r = openSegd(src, headersOnly = true)
@@ -708,7 +904,8 @@ proc main*() =
     # A TOC file cut short ends the read with a fatal entry.
     writeFile(path, one & one[0 ..< 300])
     let d = readSegd(path)
-    doAssert d.records.len == 0 and d.log.isFatal and d.log[d.log.len - 1].code == dcTruncated
+    doAssert d.records.len == 0 and d.log.isFatal and
+      d.log[d.log.len - 1].code == dcTruncated
 
   block extension_sample_count_of_zero:
     # Trace Header Extension #1 bytes 8-10 left at 0 by the writer: read as a
@@ -723,7 +920,8 @@ proc main*() =
     for rec in readSegd(path).records:
       for t in rec.traces:
         if t.ext1.isSome:
-          for i in 7..9: b[int(t.offset) + 20 + i] = 0
+          for i in 7 .. 9:
+            b[int(t.offset) + 20 + i] = 0
           inc zeroed
     doAssert zeroed == 6
     writeBytes(path, b)
@@ -735,15 +933,19 @@ proc main*() =
         if x.severity == sevWarning and x.loc.field == "ext1.samplesPerTrace":
           doAssert "gives 0 samples; using the 52 of the channel set's window" in x.msg
           inc warned
-        elif x.severity == sevInfo and "1 more warning diagnostics for ext1.samplesPerTrace" in x.msg:
+        elif x.severity == sevInfo and
+            "1 more warning diagnostics for ext1.samplesPerTrace" in x.msg:
           inc counted
       doAssert warned == 5 and counted == 1, $d.log
       for r, rec in d.records:
         doAssert rec.traces.len == 5
         for k, t in rec.traces:
           doAssert t.numSamples == 52
-          if not headersOnly: doAssert t.samples == recs.records[r].traces[k].samples
-          if k >= 2: doAssert t.ext1.get.samplesPerTrace == 0 # the header stays as read
+          if not headersOnly:
+            doAssert t.samples == recs.records[r].traces[k].samples
+          if k >= 2:
+            doAssert t.ext1.get.samplesPerTrace == 0
+            # the header stays as read
     # The writer counts the samples as the reader does: the file writes back
     # strictly, as it was read.
     let back = readSegd(path)
@@ -763,8 +965,10 @@ proc main*() =
         t.samples.setLen 0
     discard c.toDisk(tmp / "the_ns0_window0.sgd", SegdWriteOptions(lenient: true))
     let e = readSegd(tmp / "the_ns0_window0.sgd")
-    doAssert e.records.len == 1 and e.records[0].traces.len == 5 and not e.log.isFatal, $e.log
-    doAssert e.records[0].traces[4].numSamples == 0 and e.records[0].traces[0].numSamples == 52
+    doAssert e.records.len == 1 and e.records[0].traces.len == 5 and not e.log.isFatal,
+      $e.log
+    doAssert e.records[0].traces[4].numSamples == 0 and
+      e.records[0].traces[0].numSamples == 52
 
   block channel_set_values_without_a_trace:
     # `descaleFactor` and `startTimeMs` by scan type and channel set, as
@@ -778,19 +982,25 @@ proc main*() =
     doAssert rec.descaleFactor(0, -1) == 1.0 and rec.startTimeMs(0, -1) == 0.0
     doAssert rec.descaleFactor(-1, -1) == 1.0 and rec.startTimeMs(-1, -1) == 0.0
     discard d.toDisk(tmp / "sets_rev2.sgd", SegdWriteOptions(lenient: true))
-    for path in [tmp / "sets_rev2.sgd", demoDir() / "shot.sgd", demoDir() / "record.sgd"]:
+    for path in [
+      tmp / "sets_rev2.sgd", demoDir() / "shot.sgd", demoDir() / "record.sgd"
+    ]:
       let e = readSegd(path)
       var traces = 0
       for r in e.records:
         for t in r.traces:
-          doAssert r.record.descaleFactor(t) == r.record.descaleFactor(t.scanType, t.channelSet)
-          doAssert r.record.startTimeMs(t) == r.record.startTimeMs(t.scanType, t.channelSet)
+          doAssert r.record.descaleFactor(t) ==
+            r.record.descaleFactor(t.scanType, t.channelSet)
+          doAssert r.record.startTimeMs(t) ==
+            r.record.startTimeMs(t.scanType, t.channelSet)
           inc traces
       doAssert traces > 0, path
     # Rev 3: the descale multiplier and the start time in µs.
     let shot = readSegd(demoDir() / "shot.sgd").records[0].record
     for cs in 0 ..< shot.scanTypes[0].channelSetCount:
-      template c: untyped = shot.scanTypes[0].descriptorsRev3[cs]
+      template c(): untyped =
+        shot.scanTypes[0].descriptorsRev3[cs]
+
       let m = float64(c.descaleMultiplier)
       doAssert shot.descaleFactor(0, cs) == (if m == 0 or m.isNaN: 1.0 else: m)
       doAssert shot.startTimeMs(0, cs) == float64(c.startTime) / 1000
@@ -801,6 +1011,7 @@ proc main*() =
     # converters read 50-99 as 19xx. The default is that pivot now.
     proc utc(year, day: int): float64 =
       float64(dateTime(year, mJan, 1, zone = utc()).toTime.toUnix + (day - 1) * 86400)
+
     var g1 = SegdGeneralHeader1(year: 99, julianDay: 1)
     doAssert generalHeaderUtc(g1) == 915_148_800.0 and utc(1999, 1) == 915_148_800.0
     g1 = SegdGeneralHeader1(year: 50, julianDay: 32, hour: 1, minute: 2, second: 3)
@@ -815,10 +1026,15 @@ proc main*() =
     doAssert generalHeaderUtc(g1, century = 1900) == utc(1999, 32) + 3723
     doAssert generalHeaderUtc(g1) == generalHeaderUtc(g1, 1900)
     # Fields that are not valid BCD or out of range: no time.
-    for bad in [SegdGeneralHeader1(year: BcdInvalid, julianDay: 1),
-        SegdGeneralHeader1(year: BcdAllF, julianDay: 1), SegdGeneralHeader1(year: 26),
-        SegdGeneralHeader1(year: 26, julianDay: 367), SegdGeneralHeader1(year: 26, julianDay: 1,
-        hour: 24), SegdGeneralHeader1(year: 26, julianDay: 1, minute: 60)]:
+    for bad in [
+      SegdGeneralHeader1(year: BcdInvalid, julianDay: 1),
+      SegdGeneralHeader1(year: BcdAllF, julianDay: 1),
+      SegdGeneralHeader1(year: 26),
+      SegdGeneralHeader1(year: 26, julianDay: 367),
+      SegdGeneralHeader1(year: 26, julianDay: 1, hour: 24),
+      SegdGeneralHeader1(year: 26, julianDay: 1, minute: 60),
+    ]:
       doAssert generalHeaderUtc(bad).isNaN and generalHeaderUtc(bad, 2000).isNaN
 
-when isMainModule: main()
+when isMainModule:
+  main()

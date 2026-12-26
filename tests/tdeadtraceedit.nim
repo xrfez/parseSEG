@@ -40,18 +40,21 @@ const
     # The same traces where code 3 means dead.
 
 proc statuses(f: SeismicFile): seq[TraceStatus] =
-  for k in f.index.keys: result.add k.status
+  for k in f.index.keys:
+    result.add k.status
 
 proc traceTypes(path: string): seq[string] =
   # TRACE_TYPE of every trace of a SEG-2 file.
   var f = openSeismic(path)
-  for i in 0 ..< f.len: result.add f.seg2Trace(i).value("TRACE_TYPE").get("")
+  for i in 0 ..< f.len:
+    result.add f.seg2Trace(i).value("TRACE_TYPE").get("")
   f.close()
 
 proc traceCodes(path: string): seq[int] =
   # The trace identification codes of a SEG-Y file.
   var f = openSeismic(path)
-  for i in 0 ..< f.len: result.add int(f.traceField(i, "trace.traceIdCode").toFloat)
+  for i in 0 ..< f.len:
+    result.add int(f.traceField(i, "trace.traceIdCode").toFloat)
   f.close()
 
 proc main*() =
@@ -67,12 +70,15 @@ proc main*() =
   block every_way_to_open:
     for access in [faMapped, faUnmapped]:
       for (reg, want) in [(vendors, withMap), (VendorRegistry(), without)]:
-        var f = openSeismic(path, keys = true, opts = OpenOptions(vendors: reg, access: access))
+        var f = openSeismic(
+          path, keys = true, opts = OpenOptions(vendors: reg, access: access)
+        )
         doAssert f.log.count(sevError) + f.log.count(sevFatal) == 0, $f.log
         doAssert f.statuses == want, $access & ": " & $f.statuses
         f.close()
-    var m = openSeismicBytes(bytes, "memory.sgd", keys = true,
-      opts = OpenOptions(vendors: vendors))
+    var m = openSeismicBytes(
+      bytes, "memory.sgd", keys = true, opts = OpenOptions(vendors: vendors)
+    )
     doAssert m.statuses == withMap
     m.close()
     let src = openMemorySource(bytes, "walk.sgd")
@@ -85,6 +91,7 @@ proc main*() =
       var f = openSeismic(path, keys = true, opts = OpenOptions(vendors: mapsOf(maps)))
       result = f.statuses
       f.close()
+
     doAssert read(deadEditMap(maker = 79)) == without # no record matches
     # Two that match: the more specific one alone, whatever the order.
     const general = "(match (format segd)) (deadTraceEdit 9)"
@@ -104,10 +111,13 @@ proc main*() =
       computeRev3Sizes(r.record, r.traces)
     let sink = openMemSink("block")
     doAssert writeSegd(sink, d).len == 0
-    let reg = mapsOf("(match (hasBlock extendedHeader (match (at 1) (bytes 0xAB)))) " &
-      "(deadTraceEdit 3)")
-    var f = openSeismicBytes(sink.takeBytes(), "block.sgd", keys = true,
-      opts = OpenOptions(vendors: reg))
+    let reg = mapsOf(
+      "(match (hasBlock extendedHeader (match (at 1) (bytes 0xAB)))) " &
+        "(deadTraceEdit 3)"
+    )
+    var f = openSeismicBytes(
+      sink.takeBytes(), "block.sgd", keys = true, opts = OpenOptions(vendors: reg)
+    )
     doAssert f.statuses == @Mapped & @Mapped, $f.statuses
     f.close()
 
@@ -126,25 +136,32 @@ proc main*() =
   block dead_by_the_map_or_by_the_standard:
     for access in [faMapped, faUnmapped]:
       for keys in [true, false]:
-        var f = openSeismic(path, keys = keys,
-          opts = OpenOptions(vendors: vendors, access: access))
+        var f = openSeismic(
+          path, keys = keys, opts = OpenOptions(vendors: vendors, access: access)
+        )
         # What it was read under, record by record; the same as the registry says now.
         doAssert f.index.segdRecords.mapIt(it.deadTraceEdits) == @[{3'u8}, {}]
-        for rec in f.index.segdRecords: doAssert rec.deadTraceEdits == vendors.deadTraceEdits(rec)
+        for rec in f.index.segdRecords:
+          doAssert rec.deadTraceEdits == vendors.deadTraceEdits(rec)
         doAssert f.index.segdRecords[0].deadTraceEdits !=
           mapsOf(deadEditMap(4)).deadTraceEdits(f.index.segdRecords[0])
         # Trace 5 alone: 1 has the code on an auxiliary channel, 3 and 4 have the
         # standard's codes, 7 and 11 are in the record the map does not apply to.
-        for i in 0 ..< f.len: doAssert f.deadByVendorMap(i) == (i == 5), "trace " & $i
-        doAssertRaises ValueError: discard f.deadByVendorMap(f.len)
-        doAssertRaises ValueError: discard f.deadByVendorMap(-1)
+        for i in 0 ..< f.len:
+          doAssert f.deadByVendorMap(i) == (i == 5), "trace " & $i
+        doAssertRaises ValueError:
+          discard f.deadByVendorMap(f.len)
+        doAssertRaises ValueError:
+          discard f.deadByVendorMap(-1)
         f.close()
         try:
           discard f.deadByVendorMap(5)
           doAssert false, "a closed file gave an answer"
-        except ValueError as e: doAssert "closed" in e.msg, e.msg
+        except ValueError as e:
+          doAssert "closed" in e.msg, e.msg
     var plain = openSeismic(path)
-    for i in 0 ..< plain.len: doAssert not plain.deadByVendorMap(i)
+    for i in 0 ..< plain.len:
+      doAssert not plain.deadByVendorMap(i)
     plain.close()
 
   block read_under_other_dead_codes:
@@ -167,12 +184,14 @@ proc main*() =
     doAssert not y.readUnderOtherDeadCodes(vendors)
     y.close()
     # The by-context lookup is the library's own.
-    static: doAssert not compiles(deadTraceEditsFor(VendorRegistry(), VendorContext()))
+    static:
+      doAssert not compiles(deadTraceEditsFor(VendorRegistry(), VendorContext()))
 
   block dead_by_the_map_asked_of_a_bad_file:
     var f = openSeismic(path, opts = OpenOptions(vendors: vendors))
     f.mindex.entries[5].offset = getFileSize(path) - 3
-    doAssertRaises ValueError: discard f.deadByVendorMap(5)
+    doAssertRaises ValueError:
+      discard f.deadByVendorMap(5)
     f.close()
     # Not in the build without the guard: a read past the cut ends the program with
     # SIGBUS before anything asks the size (docs/guide/viewer.md).
@@ -181,7 +200,8 @@ proc main*() =
       copyFile(path, p)
       var g = openSeismic(p, opts = OpenOptions(vendors: vendors, access: faMapped))
       doAssert truncate(p.cstring, 0) == 0
-      doAssertRaises SegTruncatedError: discard g.deadByVendorMap(5)
+      doAssertRaises SegTruncatedError:
+        discard g.deadByVendorMap(5)
       g.close()
 
   block the_shipped_map_of_code_50:
@@ -190,9 +210,12 @@ proc main*() =
     var log: DiagLog
     reg.loadVendorMaps([vendorSearchPath()[0]], log)
     doAssert log.len == 0, $log
-    for (maker, revision, codes) in [(50, SegdRevision(major: 3), {3'u8}),
-        (50, SegdRevision(major: 3, minor: 1), {}), (50, SegdRevision(major: 2, minor: 1), {}),
-        (77, SegdRevision(major: 3), {})]:
+    for (maker, revision, codes) in [
+      (50, SegdRevision(major: 3), {3'u8}),
+      (50, SegdRevision(major: 3, minor: 1), {}),
+      (50, SegdRevision(major: 2, minor: 1), {}),
+      (77, SegdRevision(major: 3), {}),
+    ]:
       var rec = SegdRecord(layout: slRev3, revision: revision)
       rec.gh1.manufacturerCode = maker
       doAssert reg.deadTraceEdits(rec) == codes, $maker & " Rev " & $revision
@@ -210,22 +233,27 @@ proc main*() =
   block segy_files_made_from_it:
     # Trace identification codes: 9 other, 2 dead, 12 a live vertical geophone.
     func wanted(status: seq[TraceStatus]): seq[int] =
-      for s in status: result.add (case s
-        of tsAuxiliary: 9
-        of tsDead: 2
-        else: 12)
+      for s in status:
+        result.add (
+          case s
+          of tsAuxiliary: 9
+          of tsDead: 2
+          else: 12
+        )
     for major in [1'u8, 2]:
       for (reg, want) in [(vendors, withMap), (VendorRegistry(), without)]:
         let q = tmp / "out.sgy"
-        let log = convertFile(path, q, ConvertOptions(revision: SegyRevision(major: major),
-          vendors: reg))
+        let log = convertFile(
+          path, q, ConvertOptions(revision: SegyRevision(major: major), vendors: reg)
+        )
         doAssert not log.isFatal, $log
         doAssert traceCodes(q) == want.wanted, "Rev " & $major & ": " & $traceCodes(q)
     # Written from the keys.
     var f = openSeismic(path, keys = true, opts = OpenOptions(vendors: vendors))
     let q = tmp / "keys.sgy"
     var w = openSeismicWriter(q, SegyOutputOptions())
-    for i in 0 ..< f.len: w.writeTrace(f.traceKeys(i), [1.0'f32, 2, 3, 4])
+    for i in 0 ..< f.len:
+      w.writeTrace(f.traceKeys(i), [1.0'f32, 2, 3, 4])
     discard w.close()
     f.close()
     var g = openSeismic(q, keys = true) # needs no map any more
@@ -236,17 +264,23 @@ proc main*() =
 
   block seg2_files_made_from_it:
     func wanted(status: seq[TraceStatus]): seq[string] =
-      for s in status: result.add (case s
-        of tsAuxiliary: "TEST_DATA"
-        of tsDead: "DEAD"
-        else: "SEISMIC_DATA")
+      for s in status:
+        result.add (
+          case s
+          of tsAuxiliary: "TEST_DATA"
+          of tsDead: "DEAD"
+          else: "SEISMIC_DATA"
+        )
     let q = tmp / "out.sg2"
     for (reg, want) in [(vendors, withMap), (VendorRegistry(), without)]:
       let log = convertToSeg2(path, q, Seg2ConvertOptions(vendors: reg))
       doAssert not log.isFatal, $log
       doAssert traceTypes(q) == want.wanted, $traceTypes(q)
-    let log = convertFile(path, q, ConvertOptions(target: skSeg2,
-      seg2: Seg2ConvertOptions(vendors: vendors)))
+    let log = convertFile(
+      path,
+      q,
+      ConvertOptions(target: skSeg2, seg2: Seg2ConvertOptions(vendors: vendors)),
+    )
     doAssert not log.isFatal and traceTypes(q) == withMap.wanted, $log
 
   block every_target_takes_the_options_maps:
@@ -255,30 +289,43 @@ proc main*() =
     let none = VendorRegistry()
     let other = mapsOf(deadEditMap(maker = 79)) # has maps, none for these records
     for (target, outer, own, want) in [
-        (skSegy, vendors, none, withMap), (skSegy, none, none, without),
-        (skSeg2, vendors, none, withMap), (skSeg2, none, vendors, withMap),
-        (skSeg2, vendors, other, withMap), (skSeg2, other, vendors, without),
-        (skSeg2, none, none, without),
-        (skSegd, vendors, none, without), (skSegd, none, none, without)]:
+      (skSegy, vendors, none, withMap),
+      (skSegy, none, none, without),
+      (skSeg2, vendors, none, withMap),
+      (skSeg2, none, vendors, withMap),
+      (skSeg2, vendors, other, withMap),
+      (skSeg2, other, vendors, without),
+      (skSeg2, none, none, without),
+      (skSegd, vendors, none, without),
+      (skSegd, none, none, without),
+    ]:
       let q = tmp / "target.out"
-      let opts = ConvertOptions(target: target, vendors: outer,
-        seg2: Seg2ConvertOptions(vendors: own))
+      let opts = ConvertOptions(
+        target: target, vendors: outer, seg2: Seg2ConvertOptions(vendors: own)
+      )
       for joined in [false, true]:
         let log =
-          if joined: convertJoined(path, q, opts, GeometryJoin())
-          else: convertFile(path, q, opts)
+          if joined:
+            convertJoined(path, q, opts, GeometryJoin())
+          else:
+            convertFile(path, q, opts)
         doAssert not log.isFatal, $log
         var got: seq[bool]
         case target
         of skSegy:
-          for c in traceCodes(q): got.add c == 2
+          for c in traceCodes(q):
+            got.add c == 2
         of skSeg2:
-          for t in traceTypes(q): got.add t == "DEAD"
-        else: # SEG-D keeps the edit code: read without maps, only codes 1 and 2 are dead
+          for t in traceTypes(q):
+            got.add t == "DEAD"
+        else:
+          # SEG-D keeps the edit code: read without maps, only codes 1 and 2 are dead
           var f = openSeismic(q, keys = true)
-          for s in f.statuses: got.add s == tsDead
+          for s in f.statuses:
+            got.add s == tsDead
           f.close()
         doAssert got == want.mapIt(it == tsDead),
           $target & " " & $outer.maps.len & "/" & $own.maps.len & ": " & $got
 
-when isMainModule: main()
+when isMainModule:
+  main()

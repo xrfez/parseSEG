@@ -15,9 +15,10 @@ const privateDir = block:
   # host cannot open. Every system opens this one.
   const here = currentSourcePath()
   var cut = here.len
-  for _ in 0..1: # the file's name, then `tests`
+  for _ in 0 .. 1: # the file's name, then `tests`
     dec cut
-    while cut > 0 and here[cut - 1] notin {'/', '\\'}: dec cut
+    while cut > 0 and here[cut - 1] notin {'/', '\\'}:
+      dec cut
   here[0 ..< cut] & "src/parseSEG/private/"
 
 proc main*() =
@@ -31,7 +32,8 @@ proc main*() =
 
   doAssert TraceHeaderSize == 240
 
-  doAssert SegdTraceHeaderSize == 20 and traceHeaderFields.len > 0 and segdTraceHeaderFields.len > 0
+  doAssert SegdTraceHeaderSize == 20 and traceHeaderFields.len > 0 and
+    segdTraceHeaderFields.len > 0
 
   # The stable surface does not export the field-layout pragmas (which clash
   # with Arraymancer's `at`); they are in parseSEG/codecs.
@@ -48,10 +50,13 @@ proc main*() =
     # `src/parseSEG/private/` holds the library's internal helpers: library
     # modules import them, no module re-exports them, so `import parseSEG`
     # cannot reach them whatever the re-export graph does.
-    const privateMods = ["bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess",
-      "filemap", "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
-      "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys", "segyrev", "segywalk",
-      "sharedfile", "tapewritestate", "tensorrows", "textlabel", "writestate"]
+    const privateMods = [
+      "bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess", "filemap",
+      "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
+      "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys", "segyrev",
+      "segywalk", "sharedfile", "tapewritestate", "tensorrows", "textlabel",
+      "writestate",
+    ]
     doAssert sorted(privateModules()) == @privateMods,
       "update privateMods (and the hidden-name check below) for " & $privateModules()
     for path in sourceFiles():
@@ -62,19 +67,24 @@ proc main*() =
     # Every name a private module exports is undeclared here. Names that a
     # public overload shares are checked by signature instead (below).
     const shared = ["finish", "blockStrings"]
-    macro assertPrivateHidden(mods: static openArray[string],
-        skip: static openArray[string]): untyped =
+    macro assertPrivateHidden(
+        mods: static openArray[string], skip: static openArray[string]
+    ): untyped =
       result = newStmtList()
       for m in mods:
         for n in exportedNames(staticRead(privateDir & m & ".nim")):
           if n notin skip:
-            result.add newCall(bindSym"doAssert",
+            result.add newCall(
+              bindSym"doAssert",
               newCall(bindSym"not", newCall(bindSym"declared", ident(n))),
-              newLit(m & "." & n & " leaks"))
+              newLit(m & "." & n & " leaks"),
+            )
+
     assertPrivateHidden(privateMods, shared)
     var sf: SeismicFile
     doAssert not compiles(sf.blockStrings(BlockRef()))
-    doAssert not declared(ProgressTicker) # so `finish(var ProgressTicker)` is unreachable
+    doAssert not declared(ProgressTicker)
+      # so `finish(var ProgressTicker)` is unreachable
 
   block exported_internals_stay_hidden:
     # The internals still exported by public modules: the `*Raw` decoders
@@ -83,20 +93,56 @@ proc main*() =
     # the umbrella's allowlists, which tdocs checks). Check each name here.
     const hidden = [
       "decodeSamplesRaw",
-      "convertJoined", "convertSegdToSegyJoined", "GeometryJoin",
-      "unsafeMemory", "mappedSize", "MapPin", "pinMap", "openSeismicRw", "remapWritable",
-      "requireOpen", "requireTrace", "requireKind", "requireUncut", "cutSeen", "unsafeGuard",
+      "convertJoined",
+      "convertSegdToSegyJoined",
+      "GeometryJoin",
+      "unsafeMemory",
+      "mappedSize",
+      "MapPin",
+      "pinMap",
+      "openSeismicRw",
+      "remapWritable",
+      "requireOpen",
+      "requireTrace",
+      "requireKind",
+      "requireUncut",
+      "cutSeen",
+      "unsafeGuard",
       # Seen fail first with memsource exported wholesale: StopCause leaked.
-      "StopCause", "scShrink", "scReadFailed", "scNone", "stopCause", "stopSeen", "remapSource",
-      "mapGuard", "requireUncutFirst", "unsafeCache", "holdBytes", "coverBytes", "coverSeg2Block",
-      "coverHeaders", "seg2FileBlockEnd", "writeFileBytes", "readCache", "endWalk",
-      "resolveAccess", "walkError", "withHeld",
-      "flushPending", "batching", "logVar"]
+      "StopCause",
+      "scShrink",
+      "scReadFailed",
+      "scNone",
+      "stopCause",
+      "stopSeen",
+      "remapSource",
+      "mapGuard",
+      "requireUncutFirst",
+      "unsafeCache",
+      "holdBytes",
+      "coverBytes",
+      "coverSeg2Block",
+      "coverHeaders",
+      "seg2FileBlockEnd",
+      "writeFileBytes",
+      "readCache",
+      "endWalk",
+      "resolveAccess",
+      "walkError",
+      "withHeld",
+      "flushPending",
+      "batching",
+      "logVar",
+    ]
     macro assertHidden(names: static openArray[string]): untyped =
       result = newStmtList()
       for n in names:
-        result.add newCall(bindSym"doAssert",
-          newCall(bindSym"not", newCall(bindSym"declared", ident(n))), newLit(n & " leaks"))
+        result.add newCall(
+          bindSym"doAssert",
+          newCall(bindSym"not", newCall(bindSym"declared", ident(n))),
+          newLit(n & " leaks"),
+        )
+
     assertHidden(hidden)
     # Names that public overloads elsewhere share (system's `flush(File)` and
     # `writeBytes(File, ...)`, memsource's `flush`): check the hidden overload
@@ -115,11 +161,14 @@ proc main*() =
       doAssert b.len == 32
       b[0] = not b[0] # the copy, not the file
       doAssert f.copyBytes(0, 1)[0] == not b[0]
-      doAssertRaises(ValueError): discard f.copyBytes(getFileSize(sample) - 1, 2)
+      doAssertRaises(ValueError):
+        discard f.copyBytes(getFileSize(sample) - 1, 2)
       f.close()
       doAssert not f.isOpen
-      doAssertRaises(ValueError): discard f.copyBytes(0, 1)
+      doAssertRaises(ValueError):
+        discard f.copyBytes(0, 1)
     else:
       skipped("copy_bytes_is_a_bounds_checked_copy")
 
-when isMainModule: main()
+when isMainModule:
+  main()

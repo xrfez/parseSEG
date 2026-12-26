@@ -31,7 +31,9 @@ proc isDirectory*(dst: string, log: var DiagLog): bool {.raises: [].} =
   ## input (`createTempFor` refuses it too, but only when the writing starts).
   result = dirExists(dst)
   if result:
-    log.report(sevFatal, dcIo, "the output path is a directory", loc = Location(file: dst))
+    log.report(
+      sevFatal, dcIo, "the output path is a directory", loc = Location(file: dst)
+    )
 
 proc sameAsInput*(src, dst: string, log: var DiagLog): bool {.raises: [].} =
   ## True, with a fatal diagnostic, when `dst` is the existing file `src`:
@@ -41,8 +43,12 @@ proc sameAsInput*(src, dst: string, log: var DiagLog): bool {.raises: [].} =
   except OSError:
     result = false # `src` cannot be inspected; reading it reports why
   if result:
-    log.report(sevFatal, dcValidation, "the output is the input file; refusing to overwrite it",
-      loc = Location(file: dst))
+    log.report(
+      sevFatal,
+      dcValidation,
+      "the output is the input file; refusing to overwrite it",
+      loc = Location(file: dst),
+    )
 
 proc finishOutput*(tmp, path: string, keep: bool, log: var DiagLog) {.raises: [].} =
   ## Renames the complete output `tmp` (from `createTempFor`) to `path` when
@@ -53,19 +59,29 @@ proc finishOutput*(tmp, path: string, keep: bool, log: var DiagLog) {.raises: []
   try:
     if not fileExists(tmp):
       if keep:
-        log.report(sevFatal, dcIo, "cannot move the output into place: " & tmp &
-          " no longer exists", loc = Location(file: path))
+        log.report(
+          sevFatal,
+          dcIo,
+          "cannot move the output into place: " & tmp & " no longer exists",
+          loc = Location(file: path),
+        )
     elif keep:
       moveFileShared(tmp, path)
     else:
       removeFile(tmp)
   except OSError, IOError:
-    let what = if keep: "cannot move the output into place: "
-               else: "cannot remove the incomplete output: "
-    log.report(sevFatal, dcIo, what & getCurrentExceptionMsg(), loc = Location(file: path))
-    if keep: discard tryRemoveFile(tmp) # nobody else knows its random name
+    let what =
+      if keep:
+        "cannot move the output into place: "
+      else:
+        "cannot remove the incomplete output: "
+    log.report(
+      sevFatal, dcIo, what & getCurrentExceptionMsg(), loc = Location(file: path)
+    )
+    if keep:
+      discard tryRemoveFile(tmp) # nobody else knows its random name
 
-proc writeStreamOutput*(path: string, write: proc (s: Stream): DiagLog): DiagLog =
+proc writeStreamOutput*(path: string, write: proc(s: Stream): DiagLog): DiagLog =
   ## Writes via a FileStream and installs the output only after validation
   ## and checked close. An I/O failure is a fatal diagnostic at `path`.
   let tmp = createTempFor(path, result)

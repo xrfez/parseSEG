@@ -40,35 +40,41 @@ import std/math
 import ./[traceindex, headerfields]
 import ../private/checks
 
-type
-  TraceRows* = object
-    ## A view of `len` rows: row `i` is trace `traceOf(i)`. It holds raw
-    ## pointers into the index (or the caller's arrays) and no reference
-    ## counts, so it can be copied into worker threads, which may read through
-    ## it at once. Valid while the file stays open (and a selection's list
-    ## lives). Stop the readers before anything changes keys (`applySurvey`,
-    ## `applyGeometry`, a `HeaderEditor`).
-    count: int
-    first: int ## Range mode: row i is trace first + i (also after `sub`).
-    sel: ptr UncheckedArray[int] ## Selection mode, when not nil: row i is trace sel[i].
-    keys: ptr UncheckedArray[TraceKeys] ## By trace.
-    entries: ptr UncheckedArray[TraceEntry] ## By trace; nil for a synthetic view.
-    samples: ptr UncheckedArray[int] ## By trace, for a synthetic view.
+type TraceRows* = object
+  ## A view of `len` rows: row `i` is trace `traceOf(i)`. It holds raw
+  ## pointers into the index (or the caller's arrays) and no reference
+  ## counts, so it can be copied into worker threads, which may read through
+  ## it at once. Valid while the file stays open (and a selection's list
+  ## lives). Stop the readers before anything changes keys (`applySurvey`,
+  ## `applyGeometry`, a `HeaderEditor`).
+  count: int
+  first: int ## Range mode: row i is trace first + i (also after `sub`).
+  sel: ptr UncheckedArray[int] ## Selection mode, when not nil: row i is trace sel[i].
+  keys: ptr UncheckedArray[TraceKeys] ## By trace.
+  entries: ptr UncheckedArray[TraceEntry] ## By trace; nil for a synthetic view.
+  samples: ptr UncheckedArray[int] ## By trace, for a synthetic view.
 
 proc rowOutside(row, count: int) {.noinline, noreturn.} =
   raise newException(IndexDefect, "row " & $row & " is outside 0 ..< " & $count)
 
 template checkRow(r: TraceRows, row: int) =
   when compileOption("boundChecks"):
-    if row < 0 or row >= r.count: rowOutside(row, r.count)
+    if row < 0 or row >= r.count:
+      rowOutside(row, r.count)
 
 proc noKeys() {.noinline, noreturn.} =
-  raise newException(ValueError, "the view has no keys: open the file with keys = true " &
-    "(or call ensureKeys) before making the view")
+  raise newException(
+    ValueError,
+    "the view has no keys: open the file with keys = true " &
+      "(or call ensureKeys) before making the view",
+  )
 
 proc keysMissing() {.noinline, noreturn.} =
-  raise newException(AssertionDefect, "keysAt on a view without keys: check hasKeys " &
-    "first (open the file with keys = true, or call ensureKeys, before making the view)")
+  raise newException(
+    AssertionDefect,
+    "keysAt on a view without keys: check hasKeys " &
+      "first (open the file with keys = true, or call ensureKeys, before making the view)",
+  )
 
 func len*(r: TraceRows): int {.inline.} =
   ## The number of rows.
@@ -79,7 +85,10 @@ func traceOf*(r: TraceRows, row: int): int {.inline.} =
   ## view was made from). An `IndexDefect` for a row outside `0 ..< len`
   ## (with bound checks on).
   r.checkRow(row)
-  if r.sel != nil: r.sel[row] else: r.first + row
+  if r.sel != nil:
+    r.sel[row]
+  else:
+    r.first + row
 
 func hasKeys*(r: TraceRows): bool {.inline.} =
   ## The view gives keys: it was made from a file with stored keys (or from
@@ -89,7 +98,8 @@ func hasKeys*(r: TraceRows): bool {.inline.} =
 func traceKeys*(r: TraceRows, row: int): lent TraceKeys {.inline.} =
   ## The keys of row `row`'s trace, in place (no copy). Raises `ValueError`
   ## for a view without keys (`hasKeys`).
-  if r.keys == nil: noKeys()
+  if r.keys == nil:
+    noKeys()
   r.keys[r.traceOf(row)]
 
 func keysAt*(r: TraceRows, row: int): lent TraceKeys {.inline, raises: [].} =
@@ -103,25 +113,33 @@ func keysAt*(r: TraceRows, row: int): lent TraceKeys {.inline, raises: [].} =
     var keys = @[initTraceKeys(), initTraceKeys()]
     keys[1].offset = 25
     let rows = rowsOf(keys, [100, 100])
-    if rows.hasKeys:                       # checked once, before the loop
+    if rows.hasKeys: # checked once, before the loop
       var far = 0.0
-      for row in 0 ..< rows.len: far = max(far, abs(rows.keysAt(row).offset))
+      for row in 0 ..< rows.len:
+        far = max(far, abs(rows.keysAt(row).offset))
       doAssert far == 25
   when compileOption("boundChecks"):
-    if r.keys == nil and r.count > 0: keysMissing()
+    if r.keys == nil and r.count > 0:
+      keysMissing()
   r.keys[r.traceOf(row)]
 
 func numSamples*(r: TraceRows, row: int): int {.inline.} =
   ## The sample count of row `row`'s trace (its live length; a tensor's rows
   ## may be longer).
   let t = r.traceOf(row)
-  if r.entries != nil: int(r.entries[t].numSamples) else: r.samples[t]
+  if r.entries != nil:
+    int(r.entries[t].numSamples)
+  else:
+    r.samples[t]
 
 func channelSetIndex*(r: TraceRows, row: int): int {.inline.} =
   ## The 0-based SEG-D channel set of row `row`'s trace; -1 when unknown, for
   ## SEG-Y and SEG-2, and for a synthetic view.
   let t = r.traceOf(row)
-  if r.entries != nil: r.entries[t].channelSetIndex else: -1
+  if r.entries != nil:
+    r.entries[t].channelSetIndex
+  else:
+    -1
 
 func sub*(r: TraceRows, rows: Slice[int]): TraceRows =
   ## The rows `rows` of `r` as a view of their own (row 0 is `r`'s row
@@ -130,13 +148,17 @@ func sub*(r: TraceRows, rows: Slice[int]): TraceRows =
   checkSpan(rows, r.count)
   result = r
   result.count = spanLen(rows)
-  if result.count == 0: return
-  if r.sel != nil: result.sel = cast[ptr UncheckedArray[int]](addr r.sel[rows.a])
-  else: result.first = r.first + rows.a
+  if result.count == 0:
+    return
+  if r.sel != nil:
+    result.sel = cast[ptr UncheckedArray[int]](addr r.sel[rows.a])
+  else:
+    result.first = r.first + rows.a
 
 template indexPointers(f: SeismicFile, r: var TraceRows) =
   if f.len > 0:
-    if f.hasKeys: r.keys = cast[ptr UncheckedArray[TraceKeys]](addr f.index.keys[0])
+    if f.hasKeys:
+      r.keys = cast[ptr UncheckedArray[TraceKeys]](addr f.index.keys[0])
     r.entries = cast[ptr UncheckedArray[TraceEntry]](addr f.index.entries[0])
 
 func rowsOf*(f: SeismicFile, traces: Slice[int]): TraceRows =
@@ -160,7 +182,8 @@ func rowsOf*(f: SeismicFile, traces: openArray[int]): TraceRows =
       raise newException(ValueError, "trace " & $t & " is outside 0 ..< " & $f.len)
   indexPointers(f, result)
   result.count = traces.len
-  if traces.len > 0: result.sel = cast[ptr UncheckedArray[int]](addr traces[0])
+  if traces.len > 0:
+    result.sel = cast[ptr UncheckedArray[int]](addr traces[0])
 
 func rowsOf*(keys: openArray[TraceKeys], numSamples: openArray[int]): TraceRows =
   ## A view of synthetic traces with no file: row `i` has `keys[i]` and
@@ -168,8 +191,11 @@ func rowsOf*(keys: openArray[TraceKeys], numSamples: openArray[int]): TraceRows 
   ## array is copied: both must outlive the view (no temporaries). Raises `ValueError` when
   ## their lengths differ.
   if keys.len != numSamples.len:
-    raise newException(ValueError, "need as many sample counts as keys: " & $keys.len &
-      " keys, " & $numSamples.len & " counts")
+    raise newException(
+      ValueError,
+      "need as many sample counts as keys: " & $keys.len & " keys, " & $numSamples.len &
+        " counts",
+    )
   result.count = keys.len
   if keys.len > 0:
     result.keys = cast[ptr UncheckedArray[TraceKeys]](addr keys[0])
@@ -177,10 +203,14 @@ func rowsOf*(keys: openArray[TraceKeys], numSamples: openArray[int]): TraceRows 
 
 # ----------------------------------------------------------- uniform runs --
 
-func sameInterval(a, b: float64): bool {.inline.} = a == b or (a.isNaN and b.isNaN)
+func sameInterval(a, b: float64): bool {.inline.} =
+  a == b or (a.isNaN and b.isNaN)
 
 proc intervalOf(f: SeismicFile, trace: int): float64 {.inline.} =
-  if f.hasKeys: f.index.keys[trace].intervalUs else: f.sampleIntervalUs(trace)
+  if f.hasKeys:
+    f.index.keys[trace].intervalUs
+  else:
+    f.sampleIntervalUs(trace)
 
 template runsOver(f: SeismicFile, n, base: int, traceAt: untyped) =
   # Yields the runs over positions `0 ..< n` (trace `traceAt(pos)`), shifted by `base`.
@@ -211,7 +241,9 @@ iterator uniformRuns*(f: SeismicFile, traces: Slice[int]): Slice[int] =
   ## in `0 .. len`) or a closed file without stored keys.
   checkSpan(traces, f.len)
   let first = traces.a
-  template at(pos: int): int = first + pos
+  template at(pos: int): int =
+    first + pos
+
   runsOver(f, spanLen(traces), first, at)
 
 iterator uniformRuns*(f: SeismicFile, traces: openArray[int]): Slice[int] =
@@ -222,5 +254,7 @@ iterator uniformRuns*(f: SeismicFile, traces: openArray[int]): Slice[int] =
   for t in traces:
     if t < 0 or t >= f.len:
       raise newException(ValueError, "trace " & $t & " is outside 0 ..< " & $f.len)
-  template at(pos: int): int = traces[pos]
+  template at(pos: int): int =
+    traces[pos]
+
   runsOver(f, traces.len, 0, at)

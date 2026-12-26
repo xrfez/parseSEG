@@ -23,35 +23,47 @@ import ./traceindex
 import ../segy/[traceheader, reader as segyreader]
 import ../private/[checks, readcache]
 
-type
-  TraceStatics* = object
-    ## The elevation and statics fields of one SEG-Y trace, scaled; depths and
-    ## elevations in the file's length unit. NaN where unknown, and every
-    ## value for SEG-D, SEG-2 and headers that lie outside the file.
-    srcDepth*: float64   ## Source depth below the surface (bytes 49-52; Ext1 57-64).
-    rcvDepth*: float64   ## Receiver depth below its surface (Ext1 41-48 only).
-    rcvDatum*: float64
-      ## Seismic datum elevation at the receiver (53-56; Ext1 65-72); NaN with
-      ## `srcDatum` when both standard fields are 0 (unset).
-    srcDatum*: float64   ## Seismic datum elevation at the source (57-60; Ext1 73-80).
-    weatheringVelocity*, subweatheringVelocity*: float64 ## Bytes 91-92, 93-94 (ft/s or m/s).
-    srcUphole*, rcvUphole*: float64 ## Uphole times at source and group, ms (95-96, 97-98).
-    srcStatic*, rcvStatic*: float64 ## Source and group statics, ms (99-100, 101-102).
-    totalStatic*: float64 ## Total static applied, ms (103-104; 0 = none).
+type TraceStatics* = object
+  ## The elevation and statics fields of one SEG-Y trace, scaled; depths and
+  ## elevations in the file's length unit. NaN where unknown, and every
+  ## value for SEG-D, SEG-2 and headers that lie outside the file.
+  srcDepth*: float64 ## Source depth below the surface (bytes 49-52; Ext1 57-64).
+  rcvDepth*: float64 ## Receiver depth below its surface (Ext1 41-48 only).
+  rcvDatum*: float64
+    ## Seismic datum elevation at the receiver (53-56; Ext1 65-72); NaN with
+    ## `srcDatum` when both standard fields are 0 (unset).
+  srcDatum*: float64 ## Seismic datum elevation at the source (57-60; Ext1 73-80).
+  weatheringVelocity*, subweatheringVelocity*: float64
+    ## Bytes 91-92, 93-94 (ft/s or m/s).
+  srcUphole*, rcvUphole*: float64 ## Uphole times at source and group, ms (95-96, 97-98).
+  srcStatic*, rcvStatic*: float64 ## Source and group statics, ms (99-100, 101-102).
+  totalStatic*: float64 ## Total static applied, ms (103-104; 0 = none).
 
 func initTraceStatics*(): TraceStatics =
   ## All values unknown.
-  TraceStatics(srcDepth: NaN, rcvDepth: NaN, rcvDatum: NaN, srcDatum: NaN,
-    weatheringVelocity: NaN, subweatheringVelocity: NaN, srcUphole: NaN, rcvUphole: NaN,
-    srcStatic: NaN, rcvStatic: NaN, totalStatic: NaN)
+  TraceStatics(
+    srcDepth: NaN,
+    rcvDepth: NaN,
+    rcvDatum: NaN,
+    srcDatum: NaN,
+    weatheringVelocity: NaN,
+    subweatheringVelocity: NaN,
+    srcUphole: NaN,
+    rcvUphole: NaN,
+    srcStatic: NaN,
+    rcvStatic: NaN,
+    totalStatic: NaN,
+  )
 
 proc staticsOf(f: SeismicFile, trace: int): TraceStatics =
   result = initTraceStatics()
-  if f.kind != skSegy: return
+  if f.kind != skSegy:
+    return
   let e = f.index.entries[trace]
   let a = int(e.offset)
   let hb = int(e.headerBytes)
-  if e.offset < 0 or e.offset + max(hb, TraceHeaderSize) > f.mappedSize: return
+  if e.offset < 0 or e.offset + max(hb, TraceHeaderSize) > f.mappedSize:
+    return
   let mem = f.unsafeMemory
   let order = f.index.segy.byteOrder
   let hasExt1 = hb >= 2 * TraceHeaderSize
@@ -62,11 +74,16 @@ proc staticsOf(f: SeismicFile, trace: int): TraceStatics =
   f.withHeld(e.offset, e.offset + max(hb, TraceHeaderSize)):
     h = decodeTraceHeader(mem.toOpenArray(a, a + TraceHeaderSize - 1), order)
     if hasExt1:
-      x = decodeTraceHeaderExt1(mem.toOpenArray(a + TraceHeaderSize,
-        a + 2 * TraceHeaderSize - 1), order)
+      x = decodeTraceHeaderExt1(
+        mem.toOpenArray(a + TraceHeaderSize, a + 2 * TraceHeaderSize - 1), order
+      )
   let time = if f.index.segy.revision.major >= 1: h.timeScalar else: 0'i16
-  template elev(v: untyped): float64 = applyScalar(v, h.elevationScalar)
-  template ms(v: untyped): float64 = applyScalar(v, time)
+  template elev(v: untyped): float64 =
+    applyScalar(v, h.elevationScalar)
+
+  template ms(v: untyped): float64 =
+    applyScalar(v, time)
+
   result.srcDepth = elev(h.sourceDepth)
   # Both datum fields 0: never filled in (most files), not a datum at sea
   # level. Reported as 0, a datum correction would silently be made to
@@ -83,37 +100,47 @@ proc staticsOf(f: SeismicFile, trace: int): TraceStatics =
   result.totalStatic = ms(h.totalStatic)
   if hasExt1:
     template over(dst, v: untyped) =
-      if v != 0 and not v.isNaN: dst = v
+      if v != 0 and not v.isNaN:
+        dst = v
+
     over(result.srcDepth, x.extSourceDepth)
     over(result.rcvDatum, x.extReceiverDatumElevation)
     over(result.srcDatum, x.extSourceDatumElevation)
-    if not x.receiverDepth.isNaN: result.rcvDepth = x.receiverDepth
+    if not x.receiverDepth.isNaN:
+      result.rcvDepth = x.receiverDepth
 
-proc traceStaticsInto*(f: SeismicFile, traces: openArray[int],
-    dst: var openArray[TraceStatics]) =
+proc traceStaticsInto*(
+    f: SeismicFile, traces: openArray[int], dst: var openArray[TraceStatics]
+) =
   ## The statics of each trace of `traces` into `dst` (`dst.len ==
   ## traces.len`). Raises `ValueError` for a trace out of range, a closed
   ## file or a `dst` of the wrong length. A trace whose headers lie outside
   ## the file gets unknown values.
   if dst.len != traces.len:
     raise newException(ValueError, "need " & $traces.len & " rows, got " & $dst.len)
-  for t in traces: f.requireTrace(t)
+  for t in traces:
+    f.requireTrace(t)
   if traces.len > 0:
     f.requireOpen()
     f.requireUncutFirst()
-  for k, t in traces: dst[k] = f.staticsOf(t)
+  for k, t in traces:
+    dst[k] = f.staticsOf(t)
   f.requireUncut()
 
-proc traceStaticsInto*(f: SeismicFile, traces: Slice[int], dst: var openArray[TraceStatics]) =
+proc traceStaticsInto*(
+    f: SeismicFile, traces: Slice[int], dst: var openArray[TraceStatics]
+) =
   ## `traceStaticsInto` for a range of traces (an empty range must start in
   ## `0 .. len`).
   checkSpan(traces, f.len)
   let n = spanLen(traces)
-  if dst.len != n: raise newException(ValueError, "need " & $n & " rows, got " & $dst.len)
+  if dst.len != n:
+    raise newException(ValueError, "need " & $n & " rows, got " & $dst.len)
   if n > 0:
     f.requireOpen()
     f.requireUncutFirst()
-  for k in 0 ..< n: dst[k] = f.staticsOf(traces.a + k)
+  for k in 0 ..< n:
+    dst[k] = f.staticsOf(traces.a + k)
   f.requireUncut()
 
 proc traceStatics*(f: SeismicFile, traces: Slice[int]): seq[TraceStatics] =

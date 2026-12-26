@@ -14,11 +14,20 @@ func ibmScales(): array[256, float64] =
   # (-1)^sign * 16^(exponent - 64) * 2^-24, a power of two that float64 holds
   # exactly (2^-280 .. 2^228).
   # Built by halving and doubling (exact), so it also runs at compile time.
-  for b in 0..255:
+  for b in 0 .. 255:
     let e = 4 * ((b and 0x7F) - 64) - 24
     var m = 1.0
-    for _ in 1..abs(e): m = if e < 0: m * 0.5 else: m * 2
-    result[b] = if (b and 0x80) != 0: -m else: m
+    for _ in 1 .. abs(e):
+      m =
+        if e < 0:
+          m * 0.5
+        else:
+          m * 2
+    result[b] =
+      if (b and 0x80) != 0:
+        -m
+      else:
+        m
 
 const ibmScale = ibmScales()
 
@@ -29,7 +38,10 @@ func ibmToFloat64*(bits: uint32): float64 {.inline.} =
   # The fraction (24 bits) converts exactly; scaling by a power of two is
   # exact in float64's range. One table load and one multiply: no branch on
   # the data except for zero, which keeps +0 for a negative zero.
-  if frac == 0: 0.0 else: float64(frac) * ibmScale[bits shr 24]
+  if frac == 0:
+    0.0
+  else:
+    float64(frac) * ibmScale[bits shr 24]
 
 func ibmToFloat32*(bits: uint32): float32 {.inline.} =
   ## Converts IBM float bits to the nearest IEEE single. Magnitudes beyond
@@ -65,7 +77,8 @@ const cpuHeader = block:
   # cannot open. Every C compiler takes the path as written here.
   const here = currentSourcePath()
   var cut = here.len
-  while cut > 0 and here[cut - 1] notin {'/', '\\'}: dec cut
+  while cut > 0 and here[cut - 1] notin {'/', '\\'}:
+    dec cut
   here[0 ..< cut] & "cpu.h"
 let avx2Target {.importc: "PARSESEG_AVX2", header: cpuHeader.}: cint
   # 1 when the C compiler targets AVX2 (`-march=x86-64-v3`, or native on
@@ -80,9 +93,11 @@ template decodeIbm32*(d: ptr UncheckedArray[float32], n: int, word: untyped) =
   ## times slower there (1.8 GB/s) without 32-bit `max`/`min` and variable
   ## shifts. Both give the same bits.
   if avx2Target != 0:
-    for i in 0 ..< n: d[i] = ibmToFloat32Fast(word(i))
+    for i in 0 ..< n:
+      d[i] = ibmToFloat32Fast(word(i))
   else:
-    for i in 0 ..< n: d[i] = ibmToFloat32(word(i))
+    for i in 0 ..< n:
+      d[i] = ibmToFloat32(word(i))
 
 func float32ToIbm*(x: float32): uint32 =
   ## Converts an IEEE single to IBM float bits with round-to-nearest.
@@ -99,9 +114,9 @@ func float32ToIbm*(x: float32): uint32 =
     # |x| = m * 2^e with 0.5 <= m < 1. Pick base-16 exponent e16 = ceil(e/4);
     # then the 24-bit fraction is m * 2^(24 - (4*e16 - e)).
     let (m, e) = frexp(abs(float64(x)))
-    var e16 = (e + 3 + 256) div 4 - 64          # ceil(e / 4) for negative e too
+    var e16 = (e + 3 + 256) div 4 - 64 # ceil(e / 4) for negative e too
     var frac = uint32(round(ldexp(m, cint(24 - (4 * e16 - e)))))
-    if frac == 0x0100_0000'u32:                  # rounding carried out
+    if frac == 0x0100_0000'u32: # rounding carried out
       frac = frac shr 4
       inc e16
     result = sign or (uint32(e16 + 64) shl 24) or frac
@@ -139,15 +154,19 @@ func float64ToIbm*(x: float64, bits: var uint32, fractionBits = 24): bool =
     # As `float32ToIbm`, on the double itself.
     let (m, e) = frexp(abs(x))
     var e16 = (e + 3 + 4096) div 4 - 1024 # ceil(e / 4)
-    var frac = uint32(round(ldexp(m, cint(fractionBits - (4 * e16 - e))))) shl
-      (24 - fractionBits)
+    var frac =
+      uint32(round(ldexp(m, cint(fractionBits - (4 * e16 - e))))) shl (
+        24 - fractionBits
+      )
     if frac == 0x0100_0000'u32: # rounding carried out
       frac = frac shr 4
       inc e16
     result = e16 <= 63
-    if e16 < -64: bits = 0
+    if e16 < -64:
+      bits = 0
     elif result:
-      bits = (if x < 0: 0x8000_0000'u32 else: 0'u32) or (uint32(e16 + 64) shl 24) or frac
+      bits =
+        (if x < 0: 0x8000_0000'u32 else: 0'u32) or (uint32(e16 + 64) shl 24) or frac
 
 func ibmF32*(b: openArray[byte], pos: int): float32 {.inline.} =
   ## Reads an IBM float at byte offset `pos`.

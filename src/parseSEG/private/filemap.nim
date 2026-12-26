@@ -29,43 +29,57 @@ when defined(windows):
   import std/[oserrors, winlean, widestrs]
 
 when defined(windows):
-  type
-    FileMap* = object
-      ## A mapped file: `mem` and `size` as in `MemFile`, `handle` the open file.
-      mem*: pointer
-      size*: int
-      handle*: Handle ## the file, open with full sharing until `close`
-      writable: bool
+  type FileMap* = object
+    ## A mapped file: `mem` and `size` as in `MemFile`, `handle` the open file.
+    mem*: pointer
+    size*: int
+    handle*: Handle ## the file, open with full sharing until `close`
+    writable: bool
 
   type LargeInteger {.importc: "LARGE_INTEGER", header: "<windows.h>".} = object
     QuadPart: int64
 
-  type MemoryBasicInformation {.importc: "MEMORY_BASIC_INFORMATION",
-      header: "<windows.h>".} = object
+  type MemoryBasicInformation {.
+    importc: "MEMORY_BASIC_INFORMATION", header: "<windows.h>"
+  .} = object
     RegionSize: csize_t
 
-  proc virtualQuery(address: pointer, info: ptr MemoryBasicInformation,
-      length: csize_t): csize_t {.stdcall, dynlib: "kernel32", importc: "VirtualQuery".}
+  proc virtualQuery(
+    address: pointer, info: ptr MemoryBasicInformation, length: csize_t
+  ): csize_t {.stdcall, dynlib: "kernel32", importc: "VirtualQuery".}
 
-  proc getFileSizeEx(h: Handle, size: ptr LargeInteger): int32 {.stdcall,
-    dynlib: "kernel32", importc: "GetFileSizeEx".}
+  proc getFileSizeEx(
+    h: Handle, size: ptr LargeInteger
+  ): int32 {.stdcall, dynlib: "kernel32", importc: "GetFileSizeEx".}
 
   const MemRelease = 0x8000'u32
 
-  proc virtualFree(a: pointer, size: csize_t, kind: uint32): int32 {.stdcall,
-    importc: "VirtualFree", header: "<windows.h>".}
+  proc virtualFree(
+    a: pointer, size: csize_t, kind: uint32
+  ): int32 {.stdcall, importc: "VirtualFree", header: "<windows.h>".}
 
-  proc openFileMap*(path: string; writable: bool): FileMap {.
-      raises: [OSError, IOError].} =
+  proc openFileMap*(
+      path: string, writable: bool
+  ): FileMap {.raises: [OSError, IOError].} =
     ## Opens and maps `path` (read-only unless `writable`). An empty file maps
     ## nothing: `size` is 0, `mem` nil and no handle is held. Raises `OSError`
     ## (with the Windows message) when it cannot be opened, sized or mapped,
     ## `IOError` when it is larger than the address space.
     result = FileMap(handle: INVALID_HANDLE_VALUE)
-    let access = if writable: GENERIC_READ or GENERIC_WRITE else: GENERIC_READ
-    let file = createFileW(newWideCString(path), access,
-      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE, nil, OPEN_EXISTING,
-      FILE_ATTRIBUTE_NORMAL, 0)
+    let access =
+      if writable:
+        GENERIC_READ or GENERIC_WRITE
+      else:
+        GENERIC_READ
+    let file = createFileW(
+      newWideCString(path),
+      access,
+      FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
+      nil,
+      OPEN_EXISTING,
+      FILE_ATTRIBUTE_NORMAL,
+      0,
+    )
     if file == INVALID_HANDLE_VALUE:
       raiseOSError(osLastError(), "cannot open " & path)
     var n: LargeInteger
@@ -78,7 +92,8 @@ when defined(windows):
       return
     if n.QuadPart > int64(high(int)):
       discard closeHandle(file)
-      raise newException(IOError, path & " is too large to map (" & $n.QuadPart & " bytes)")
+      raise
+        newException(IOError, path & " is too large to map (" & $n.QuadPart & " bytes)")
     var bytes = uint64(n.QuadPart)
     # Read-only: the size is given, so the section covers what was sized,
     # even when the file is cut between the size and here (then this fails,
@@ -89,15 +104,24 @@ when defined(windows):
     let sectionSize = if writable: 0'u64 else: bytes
     let sizeHigh = cast[DWORD](uint32(sectionSize shr 32))
     let sizeLow = cast[DWORD](uint32(sectionSize and 0xFFFF_FFFF'u64))
-    let mapping = createFileMappingW(file, nil,
-      if writable: PAGE_READWRITE else: PAGE_READONLY, sizeHigh, sizeLow, nil)
+    let mapping = createFileMappingW(
+      file, nil, if writable: PAGE_READWRITE else: PAGE_READONLY, sizeHigh, sizeLow, nil
+    )
     if mapping == 0:
       let e = osLastError()
       discard closeHandle(file)
       raiseOSError(e, "cannot map " & path)
-    let view = mapViewOfFileEx(mapping,
-      if writable: FILE_MAP_READ or FILE_MAP_WRITE else: FILE_MAP_READ, 0, 0,
-      WinSizeT(sectionSize), nil) # 0: the whole section
+    let view = mapViewOfFileEx(
+      mapping,
+      if writable:
+        FILE_MAP_READ or FILE_MAP_WRITE
+      else:
+        FILE_MAP_READ,
+      0,
+      0,
+      WinSizeT(sectionSize),
+      nil,
+    ) # 0: the whole section
     # The view keeps the section alive: its handle is not needed.
     let mapError = osLastError()
     discard closeHandle(mapping)
@@ -106,7 +130,8 @@ when defined(windows):
       raiseOSError(mapError, "cannot map a view of " & path)
     if writable:
       var now: LargeInteger
-      if getFileSizeEx(file, addr now) != 0: bytes = min(bytes, uint64(now.QuadPart))
+      if getFileSizeEx(file, addr now) != 0:
+        bytes = min(bytes, uint64(now.QuadPart))
       # And no more than the view holds, whatever the file's size says.
       var info: MemoryBasicInformation
       if virtualQuery(view, addr info, csize_t(sizeof(info))) != 0:
@@ -126,34 +151,43 @@ when defined(windows):
             raiseOSError(osLastError(), "error flushing the file of a mapping")
           return
         last = osLastError()
-        if last != OSErrorCode(ERROR_LOCK_VIOLATION): break
+        if last != OSErrorCode(ERROR_LOCK_VIOLATION):
+          break
       raiseOSError(last, "error flushing mapping")
 
-  proc close*(m: var FileMap; replaced = false) {.raises: [OSError].} =
+  proc close*(m: var FileMap, replaced = false) {.raises: [OSError].} =
     ## Unmaps the view and closes the file. `replaced`: the view's range is
     ## no longer the view but memory reserved in its place (`private/mapguard`,
     ## `mrFree`), released with `VirtualFree`. Both are released even when the
     ## first fails (then the first error is raised after).
     var err = OSErrorCode(0)
     if m.mem != nil:
-      let freed = if replaced: virtualFree(m.mem, 0, MemRelease) != 0
-        else: unmapViewOfFile(m.mem) != 0
-      if not freed: err = osLastError()
+      let freed =
+        if replaced:
+          virtualFree(m.mem, 0, MemRelease) != 0
+        else:
+          unmapViewOfFile(m.mem) != 0
+      if not freed:
+        err = osLastError()
       m.mem = nil
     if m.handle != INVALID_HANDLE_VALUE:
-      if closeHandle(m.handle) == 0 and err == OSErrorCode(0): err = osLastError()
+      if closeHandle(m.handle) == 0 and err == OSErrorCode(0):
+        err = osLastError()
       m.handle = INVALID_HANDLE_VALUE
     m.size = 0
-    if err != OSErrorCode(0): raiseOSError(err, "error closing mapping")
+    if err != OSErrorCode(0):
+      raiseOSError(err, "error closing mapping")
 
 else:
   type FileMap* = MemFile
 
   export memfiles.close, memfiles.flush
 
-  proc openFileMap*(path: string; writable: bool; allowRemap = false): FileMap {.
-      raises: [OSError, IOError].} =
+  proc openFileMap*(
+      path: string, writable: bool, allowRemap = false
+  ): FileMap {.raises: [OSError, IOError].} =
     ## Opens and maps `path` (read-only unless `writable`); `allowRemap` keeps
     ## the descriptor open (`MemFile.handle`).
-    memfiles.open(path, mode = if writable: fmReadWrite else: fmRead,
-      allowRemap = allowRemap)
+    memfiles.open(
+      path, mode = if writable: fmReadWrite else: fmRead, allowRemap = allowRemap
+    )

@@ -25,21 +25,31 @@ import parseSEG/private/[indexcache, mapguard]
 import ./utils/testutils
 
 when defined(windows):
-  proc virtualProtect(a: pointer, size: csize_t, prot: uint32, old: ptr culong): int32 {.
-    stdcall, importc: "VirtualProtect", header: "<windows.h>", raises: [].}
-  proc unmapView(a: pointer): int32 {.stdcall, importc: "UnmapViewOfFile",
-    header: "<windows.h>", raises: [].}
-  proc virtualAlloc(a: pointer, size: csize_t, kind, protect: uint32): pointer {.
-    stdcall, importc: "VirtualAlloc", header: "<windows.h>", raises: [].}
+  proc virtualProtect(
+    a: pointer, size: csize_t, prot: uint32, old: ptr culong
+  ): int32 {.stdcall, importc: "VirtualProtect", header: "<windows.h>", raises: [].}
+
+  proc unmapView(
+    a: pointer
+  ): int32 {.stdcall, importc: "UnmapViewOfFile", header: "<windows.h>", raises: [].}
+
+  proc virtualAlloc(
+    a: pointer, size: csize_t, kind, protect: uint32
+  ): pointer {.stdcall, importc: "VirtualAlloc", header: "<windows.h>", raises: [].}
+
   const
     memCommit = 0x1000'u32
     memReserve = 0x2000'u32
     pageReadWrite = 0x04'u32
 else:
-  proc mprotect(a: pointer, n: int, prot: cint): cint {.importc: "mprotect",
-    header: "<sys/mman.h>", raises: [].}
-  proc mmap(a: pointer, n: int, prot, flags, fd: cint, off: int): pointer {.
-    importc: "mmap", header: "<sys/mman.h>", raises: [].}
+  proc mprotect(
+    a: pointer, n: int, prot: cint
+  ): cint {.importc: "mprotect", header: "<sys/mman.h>", raises: [].}
+
+  proc mmap(
+    a: pointer, n: int, prot, flags, fd: cint, off: int
+  ): pointer {.importc: "mmap", header: "<sys/mman.h>", raises: [].}
+
   const
     protRead = 1
     protWrite = 2
@@ -66,19 +76,22 @@ proc zeroView(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises:
       zeroMem(mem, int(size))
     else:
       doAssert unmapView(base) != 0
-      doAssert virtualAlloc(base, csize_t(span), memReserve or memCommit,
-        pageReadWrite) == base
+      doAssert virtualAlloc(base, csize_t(span), memReserve or memCommit, pageReadWrite) ==
+        base
   else:
     if mprotect(base, span, cint(protRead or protWrite)) == 0:
       zeroMem(mem, int(size))
     else:
-      let p = mmap(base, span, cint(protRead),
-        cint(mapPrivate or mapFixed or mapAnonymous), -1, 0)
+      let p = mmap(
+        base, span, cint(protRead), cint(mapPrivate or mapFixed or mapAnonymous), -1, 0
+      )
       doAssert p == base
   g.noteFailedView()
   inc hooked
 
-proc noteReadBack(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises: [].} =
+proc noteReadBack(
+    mem: ptr UncheckedArray[byte], size: int64, g: MapGuard
+) {.raises: [].} =
   ## Records a failed read of the save's read-back and leaves the view mapped.
   doAssert g != nil and size > 0 and mem != nil
   g.noteFailedView()
@@ -86,7 +99,8 @@ proc noteReadBack(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.rai
 
 proc has(log: DiagLog, text: string): bool =
   for d in log:
-    if text in d.msg: return true
+    if text in d.msg:
+      return true
 
 proc bits(x: float64): uint64 =
   var y = x
@@ -129,4 +143,5 @@ proc main*() =
     for _, p in walkDir(dir):
       doAssert not p.extractFilename.startsWith("saved.pidx"), "left behind: " & p
 
-when isMainModule: main()
+when isMainModule:
+  main()

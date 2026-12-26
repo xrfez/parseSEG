@@ -71,11 +71,13 @@ proc hrec(code, description, data: string): string =
   result.add data
 
 const
-  stanzaUtm = "CRS type = projected\nCRS name = WGS 84 / UTM zone 31N\nCRS code = 32631\n"
+  stanzaUtm =
+    "CRS type = projected\nCRS name = WGS 84 / UTM zone 31N\nCRS code = 32631\n"
   stanzaGrid = "CRS type = engineering\nCRS name = bin grid\n"
   p111Geo = "HC,1,4,0,CRS,1,4326,2,geographic 2D,WGS 84\n"
   p111Two = p111Geo & "HC,1,4,0,CRS,2,32632,1,projected,WGS 84 / UTM zone 32N\n"
-  p111Compound = "HC,1,4,0,CRS,1,7407,7,compound,UTM 31N + MSL\n" &
+  p111Compound =
+    "HC,1,4,0,CRS,1,7407,7,compound,UTM 31N + MSL\n" &
     "HC,1,4,0,CRS,2,32631,1,projected,WGS 84 / UTM zone 31N\n" &
     "HC,1,4,0,CRS,3,5714,5,vertical,MSL height\n" &
     "HC,1,4,1,Horizontal,1,2,32631\nHC,1,4,2,Vertical,1,3,5714\n" &
@@ -85,16 +87,22 @@ proc cards(text: string): string =
   ## The lines as 80-column card images without line ends (SEG-Y Rev 1).
   result = ""
   for line in text.splitLines:
-    if line.len > 0: result.add line.alignLeft(80)
+    if line.len > 0:
+      result.add line.alignLeft(80)
 
 proc names(list: CrsList): seq[string] =
   result = @[]
-  for c in list.systems: result.add c.name
+  for c in list.systems:
+    result.add c.name
 
-proc segyFile(major, minor: int, stanzas: openArray[(string, string, string)]): seq[byte] =
-  var w = openSeismicWriterBytes(SegyOutputOptions(
-    revision: SegyRevision(major: uint8(major), minor: uint8(minor))))
-  for (company, name, text) in stanzas: w.addTextStanza(company, name, text)
+proc segyFile(
+    major, minor: int, stanzas: openArray[(string, string, string)]
+): seq[byte] =
+  var w = openSeismicWriterBytes(
+    SegyOutputOptions(revision: SegyRevision(major: uint8(major), minor: uint8(minor)))
+  )
+  for (company, name, text) in stanzas:
+    w.addTextStanza(company, name, text)
   var k = initTraceKeys()
   k.intervalUs = 1000
   w.writeTrace(k, @[1'f32, 2])
@@ -103,28 +111,39 @@ proc segyFile(major, minor: int, stanzas: openArray[(string, string, string)]): 
 proc checkFile(bytes: seq[byte], path: string, want: seq[string], chosen: int) =
   writeFile(path, bytes)
   for memory in [false, true]:
-    var f = if memory: openSeismicBytes(bytes, "m") else: openSeismic(path)
+    var f =
+      if memory:
+        openSeismicBytes(bytes, "m")
+      else:
+        openSeismic(path)
     for closed in [false, true]:
-      if closed: f.close()
+      if closed:
+        f.close()
       let list = f.allCrs
       doAssert list.names == want, $list.names
       doAssert list.chosen == chosen, $list.chosen
-      if chosen >= 0: doAssert f.crs.name == want[chosen]
-      else: doAssert not f.crs.known
+      if chosen >= 0:
+        doAssert f.crs.name == want[chosen]
+      else:
+        doAssert not f.crs.known
 
 proc sharedParameters(size: int): string =
   ## 62 compound CRSs over one projected CRS with `size` bytes of parameters.
   result = "HC,1,4,0,CRS,1,32040,1,projected,TX SC\n"
   for i in 2 .. 63:
-    result.add "HC,1,4,0,CRS," & $i & ",,7,compound,c" & $i & "\nHC,1,4,1,H," & $i & ",1,32040,TX\n"
-  while result.len < size: result.add "HC,1,5,2,False easting,1,8806,500000,1,metre\n"
+    result.add "HC,1,4,0,CRS," & $i & ",,7,compound,c" & $i & "\nHC,1,4,1,H," & $i &
+      ",1,32040,TX\n"
+  while result.len < size:
+    result.add "HC,1,5,2,False easting,1,8806,500000,1,metre\n"
 
 proc sharedDatum(size, count: int, kind = "1,projected"): string =
   ## `count` CRSs over one base CRS with a datum name of `size` bytes.
-  result = "HC,1,4,0,CRS,1,4267,2,geographic 2D,base\nHC,1,4,4,Datum,1,6267," &
+  result =
+    "HC,1,4,0,CRS,1,4267,2,geographic 2D,base\nHC,1,4,4,Datum,1,6267," &
     repeat('d', size) & "\n"
   for i in 2 .. count + 1:
-    result.add "HC,1,4,0,CRS," & $i & ",," & kind & ",p" & $i & "\nHC,1,4,3,Base," & $i & ",1\n"
+    result.add "HC,1,4,0,CRS," & $i & ",," & kind & ",p" & $i & "\nHC,1,4,3,Base," & $i &
+      ",1\n"
 
 proc main*() =
   let tmp = scratchDir("parseseg_tcrs")
@@ -140,7 +159,8 @@ proc main*() =
       let c = parseCrsText(text)
       let peak = getMaxMem() - before
       doAssert not c.known
-      doAssert peak < 16 shl 20, "parsing 2 MiB of stanzas peaked at " & $(peak shr 20) & " MiB"
+      doAssert peak < 16 shl 20,
+        "parsing 2 MiB of stanzas peaked at " & $(peak shr 20) & " MiB"
       # Keywords the parser does not read are not kept at all.
       let before2 = getMaxMem()
       doAssert not parseCrsText(repeat("((\nk=v\n", (2 shl 20) div 7)).known
@@ -160,12 +180,16 @@ proc main*() =
         let single = getMaxMem() - before
         doAssert all.systems.len > 0
         let list = getMaxMem() - before
-        doAssert list <= 2 * single, what & ": " & $(list shr 10) & " KiB for the list, " &
-          $(single shr 10) & " KiB for one"
+        doAssert list <= 2 * single,
+          what & ": " & $(list shr 10) & " KiB for the list, " & $(single shr 10) &
+            " KiB for one"
+
       # Rising sizes: the high-water mark is of the whole process.
       let parameters = sharedParameters(1 shl 20)
       check("parameters", parseCrsText(parameters), parseAllCrs(parameters))
-      var f = openSeismicBytes(segyFile(2, 1, [("OGP", "P1/11", sharedParameters(2 shl 20))]), "m")
+      var f = openSeismicBytes(
+        segyFile(2, 1, [("OGP", "P1/11", sharedParameters(2 shl 20))]), "m"
+      )
       check("file", f.crs, f.allCrs)
       f.close()
       let datum = sharedDatum(8 shl 20, 62)
@@ -181,17 +205,21 @@ proc main*() =
     doAssert c.datum.semiMajorAxis == 6378137 and c.datum.semiMajorAxisUnit == "metre"
     doAssert abs(c.datum.inverseFlattening - 298.257223563) < 1e-9
     doAssert c.projection.name == "UTM zone 31N" and c.projection.epsg == 16031
-    doAssert c.projection.methodName == "Transverse Mercator" and c.projection.methodEpsg == 9807
+    doAssert c.projection.methodName == "Transverse Mercator" and
+      c.projection.methodEpsg == 9807
     doAssert c.projection.parameters.len == 5
     doAssert c.projection.parameters[3].name == "False easting" and
-      c.projection.parameters[3].epsg == 8806 and c.projection.parameters[3].unit == "metre"
+      c.projection.parameters[3].epsg == 8806 and
+      c.projection.parameters[3].unit == "metre"
     doAssert c.projection.parameter("false easting") == 500000
     doAssert c.projection.parameter("Scale factor at natural origin") == 0.9996
     doAssert c.projection.parameter("no such").isNaN
     doAssert c.verticalDatum == "EGM96 geoid" and c.verticalEpsg == 5171
     # A geographic CRS only: no projection; reserved characters escaped.
-    let g = parseCrsText("HC,1,4,0,CRS…,1,4326,2,geographic 2D,WGS 84\\u002C as given\n" &
-      "HC,1,4,4,Geodetic Datum…,1,6326,World Geodetic System 1984")
+    let g = parseCrsText(
+      "HC,1,4,0,CRS…,1,4326,2,geographic 2D,WGS 84\\u002C as given\n" &
+        "HC,1,4,4,Geodetic Datum…,1,6326,World Geodetic System 1984"
+    )
     doAssert g.kind == ckGeographic2D and g.name == "WGS 84, as given" and g.epsg == 4326
     doAssert g.datum.name == "World Geodetic System 1984" and not g.projection.known
 
@@ -215,17 +243,21 @@ proc main*() =
   Projection parameter 2 unit name =          degrees
   """
     let c = parseCrsText(st)
-    doAssert c.kind == ckProjected and c.name == "NAD27 / Texas South Central" and c.epsg == 0
-    doAssert c.datum.name == "North American Datum 1927" and c.datum.ellipsoid == "Clarke 1866"
+    doAssert c.kind == ckProjected and c.name == "NAD27 / Texas South Central" and
+      c.epsg == 0
+    doAssert c.datum.name == "North American Datum 1927" and
+      c.datum.ellipsoid == "Clarke 1866"
     doAssert c.datum.semiMajorAxis == 6378206.4 and c.datum.semiMajorAxisUnit == "meter"
     doAssert c.datum.inverseFlattening == 294.9786982
     doAssert c.projection.name == "Texas CS27 South Central zone"
     doAssert c.projection.methodName == "Lambert Conic Conformal (2SP)"
-    doAssert c.projection.parameters.len == 2 and c.projection.parameter("longitude of false origin") == -99
+    doAssert c.projection.parameters.len == 2 and
+      c.projection.parameter("longitude of false origin") == -99
     # The data of a stanza without its header line, keywords in other case and
     # spacing, a comment and a continuation: the same.
-    let body = st.splitLines[1 .. ^1].join("\n").replace("CRS type", "CRSTYPE").
-      replace("Geodetic Datum name =", "# a comment\ngeodetic datum NAME = &\n")
+    let body = st.splitLines[1 .. ^1].join("\n").replace("CRS type", "CRSTYPE").replace(
+        "Geodetic Datum name =", "# a comment\ngeodetic datum NAME = &\n"
+      )
     doAssert parseCrsText(body).datum.name == "North American Datum 1927"
     doAssert parseCrsText(body).kind == ckProjected
     # SEG-D Rev 3.0 App. D.1.2 [p.147-148], as printed: EPSG reference
@@ -280,8 +312,10 @@ proc main*() =
   Vertical Datum name = National Geodetic Vertical Datum 1929
   """
     let d = parseCrsText(segd)
-    doAssert d.kind == ckProjected and d.epsg == 0 and d.name == "NAD27 / Texas South Central"
-    doAssert d.datum.name == "North American Datum 1927" and d.datum.ellipsoid == "Clarke 1866"
+    doAssert d.kind == ckProjected and d.epsg == 0 and
+      d.name == "NAD27 / Texas South Central"
+    doAssert d.datum.name == "North American Datum 1927" and
+      d.datum.ellipsoid == "Clarke 1866"
     doAssert d.datum.semiMajorAxis == 6378206.4 and d.datum.semiMajorAxisUnit == "meter" and
       d.datum.inverseFlattening == 294.9786982
     doAssert d.projection.name == "Texas CS27 South Central zone"
@@ -289,7 +323,8 @@ proc main*() =
     doAssert d.projection.parameters.len == 6
     doAssert d.projection.parameters[0].name == "latitude of false origin" and
       d.projection.parameters[0].value == 27.5 and
-      d.projection.parameters[0].unit == "sexagesimal DMS" and d.projection.parameters[0].epsg == 0
+      d.projection.parameters[0].unit == "sexagesimal DMS" and
+      d.projection.parameters[0].epsg == 0
     doAssert d.projection.parameter("longitude of false origin") == -99
     doAssert d.projection.parameters[4].name == "easting at false origin" and
       d.projection.parameters[4].value == 2000000 and
@@ -298,36 +333,48 @@ proc main*() =
     # No spec defines `Projection parameter n = name, value, ...` (SEG-Y Rev 1
     # D-1, Rev 2 D-3 and SEG-D 3.0/3.1 D all spell `... n name / value / unit
     # name`): such a line gives no parameter.
-    let odd = parseCrsText("CRS type = projected\nProjection name = x\n" &
-      "Projection parameter 1 = latitude of false origin, 27.5, 9110, sexagesimal DMS, 1\n")
+    let odd = parseCrsText(
+      "CRS type = projected\nProjection name = x\n" &
+        "Projection parameter 1 = latitude of false origin, 27.5, 9110, sexagesimal DMS, 1\n"
+    )
     doAssert odd.projection.parameters.len == 0 and odd.projection.name == "x"
 
   block nothing_given:
-    for text in ["", "\n\n", "free text without keywords", "((SEG: Location Data ver 1.0))\n",
-        "HC,1,3,0,x", "HC,1,4,0,CRS,abc,,,", "CRS type = something else"]:
+    for text in [
+      "", "\n\n", "free text without keywords", "((SEG: Location Data ver 1.0))\n",
+      "HC,1,3,0,x", "HC,1,4,0,CRS,abc,,,", "CRS type = something else",
+    ]:
       let c = parseCrsText(text)
       doAssert not c.known, text
-      doAssert c.kind == ckUnknown and c.name == "" and c.epsg == 0 and c.datum.semiMajorAxis.isNaN
+      doAssert c.kind == ckUnknown and c.name == "" and c.epsg == 0 and
+        c.datum.semiMajorAxis.isNaN
       doAssert not c.datum.known and not c.projection.known
 
   block sps_headers:
-    let text = [
-      hrec("00", "SPS format version number", "SPS 2.1;"),
-      hrec("12", "Geodetic datum,-spheroid", "WGS84".alignLeft(12) & "WGS84".alignLeft(12) &
-        "6378137.000".align(12) & "298.2572236".align(12)),
-      hrec("17", "Vertical datum description", "Mean sea level;"),
-      hrec("18", "Projection type", "UTM;"),
-      hrec("19", "Projection zone", "Zone 30, North;"),
-      hrec("20", "Description of grid units", "Metres;"),
-      hrec("220", "Long. of central meridian", "  3 0  0.000W"),
-      hrec("232", "Grid coord. at origin", "  500000.00E        0.00N"),
-      hrec("241", "Scale factor", "0.9996000000"),
-      hrec("210", "Lat. of standard parallel(s)", "N/A")].join("\r\n") & "\r\n"
+    let text =
+      [
+        hrec("00", "SPS format version number", "SPS 2.1;"),
+        hrec(
+          "12",
+          "Geodetic datum,-spheroid",
+          "WGS84".alignLeft(12) & "WGS84".alignLeft(12) & "6378137.000".align(12) &
+            "298.2572236".align(12),
+        ),
+        hrec("17", "Vertical datum description", "Mean sea level;"),
+        hrec("18", "Projection type", "UTM;"),
+        hrec("19", "Projection zone", "Zone 30, North;"),
+        hrec("20", "Description of grid units", "Metres;"),
+        hrec("220", "Long. of central meridian", "  3 0  0.000W"),
+        hrec("232", "Grid coord. at origin", "  500000.00E        0.00N"),
+        hrec("241", "Scale factor", "0.9996000000"),
+        hrec("210", "Lat. of standard parallel(s)", "N/A"),
+      ].join("\r\n") & "\r\n"
     let f = parseSps(text, "h.s")
     let c = f.crs
     doAssert c.known and c.kind == ckProjected
     doAssert c.datum.name == "WGS84" and c.datum.ellipsoid == "WGS84"
-    doAssert c.datum.semiMajorAxis == 6378137 and abs(c.datum.inverseFlattening - 298.2572236) < 1e-9
+    doAssert c.datum.semiMajorAxis == 6378137 and
+      abs(c.datum.inverseFlattening - 298.2572236) < 1e-9
     doAssert c.verticalDatum == "Mean sea level"
     doAssert c.projection.name == "UTM" and c.projection.zone == "Zone 30, North"
     doAssert c.projection.parameter("longitude of central meridian") == -3
@@ -336,9 +383,16 @@ proc main*() =
     doAssert c.projection.parameter("scale factor") == 0.9996
     doAssert c.projection.parameter("latitude of 1st standard parallel").isNaN # N/A
     # Comma-separated H12, DMS without blanks, N/A everywhere else.
-    let g = parseSps([hrec("12", "Geodetic datum,-spheroid", "ED50,International 1924,6378388," &
-        "297;"), hrec("18", "Projection type", "N/A"),
-      hrec("220", "Long. of central meridian", "0033000.000E")].join("\n"), "g.s").crs
+    let g = parseSps(
+      [
+        hrec(
+          "12", "Geodetic datum,-spheroid", "ED50,International 1924,6378388," & "297;"
+        ),
+        hrec("18", "Projection type", "N/A"),
+        hrec("220", "Long. of central meridian", "0033000.000E"),
+      ].join("\n"),
+      "g.s",
+    ).crs
     doAssert g.datum.name == "ED50" and g.datum.ellipsoid == "International 1924"
     doAssert g.datum.semiMajorAxis == 6378388 and g.datum.inverseFlattening == 297
     doAssert g.kind == ckUnknown and g.projection.name == ""
@@ -350,9 +404,12 @@ proc main*() =
     # `shot.sgd` carries a SEG-D Rev 3 Location Data stanza (0x55 blocks);
     # `record.sgd` (Rev 2) none.
     var f = openSeismic(demoDir() / "shot.sgd")
-    doAssert f.crsText.startsWith("((SEG: Location Data ver 3.0))\r\nLocation Data Stanza ID = 1")
+    doAssert f.crsText.startsWith(
+      "((SEG: Location Data ver 3.0))\r\nLocation Data Stanza ID = 1"
+    )
     let c = f.crs
-    doAssert c.kind == ckProjected and c.name == "WGS 84 / UTM zone 32N" and c.epsg == 32632
+    doAssert c.kind == ckProjected and c.name == "WGS 84 / UTM zone 32N" and
+      c.epsg == 32632
     doAssert not c.datum.known and not c.projection.known and c.verticalDatum == "" and
       c.verticalEpsg == 0 # the stanza gives a CRS name, code and type only
     f.close()
@@ -367,38 +424,48 @@ proc main*() =
     # field starts with blanks. Values of the SPS 1.0 examples [p.16]: grid
     # origin 5° N, 15° 10' 25" E; standard parallels 5° N and 10° N; with a
     # false northing of 10 000 000 (UTM south) that fills its F11.2.
-    let p = parseSps([
-      hrec("231", "Grid origin", "  5 0 0.000N 151025.000E"),
-      hrec("232", "Grid coord. at origin", "  500000.00E10000000.00N"),
-      hrec("210", "Lat. of standard parallel(s)", "  5 0 0.000N 10 0 0.000N")].join("\n"),
-      "c.s").crs.projection
+    let p = parseSps(
+      [
+        hrec("231", "Grid origin", "  5 0 0.000N 151025.000E"),
+        hrec("232", "Grid coord. at origin", "  500000.00E10000000.00N"),
+        hrec("210", "Lat. of standard parallel(s)", "  5 0 0.000N 10 0 0.000N"),
+      ].join("\n"),
+      "c.s",
+    ).crs.projection
     doAssert p.parameter("latitude of grid origin") == 5
-    doAssert abs(p.parameter("longitude of grid origin") - (15 + 10 / 60 + 25 / 3600)) < 1e-12
+    doAssert abs(p.parameter("longitude of grid origin") - (15 + 10 / 60 + 25 / 3600)) <
+      1e-12
     doAssert p.parameter("false easting") == 500000, $p.parameter("false easting")
     doAssert p.parameter("false northing") == 10000000, $p.parameter("false northing")
     doAssert p.parameter("latitude of 1st standard parallel") == 5 and
       p.parameter("latitude of 2nd standard parallel") == 10
     # The SPS 2.1 appendix records [p.27], verbatim: zero-filled, with `;`.
-    let g = parseSps([
-      "H220Long. of central meridian   0510000.000E;",
-      "H231Grid origin                 0000000.000N0510000.000E;",
-      "H232Grid coord. at origin       00500000.00E00000000.00N;",
-      "H241Scale factor                0.9996000000;"].join("\n"), "a.s").crs.projection
+    let g = parseSps(
+      [
+        "H220Long. of central meridian   0510000.000E;",
+        "H231Grid origin                 0000000.000N0510000.000E;",
+        "H232Grid coord. at origin       00500000.00E00000000.00N;",
+        "H241Scale factor                0.9996000000;",
+      ].join("\n"),
+      "a.s",
+    ).crs.projection
     doAssert g.parameter("longitude of central meridian") == 51 and
-      g.parameter("latitude of grid origin") == 0 and g.parameter("longitude of grid origin") == 51
-    doAssert g.parameter("false easting") == 500000 and g.parameter("false northing") == 0 and
-      g.parameter("scale factor") == 0.9996
+      g.parameter("latitude of grid origin") == 0 and
+      g.parameter("longitude of grid origin") == 51
+    doAssert g.parameter("false easting") == 500000 and
+      g.parameter("false northing") == 0 and g.parameter("scale factor") == 0.9996
     # SPS 1.0 [p.16]: "For 2 standard parallels of 5 degr N and 10 degr N.
     # Example: 0050000.0000100000.000N": the first has lost its N, so it is
     # unknown (no parameter); the second is 10.
-    let h = parseSps(hrec("210", "Lat. of standard parallel(s)", "0050000.0000100000.000N"),
-      "b.s").crs.projection
+    let h = parseSps(
+      hrec("210", "Lat. of standard parallel(s)", "0050000.0000100000.000N"), "b.s"
+    ).crs.projection
     doAssert h.parameter("latitude of 1st standard parallel").isNaN and
       h.parameter("latitude of 2nd standard parallel") == 10
     # The letter of F11.2,A1 is E, then N, and the number has no exponent.
     for bad in ["  500000.00N        0.00N", "     5.00E3E        0.00N"]:
-      doAssert parseSps(hrec("232", "Grid coord. at origin", bad), "d.s").crs.projection.
-        parameter("false easting").isNaN, bad
+      doAssert parseSps(hrec("232", "Grid coord. at origin", bad), "d.s").crs.projection
+        .parameter("false easting").isNaN, bad
 
   block sps_h12_free_text:
     # SPS 1.0 [p.15]: "Example: RD datum Bessel 1841 6377397.155 299.15281",
@@ -406,20 +473,29 @@ proc main*() =
     # AMBIGUITY [1.0 p.14-16]). Columns 44/45 cut a word, so the record is
     # read by its tokens: the last two numbers are a and 1/f; the names are
     # unknown (which words name the datum and which the spheroid is not said).
-    let c = parseSps(hrec("12", "Geodetic datum,-spheroid",
-      "RD datum Bessel 1841 6377397.155 299.15281"), "r.s").crs
-    doAssert c.datum.semiMajorAxis == 6377397.155 and c.datum.inverseFlattening == 299.15281,
-      $c.datum
+    let c = parseSps(
+      hrec(
+        "12", "Geodetic datum,-spheroid", "RD datum Bessel 1841 6377397.155 299.15281"
+      ),
+      "r.s",
+    ).crs
+    doAssert c.datum.semiMajorAxis == 6377397.155 and
+      c.datum.inverseFlattening == 299.15281, $c.datum
     doAssert c.datum.name == "" and c.datum.ellipsoid == "" and c.datum.known
     # SPS 2.1 appendix [p.27], verbatim: INTERNATIONAL fills columns 33-45.
     let d = parseSps(
-      "H12 Geodetic datum,-spheroid    INTERNATIONAL             6378388.000 297.0000000", "i.s").crs
-    doAssert d.datum.semiMajorAxis == 6378388 and d.datum.inverseFlattening == 297, $d.datum
+      "H12 Geodetic datum,-spheroid    INTERNATIONAL             6378388.000 297.0000000",
+      "i.s",
+    ).crs
+    doAssert d.datum.semiMajorAxis == 6378388 and d.datum.inverseFlattening == 297,
+      $d.datum
     doAssert d.datum.name == "" and d.datum.ellipsoid == ""
     # Words without the two numbers give nothing; a positional record still
     # gives its names (a name shorter than its 12 columns).
-    doAssert not parseSps(hrec("12", "Geodetic datum,-spheroid",
-      "World Geodetic System 1984  WGS 84"), "w.s").crs.datum.known
+    doAssert not parseSps(
+      hrec("12", "Geodetic datum,-spheroid", "World Geodetic System 1984  WGS 84"),
+      "w.s",
+    ).crs.datum.known
     doAssert parseSps(hrec("12", "Geodetic datum,-spheroid", "WGS 84;"), "n.s").crs.datum.name ==
       "WGS 84"
 
@@ -427,24 +503,29 @@ proc main*() =
     # H220 is I3,I2,F6.3,A1: dddmmss.sss and E/W (SPS 2.1 §3 [p.9]). SPS 1.0
     # [p.16]: "For 15 degr 30 min. Example: 0153000.000E".
     proc meridian(data: string): float64 =
-      parseSps(hrec("220", "Long. of central meridian", data), "m.s").crs.projection.
-        parameter("longitude of central meridian")
+      parseSps(hrec("220", "Long. of central meridian", data), "m.s").crs.projection
+        .parameter("longitude of central meridian")
+
     doAssert meridian("0153000.000E") == 15.5
     doAssert meridian(" 1530 0.000W") == -15.5 # as Fortran writes it
     doAssert meridian("15 30 0.000W") == -15.5 # the parts separated by blanks
     # Not dddmmss.sss: unknown, never another angle.
-    for bad in ["  51.000000E", "51E", "-3 0 0.000W", "3 -30 0.000E", "1950000.000E",
-        "0156000.000E", "015300.0000E"]:
+    for bad in [
+      "  51.000000E", "51E", "-3 0 0.000W", "3 -30 0.000E", "1950000.000E",
+      "0156000.000E", "015300.0000E",
+    ]:
       doAssert meridian(bad).isNaN, bad & ": " & $meridian(bad)
-    doAssert parseSps(hrec("231", "Grid origin", "0950000.000N0000000.000E"), "o.s").crs.
-      projection.parameter("latitude of grid origin").isNaN # 95° N
+    doAssert parseSps(hrec("231", "Grid origin", "0950000.000N0000000.000E"), "o.s").crs.projection
+      .parameter("latitude of grid origin").isNaN # 95° N
 
   block stanza_continuations:
     # SEG-Y Rev 1 §6.1 [p.13]: a line whose last non-blank character is `&`
     # goes on on the next line. The last line of a text may end so too.
-    doAssert parseCrsText("CRS type = projected\nCRS name = NAD27 / Texas &\nSouth Central").name ==
-      "NAD27 / Texas South Central"
-    let last = parseCrsText("CRS type = projected\nCRS name = NAD27 / Texas South Central &")
+    doAssert parseCrsText(
+      "CRS type = projected\nCRS name = NAD27 / Texas &\nSouth Central"
+    ).name == "NAD27 / Texas South Central"
+    let last =
+      parseCrsText("CRS type = projected\nCRS name = NAD27 / Texas South Central &")
     doAssert last.name == "NAD27 / Texas South Central", last.name
     # Linear: 350 000 continued lines (1 MiB) took minutes when each one copied
     # the text before it.
@@ -456,28 +537,43 @@ proc main*() =
   block known_counts_every_value:
     # Parameters alone (SPS H220 and H241 without H18), or an inverse
     # flattening and a prime meridian alone: the file gives something.
-    let s = parseSps([hrec("220", "Long. of central meridian", "0030000.000E"),
-      hrec("241", "Scale factor", "0.9996000000")].join("\n"), "p.s").crs
+    let s = parseSps(
+      [
+        hrec("220", "Long. of central meridian", "0030000.000E"),
+        hrec("241", "Scale factor", "0.9996000000"),
+      ].join("\n"),
+      "p.s",
+    ).crs
     doAssert s.projection.parameters.len == 2 and s.projection.known and s.known
-    let d = parseCrsText("Ellipsoid inverse flattening = 298.257223563\nPrime Meridian name = Paris")
-    doAssert d.datum.inverseFlattening == 298.257223563 and d.datum.primeMeridian == "Paris"
+    let d = parseCrsText(
+      "Ellipsoid inverse flattening = 298.257223563\nPrime Meridian name = Paris"
+    )
+    doAssert d.datum.inverseFlattening == 298.257223563 and
+      d.datum.primeMeridian == "Paris"
     doAssert d.datum.known and d.known
 
   block kinds_are_not_guessed:
     # SEG-Y Rev 1 D-1.1 [p.27]: "Geographic = latitude, longitude; and in the
     # case of a 3-D CRS additionally ellipsoidal height": the bare value says
     # neither 2D nor 3D.
-    doAssert kindOf("geographic") == ckUnknown and kindOf("Geographic 2D") == ckGeographic2D and
+    doAssert kindOf("geographic") == ckUnknown and
+      kindOf("Geographic 2D") == ckGeographic2D and
       kindOf("geographic3D") == ckGeographic3D
     # IOGP P1/11 v2.0 spells the type `projected 2D` (BO_3D-Inglewood_rev21_v7.sgy).
     doAssert kindOf("projected 2D") == ckProjected
     # SPS H18, the projection type (1.0 [p.7]: Transverse Mercator, UTM,
     # Stereographic, Oblique Mercator, Lambert Conical; 2.1 [p.27] `UTM;`):
     # projected for a projection's name only.
-    for (h18, k) in [("Transverse Mercator;", ckProjected), ("UTM;", ckProjected),
-        ("Lambert Conical;", ckProjected), ("Oblique Mercator;", ckProjected),
-        ("Stereographic;", ckProjected), ("Geographic;", ckUnknown),
-        ("Geographic (lat/long);", ckUnknown), ("Local grid;", ckUnknown)]:
+    for (h18, k) in [
+      ("Transverse Mercator;", ckProjected),
+      ("UTM;", ckProjected),
+      ("Lambert Conical;", ckProjected),
+      ("Oblique Mercator;", ckProjected),
+      ("Stereographic;", ckProjected),
+      ("Geographic;", ckUnknown),
+      ("Geographic (lat/long);", ckUnknown),
+      ("Local grid;", ckUnknown),
+    ]:
       let c = parseSps(hrec("18", "Projection type", h18), "k.s").crs
       doAssert c.kind == k and c.projection.name == h18[0 ..< ^1], h18 & ": " & $c.kind
 
@@ -489,30 +585,35 @@ proc main*() =
     proc be16(s: var string, at, v: int) =
       s[at] = char((v shr 8) and 0xFF)
       s[at + 1] = char(v and 0xFF)
+
     var text = ""
     for i in 1 .. 40:
-      text.add (if i == 40: "C40 END TEXTUAL HEADER" else: "C" & align($i, 2)).alignLeft(80)
+      text.add (if i == 40: "C40 END TEXTUAL HEADER" else: "C" & align($i, 2)).alignLeft(
+        80
+      )
     var bin = repeat('\0', 400)
-    bin.be16(16, 1000)    # 3217: interval
-    bin.be16(20, 4)       # 3221: samples
-    bin.be16(24, 5)       # 3225: IEEE floats
+    bin.be16(16, 1000) # 3217: interval
+    bin.be16(20, 4) # 3221: samples
+    bin.be16(24, 5) # 3225: IEEE floats
     bin.be16(300, 0x0100) # 3501: Rev 1.0
-    bin.be16(302, 1)      # 3503: fixed length
-    bin.be16(304, 1)      # 3505: one extended record
+    bin.be16(302, 1) # 3503: fixed length
+    bin.be16(304, 1) # 3505: one extended record
     var ext = ""
-    for card in [" ((SEG: Location Data ver 1.0))".strip,
-        " CRS type =                                  projected",
-        " CRS name =                                  NAD27 / Texas South Central",
-        " Geodetic Datum name =                       North American Datum 1927",
-        " Ellipsoid name =                            Clarke 1866",
-        " Ellipsoid semi-major axis =                 6378206.4",
-        " Semi-major axis unit name =                 meter",
-        " Ellipsoid inverse flattening =              294.9786982",
-        " Projection zone name =                      Texas CS27 South Central zone",
-        " Projection method name =                    Lambert Conic Conformal (2SP)",
-        " Projection parameter 1 name =               latitude of false origin",
-        " Projection parameter 1 value =              27.5",
-        " Projection parameter 1 unit name =          DDD.MMSSsss"]:
+    for card in [
+      " ((SEG: Location Data ver 1.0))".strip,
+      " CRS type =                                  projected",
+      " CRS name =                                  NAD27 / Texas South Central",
+      " Geodetic Datum name =                       North American Datum 1927",
+      " Ellipsoid name =                            Clarke 1866",
+      " Ellipsoid semi-major axis =                 6378206.4",
+      " Semi-major axis unit name =                 meter",
+      " Ellipsoid inverse flattening =              294.9786982",
+      " Projection zone name =                      Texas CS27 South Central zone",
+      " Projection method name =                    Lambert Conic Conformal (2SP)",
+      " Projection parameter 1 name =               latitude of false origin",
+      " Projection parameter 1 value =              27.5",
+      " Projection parameter 1 unit name =          DDD.MMSSsss",
+    ]:
       ext.add card.alignLeft(80)
     ext = ext.alignLeft(3200)
     var trace = repeat('\0', 240 + 16)
@@ -525,7 +626,8 @@ proc main*() =
     doAssert '\n' notin f.crsText # as stored
     let c = f.crs
     doAssert c.kind == ckProjected and c.name == "NAD27 / Texas South Central", $c.kind
-    doAssert c.datum.name == "North American Datum 1927" and c.datum.semiMajorAxis == 6378206.4
+    doAssert c.datum.name == "North American Datum 1927" and
+      c.datum.semiMajorAxis == 6378206.4
     doAssert c.projection.name == "Texas CS27 South Central zone" and
       c.projection.parameter("latitude of false origin") == 27.5
     f.close()
@@ -558,10 +660,10 @@ proc main*() =
 
   echo "tcrs: ok"
 
-
   block every_system_of_a_text:
-    let geoFirst = "((SEG: a))\nCRS type = geographic2D\nCRS name = WGS 84\n" &
-      "((SEG: b))\n" & stanzaUtm & "((SEG: c))\n" & stanzaGrid
+    let geoFirst =
+      "((SEG: a))\nCRS type = geographic2D\nCRS name = WGS 84\n" & "((SEG: b))\n" &
+      stanzaUtm & "((SEG: c))\n" & stanzaGrid
     let l = parseAllCrs(geoFirst)
     doAssert l.names == @["WGS 84", "WGS 84 / UTM zone 31N", "bin grid"], $l.names
     doAssert l.chosen == 1 and l.systems[1].epsg == 32631
@@ -570,25 +672,33 @@ proc main*() =
     # field apart, twice.
     let twice = parseAllCrs("((SEG: a))\n" & stanzaUtm & "((SEG: b))\n" & stanzaUtm)
     doAssert twice.systems.len == 1 and twice.chosen == 0
-    let apart = parseAllCrs("((SEG: a))\n" & stanzaUtm & "((SEG: b))\n" & stanzaUtm &
-      "Ellipsoid name = WGS 84\n")
+    let apart = parseAllCrs(
+      "((SEG: a))\n" & stanzaUtm & "((SEG: b))\n" & stanzaUtm &
+        "Ellipsoid name = WGS 84\n"
+    )
     doAssert apart.systems.len == 2 and apart.chosen == 0
     # A vertical datum of another stanza is added to `crs`, not to the entry.
-    let v = parseAllCrs("((SEG: a))\n" & stanzaUtm &
-      "((SEG: b))\nCRS type = vertical\nVertical Datum name = MSL\n")
+    let v = parseAllCrs(
+      "((SEG: a))\n" & stanzaUtm &
+        "((SEG: b))\nCRS type = vertical\nVertical Datum name = MSL\n"
+    )
     doAssert v.systems.len == 2 and v.chosen == 0 and v.systems[0].verticalDatum == ""
     # Of P1/11 records `crs` has the first vertical datum stated, which may be
     # another than the chosen entry's, or all that `crs` knows.
-    let vertical = "HC,1,4,7,V,8,1111,FIRST\nHC,1,4,0,CRS,2,32631,1,projected,UTM\n" &
+    let vertical =
+      "HC,1,4,7,V,8,1111,FIRST\nHC,1,4,0,CRS,2,32631,1,projected,UTM\n" &
       "HC,1,4,7,V,2,5102,SECOND\n"
     doAssert parseCrsText(vertical).verticalDatum == "FIRST"
-    doAssert parseAllCrs(vertical).systems[parseAllCrs(vertical).chosen].verticalDatum == "SECOND"
+    doAssert parseAllCrs(vertical).systems[parseAllCrs(vertical).chosen].verticalDatum ==
+      "SECOND"
     let nothing = "HC,1,3,0,c,1\nHC,1,4,7,VD,3,5102,NGVD\n"
-    doAssert parseCrsText(nothing).verticalDatum == "NGVD" and parseAllCrs(nothing).chosen == -1
+    doAssert parseCrsText(nothing).verticalDatum == "NGVD" and
+      parseAllCrs(nothing).chosen == -1
     # P1/11: every CRS record; a compound one as stated, its parts by their
     # own records only. The chosen one is the part `parseCrsText` gives.
     let c = parseAllCrs(p111Compound)
-    doAssert c.names == @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], $c.names
+    doAssert c.names == @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"],
+      $c.names
     doAssert c.systems[0].kind == ckCompound and c.systems[0].epsg == 7407
     doAssert c.systems[0].verticalDatum == "" and c.systems[0].horizontalName == ""
     doAssert c.systems[1].epsg == 32631 and c.systems[1].verticalDatum == ""
@@ -600,7 +710,8 @@ proc main*() =
     doAssert g.systems.len == 3 and g.chosen == 1, $g.chosen
     doAssert parseCrsText(geographic).kind == ckGeographic2D
     # A compound one that names its horizontal part, which has no records.
-    let loneText = "HC,1,4,0,CRS,1,,7,compound,no parts\nHC,1,4,1,H,1,8,32631,UTM 31N\n" &
+    let loneText =
+      "HC,1,4,0,CRS,1,,7,compound,no parts\nHC,1,4,1,H,1,8,32631,UTM 31N\n" &
       "HC,1,4,2,V,1,9,x\n"
     let lone = parseAllCrs(loneText)
     doAssert lone.names == @["no parts"] and lone.systems[0].kind == ckCompound
@@ -609,12 +720,16 @@ proc main*() =
     doAssert parseAllCrs(p111).systems[0].horizontalName == "WGS 84 / UTM zone 31N"
     doAssert parseCrsText(p111).horizontalName == ""
     # A record of the vertical part names its CRS too: CRS 1 stays the first.
-    doAssert parseCrsText("HC,1,4,2,V,1,3,5714\nHC,1,3,0,CRS,2,7,second\n" &
-      "HC,1,3,0,CRS,1,6,first\n").name == "first"
+    doAssert parseCrsText(
+      "HC,1,4,2,V,1,3,5714\nHC,1,3,0,CRS,2,7,second\n" & "HC,1,3,0,CRS,1,6,first\n"
+    ).name == "first"
     # Stanzas before and after P1/11 records keep their places.
-    let mixed = parseAllCrs("((SEG: a))\n" & stanzaGrid & "((OGP:P1/11))\n" & p111Geo &
-      "((SEG: b))\n" & stanzaUtm)
-    doAssert mixed.names == @["bin grid", "WGS 84", "WGS 84 / UTM zone 31N"], $mixed.names
+    let mixed = parseAllCrs(
+      "((SEG: a))\n" & stanzaGrid & "((OGP:P1/11))\n" & p111Geo & "((SEG: b))\n" &
+        stanzaUtm
+    )
+    doAssert mixed.names == @["bin grid", "WGS 84", "WGS 84 / UTM zone 31N"],
+      $mixed.names
     doAssert mixed.chosen == 1 # P1/11 records, as `parseCrsText` takes them
     for text in ["", "free text", "((SEG: Location Data ver 1.0))\n", "HC,1,3,0,x"]:
       let none = parseAllCrs(text)
@@ -622,7 +737,8 @@ proc main*() =
 
   block compound_stanza_is_given_as_stated:
     # SEG-D Rev 3.0 App. D.1.2 (i), shortened.
-    let compound = "((SEG: Location Data ver 3.0))\nCRS type = compound\n" &
+    let compound =
+      "((SEG: Location Data ver 3.0))\nCRS type = compound\n" &
       "CRS name = NAD27 / Texas South Central + NGVD29\nCRS code = 7407\n" &
       "Horizontal CRS name = NAD27 / Texas South Central\nVertical CRS name = NGVD29\n" &
       "Geodetic Datum name = North American Datum 1927\n" &
@@ -634,11 +750,14 @@ proc main*() =
       doAssert c.horizontalName == "NAD27 / Texas South Central", c.horizontalName
       doAssert c.datum.name == "North American Datum 1927" and c.projection.known
       doAssert c.verticalDatum == "North American Vertical Datum 1929"
+
     check(parseCrsText(compound))
     let l = parseAllCrs(compound)
     doAssert l.systems.len == 1 and l.chosen == 0
     check(l.systems[0])
-    var f = openSeismicBytes(segyFile(2, 1, [("SEG", "Location Data ver 2.0", compound)]), "c")
+    var f = openSeismicBytes(
+      segyFile(2, 1, [("SEG", "Location Data ver 2.0", compound)]), "c"
+    )
     check(f.crs)
     doAssert f.allCrs.systems.len == 1 and f.allCrs.chosen == 0
     check(f.allCrs.systems[0])
@@ -656,20 +775,23 @@ proc main*() =
 
   block damaged_text_gives_a_bounded_list:
     var stanzaText = ""
-    for i in 0 ..< 200: stanzaText.add "((\nCRS name = n" & $i & "\n"
+    for i in 0 ..< 200:
+      stanzaText.add "((\nCRS name = n" & $i & "\n"
     stanzaText.add "((\n" & stanzaUtm
     let l = parseAllCrs(stanzaText)
     doAssert l.systems.len == MaxCrsSystems and l.chosen == MaxCrsSystems - 1
     doAssert l.systems[0].name == "n0" and l.systems[l.chosen].epsg == 32631
     var records = ""
-    for i in 1 .. 200: records.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D,n" & $i & "\n"
+    for i in 1 .. 200:
+      records.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D,n" & $i & "\n"
     records.add "HC,1,4,0,CRS,201,32631,1,projected,late\n"
     let p = parseAllCrs(records)
     doAssert p.systems.len == MaxCrsSystems and p.systems[p.chosen].name == "late"
     doAssert l.truncated and p.truncated
     # A full list that lacks nothing is whole, and so is an empty one.
     var full = ""
-    for i in 1 .. MaxCrsSystems: full.add "((\nCRS name = n" & $i & "\n"
+    for i in 1 .. MaxCrsSystems:
+      full.add "((\nCRS name = n" & $i & "\n"
     let whole = parseAllCrs(full & "((\nCRS name = n1\n")
     doAssert whole.systems.len == MaxCrsSystems and not whole.truncated
     doAssert parseAllCrs(full & "((\nCRS name = x\n").truncated
@@ -681,20 +803,24 @@ proc main*() =
     doAssert shared.systems[1].datum.name.len == 100_000
     # The chosen system is listed all the same, after the others.
     let geographic = sharedDatum(100_000, 9, "2,geographic 2D")
-    let last = parseAllCrs(geographic & "HC,1,4,0,CRS,99,32040,1,projected,last\n",
-      "HC,1,4,0,CRS,1,7,1,projected,other text\n")
+    let last = parseAllCrs(
+      geographic & "HC,1,4,0,CRS,99,32040,1,projected,last\n",
+      "HC,1,4,0,CRS,1,7,1,projected,other text\n",
+    )
     doAssert last.truncated and last.names == @["base", "p2", "last"], $last.names
     doAssert last.chosen == 2
     # A list cut in a later text keeps the first one's choice.
     let later = parseAllCrs(p111Two, sharedDatum(100_000, 9))
-    doAssert later.truncated and later.chosen == 1 and later.names ==
-      @["WGS 84", "WGS 84 / UTM zone 32N", "base", "p2"], $later.names
+    doAssert later.truncated and later.chosen == 1 and
+      later.names == @["WGS 84", "WGS 84 / UTM zone 32N", "base", "p2"], $later.names
     # Nothing is listed after the cut, whether of the same text or the next.
-    let after = parseAllCrs(sharedDatum(100_000, 9) & "((SEG: b))\n" & stanzaUtm, p111Two)
+    let after =
+      parseAllCrs(sharedDatum(100_000, 9) & "((SEG: b))\n" & stanzaUtm, p111Two)
     doAssert after.truncated and after.names == @["base", "p2"], $after.names
     # A CRS with a datum of its own copies nothing.
     var own = sharedDatum(100_000, 9)
-    for i in 2 .. 10: own.add "HC,1,4,4,Datum," & $i & ",6326,own\n"
+    for i in 2 .. 10:
+      own.add "HC,1,4,4,Datum," & $i & ",6326,own\n"
     doAssert parseAllCrs(own).systems.len == 10 and not parseAllCrs(own).truncated
     # Small shared datums are copied for every system.
     let small = parseAllCrs(sharedDatum(30, 62))
@@ -703,31 +829,68 @@ proc main*() =
     # Every CRS number is read, not only the first `MaxCrsSystems`.
     var same = ""
     for i in 1 .. 200:
-      same.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D," & (if i == 100: "other" else: "one") &
-        "\n"
+      same.add "HC,1,4,0,CRS," & $i & ",,2,geographic 2D," &
+        (if i == 100: "other" else: "one") & "\n"
     doAssert parseAllCrs(same).names == @["one", "other"]
 
   block every_system_of_a_segy_file:
     let location = "Location Data ver 1.0"
     let second = "CRS type = geographic2D\nCRS name = WGS 84 geographic\n"
     let want = @["WGS 84 / UTM zone 31N", "WGS 84", "WGS 84 geographic"]
-    checkFile(segyFile(1, 0, [("SEG", location, cards(stanzaUtm)),
-      ("OGP", "P1/11", p111Geo), ("SEG", location, cards(second))]), tmp / "r1.sgy", want, 0)
-    checkFile(segyFile(2, 1, [("OGP", "P1/11", p111Two), ("SEG", location, stanzaUtm),
-      ("SEG", location, second)]), tmp / "r21.sgy",
-      @["WGS 84", "WGS 84 / UTM zone 32N", "WGS 84 / UTM zone 31N", "WGS 84 geographic"], 1)
+    checkFile(
+      segyFile(
+        1,
+        0,
+        [
+          ("SEG", location, cards(stanzaUtm)),
+          ("OGP", "P1/11", p111Geo),
+          ("SEG", location, cards(second)),
+        ],
+      ),
+      tmp / "r1.sgy",
+      want,
+      0,
+    )
+    checkFile(
+      segyFile(
+        2,
+        1,
+        [
+          ("OGP", "P1/11", p111Two),
+          ("SEG", location, stanzaUtm),
+          ("SEG", location, second),
+        ],
+      ),
+      tmp / "r21.sgy",
+      @["WGS 84", "WGS 84 / UTM zone 32N", "WGS 84 / UTM zone 31N", "WGS 84 geographic"],
+      1,
+    )
     checkFile(segyFile(2, 1, []), tmp / "none.sgy", @[], -1)
-    checkFile(segyFile(2, 1, [("OGP", "P1/11", sharedDatum(5000, 9))]), tmp / "shared.sgy",
-      @["base", "p2"], 1)
+    checkFile(
+      segyFile(2, 1, [("OGP", "P1/11", sharedDatum(5000, 9))]),
+      tmp / "shared.sgy",
+      @["base", "p2"],
+      1,
+    )
 
   block every_system_of_a_segd_file:
-    for (crs, want, chosen) in [(p111Compound,
-        @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], 1),
-        (sharedDatum(5000, 9), @["base", "p2"], 1), ("", @[], -1)]:
+    for (crs, want, chosen) in [
+      (p111Compound, @["UTM 31N + MSL", "WGS 84 / UTM zone 31N", "MSL height"], 1),
+      (sharedDatum(5000, 9), @["base", "p2"], 1),
+      ("", @[], -1),
+    ]:
       let path = tmp / "crs.sgd"
-      var w = openSeismicWriter(path, SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 2,
-        units: (if crs.len > 0: cuMeters else: cuUnknown), crsText: crs, time: 1_709_273_228.0,
-        revision: SegdRevision(major: 3, minor: 1)))
+      var w = openSeismicWriter(
+        path,
+        SegdOutputOptions(
+          sampleIntervalUs: 1000,
+          numSamples: 2,
+          units: (if crs.len > 0: cuMeters else: cuUnknown),
+          crsText: crs,
+          time: 1_709_273_228.0,
+          revision: SegdRevision(major: 3, minor: 1),
+        ),
+      )
       var k = initTraceKeys()
       k.record = 1
       k.channel = 1

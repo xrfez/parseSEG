@@ -26,9 +26,9 @@ import ../tools/apidoc
 const ReadmeLines = 150
 
 type Place = enum
-  text  ## an ordinary line
+  text ## an ordinary line
   fence ## the line that opens or closes a code block
-  code  ## a line of a code block
+  code ## a line of a code block
 
 iterator linePlaces(body: string): (Place, string) =
   ## Each line of `body` with where it stands. A block opens with three or more backticks or
@@ -67,8 +67,9 @@ proc targets(body, name: string): seq[Target] =
     if place == text:
       let bare = line.strip
       let labelEnd = bare.find(']')
-      doAssert not (bare.startsWith("[") and labelEnd > 0 and bare.continuesWith("]:", labelEnd)),
-        name & " uses a reference-style link definition. Use an inline link"
+      doAssert not (
+        bare.startsWith("[") and labelEnd > 0 and bare.continuesWith("]:", labelEnd)
+      ), name & " uses a reference-style link definition. Use an inline link"
       var prose = ""
       var quoted = false # inside a `code span`, where `[x](y)` is Nim, not a link
       for c in line:
@@ -87,7 +88,9 @@ proc targets(body, name: string): seq[Target] =
           if prose.find(']', open + 1) == at and (open == 0 or prose[open - 1] != '\\'):
             let target = prose[at + 2 ..< stop]
             if target.len > 0 and ":" notin target:
-              result.add Target(image: open > 0 and prose[open - 1] == '!', path: target)
+              result.add Target(
+                image: open > 0 and prose[open - 1] == '!', path: target
+              )
         start = stop + 1
         at = prose.find("](", start)
 
@@ -130,8 +133,8 @@ proc main*() =
 
   # A period that does not end the first sentence of a line in api.md's list of modules.
   for whole in [
-    "Reads `a . b` files.", "Reads files (see 1. and 2.) whole.", "Reads e.g. SEG-Y files.",
-    "Reads one kind, i.e. SEG-Y files."
+    "Reads `a . b` files.", "Reads files (see 1. and 2.) whole.",
+    "Reads e.g. SEG-Y files.", "Reads one kind, i.e. SEG-Y files.",
   ]:
     doAssert firstSentence(whole & " More.") == whole, "cut short: " & whole
 
@@ -178,8 +181,8 @@ proc main*() =
   doAssert lineCount <= ReadmeLines,
     "README.md has over " & $ReadmeLines & " lines: move detail to docs/"
   doAssert linkPaths(targets(readFile(readme), readme.extractFilename)).anyIt(
-    normalizedPath(root / it.split('#', maxsplit = 1)[0]) == index),
-    "README.md needs an inline link to docs/index.md"
+    normalizedPath(root / it.split('#', maxsplit = 1)[0]) == index
+  ), "README.md needs an inline link to docs/index.md"
 
   let api = apiText(root)
   for (module, platform, device, opener) in [
@@ -192,8 +195,10 @@ proc main*() =
     let section = api[start + heading.len .. ^1].split("\n## ", maxsplit = 1)[0]
     doAssert "\nAvailable on " & platform & ".\n" in section,
       "API tape section lacks the " & platform & " availability note"
-    for name in [device, opener, "readBlock", "writeBlock", "writeTapeMarks", "rewind",
-        "spaceFiles", "status", "close"]:
+    for name in [
+      device, opener, "readBlock", "writeBlock", "writeTapeMarks", "rewind",
+      "spaceFiles", "status", "close",
+    ]:
       doAssert "\n### `" & name & "`\n" in section, "API " & module & " lacks " & name
   for name in ["<", "<="]:
     doAssert api.count("\n### `" & name & "`\n") == 2,
