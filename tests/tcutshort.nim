@@ -58,9 +58,15 @@ var rlimitCore {.importc: "RLIMIT_CORE", header: "<sys/resource.h>".}: cint
 proc noCoreReport() =
   # A core_pattern pipe is still invoked when RLIMIT_CORE is 0; the kernel
   # skips that hand-off only when the limit is 1 (the sentinel it sets on
-  # the handler so a dump cannot recurse).
+  # the handler so a dump cannot recurse). At a hard limit of 0 the limit of 1
+  # is refused, so the child also clears its dumpable flag (Linux only, no
+  # privilege needed): a process that is not dumpable gets no handler either.
   var one = RLimit(rlim_cur: 1, rlim_max: 1)
-  doAssert setrlimit(rlimitCore, one) == 0, "RLIMIT_CORE"
+  discard setrlimit(rlimitCore, one)
+  when defined(linux):
+    proc prctl(option: cint, arg: culong): cint {.importc, header: "<sys/prctl.h>".}
+    const PrSetDumpable = 4
+    discard prctl(PrSetDumpable, 0)
 
 when defined(linux):
   var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo", header: "<sys/syscall.h>".}:
@@ -1916,6 +1922,8 @@ proc main*() =
   block a_fault_outside_parseSEG_still_ends_the_process:
     # The handler only takes faults in parseSEG's maps; any other goes to the
     # handler before it (here the default, or Nim's: the process ends).
+    # Seen failing with the child made to `quit 1` before its fault: an exit
+    # code is not the signal, so the signal (or its notice on stderr) is checked.
     let child =
       startProcess(getAppFilename(), args = ["foreign"], options = {poStdErrToStdOut})
     let t0 = epochTime()
@@ -1927,21 +1935,24 @@ proc main*() =
     let output = child.outputStream.readAll()
     let code = child.waitForExit()
     child.close()
-    doAssert code != 0 and "survived" notin output, $code & ": " & output
+    doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
+      $code & ": " & output
 
   block a_sigbus_sent_by_a_program_is_no_cut:
     # A `SIGBUS` a program queues (`si_code` SI_QUEUE) has no fault address:
     # its `si_addr` is other data, here an address in parseSEG's map. The
     # handler passes it on (the process ends, as `kill -BUS` ends it), instead
     # of taking it for a cut and zeroing half the map of an intact file. Seen
-    # failing without the `si_code` check: "survived; cutShort=true".
+    # failing without the `si_code` check: "survived; cutShort=true". Seen
+    # failing with the child made to `quit 1` before the signal is sent.
     when defined(linux):
       let child =
         startProcess(getAppFilename(), args = ["queued"], options = {poStdErrToStdOut})
       let output = child.outputStream.readAll()
       let code = child.waitForExit()
       child.close()
-      doAssert code != 0 and "survived" notin output, $code & ": " & output
+      doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
+        $code & ": " & output
 
   echo "tcutshort: ok"
 
