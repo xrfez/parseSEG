@@ -14,7 +14,9 @@
 ## (`a_header_call_that_meets_the_cut_raises`), without the check at the
 ## end of an open (`cut_while_opening`), without the editor's refusal
 ## (`editor`) and with the handler returning instead of chaining
-## (`a_fault_outside_parseSEG_still_ends_the_process`).
+## (`a_fault_outside_parseSEG_still_ends_the_process`). Seen failing with the
+## `AddressSanitizer: BUS` clause of `endedBySigbus` removed: the `nim asan`
+## build's foreign child then fails.
 ##
 ## Built with `-d:parseSegNoMapGuard` (`nim testNoGuard`) there is no
 ## handler: each read past a cut that nothing found yet must end a child
@@ -67,6 +69,12 @@ proc noCoreReport() =
     proc prctl(option: cint, arg: culong): cint {.importc, header: "<sys/prctl.h>".}
     const PrSetDumpable = 4
     discard prctl(PrSetDumpable, 0)
+
+proc endedBySigbus(code: int, output: string): bool =
+  # The plain build ends the child with SIGBUS: the wait status is 128 + SIGBUS,
+  # or Nim's handler prints "SIGBUS". The `nim asan` build has AddressSanitizer
+  # take the signal instead: it prints "AddressSanitizer: BUS" and exits 1.
+  code == 128 + SIGBUS or "SIGBUS" in output or "AddressSanitizer: BUS" in output
 
 when defined(linux):
   var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo", header: "<sys/syscall.h>".}:
@@ -1899,9 +1907,8 @@ proc main*() =
         let output = child.outputStream.readAll()
         let code = child.waitForExit()
         child.close()
-        doAssert "survived" notin output and (
-          code == 128 + SIGBUS or "SIGBUS" in output
-        ), what & ": " & $code & ": " & output
+        doAssert "survived" notin output and endedBySigbus(code, output),
+          what & ": " & $code & ": " & output
 
     block without_the_guard_the_editor_refuses_a_cut_file:
       # Without the guard the editor's size check (`stopped`, model/edit.nim)
@@ -1935,7 +1942,7 @@ proc main*() =
     let output = child.outputStream.readAll()
     let code = child.waitForExit()
     child.close()
-    doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
+    doAssert "survived" notin output and endedBySigbus(code, output),
       $code & ": " & output
 
   block a_sigbus_sent_by_a_program_is_no_cut:
@@ -1951,7 +1958,7 @@ proc main*() =
       let output = child.outputStream.readAll()
       let code = child.waitForExit()
       child.close()
-      doAssert "survived" notin output and (code == 128 + SIGBUS or "SIGBUS" in output),
+      doAssert "survived" notin output and endedBySigbus(code, output),
         $code & ": " & output
 
   echo "tcutshort: ok"
