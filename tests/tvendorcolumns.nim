@@ -217,6 +217,17 @@ proc main*() =
         ),
       ),
       (
+        "mfr50-segy-rev0",
+        VendorContext(
+          format: skSegy,
+          revision: VendorRevision(major: 0),
+          manufacturer: -1,
+          serial: -1,
+          byteOrder: boLittle,
+          text: "LINE AND POINT NUMBERS ARE X 100 IN TRACE HEADERS\nLittle Endian",
+        ),
+      ),
+      (
         "segy-x100-stations",
         VendorContext(
           format: skSegy,
@@ -263,8 +274,8 @@ proc main*() =
                 doAssert i.kind == f.valueKind and i.unit == f.unit and
                   i.hasLabels == (f.enums.len > 0) and not i.isRepeat, i.name
                 doAssert i.level == (
-                  if t.kind == vtTraceExt or t.where == "traceHeader": vlTrace
-                  else: vlRecord
+                  if t.kind in {vtTraceExt, vtTraceHeaderBytes} or
+                      t.where == "traceHeader": vlTrace else: vlRecord
                 ), i.name
             doAssert found, t.name & "." & f.name
         for r in t.repeats:

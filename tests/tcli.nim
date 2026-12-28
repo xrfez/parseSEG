@@ -9,6 +9,8 @@ import std/[assertions, os, osproc, strutils]
 
 import parseSEG/version
 
+from ./tvendormfr50segy import writeMfr50Segy
+
 import ./utils/testutils
 
 const
@@ -338,6 +340,22 @@ proc main*() =
     writeFile(m, "(.nif27)\n(vendormap \"d\"\n  (deadTraceEdit 3))\n")
     doAssert ", ok" in ok("vendormap", "check", m)
 
+  block shipped_segy_map:
+    let path = tmp / "mfr50.sgy"
+    let maps = root / "vendormaps"
+    let name = "mfr50-segy-rev0"
+    writeMfr50Segy(path)
+    let shipped = ok("vendormap", "list", path)
+    for mapName in [name, "segy-x100-stations"]:
+      doAssert maps / (mapName & ".nif") & "  [matches]" in shipped, shipped
+    doAssert name & " version 1, 1 targets, ok" in
+      ok("vendormap", "check", maps / (name & ".nif"))
+    let decoded = ok("vendormap", "apply", path, "--traces=0")
+    doAssert "(block \"" & name & "\" segyHeader" in decoded, decoded
+    doAssert "(f sensorSerial 15024929)" in decoded, decoded
+    doAssert "(f gpsTimeLock 2 (label \"locked to GPS\"))" in decoded, decoded
+    doAssert "(f " notin ok("vendormap", "apply", path, "--traces=1")
+
   sampleBlock vendormaps:
     let example = root / "tests" / "vendormaps" / "example.nif"
     doAssert "acme-extended version 1, 3 targets, ok" in
@@ -515,7 +533,7 @@ proc main*() =
     # An empty extra folder adds nothing; the shipped maps are still listed.
     let shipped = ok("vendormap", "list", "--map=" & tmp / "adir")
     doAssert "mfr09-rev2" in shipped and "mfr50-rev3" in shipped and
-      "mfr50-rev21" in shipped
+      "mfr50-rev21" in shipped and "mfr50-segy-rev0" in shipped
     doAssert "no unmapped vendor areas" in
       ok("vendormap", "scaffold", inglewood, "-o", tmp / "none.nif")
     doAssert not fileExists(tmp / "none.nif")

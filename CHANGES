@@ -4,6 +4,8 @@
 
 ### Added
 
+- The shipped map for manufacturer code 50 shows the recorder serial number, tilt, gain,
+  GPS lock and first sample time for traces in matching little-endian SEG-Y Rev 0 files.
 - `allCrs` gives every coordinate reference system a file states, and which of them `crs`
   takes; `parseAllCrs` does the same for a CRS text. Both give a `CrsList`,
   whose `truncated` says that the list ends early.
