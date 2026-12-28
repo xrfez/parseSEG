@@ -8,6 +8,8 @@
 ## condition and match clause removed individually. The target's match on bytes 179-180 was
 ## removed, moved by a byte, cut to either byte and turned around; with the map that took any
 ## revision but 0 instead, the copy converted to big-endian showed wrong numbers.
+## Also seen failing with `(sentinel 0)` added to gpsTimeOrigin (trace 7 then shows nothing)
+## and with the serial high byte's condition widened to `(range 1 16)` (trace 3 holds 15).
 
 import std/[assertions, math, options, os, sequtils, strutils, tables]
 
@@ -23,7 +25,7 @@ const
   Text = Stations.alignLeft(80) & Endian
   FileHeaderSize = TextHeaderSize + BinaryHeaderSize
   TraceSize = TraceHeaderSize + 4 # one IEEE float sample
-  TraceCount = 7
+  TraceCount = 8
   ToConvert* = 4
     ## The traces converted to big-endian. The swap would turn the bytes of trace 4, already
     ## the other way round, into the revision the map reads.
@@ -32,8 +34,9 @@ proc writeMfr50Segy*(
     path: string, text = Text, rev = 0, order = boLittle, traces = TraceCount
 ) =
   ## Writes `traces` synthetic traces with different serial high bytes and times. Traces
-  ## 0, 2 and 3 have header revision 5011 in the file's byte order; 1 has 0, 4 has its bytes
-  ## the other way round for a little-endian file, 5 and 6 differ from it in one byte.
+  ## 0, 2, 3 and 7 have header revision 5011 in the file's byte order; 1 has 0, 4 has its
+  ## bytes the other way round for a little-endian file, 5 and 6 differ from it in one byte.
+  ## Trace 7 repeats trace 0 with a first sample time of 1 and origin 0 (GPS).
   var b = newSeq[byte](FileHeaderSize + traces * TraceSize)
   for i, c in text:
     b[i] = byte(c)
@@ -81,7 +84,7 @@ proc writeMfr50Segy*(
       bytes(213, 0, 0)
       bytes(231, 0, 0, 0, 0, 0, 0, 0, 0) # the origin byte still says system clock
     of 3:
-      bytes(200, 0, 0x31, 1, 0x34)
+      bytes(200, 0x0F, 0x31, 1, 0x34)
       bytes(231, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0)
     of 4:
       bytes(179, 0x13, 0x93)
@@ -89,6 +92,8 @@ proc writeMfr50Segy*(
       bytes(179, 0x94, 0x13)
     of 6:
       bytes(179, 0x93, 0x12)
+    of 7:
+      bytes(231, 1, 0, 0, 0, 0, 0, 0, 0, 0)
     else:
       discard
   writeBytes(path, b)
@@ -107,12 +112,19 @@ func field(
     first: VendorValue,
     third = none(VendorValue),
     fourth = none(VendorValue),
+    seventh = none(VendorValue),
 ): ExpectedField =
-  ## A field of traces 0, 2 and 3; the others have another header revision and show none.
+  ## A field of traces 0, 2, 3 and 7; the others have another header revision and show none.
+  ## Trace 7 repeats trace 0 unless `seventh` says otherwise.
   result = ExpectedField(name: name, enc: enc)
   result.value[0] = some(first)
   result.value[2] = third
   result.value[3] = fourth
+  result.value[TraceCount - 1] =
+    if seventh.isSome:
+      seventh
+    else:
+      some(first)
 
 const
   Tilt = VendorValue(
@@ -157,8 +169,14 @@ const
       veI64,
       integer(0x0011_2233_4455_6677'i64, "us GPS"),
       fourth = some(integer(-0x0102_0304_0506_0709'i64, "us GPS")),
+      seventh = some(integer(1, "us GPS")),
     ),
-    field("gpsTimeOrigin", veU8, integer(1, label = "system clock")),
+    field(
+      "gpsTimeOrigin",
+      veU8,
+      integer(1, label = "system clock"),
+      seventh = some(integer(0, label = "GPS")),
+    ),
   ]
 
 proc main*() =
@@ -194,7 +212,7 @@ proc main*() =
     var decoded: array[TraceCount, Table[string, VendorValue]]
     for i, trace in data.traces:
       let blocks = reg.decodeVendorAreas(data.file, trace, log)
-      doAssert blocks.len == int(i in [0, 2, 3]), "blocks of trace " & $i
+      doAssert blocks.len == int(i in [0, 2, 3, 7]), "blocks of trace " & $i
       for b in blocks:
         doAssert b.name == "segyHeader" and b.mapName == MapName
         for item in b.fields:

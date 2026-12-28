@@ -1,7 +1,7 @@
 (.nif27)
 ; Manufacturer code 50, SEG-Y Rev 0 trace headers. SOURCE: a private header
 ; description, in our own words. CHECKED on one file, recording device 0x32
-; with analog sensors: the recorder serial numbers agree with the SEG-D file
+; with analog sensors: the recording unit serial numbers agree with the SEG-D file
 ; at every shared station. The first sample time is the header's UTC time
 ; plus the leap seconds. A trace is read only where bytes 179-180 hold 0x93
 ; 0x13, header revision 5011 in little-endian order, the only one seen. One
@@ -9,8 +9,8 @@
 ; different layout. No serial high byte of 16 was seen in this file.
 ; LEFT OUT: tests, status and edit bits, noise, and the digital sensor's
 ; serial and azimuth, all zero in the checked file. The big-endian form is
-; not read: a copy written big-endian holds the revision's bytes the other way
-; round and shows nothing, though its text may still say "Little Endian".
+; not read: a copy of a trace that holds revision 5011 in big-endian order holds its
+; bytes the other way round and shows nothing, though its text may still say "Little Endian".
 (vendormap "mfr50-segy-rev0" (version 1)
   (match (format segy) (rev 0.0 0.0)
     (textContains "LINE AND POINT NUMBERS ARE X 100 IN TRACE HEADERS")
