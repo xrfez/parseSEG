@@ -442,8 +442,8 @@ when they differ).
 
 Set `SegyOutputOptions.stationHeader` in Rev 2.0 or 2.1 to keep source and receiver
 line, point and index in a `PSEGD001` extension that `traceKeys` reads through the
-writer's Layout stanza. The option defaults to false. A Layout stanza of your own
-cannot be added then.
+writer's Layout stanza. The option is off by default. While it is on, a Layout
+stanza of your own is refused.
 
 An interval within 1e-9 of a whole number of microseconds is written as that number (1001 µs
 kept as 1.001 ms and multiplied back is 1000.9999999999999). Rev 0 and Rev 1 hold whole
