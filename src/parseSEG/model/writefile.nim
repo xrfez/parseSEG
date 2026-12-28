@@ -616,6 +616,8 @@ proc openNewSegy(path: string, memory: bool, opts: SegyOutputOptions): SeismicWr
     rev.major in 0'u8 .. 1'u8 and rev.minor == 0 or rev.major == 2 and rev.minor <= 1
   ):
     refuse("SEG-Y Rev " & $rev & " cannot be written (0, 1, 2.0 or 2.1)")
+  if opts.stationHeader and rev.major < 2:
+    refuse("SEG-Y station header needs Rev 2. The output is Rev " & $rev)
   let fmt = if opts.format == stKeep: sfFloat32 else: opts.format.toSampleFormat
   if fmt.isRev2Format and rev.major < 2:
     refuse("SEG-Y format " & $ord(fmt) & " needs Rev 2; the output is Rev " & $rev)
@@ -662,7 +664,9 @@ proc openNewSegy(path: string, memory: bool, opts: SegyOutputOptions): SeismicWr
   )
   if rev.major >= 2:
     f.binary.byteOrderMarker = ByteOrderMarker
-    f.binary.maxAddlTraceHeaders = 1
+    f.binary.maxAddlTraceHeaders = if opts.stationHeader: 2 else: 1
+    if opts.stationHeader:
+      f.extended.addText("SEG", "Layout", stationLayout, "text/xml")
     f.extended.addEndText()
     f.binary.numExtTextHeaders = int16(f.extended.recordCount)
   f.binary = f.binary.withBinaryOverrides(rev, opts.binaryOverrides)
@@ -678,6 +682,7 @@ proc openNewSegy(path: string, memory: bool, opts: SegyOutputOptions): SeismicWr
       open: true,
       memory: memory,
       segyFresh: true,
+      segyStationHeader: opts.stationHeader,
       segyCount: -1,
     )
   )
@@ -699,7 +704,7 @@ proc openSeismicWriter*(path: string, opts: SegyOutputOptions): SeismicWriter =
   ## variable-length. Rev 2 traces carry Trace
   ## Header Extension 1. Raises `ValueError` for a format the revision lacks
   ## (8-byte and 3-byte formats need Rev 2), a 3-byte format pair-swapped,
-  ## a byte order other than big-endian before Rev 2, or a revision other
+  ## a byte order other than big-endian or a station header before Rev 2, or a revision other
   ## than 0, 1, 2.0 or 2.1, or a `fullText` that `checkTextHeader` faults
   ## for length, characters or a header the reader would misread, or a
   ## refused `binaryOverrides` entry (before any file is created); `IOError` when the output cannot be created.
@@ -1006,6 +1011,8 @@ proc writeSegyKeys[T: SampleType](
     s.segyTrace
 
   t.keysToHeaders(k, n, s.written + 1, rev, ext1)
+  if s.segyStationHeader:
+    t.writeStationHeader(k, 0, -1, 0, s.segyFile.byteOrder)
   t.overrideSegy(overrides)
   if s.segyFixed:
     if not s.segyStarted:
@@ -1464,9 +1471,18 @@ proc writeTrace*[T: SampleType](
   ## - an `intervalUs` within 1e-9 of a whole number is that number (1001 µs
   ##   kept as 1.001 ms and multiplied back is 1000.9999999999999).
   ##
+  ## With `SegyOutputOptions.stationHeader` in Rev 2, the file preserves
+  ## `srcLine`, `srcPoint`, `srcIndex`, `rcvLine`, `rcvPoint` and `rcvIndex`.
+  ## With the option off, the source point uses the standard field. The two
+  ## lines, the receiver point and both indices are lost.
+  ##
   ## A file `like` an input whose Layout stanza moves these fields reads
-  ## them elsewhere: write from keys into `SegyOutputOptions` files. For
-  ## SEG-Y, raises `ValueError` for a closed writer, keys without a positive
+  ## them elsewhere: write from keys into `SegyOutputOptions` files. For a
+  ## `like` file whose Layout describes `PSEGD001`, writing from keys alone
+  ## keeps the stanza and loses the station extension and its stations.
+  ## Pass a template trace and the keys to keep both.
+  ##
+  ## For SEG-Y, raises `ValueError` for a closed writer, keys without a positive
   ## interval, a fractional interval or one over 65535 µs before Rev 2, a
   ## `t0Ms` beyond ±32767 ms in Rev 0, a count the output cannot take, or a
   ## bad override (nothing is written then).
@@ -1635,10 +1651,15 @@ proc addSegyStanza(
     refuse("SEG-Y Rev 0 has no extended textual header, so no stanzas (Rev 1 or later)")
   checkStanzaName("company", company)
   checkStanzaName("name", name)
-  if normalizeStanzaName(company & ":" & name) == "SEG:ENDTEXT":
+  let want = normalizeStanzaName(company & ":" & name)
+  if want == "SEG:ENDTEXT":
     refuse(
       "((SEG:EndText)) ends the extended textual header and is written by the " &
         "writer itself; it cannot be added as a stanza"
+    )
+  if w.s.segyStationHeader and want == "SEG:LAYOUT":
+    refuse(
+      "stationHeader writes ((SEG:Layout)). The reader reads only the first Layout stanza"
     )
   if contentType.len > 0:
     checkStanzaName("content type", contentType.replace("/", "-"))
@@ -1667,7 +1688,6 @@ proc addSegyStanza(
   # header at a line start that would end it early).
   var scratch = initExtendedTextHeader()
   scratch.addStanza(company, name, data, contentType, binary)
-  let want = normalizeStanzaName(company & ":" & name)
   var found = false
   for st in scratch.stanzas:
     if st.key == want and st.isBinary == binary and
@@ -1706,6 +1726,9 @@ proc addStanza*(
   ## non-printable), for the `((SEG:EndText))` stanza under any spelling the reader matches
   ## (it ends the header and the writer writes it), for a `like` file whose extended header was only indexed, for more
   ## than 32767 records, and when the stanza would not read back as written.
+  ## With `SegyOutputOptions.stationHeader`, also raises `ValueError` for
+  ## `((SEG:Layout))` under any spelling the reader matches, since the
+  ## reader uses the first Layout stanza and the writer supplies it.
   ## Each call costs its own size: the stanzas are kept and put into the header once, at the
   ## first trace (or `finishBytes`/`close`), so thousands of them are cheap.
   w.addSegyStanza(company, name, data, contentType, true)

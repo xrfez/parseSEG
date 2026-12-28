@@ -95,6 +95,12 @@ type
       ## exactly. Refused (`ValueError`, before any file is created): fields that size
       ## the file or that the writer sets from the data or the revision, an unknown
       ## field, a value outside the field's range and a field the revision lacks.
+    stationHeader*: bool = false
+      ## Writes stations, sensor type and component in the `PSEGD001` trace
+      ## extension, with a `((SEG:Layout))` stanza describing the fields.
+      ## `traceKeys` then reads back the source and receiver line, point and index.
+      ## Raises `ValueError` when opened below Rev 2 or when a second Layout
+      ## stanza is added with `addStanza` or `addTextStanza`.
 
   SegdChannelType* = enum
     ## A Rev 3 channel type (channel set descriptor byte 4). The codes are

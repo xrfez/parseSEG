@@ -96,6 +96,8 @@ type
     segyTrace*: SegyTrace ## Reused.
     segyFresh*: bool
       ## Opened from `SegyOutputOptions`: the first trace sets the interval.
+    segyStationHeader*: bool
+      ## A fresh writer adds the station extension and Layout stanza.
     segyRevOn*: bool ## `segyRevision` names a revision other than the source's.
     segyRev*: RevRewrite ## That rewrite; file notes already in `segyRevLog`.
     segyRevLog*: DiagLog ## `revisionNotes`: `convertSegy`'s words for the rewrite.

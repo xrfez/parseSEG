@@ -5,9 +5,57 @@
 ## reads it back; with the scalars and scaled values it is made of.
 
 import std/[math, times]
+import ../common/endians
 import ../segy/[binheader, traceheader, reader]
 import ../model/keytypes
 import ./segykeys
+
+const
+  StationHeaderName* = "PSEGD001" ## Name in the last eight bytes of the station header.
+  stationLayout* = """
+<segy-layout name="parseSEG SEG-D stations">
+  <extension name="PSEGD001">
+    <entry name="sht_line" byte="1" type="ieee64"/>
+    <entry name="sht_point" byte="9" type="ieee64"/>
+    <entry name="rec_line" byte="17" type="ieee64"/>
+    <entry name="rec_point" byte="25" type="ieee64"/>
+    <entry name="sht_index" byte="33" type="int2"/>
+    <entry name="rec_index" byte="35" type="int2"/>
+    <entry name="sensor_type" byte="37" type="int2"/>
+    <entry name="component" byte="39" type="int2"/>
+    <entry name="segd_record" byte="41" type="int4"/>
+    <entry name="segd_channel_set" byte="45" type="int4"/>
+    <entry name="segd_channel_type" byte="49" type="int2"/>
+  </extension>
+</segy-layout>"""
+    ## XML for the SEG:Layout stanza.
+
+proc writeStationHeader*(
+    t: var SegyTrace,
+    k: TraceKeys,
+    record, channelSet, channelType: int,
+    order: ByteOrder,
+) =
+  ## Writes the station extension after Ext1, reusing its buffer, and sets the
+  ## per-trace additional-header count to include both extensions.
+  t.ext1.numAddlTraceHeaders = 2
+  t.proprietary.setLen TraceHeaderSize
+  template h(): untyped =
+    t.proprietary
+
+  putNum(h, 0, k.srcLine, order)
+  putNum(h, 8, k.srcPoint, order)
+  putNum(h, 16, k.rcvLine, order)
+  putNum(h, 24, k.rcvPoint, order)
+  putNum(h, 32, k.srcIndex, order)
+  putNum(h, 34, k.rcvIndex, order)
+  putNum(h, 36, int16(k.sensorType), order)
+  putNum(h, 38, int16(k.component), order)
+  putNum(h, 40, int32(record), order)
+  putNum(h, 44, int32(channelSet), order)
+  putNum(h, 48, int16(channelType), order)
+  for i, c in StationHeaderName:
+    h[TraceHeaderSize - StationHeaderName.len + i] = byte(c)
 
 func scalarFor*(values: openArray[float64]): int16 =
   ## The finest coordinate scalar (-1000, -100, -10, 1) whose scaled values

@@ -440,6 +440,10 @@ first sample minus the known delay); overrides then set the rest (the fold, say)
 sets the binary header's interval; its count is that of the traces written (the largest
 when they differ).
 
+Set `SegyOutputOptions.stationHeader` in Rev 2.0 or 2.1 to keep source and receiver
+line, point and index in a `PSEGD001` extension that `traceKeys` reads through the
+writer's Layout stanza. The option defaults to false and reserves `SEG:Layout` when enabled.
+
 An interval within 1e-9 of a whole number of microseconds is written as that number (1001 µs
 kept as 1.001 ms and multiplied back is 1000.9999999999999). Rev 0 and Rev 1 hold whole
 intervals up to 65535 µs only, and Rev 0 has fewer fields: the start time is a whole

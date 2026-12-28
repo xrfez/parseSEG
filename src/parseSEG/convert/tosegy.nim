@@ -122,25 +122,7 @@ import ../private/[decodeentry, progressticker, sampleconv, segyencode, segyrev]
 from ../private/seg2conv import reportCut
 from ../private/mapguard import StopCause
 
-const
-  ConverterName = "parseSEG " & PackageVersion
-  StationHeaderName = "PSEGD001"
-  stationLayout = """
-<segy-layout name="parseSEG SEG-D stations">
-  <extension name="PSEGD001">
-    <entry name="sht_line" byte="1" type="ieee64"/>
-    <entry name="sht_point" byte="9" type="ieee64"/>
-    <entry name="rec_line" byte="17" type="ieee64"/>
-    <entry name="rec_point" byte="25" type="ieee64"/>
-    <entry name="sht_index" byte="33" type="int2"/>
-    <entry name="rec_index" byte="35" type="int2"/>
-    <entry name="sensor_type" byte="37" type="int2"/>
-    <entry name="component" byte="39" type="int2"/>
-    <entry name="segd_record" byte="41" type="int4"/>
-    <entry name="segd_channel_set" byte="45" type="int4"/>
-    <entry name="segd_channel_type" byte="49" type="int2"/>
-  </extension>
-</segy-layout>"""
+const ConverterName = "parseSEG " & PackageVersion
 
 type
   SegyTargetFormat* = enum
@@ -599,24 +581,6 @@ func traceIdOf(rec: SegdRecord, t: SegdTrace, sensor: uint8): int16 =
     else:
       -1
 
-proc stationHeader(
-    k: TraceKeys, record, channelSet, channelType: int, order: ByteOrder
-): seq[byte] =
-  result = newSeq[byte](TraceHeaderSize)
-  putNum(result, 0, k.srcLine, order)
-  putNum(result, 8, k.srcPoint, order)
-  putNum(result, 16, k.rcvLine, order)
-  putNum(result, 24, k.rcvPoint, order)
-  putNum(result, 32, k.srcIndex, order)
-  putNum(result, 34, k.rcvIndex, order)
-  putNum(result, 36, int16(k.sensorType), order)
-  putNum(result, 38, int16(k.component), order)
-  putNum(result, 40, int32(record), order)
-  putNum(result, 44, int32(channelSet), order)
-  putNum(result, 48, int16(channelType), order)
-  for i, c in StationHeaderName:
-    result[232 + i] = byte(c)
-
 proc noteRecord(c: var SegdToSegy, rec: SegdRecord) =
   # What a record carries that SEG-Y has no place for.
   if rec.format.isNone:
@@ -882,9 +846,9 @@ proc toSegyTrace(
   c.noteLosses(h, k)
   if rev.major >= 2:
     if c.opts.stationHeader:
-      result.ext1.numAddlTraceHeaders = 2
-      result.proprietary =
-        stationHeader(k, rec.index, t.channelSet, rec.channelType(t), c.opts.byteOrder)
+      result.writeStationHeader(
+        k, rec.index, t.channelSet, rec.channelType(t), c.opts.byteOrder
+      )
   elif not (k.rcvLine.isNaN and k.srcLine.isNaN):
     c.log.note(
       c.seen,
@@ -1378,8 +1342,7 @@ proc seg2ToSegy(
         c.seg2Fields(ot.header, f.index.seg2, t, k, i, statics)
         c.noteLosses(ot.header, k)
         if opts.revision.major >= 2 and opts.stationHeader:
-          ot.ext1.numAddlTraceHeaders = 2
-          ot.proprietary = stationHeader(k, 0, -1, int(e.channelType), opts.byteOrder)
+          ot.writeStationHeader(k, 0, -1, int(e.channelType), opts.byteOrder)
         try:
           c.vals.setLen ns
           if ns > 0:
