@@ -1659,7 +1659,8 @@ proc addSegyStanza(
     )
   if w.s.segyStationHeader and want == "SEG:LAYOUT":
     refuse(
-      "stationHeader writes ((SEG:Layout)). The reader reads only the first Layout stanza"
+      "stationHeader writes the ((SEG:Layout)) stanza itself; another one would " &
+        "replace it (the last one counts), so that the stations would not be read"
     )
   if contentType.len > 0:
     checkStanzaName("content type", contentType.replace("/", "-"))
@@ -1727,8 +1728,9 @@ proc addStanza*(
   ## (it ends the header and the writer writes it), for a `like` file whose extended header was only indexed, for more
   ## than 32767 records, and when the stanza would not read back as written.
   ## With `SegyOutputOptions.stationHeader`, also raises `ValueError` for
-  ## `((SEG:Layout))` under any spelling the reader matches, since the
-  ## reader uses the first Layout stanza and the writer supplies it.
+  ## `((SEG:Layout))` under any spelling the reader matches, since
+  ## `stationHeader` writes that stanza itself and another one would replace
+  ## it (the last one counts), so that the stations would not be read.
   ## Each call costs its own size: the stanzas are kept and put into the header once, at the
   ## first trace (or `finishBytes`/`close`), so thousands of them are cheap.
   w.addSegyStanza(company, name, data, contentType, true)

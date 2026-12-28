@@ -99,6 +99,9 @@ type
       ## Writes stations, sensor type and component in the `PSEGD001` trace
       ## extension, with a `((SEG:Layout))` stanza describing the fields.
       ## `traceKeys` then reads back the source and receiver line, point and index.
+      ## Switch it on when the traces come from SEG-D (or keys with lines and
+      ## points) and the file is to be joined to survey files again, or its
+      ## stations read back.
       ## Raises `ValueError` when opened below Rev 2 or when a second Layout
       ## stanza is added with `addStanza` or `addTextStanza`.
 

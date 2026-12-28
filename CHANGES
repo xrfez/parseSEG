@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- New SEG-Y Rev 2 files written from keys can keep source and receiver stations for
-  survey joins with `SegyOutputOptions.stationHeader`.
+### Added
+
+- `SegyOutputOptions.stationHeader` keeps source and receiver stations for survey joins
+  in new SEG-Y Rev 2 files written from keys. It is off by default.
 
 ## 0.32.0
 

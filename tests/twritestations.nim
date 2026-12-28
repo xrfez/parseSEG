@@ -13,7 +13,10 @@
 ## - reused_station_buffer allocated a replacement extension on every call.
 ## - stanza_calls_and_empty_file removed the duplicate Layout refusal or matched
 ##   only its canonical spelling, skipped a caller stanza, or skipped writing
-##   the headers on close of an empty writer.
+##   the headers on close of an empty writer. A refusal that still said the
+##   reader takes the first Layout stanza failed the message check. With the
+##   field off, taking the first of two Layout stanzas (iline at byte 9, not
+##   21) failed the last-stanza check.
 ## - old_revisions removed the Rev 2 requirement.
 
 import std/[assertions, math, os, strutils]
@@ -250,9 +253,9 @@ proc main*() =
       var w = openSeismicWriter(path, SegyOutputOptions(stationHeader: stations))
       w.addStanza("local", "notes", [byte 42])
       if stations:
-        expectValueError("reads only the first"):
+        expectValueError("the last one counts"):
           w.addStanza("SEG", "Layout", [byte 42])
-        expectValueError("reads only the first"):
+        expectValueError("the last one counts"):
           w.addTextStanza("seg ", " layout", "<segy-layout/>")
       else:
         w.addStanza("SEG", "Layout", [byte 42])
@@ -267,6 +270,26 @@ proc main*() =
       doAssert ext.hasEndText, "EndText is missing after adding a stanza"
       doAssert int(f.index.segy.binary.numExtTextHeaders) == ext.recordCount
       f.close()
+    # The refusal rests on this: of two Layout stanzas the reader takes the last.
+    let path = tmp / "lastlayout.sgy"
+    var w = openSeismicWriter(path, SegyOutputOptions(stationHeader: false))
+    w.addTextStanza(
+      "SEG", "Layout",
+      """<segy-layout><entry name="iline" byte="9" type="int4"/></segy-layout>""",
+      "text/xml",
+    )
+    w.addTextStanza(
+      "SEG", "Layout",
+      """<segy-layout><entry name="iline" byte="21" type="int4"/></segy-layout>""",
+      "text/xml",
+    )
+    doAssert not w.close().hasErrors
+    var f = openSeismic(path)
+    var won = 0
+    for e in f.index.segy.layoutOf.entriesFor("iline"):
+      won = e.bytePos
+    doAssert won == 21, "of two Layout stanzas the reader did not take the last"
+    f.close()
 
   block old_revisions:
     for major in 0'u8 .. 1'u8:
