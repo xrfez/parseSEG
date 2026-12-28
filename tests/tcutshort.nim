@@ -54,6 +54,14 @@ else:
 # An `{.importc.}` var inside `main` is a local, not the C constant:
 # `setrlimit` then got resource 0 and the child was killed instead of faulting.
 var rlimitCore {.importc: "RLIMIT_CORE", header: "<sys/resource.h>".}: cint
+
+proc noCoreReport() =
+  # A core_pattern pipe is still invoked when RLIMIT_CORE is 0; the kernel
+  # skips that hand-off only when the limit is 1 (the sentinel it sets on
+  # the handler so a dump cannot recurse).
+  var one = RLimit(rlim_cur: 1, rlim_max: 1)
+  doAssert setrlimit(rlimitCore, one) == 0, "RLIMIT_CORE"
+
 when defined(linux):
   var sysTgSigqueueinfo {.importc: "SYS_rt_tgsigqueueinfo", header: "<sys/syscall.h>".}:
     clong
@@ -1259,13 +1267,7 @@ proc main*() =
   block foreign:
     # Run as a child by `a_fault_outside_parseSEG_still_ends_the_process`.
     if paramCount() == 1 and paramStr(1) == "foreign":
-      # No core dump of the planned crash.
-      var none = RLimit(rlim_cur: 0, rlim_max: 0)
-      discard setrlimit(rlimitCore, none)
-      when defined(linux):
-        proc prctl(option: cint, arg: culong): cint {.importc, header: "<sys/prctl.h>".}
-        const PrSetDumpable = 4
-        discard prctl(PrSetDumpable, 0)
+      noCoreReport()
       var f = openSeismic(fresh("survey.sgy")) # installs parseSEG's handler
       let p = fresh("survey.sgy")
       var m = memfiles.open(p) # a map parseSEG knows nothing of
@@ -1280,8 +1282,7 @@ proc main*() =
     if paramCount() == 1 and paramStr(1).startsWith("past:"):
       # Run by `without_the_guard_a_read_past_a_cut_ends_the_program`: one read
       # past a cut that nothing has found yet.
-      var none = RLimit(rlim_cur: 0, rlim_max: 0)
-      discard setrlimit(rlimitCore, none)
+      noCoreReport()
       let what = paramStr(1)["past:".len .. ^1]
       let p = fresh("survey.sgy")
       if what == "open":
@@ -1336,8 +1337,7 @@ proc main*() =
       if paramCount() == 1 and paramStr(1) == "queued":
         # Run by `a_sigbus_sent_by_a_program_is_no_cut`: a `SIGBUS` queued to
         # this thread whose `si_addr` lies in parseSEG's map is no fault there.
-        var none = RLimit(rlim_cur: 0, rlim_max: 0)
-        discard setrlimit(rlimitCore, none)
+        noCoreReport()
         var f = openSeismic(fresh("survey.sgy"))
         var info: SigInfo
         info.si_signo = SIGBUS
