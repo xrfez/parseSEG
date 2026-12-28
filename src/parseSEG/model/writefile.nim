@@ -1012,6 +1012,8 @@ proc writeSegyKeys[T: SampleType](
 
   t.keysToHeaders(k, n, s.written + 1, rev, ext1)
   if s.segyStationHeader:
+    # Keys hold no SEG-D record index, channel set or channel type: 0, -1 and 0, as
+    # the SEG-2 conversion writes them.
     t.writeStationHeader(k, 0, -1, 0, s.segyFile.byteOrder)
   t.overrideSegy(overrides)
   if s.segyFixed:
