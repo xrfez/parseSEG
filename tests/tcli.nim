@@ -9,7 +9,7 @@ import std/[assertions, os, osproc, strutils]
 
 import parseSEG/version
 
-from ./tvendormfr50segy import writeMfr50Segy
+from ./tvendormfr50segy import ToConvert, writeMfr50Segy
 
 import ./utils/testutils
 
@@ -355,6 +355,13 @@ proc main*() =
     doAssert "(f sensorSerial 15024929)" in decoded, decoded
     doAssert "(f gpsTimeLock 2 (label \"locked to GPS\"))" in decoded, decoded
     doAssert "(f " notin ok("vendormap", "apply", path, "--traces=1")
+    # A big-endian copy keeps the text that says "Little Endian", but shows no field.
+    let copy = tmp / "mfr50-big.sgy"
+    writeMfr50Segy(path, traces = ToConvert)
+    discard ok("convert", path, copy, "--rev=0")
+    doAssert maps / (name & ".nif") & "  [matches]" in ok("vendormap", "list", copy)
+    let swapped = ok("vendormap", "apply", copy)
+    doAssert "(f " notin swapped, swapped
 
   sampleBlock vendormaps:
     let example = root / "tests" / "vendormaps" / "example.nif"

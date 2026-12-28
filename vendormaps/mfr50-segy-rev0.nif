@@ -3,39 +3,40 @@
 ; description, in our own words. CHECKED on one file, recording device 0x32
 ; with analog sensors: the recorder serial numbers agree with the SEG-D file
 ; at every shared station. The first sample time is the header's UTC time
-; plus the leap seconds. One auxiliary trace has headerRevision 0 and shows
-; no fields because it uses a different layout. No serial high byte of 16
-; was seen in this file.
+; plus the leap seconds. A trace is read only where bytes 179-180 hold 0x93
+; 0x13, header revision 5011 in little-endian order, the only one seen. One
+; auxiliary trace has revision 0 and shows no fields because it uses a
+; different layout. No serial high byte of 16 was seen in this file.
 ; LEFT OUT: tests, status and edit bits, noise, and the digital sensor's
 ; serial and azimuth, all zero in the checked file. The big-endian form is
-; outside the map's scope.
+; not read: a copy written big-endian holds the revision's bytes the other way
+; round and shows nothing, though its text may still say "Little Endian".
 (vendormap "mfr50-segy-rev0" (version 1)
   (match (format segy) (rev 0.0 0.0)
     (textContains "LINE AND POINT NUMBERS ARE X 100 IN TRACE HEADERS")
     (textContains "Little Endian"))
   (doc "Manufacturer code 50, little-endian SEG-Y Rev 0: gain, channel, recorder serial, device, GPS lock, sensor interface, tilt and first sample time")
   (target (kind traceHeaderBytes) (name segyHeader)
-    (field headerRevision (at 179) (enc u16) (byteOrder little) (sentinel 0))
-    (group (when (field headerRevision) (range 1 65535))
-      (field preampGain (at 121) (enc u16) (byteOrder little) (unit "dB"))
-      (field channelOnPort (at 92) (enc u24) (byteOrder little) (sentinel 0))
-      (field sensorSerial (at 197) (enc u24) (byteOrder little) (sentinel 0))
-      (field sensorSerialHighByte (at 200) (enc u8) (when (byte 200) (is 16)))
-      (field deviceCode (at 201) (enc u8) (sentinel 0)
-        (enum (0x10 "G3i RAM") (0x17 "Hawk Aux Unit") (0x20 "G3i PSU") (0x30 "Hawk FSU")
-              (0x31 "G3i FTU") (0x32 "Quantum")))
-      (field gpsTimeLock (at 202) (enc u8) (sentinel 0)
-        (enum (1 "not locked to GPS") (2 "locked to GPS")))
-      (field sensorInterface (at 203) (enc u8) (sentinel 0)
-        (enum (0x15 "digital sensor, code 0x15") (0x28 "digital sensor, code 0x28")
-              (0x30 "node sensor, code 0x30") (0x31 "analog input, code 0x31")
-              (0x32 "digital sensor, code 0x32") (0x33 "digital sensor, code 0x33")
-              (0x34 "analog input of a node, code 0x34")))
-      ; Stored in 0.001 radian.
-      (field sensorTilt (at 213) (enc u16) (byteOrder little) (sentinel 0)
-        (scale 0.0572957795130823) (unit "deg"))
-      (field firstSampleTime (at 231) (enc i64) (byteOrder little) (sentinel 0) (unit "us GPS"))
-      ; As in the SEG-D map, a positive GPS time enables the origin field.
-      (field gpsTimeOrigin (at 239) (enc u8)
-        (when (field firstSampleTime) (range 1 9223372036854775807))
-        (enum (0 "GPS") (1 "system clock"))))))
+    (match (at 179) (bytes 0x93 0x13))
+    (field preampGain (at 121) (enc u16) (byteOrder little) (unit "dB"))
+    (field channelOnPort (at 92) (enc u24) (byteOrder little) (sentinel 0))
+    (field sensorSerial (at 197) (enc u24) (byteOrder little) (sentinel 0))
+    (field sensorSerialHighByte (at 200) (enc u8) (when (byte 200) (is 16)))
+    (field deviceCode (at 201) (enc u8) (sentinel 0)
+      (enum (0x10 "G3i RAM") (0x17 "Hawk Aux Unit") (0x20 "G3i PSU") (0x30 "Hawk FSU")
+            (0x31 "G3i FTU") (0x32 "Quantum")))
+    (field gpsTimeLock (at 202) (enc u8) (sentinel 0)
+      (enum (1 "not locked to GPS") (2 "locked to GPS")))
+    (field sensorInterface (at 203) (enc u8) (sentinel 0)
+      (enum (0x15 "digital sensor, code 0x15") (0x28 "digital sensor, code 0x28")
+            (0x30 "node sensor, code 0x30") (0x31 "analog input, code 0x31")
+            (0x32 "digital sensor, code 0x32") (0x33 "digital sensor, code 0x33")
+            (0x34 "analog input of a node, code 0x34")))
+    ; Stored in 0.001 radian.
+    (field sensorTilt (at 213) (enc u16) (byteOrder little) (sentinel 0)
+      (scale 0.0572957795130823) (unit "deg"))
+    (field firstSampleTime (at 231) (enc i64) (byteOrder little) (sentinel 0) (unit "us GPS"))
+    ; As in the SEG-D map, a positive GPS time enables the origin field.
+    (field gpsTimeOrigin (at 239) (enc u8)
+      (when (field firstSampleTime) (range 1 9223372036854775807))
+      (enum (0 "GPS") (1 "system clock")))))

@@ -1,9 +1,13 @@
 ## Manufacturer code 50's SEG-Y Rev 0 trace fields, read through the trace decoder and
-## the columns of an open file, with every shipped map loaded.
+## the columns of an open file, with every shipped map loaded. A trace is read only where
+## bytes 179-180 hold 0x93 0x13, header revision 5011 in little-endian order, so a
+## big-endian copy shows nothing, even when its text still says "Little Endian".
 ##
 ## Seen failing with the map missing (no vendor fields), then with each field's place,
 ## width, byte order and zero sentinel changed or removed individually, and with each
-## condition and match clause removed individually.
+## condition and match clause removed individually. The target's match on bytes 179-180 was
+## removed, moved by a byte, cut to either byte and turned around; with the map that took any
+## revision but 0 instead, the copy converted to big-endian showed wrong numbers.
 
 import std/[assertions, math, options, os, sequtils, strutils, tables]
 
@@ -19,10 +23,18 @@ const
   Text = Stations.alignLeft(80) & Endian
   FileHeaderSize = TextHeaderSize + BinaryHeaderSize
   TraceSize = TraceHeaderSize + 4 # one IEEE float sample
+  TraceCount = 7
+  ToConvert* = 4
+    ## The traces converted to big-endian. The swap would turn the bytes of trace 4, already
+    ## the other way round, into the revision the map reads.
 
-proc writeMfr50Segy*(path: string, text = Text, rev = 0, order = boLittle) =
-  ## Writes four synthetic traces with different header revisions, serial high bytes and times.
-  var b = newSeq[byte](FileHeaderSize + 4 * TraceSize)
+proc writeMfr50Segy*(
+    path: string, text = Text, rev = 0, order = boLittle, traces = TraceCount
+) =
+  ## Writes `traces` synthetic traces with different serial high bytes and times. Traces
+  ## 0, 2 and 3 have header revision 5011 in the file's byte order; 1 has 0, 4 has its bytes
+  ## the other way round for a little-endian file, 5 and 6 differ from it in one byte.
+  var b = newSeq[byte](FileHeaderSize + traces * TraceSize)
   for i, c in text:
     b[i] = byte(c)
   proc put(at, width, value: int) =
@@ -37,7 +49,7 @@ proc writeMfr50Segy*(path: string, text = Text, rev = 0, order = boLittle) =
   if rev >= 1:
     put(TextHeaderSize + 302, 2, 1)
 
-  for i in 0 ..< 4:
+  for i in 0 ..< traces:
     let at = FileHeaderSize + i * TraceSize
     put(at, 4, i + 1)
     put(at + 36, 4, 12345)
@@ -54,7 +66,8 @@ proc writeMfr50Segy*(path: string, text = Text, rev = 0, order = boLittle) =
     # Neighbors outside the fields are nonzero too, so a shifted or wider read differs.
     bytes(91, 0x43, 0x65, 0x87, 0xA9, 0xCB)
     bytes(120, 0x23, 0x45, 0x67, 0x89)
-    bytes(178, 0x21, 0x01, 0x00)
+    bytes(178, 0x21)
+    put(at + 178, 2, 5011)
     bytes(197, 0x21, 0x43, 0xE5, 0x10, 0x32, 2, 0x31, 0x87)
     bytes(212, 0x12, 0x34, 0xF6, 0x78)
     bytes(230, 0x98, 0x77, 0x66, 0x55, 0x44, 0x33, 0x22, 0x11, 0, 1, 0x76)
@@ -62,16 +75,20 @@ proc writeMfr50Segy*(path: string, text = Text, rev = 0, order = boLittle) =
     of 1:
       bytes(179, 0, 0) # everything else remains filled
     of 2:
-      bytes(179, 0xFF, 0xFF)
       bytes(92, 0, 0, 0)
       bytes(121, 0, 0)
       bytes(197, 0, 0, 0, 0x20, 0, 0, 0)
       bytes(213, 0, 0)
       bytes(231, 0, 0, 0, 0, 0, 0, 0, 0) # the origin byte still says system clock
     of 3:
-      bytes(179, 0x23, 0x81)
       bytes(200, 0, 0x31, 1, 0x34)
       bytes(231, 0xF7, 0xF8, 0xF9, 0xFA, 0xFB, 0xFC, 0xFD, 0xFE, 0)
+    of 4:
+      bytes(179, 0x13, 0x93)
+    of 5:
+      bytes(179, 0x94, 0x13)
+    of 6:
+      bytes(179, 0x93, 0x12)
     else:
       discard
   writeBytes(path, b)
@@ -82,7 +99,7 @@ func integer(value: int64, unit = "", label = ""): VendorValue =
 type ExpectedField = object
   name: string
   enc: VendorEncoding
-  value: array[4, Option[VendorValue]]
+  value: array[TraceCount, Option[VendorValue]]
 
 func field(
     name: string,
@@ -91,22 +108,17 @@ func field(
     third = none(VendorValue),
     fourth = none(VendorValue),
 ): ExpectedField =
-  ExpectedField(
-    name: name, enc: enc, value: [some(first), none(VendorValue), third, fourth]
-  )
+  ## A field of traces 0, 2 and 3; the others have another header revision and show none.
+  result = ExpectedField(name: name, enc: enc)
+  result.value[0] = some(first)
+  result.value[2] = third
+  result.value[3] = fourth
 
 const
   Tilt = VendorValue(
     kind: vvFloat, floatVal: 0xF634.float64 * 0.001 * 180.0 / PI, unit: "deg"
   )
   Fields = [
-    field(
-      "headerRevision",
-      veU16,
-      integer(0x00_01),
-      some(integer(0xFF_FF)),
-      some(integer(0x81_23)),
-    ),
     field(
       "preampGain",
       veU16,
@@ -162,7 +174,7 @@ proc main*() =
     writeMfr50Segy(path)
     let data = readSegyHeaders(path)
     doAssert data.file.byteOrder == boLittle and data.file.revision.major == 0
-    doAssert data.traces.len == 4
+    doAssert data.traces.len == TraceCount
     var f = openSeismic(path, keys = true, opts = OpenOptions(vendors: reg))
     defer:
       f.close()
@@ -179,14 +191,15 @@ proc main*() =
     var context = vendorContext(data.file)
     context.format = skSegd
     doAssert not m.applies(context), "format guard accepts SEG-D"
-    var decoded: array[4, Table[string, VendorValue]]
+    var decoded: array[TraceCount, Table[string, VendorValue]]
     for i, trace in data.traces:
       let blocks = reg.decodeVendorAreas(data.file, trace, log)
-      doAssert blocks.len == 1 and blocks[0].name == "segyHeader"
-      doAssert blocks[0].mapName == MapName
-      for item in blocks[0].fields:
-        doAssert item.name notin decoded[i]
-        decoded[i][item.name] = item.value
+      doAssert blocks.len == int(i in [0, 2, 3]), "blocks of trace " & $i
+      for b in blocks:
+        doAssert b.name == "segyHeader" and b.mapName == MapName
+        for item in b.fields:
+          doAssert item.name notin decoded[i]
+          decoded[i][item.name] = item.value
     doAssert log.len == 0, $log
     for spec in Fields:
       let first = spec.value[0].get
@@ -246,12 +259,39 @@ proc main*() =
       writeMfr50Segy(path, text, rev, order)
       let data = readSegyHeaders(path)
       doAssert data.file.byteOrder == order and data.file.revision.major.int == rev
-      doAssert data.traces.len == 4
+      doAssert data.traces.len == TraceCount
       doAssert reg.decodeVendorAreas(data.file, data.traces[0], log).len == 0,
         "unexpected vendor fields for " & $rev & " " & $order & " " & text
       var f = openSeismic(path, opts = OpenOptions(vendors: reg))
       doAssert reg.vendorFieldNames(f).len == 0
       f.close()
+
+  block big_endian_copy:
+    # The text of each still says "Little Endian", so the map applies to the file and only
+    # the header revision keeps its traces out.
+    let copy = tmp / "copy.sgy"
+    writeMfr50Segy(path, traces = ToConvert)
+    let converted =
+      convertFile(path, copy, ConvertOptions(revision: SegyRevision(major: 0)))
+    doAssert not converted.isFatal, $converted
+    writeMfr50Segy(path, order = boBig)
+    for (file, count) in [(copy, ToConvert), (path, TraceCount)]:
+      let data = readSegyHeaders(file)
+      doAssert data.file.byteOrder == boBig and data.file.revision.major == 0
+      doAssert data.traces.len == count
+      doAssert loadVendorMap(readFile(MapDir / (MapName & ".nif"))).applies(
+        vendorContext(data.file)
+      ), "the text lost a sentence"
+      for i, trace in data.traces:
+        let blocks = reg.decodeVendorAreas(data.file, trace, log)
+        doAssert blocks.len == 0,
+          "vendor fields on big-endian trace " & $i & ": " & $blocks
+      var f = openSeismic(file, opts = OpenOptions(vendors: reg))
+      for spec in Fields:
+        doAssert f.vendorColumn(reg, spec.name).absent == count,
+          spec.name & " in a big-endian column"
+      f.close()
+    doAssert log.len == 0, $log
 
 when isMainModule:
   main()
