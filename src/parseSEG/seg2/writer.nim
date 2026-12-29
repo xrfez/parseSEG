@@ -49,9 +49,9 @@ type
     lenient*: bool ## Log problems instead of refusing to write.
 
   Seg2Writer* = object
-    ## Writer state; create with `openSeg2Writer`. A file it wrote, read and
-    ## written back, is byte-identical; other writers' files may differ in
-    ## padding and pointer layout.
+    ## Move-only writer state created by `openSeg2Writer`. A file it wrote,
+    ## read and written back, is byte-identical; other writers' files may
+    ## differ in padding and pointer layout.
     file: File
     path: string
     opts: Seg2WriteOptions
@@ -63,6 +63,11 @@ type
     log: DiagLog
     open: bool
     failed: bool ## A write failed: the file is incomplete.
+
+proc `=copy`(dst: var Seg2Writer, src: Seg2Writer) {.error.}
+  # A copy would share the file handle while keeping separate write state.
+
+proc `=dup`(src: Seg2Writer): Seg2Writer {.error.}
 
 func log*(w: Seg2Writer): lent DiagLog {.inline.} =
   ## The problems logged so far (warnings, unless a write was refused).

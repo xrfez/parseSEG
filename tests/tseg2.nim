@@ -1,6 +1,7 @@
 ## SEG-2 reader, trace index, keys and `openSeismic` detection (task 11.1);
 ## writer, named fields, export and conversions (task 11.2).
 ## No SEG-2 sample file exists, so every file here is built by the test.
+## Removing either ownership hook lets a live `Seg2Writer` be copied.
 
 import std/[assertions, os, math, strutils, options, times]
 
@@ -8,7 +9,8 @@ import parseSEG/common/[errors, years]
 
 import parseSEG/io/[diskio, memsource]
 
-import parseSEG/seg2/[reader as seg2reader, writer as seg2writer]
+import parseSEG/seg2/reader as seg2reader
+import parseSEG/seg2/writer as seg2writer {.all.} # Checks the private ownership hooks.
 
 import
   parseSEG/segy/[reader as segyreader, writer as segywriter, samples as segysamples]
@@ -379,6 +381,23 @@ proc tmpFiles(dir: string): seq[string] =
 
 proc main*() =
   tmp = scratchDir("parseseg_tseg2")
+
+  block writer_ownership:
+    var fdb = initSeg2File()
+    fdb.traceCount = 1
+    var w = openSeg2Writer(tmp / "move.sg2", fdb)
+    defer:
+      w.abandon()
+    var other: Seg2Writer
+    doAssert not compiles(`=copy`(other, w)), "a live SEG-2 writer can be copied"
+    doAssert not compiles(`=dup`(w)), "a live SEG-2 writer can be duplicated"
+    doAssert compiles(
+      block:
+        other = move(w)
+    ), "a live SEG-2 writer cannot be moved"
+    other = move(w)
+    other.writeTrace(Seg2Trace(formatCode: 4), [1.0])
+    other.close()
 
   ramp = @[1.0, -2.0, 3.0, -4.0, 100.0, -32768.0, 32767.0, 0.0]
 

@@ -7719,7 +7719,7 @@ Options of `openSeg2Writer`.
 Seg2Writer = object
 ```
 
-Writer state; create with `openSeg2Writer`. A file it wrote, read and written back, is byte-identical; other writers' files may differ in padding and pointer layout.
+Move-only writer state created by `openSeg2Writer`. A file it wrote, read and written back, is byte-identical; other writers' files may differ in padding and pointer layout.
 
 ### `log`
 
