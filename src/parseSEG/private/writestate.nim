@@ -158,8 +158,6 @@ type
     seg2Format*: Option[Seg2SampleFormat] ## none: each trace's own.
     # Traces written with keys (`writeTrace(w, src, trace, samples, keys)`)
     keysPlan*: KeysPlan ## Write-back's planner for the template file.
-    likeKeysBeforeRecord*: Option[KeysPlan]
-      ## SEG-D write-back before the buffered record.
     hdr*: seq[byte] ## A template trace's header bytes, reused.
     seg2NoSlot*: array[Seg2NoSlot, int] ## SEG-2 key values without a string to go in.
     seg2NoSlotFirst*: array[Seg2NoSlot, int] ## The first trace of each.

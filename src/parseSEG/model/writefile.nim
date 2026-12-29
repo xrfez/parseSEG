@@ -1294,9 +1294,11 @@ proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
 
 proc abandonRecord*(w: var SeismicWriter) =
   ## Drops the buffered SEG-D record or the pending `startSubset` list.
-  ## Drops its traces from `len` and its diagnostics from the closing log.
-  ## A writer from keys then takes the dropped record number again, or any
-  ## number above the last one written.
+  ## Removes the dropped traces from `len`. A writer from keys also drops the
+  ## buffered record number and its pending elevation warning count. The next
+  ## number can be the dropped one or any number above the last one written.
+  ## A joined SEG-D writer's closing diagnostics count traces passed to
+  ## `writeTrace` with keys, including traces later refused or abandoned.
   ## Does nothing for an open SEG-Y or SEG-2 writer. Raises `ValueError`
   ## for a closed writer.
   if not w.s.open:
@@ -1498,8 +1500,9 @@ proc writeTrace*[T: SampleType](
   ## records by `keys.record` (the file number), in the order written, and
   ## writes a record when a trace with a higher number passes validation
   ## or on `close`. The next number must be at least the number of the
-  ## buffered record. After `abandonRecord` it can be the dropped number,
-  ## or any number above the last one written. The first can be any, 0 too.
+  ## buffered record. When none is buffered, the next number must be above
+  ## the last one written, if any. The first can be any whole number from
+  ## 0 to 16777215, inclusive.
   ## When a trace fails validation, the writer retains its state.
   ## One channel set per channel type in a record,
   ## in the order that type first appears; every trace of a set has
@@ -1571,8 +1574,8 @@ proc writeTrace*[T: SampleType](
   ## `summary.coordinateUnits` reads; a caller-supplied `crsText` is written
   ## in 0x55 blocks as given. Raises `ValueError` for a closed writer, a
   ## SEG-D writer not opened from `SegdOutputOptions`, a SEG-2 writer, a
-  ## record number already written or below the buffered record's, a sample
-  ## count other than the options',
+  ## record number below the buffered record's or at or below the last one
+  ## written when no record is buffered, a sample count other than the options',
   ## a start time that differs inside a channel set, a second source in a
   ## shot record (`receiverGather` false), a receiver that differs inside a
   ## receiver-gather record (the message names the trace's channel), a

@@ -261,6 +261,8 @@ Options and rules:
   writes it (SEG-Y through the layout, SEG-D THE#1 and Rev 3 position blocks, SEG-2
   location and station strings). A value with no field in the trace is reported once by
   `close`, with a count; `GeometryFields` (`fields = ...`) selects the values.
+  For joined SEG-D, the closing diagnostics count traces passed to `writeTrace` with
+  keys, including traces later refused or abandoned.
 - **Sample format.** `openSeismicWriter(path, f, segyFormat = st5)` (or `segdFormat = tf8048`,
   `seg2Format = s2t4`, for the input's standard) writes another format; the format code is
   the only header change (SEG-D Rev 3 also updates General Header #3's sizes). A value the
@@ -294,8 +296,8 @@ Options and rules:
   input trace's headers before writing geometry from keys. If the trace has a
   Timestamp and states its shot time in its own source info, `writeTrace`
   raises `ValueError` naming the trace before any of the record is written.
-  Use `abandonRecord` to drop a buffered record and its closing diagnostics. The other kept
-  traces with Timestamps must belong to one shot: each `writeTrace` compares the input
+  Use `abandonRecord` to drop a buffered record and remove its traces from `len`. The other
+  kept traces with Timestamps must belong to one shot: each `writeTrace` compares the input
   Timestamp minus the channel set's start with that of the record's first such trace,
   and raises `ValueError` naming both traces and the difference in microseconds.
   A trace whose `writeTrace` overrides `timestamp.timeZeroOfData` is not compared: do
@@ -489,9 +491,12 @@ by `keys.record`, one channel set per channel type, in the order written. `Trace
 channel-type field, so pass one (`sctSeismic` when omitted; `sctTimeBreak`, `sctUpHole`,
 `sctSourceRefPilot`, `sctSourceRefSweep` and the other Rev 3 codes the reader knows). A record
 is held until a trace with a higher record number passes validation or until `close`, then
-written whole. The next number must be at least the buffered record's number.
-`abandonRecord` drops that record's traces and closing diagnostics, on disk or in memory.
-The next record number can then be the dropped one, or any above the last one written.
+written whole. The next number must be at least the buffered record's number. When none is
+buffered, it must be above the last number written, if any. The first can be any whole number
+from 0 to 16777215, inclusive.
+`abandonRecord` drops the buffered record's traces, number and pending elevation warning count,
+on disk or in memory. The dropped traces are removed from `len` and the dropped number can
+be reused.
 If `writeTrace` refuses a trace, the writer keeps the buffered record and accepts
 subsequent traces as if the refused trace had never arrived. The record's clock comes from
 its first trace's `keys.time` when set, otherwise `SegdOutputOptions.time`. A record with

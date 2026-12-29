@@ -3,11 +3,8 @@
 ## written into the template's headers, for SEG-Y, SEG-D Rev 2 and Rev 3 and
 ## SEG-2; values with no slot are reported by `close`, never dropped
 ## silently. Runs on the demo files (`tools/demofiles`).
-## Seen failing with the old drop: close counted the abandoned receiver X/Y.
-## Planning a new record's first joined trace in the current planner raised the count to
-## four joined traces. Taking a checkpoint for every joined trace left one warning
-## on plain output. Skipping either option check raised `UnpackDefect`. Removing the
-## new-subset case from the record match raised "0 of the 2 traces of its subset were written".
+## Seen failing with planner checkpoints: close counted three joined
+## traces after an abandon and two after a refused first trace.
 
 import std/[assertions, math, os, strutils]
 
@@ -217,36 +214,52 @@ proc main*() =
 
     var failures: seq[string] = @[]
     for subset in [false, true]:
-      for (keepJoined, joinFirst) in [(false, true), (true, false), (true, true)]:
-        let dst = tmp / "abandon_joined.sgd"
+      let dst = tmp / "abandon_joined.sgd"
+      var controlBytes = ""
+      var controlLen = 0
+      for abandon in [false, true]:
         var w = openSeismicWriter(dst, like = f)
-        if keepJoined:
-          if subset:
-            w.startSubset(f, [0, 1])
-          w.writeTrace(f, 0, row)
-          w.writeTrace(f, 1, row, f.traceKeys(1))
-        if subset:
-          w.startSubset(f, [2, 3])
-        if joinFirst:
-          w.writeTrace(f, 2, row, f.traceKeys(2))
-        else:
-          w.writeTrace(f, 2, row)
-        w.writeTrace(f, 3, row, f.traceKeys(3))
-        w.abandonRecord()
-        if keepJoined:
-          w.writeTrace(f, 4, row, f.traceKeys(4))
-        else:
-          w.writeTrace(f, 4, row)
-        w.writeTrace(f, 5, row)
-        if keepJoined:
-          w.writeTrace(f, 6, row, f.traceKeys(6))
-          w.writeTrace(f, 7, row)
+        for first in [0, 2, 4, 6]:
+          if first != 2 or abandon:
+            if subset:
+              w.startSubset(f, [first, first + 1])
+            for trace in first .. first + 1:
+              if trace in [1, 2, 3, 4, 6]:
+                w.writeTrace(f, trace, row, f.traceKeys(trace))
+              else:
+                w.writeTrace(f, trace, row)
+            if first == 2:
+              w.abandonRecord()
+              doAssert w.len == 2
+        let written = w.len
         let log = w.close()
-        if keepJoined:
-          if not log.warned("not written in 3 traces (the first is trace 1)"):
-            failures.add "subset " & $subset & ", kept joined traces: " & $log
-        elif log.warned("receiver X/Y"):
-          failures.add "subset " & $subset & ", plain output: " & $log
+        doAssert not log.hasErrors, $log
+        let bytes = readFile(dst)
+        if abandon:
+          doAssert written == controlLen
+          doAssert bytes == controlBytes
+          if not log.warned("not written in 5 traces (the first is trace 1)"):
+            failures.add "subset " & $subset & ", expected 5 after abandon: " & $log
+        else:
+          doAssert written == 6
+          controlLen = written
+          controlBytes = bytes
+
+      var w = openSeismicWriter(dst, like = f)
+      if subset:
+        w.startSubset(f, [0, 1])
+      doAssertRaises(ValueError):
+        w.writeTrace(f, 0, row, f.traceKeys(0), [headerOverride("trace.nope", 1)])
+      doAssert w.len == 0
+      if subset:
+        w.startSubset(f, [0, 1])
+      for trace in 0 .. 1:
+        w.writeTrace(f, trace, row, f.traceKeys(trace))
+      doAssert w.len == 2
+      let log = w.close()
+      doAssert not log.hasErrors, $log
+      if not log.warned("not written in 3 traces (the first is trace 0)"):
+        failures.add "subset " & $subset & ", expected 3 after refusal: " & $log
     f.close()
     doAssert failures.len == 0, failures.join("\n")
 
