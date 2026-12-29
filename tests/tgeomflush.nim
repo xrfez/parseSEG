@@ -7,6 +7,10 @@
 ## Seen failing with the check after `f.flush()` taken out of `writeInPlace`:
 ## "the output was kept: @[... geometry written ...]".
 ##
+## After a short unmapped write, an earlier journal entry can match the bytes
+## on disk. Without updating the pinned cache, rollback skips those bytes as
+## already original and leaves the file partly edited.
+##
 ## Separate binary: needs -d:parseSegFlushHook (tgeomflush.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegFlushHook from tgeomflush.nims
@@ -18,6 +22,11 @@ import parseSEG/io/memsource
 import parseSEG/private/mapguard
 
 import ./utils/testutils
+
+when defined(posix):
+  import parseSEG/private/readcache
+  from parseSEG/model/traceindex import unsafeCache
+  import ./utils/filesizelimit
 
 var stopped = 0
 
@@ -72,8 +81,8 @@ proc relation(
     ],
   )
 
-proc segyFile(path: string) =
-  ## A small SEG-Y file: field record 10, channels 1..4, no coordinates.
+proc segyFile(path: string, traces = 4) =
+  ## A SEG-Y file with field record 10, cycling through channels 1..4.
   var f = SegyFile(
     text: initTextHeader(teEbcdic),
     byteOrder: boBig,
@@ -91,17 +100,99 @@ proc segyFile(path: string) =
   )
   let sink = openDiskSink(path)
   var w = openSegyWriter(sink, f, initSegyWriteOptions(f, lenient = true))
-  for i in 0 ..< 4:
+  for i in 0 ..< traces:
     var t = SegyTrace(numSamples: 10, sampleInterval: 1000, samples: newSeq[byte](40))
     t.header = SegyTraceHeader(
       fieldRecord: 10,
-      traceNumberInField: int32(i + 1),
+      traceNumberInField: int32(i mod 4 + 1),
       numSamples: 10,
       sampleInterval: 1000,
+      coordinateScalar: -10,
+      coordinateUnits: 1,
     )
     w.writeTrace(t)
   w.close()
   sink.close()
+
+when defined(posix):
+  type PartialEdit = enum
+    peGeometry
+    peBatch
+    peSetter
+    peReplay
+
+  proc partialEdit(path: string, g: SurveyGeometry, kind: PartialEdit): bool =
+    let useGeometry = kind == peGeometry
+    # Fill an automatic batch so writeGeometry flushes while its cursor still pins the last trace.
+    segyFile(path, if useGeometry: 4096 else: 4)
+    let original = readFile(path)
+    var ed = openEditor(path, access = faUnmapped)
+    let trace = ed.file.len - 1
+    let x = ed.file.traceEntry(trace).offset + 72 # SEG-Y source X, bytes 73–76
+    let prefix = if useGeometry: 5000005 else: 0x01000000
+    let limit = int(x) + (if useGeometry: 4 else: 1)
+    # Record the state that the short write will leave, then restore the original bytes.
+    doAssert ed.setTraceField(trace, "trace.sourceX", prefix), $ed.log
+    let partial = readFile(path)
+    doAssert partial != original and partial[limit ..^ 1] == original[limit ..^ 1]
+    doAssert ed.rollbackJournal().len == 0 and readFile(path) == original
+    if kind == peReplay:
+      doAssert ed.setTraceField(trace, "trace.sourceX", 0x01020003), $ed.log
+      doAssert ed.rollbackJournal().len == 0 and readFile(path) == original
+
+    let c = ed.file.unsafeCache
+    var h: Hold
+    if useGeometry:
+      # Keep the last block as geometry reads the batch back and releases its cursor.
+      c.setBudget(original.len div BlockBytes + 1)
+    else:
+      doAssert c.hold(x, x + 4, h) == rsOk
+    case kind
+    of peGeometry:
+      var f = openSeismic(path, keys = true, opts = OpenOptions(access: faUnmapped))
+      doAssert f.applySurvey(g) == f.len
+      let fields = GeometryFields(
+        receiverXy: false,
+        elevations: false,
+        midpoints: false,
+        offsets: false,
+        stations: false,
+      )
+      var changes: GeometryChanges
+      withFileSizeLimit(limit):
+        changes = ed.writeGeometry(f.index, fields)
+      doAssert changes.traces == trace, $ed.log
+    of peBatch:
+      ed.beginBatch()
+      doAssert ed.setTraceField(trace, "trace.sourceX", 0x01020003), $ed.log
+      var ok: bool
+      withFileSizeLimit(limit):
+        ok = ed.endBatch()
+      doAssert ok, $ed.log
+    of peSetter:
+      var ok: bool
+      withFileSizeLimit(limit):
+        ok = ed.setTraceField(trace, "trace.sourceX", 0x01020003)
+      doAssert not ok
+    of peReplay:
+      var log: DiagLog
+      withFileSizeLimit(limit):
+        log = ed.applyJournal()
+      doAssert log.has("write failed", sevFatal), $log
+    if kind != peReplay:
+      doAssert ed.log.has("the bytes could not be written", sevError), $ed.log
+    let written = readFile(path)
+    doAssert written != original and written[int(x) ..^ 1] == partial[int(x) ..^ 1],
+      $kind
+    let undone = ed.rollbackJournal()
+    doAssert undone.len == 0, $undone
+    result = readFile(path) == original
+    h.drop()
+    if kind == peReplay:
+      ed.close()
+    else:
+      doAssertRaises IOError:
+        ed.close()
 
 proc main*() =
   let tmp = scratchDir("parseseg_tgeomflush")
@@ -123,6 +214,12 @@ proc main*() =
   var g = initSurveyGeometry()
   g.addSps(spsPath)
   doAssert not g.log.hasErrors, $g.log
+  when defined(posix):
+    var failed: seq[PartialEdit]
+    for kind in PartialEdit:
+      if not partialEdit(tmp / ($kind & ".sgy"), g, kind):
+        failed.add kind
+    doAssert failed.len == 0, "rollback left partially written bytes after " & $failed
   for conv in [false, true]:
     # Without the hook the write lands: the survey does change the file.
     let plain = tmp / ("plain_" & $conv & ".sgy")

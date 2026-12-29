@@ -6,6 +6,13 @@
 ## that failed silently: "past a known cut: rsCut" (the hold said the bytes
 ## were there; on Windows a read of them is an access violation).
 ##
+## A write that lands only its prefix updates a pinned block, then discards it
+## when the last hold ends. Without copying the prefix, the pinned bytes are stale.
+## Without discarding the block on release, the next hold reuses it.
+## Copying the whole write also makes the suffix stale. Marking an empty block
+## for discard makes a subsequent successful read give back its fresh bytes.
+## Marking successful writes for discard loses a block the cache would keep.
+##
 ## Separate binary: needs -d:parseSegFailCommits (tcommitfail.nims), which no combined build has.
 
 # test-separate: needs -d:parseSegFailCommits from tcommitfail.nims
@@ -19,8 +26,62 @@ from parseSEG/model/traceindex import unsafeCache, stopCause
 
 import ./utils/testutils
 
+when defined(posix):
+  import std/posix
+  import ./utils/filesizelimit
+
 proc main*() =
   let dir = scratchDir("parseseg_tcommitfail")
+
+  when defined(posix):
+    block partial_write_with_a_pinned_block:
+      const
+        size = 131072
+        limit = 100000
+        at = limit - 100
+      let path = dir / "partial.bin"
+      let original = repeat('a', size)
+      let bytes = repeat('b', 200)
+      writeFile(path, original)
+      let g = newTrackSlot()
+      let c = openReadCache(path, true, g)
+      defer:
+        c.closeCache()
+        freeTrackSlot(g)
+      c.setBudget(4) # Retain released blocks even in the stress build.
+      let stop = at + bytes.len
+      var h, other: Hold
+      doAssert c.hold(at, stop, h) == rsOk
+      doAssert c.hold(at, stop, other) == rsOk
+      var ok: bool
+      var err: int32
+      withFileSizeLimit(limit):
+        ok = c.writeAt(at, addr bytes[0], bytes.len, err)
+      doAssert not ok and err == EFBIG
+      let written = readFile(path)
+      doAssert written ==
+        original[0 ..< at] & bytes[0 ..< (limit - at)] & original[limit ..^ 1]
+      for i in at ..< stop:
+        doAssert c.region[i] == byte(written[i]), "stale byte under a hold at " & $i
+      h.drop()
+      doAssert c.holds(at, stop), "a live hold lost its block"
+      other.drop()
+      doAssert not c.holds(at, stop), "the last hold kept the failed write's block"
+      doAssert c.hold(at, stop, h) == rsOk
+      for i in at ..< stop:
+        doAssert c.region[i] == byte(written[i]), "stale byte under a new hold at " & $i
+      h.drop()
+
+      c.dropUnpinned()
+      failCommits.store(1)
+      withFileSizeLimit(limit):
+        ok = c.writeAt(at, addr bytes[0], bytes.len, err)
+      doAssert not ok and err == EFBIG and failCommits.load == 0
+      doAssert c.hold(at, stop, h) == rsOk
+      h.drop()
+      doAssert c.holds(at, stop), "a fresh read inherited the failed write's discard"
+      doAssert c.writeAt(at, addr bytes[0], bytes.len, err)
+      doAssert c.holds(at, stop), "a successful write discarded a loaded block"
 
   let path = dir / "four.bin"
 

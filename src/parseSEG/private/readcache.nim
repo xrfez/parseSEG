@@ -87,6 +87,7 @@ type
   CacheBlock = object
     pins: int32 # holds on the block
     state: BlockState # empty, being read by the hold that marked it, loaded
+    discardOnRelease: bool # a failed write may have changed bytes we still hold
     prev, next: int32 # the list of loaded blocks without pins (-1: none)
     fails: uint32
       # reads of the block that failed (wraps): a hold that waited sees its own
@@ -531,7 +532,12 @@ proc release(c: ptr ReadCache, first, last: int) {.raises: [].} =
     let b = addr c.blocks[i]
     dec b.pins
     if b.pins == 0 and b.state == bsLoaded:
-      c.linkNewest(i)
+      if b.discardOnRelease:
+        b.discardOnRelease = false
+        b.state = bsEmpty
+        c.emptyBlocks(i, i + 1)
+      else:
+        c.linkNewest(i)
   c.evictOver()
   release(c.lock)
 
@@ -768,9 +774,11 @@ proc holds*(c: ptr ReadCache, a, b: int64): bool {.raises: [].} =
 proc writeAt*(
     c: ptr ReadCache, at: int64, src: pointer, n: int, err: var int32
 ): bool {.raises: [].} =
-  ## Writes `n` bytes to the file at `at` (`pwrite`), then into the loaded
-  ## blocks that hold them, so later reads see them. False, with the OS
-  ## error in `err`, when the write failed (then the blocks are read again).
+  ## Writes `n` bytes to the file at `at` (`pwrite`), reflecting the bytes
+  ## known to have landed in the loaded blocks. False, with the OS error in
+  ## `err`, when the write failed. A held block can still show old bytes
+  ## for the part covered by the failed system call. Affected blocks are
+  ## discarded on their last release so the next hold reads them again.
   ## False with `err` 0, nothing more written, once the source's stop is
   ## recorded (`MapGuard.stopCause`: this hold or an earlier read found the
   ## file shorter, or a read failed): a write past the cut would grow the
@@ -791,29 +799,28 @@ proc writeAt*(
     if r <= 0:
       if r == 0:
         err = 0
-      h.drop()
-      # What reached the file is unknown: its blocks are read again.
-      acquire(c.lock)
-      for i in int(at shr BlockShift) .. int((at + n - 1) shr BlockShift):
-        let b = addr c.blocks[i]
-        if b.pins == 0 and b.state == bsLoaded:
-          c.unlink(i)
-          b.state = bsEmpty
-          c.emptyBlocks(i, i + 1)
-      release(c.lock)
-      return false
+      break
     done += r
   # Into the blocks that are loaded (a block that could not be read is read
   # from the file, which has the bytes now).
+  let writtenEnd = at + done
   var k = at
-  while k < at + n:
-    let blockEnd = min(((k shr BlockShift) + 1) shl BlockShift, at + n)
+  while k < writtenEnd:
+    let blockEnd = min(((k shr BlockShift) + 1) shl BlockShift, writtenEnd)
     if c.holds(k, blockEnd):
       copyMem(
         addr c.base[k], cast[pointer](cast[uint](src) + uint(k - at)), int(blockEnd - k)
       )
     k = blockEnd
-  true
+  result = done == n
+  if not result:
+    # Mark before dropping our hold so blocks with no other holds are discarded immediately.
+    acquire(c.lock)
+    for i in int(at shr BlockShift) .. int((at + n - 1) shr BlockShift):
+      let b = addr c.blocks[i]
+      if b.state == bsLoaded:
+        b.discardOnRelease = true
+    release(c.lock)
 
 type Cursor* = object
   ## A hold that a reader moving forward keeps from one read to the next:

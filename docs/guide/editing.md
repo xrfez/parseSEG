@@ -198,6 +198,10 @@ before the edit, so even an interrupted session can be rolled back. `rollbackJou
 a journal newest first; `applyJournal` replays it oldest first (redo, or the same edits on
 a copy). Both skip locations that already hold the target bytes and log conflicts (bytes
 that hold neither the original nor the edited value) instead of overwriting them.
+If an unmapped write fails part-way, some of its bytes may already be on disk.
+Undo and redo check the resulting bytes against the journal. A partial write that matches
+a recorded state can be replayed from that state. Other byte combinations are reported as
+conflicts.
 
 ```nim
 import std/os
