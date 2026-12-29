@@ -43,8 +43,8 @@ proc values(kind, n: int): seq[float64] =
     of 4:
       rng.gauss(0, 1e6)
     of 5:
+      # the SEG-D exponent formats' ranges
       rng.gauss(0, 3000)
-    # the SEG-D exponent formats' ranges
     of 6:
       rng.rand(-1.0 .. 1.0) * pow(2.0, float64(rng.rand(-20 .. 12)))
     of 7:

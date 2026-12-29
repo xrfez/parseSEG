@@ -281,17 +281,17 @@ func rev2ChannelType(t: uint8): tuple[code: uint8, exact: bool] =
   of 0xA0:
     (0xC'u8, true)
   of 0x21, 0x22:
+    # clock / field time break
     (0x2'u8, false)
-  # clock / field time break
   of 0x61 .. 0x63:
+    # acoustic measurements: external data
     (0x6'u8, false)
-  # acoustic measurements: external data
   of 0x91:
+    # source signature, unfiltered
     (0x8'u8, false)
-  # source signature, unfiltered
   of 0x92:
+    # source signature, filtered
     (0x9'u8, false)
-  # source signature, filtered
   else:
     (0x7'u8, false) # other
 

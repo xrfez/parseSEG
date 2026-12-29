@@ -58,8 +58,8 @@ proc values(kind, n: int): seq[float64] =
     of 4:
       rng.gauss(0, 1e6)
     of 5:
+      # IBM-exact
       float64(rng.rand(-1 shl 20 .. 1 shl 20)) * 16.0
-    # IBM-exact
     of 6:
       float64(rng.rand(0 .. 255))
     of 7:

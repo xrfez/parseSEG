@@ -257,9 +257,10 @@ proc main*() =
           # a shotpoint of its own
         SegyCase(code: 1, dt: 2000, sp: 2505, spScal: -10), # only the shotpoint
         SegyCase(code: 1, dt: 2000, espnum: 100, sp: 100),
+        # 98.6 rounds to 99
         SegyCase(code: 1, dt: 2000, espnum: 99, sp: 9860, spScal: -100),
       ],
-    ) # 98.6 rounds to 99
+    )
     for keys in [true, false]:
       var f = openSeismic(p, keys = keys)
       let k = f.traceKeys(0 ..< f.len)
@@ -371,9 +372,9 @@ proc main*() =
         result = f.traceKeys([0])[0]
         f.close()
       var f = openSeismic(p, keys = true)
+      # stored keys and keys on demand agree
       doAssert f.traceKeys(0).srcIndex == result.srcIndex and
         same(f.traceKeys(0).rcvLine, result.rcvLine)
-        # stored keys and keys on demand agree
       f.close()
 
     let plain = keysOf("zero0.sgd") do(d: var SegdData):

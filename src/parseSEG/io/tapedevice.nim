@@ -253,8 +253,8 @@ type
 
   TapeItem* = object ## One item on a `MemoryTape`.
     case kind*: TapeItemKind ## A block or a tape mark.
-    of tiBlock: data*: seq[byte]
-    ## The block's bytes.
+    of tiBlock:
+      data*: seq[byte] ## The block's bytes.
     of tiMark: discard
 
   MemoryTape* = ref object of TapeDevice

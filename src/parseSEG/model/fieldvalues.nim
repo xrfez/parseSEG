@@ -15,10 +15,10 @@ type
   FieldValue* = object
     ## A header field's value: `intVal`, `floatVal` or `text`, by `kind`.
     case kind*: FieldValueKind ## Picks the value field below.
-    of fvInt: intVal*: int64
-    ## An integer value.
-    of fvFloat: floatVal*: float64
-    ## A float value.
+    of fvInt:
+      intVal*: int64 ## An integer value.
+    of fvFloat:
+      floatVal*: float64 ## A float value.
     of fvText: text*: string ## A text value.
 
   HeaderBlock* = enum

@@ -256,12 +256,12 @@ type
 
   VendorValue* = object ## A decoded field value.
     case kind*: VendorValueKind ## Picks the value field below.
-    of vvInt: intVal*: int64
-    ## An integer value.
-    of vvFloat: floatVal*: float64
-    ## A float value (also a scaled integer).
-    of vvText: text*: string
-    ## A text value.
+    of vvInt:
+      intVal*: int64 ## An integer value.
+    of vvFloat:
+      floatVal*: float64 ## A float value (also a scaled integer).
+    of vvText:
+      text*: string ## A text value.
     of vvBytes: bytes*: seq[byte] ## The raw bytes.
     unit*: string ## The field's unit text, "" for none.
     label*: string ## Enum label, if the value has one.

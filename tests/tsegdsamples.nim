@@ -89,8 +89,8 @@ proc main*() =
         of sd8044:
           0.5 / 8192 * 16
         of sd8048:
+          # float32, then 24 -> 23-bit fraction: two roundings
           2e-6
-        # float32, then 24 -> 23-bit fraction: two roundings
         of sd8058, sd9058:
           1e-7
         else:

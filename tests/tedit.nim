@@ -714,8 +714,8 @@ proc main*() =
       of "twice":
         doAssert ed.setTraceField(5, "trace.sourceX", 0x55667788)
       of "adjacent":
+        # bytes 77-80
         doAssert ed.setTraceField(5, "trace.sourceY", 0x55667788)
-      # bytes 77-80
       else:
         # Three spans, each sharing bytes with the next only.
         doAssert ed.writeBytes(

@@ -530,39 +530,39 @@ func traceIdOf(rec: SegdRecord, t: SegdTrace, sensor: uint8): int16 =
   if seismic:
     case sensor
     of 1:
+      # hydrophone: pressure sensor
       11
-    # hydrophone: pressure sensor
     of 2, 6:
+      # geophone / accelerometer vertical
       12
-    # geophone / accelerometer vertical
     of 3, 7:
+      # inline
       14
-    # inline
     of 4, 8:
+      # crossline
       13
-    # crossline
     else:
       1
   elif rec.isRev3:
     case ct
     of 0x20 .. 0x22:
+      # time break
       4
-    # time break
     of 0x30:
+      # uphole
       5
-    # uphole
     of 0x40:
+      # water break
       8
-    # water break
     of 0x50:
+      # time counter: timing
       7
-    # time counter: timing
     of 0x96, 0xB0 .. 0xB3:
+      # reference sweeps
       6
-    # reference sweeps
     of 0x80, 0x90 .. 0x95, 0x97 .. 0x9C:
+      # signatures and other source channels
       9
-    # signatures and other source channels
     else:
       -1
   else:
@@ -574,8 +574,8 @@ func traceIdOf(rec: SegdRecord, t: SegdTrace, sensor: uint8): int16 =
     of 4:
       8
     of 5:
+      # time counter
       7
-    # time counter
     of 8, 9:
       9
     else:

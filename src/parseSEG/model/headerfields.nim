@@ -186,8 +186,8 @@ proc sampleIntervalUs*(f: SeismicFile, trace = 0): float64 =
     else:
       NaN
   of skSegy:
+    # the same code as `TraceKeys.intervalUs`
     f.segyIntervalOf(trace)
-  # the same code as `TraceKeys.intervalUs`
   of skSegd, skUnknown: # an unknown file has no traces: checked above
     let cs = if int(e.scanType) >= 0: e.channelSetIndex else: -1
     ix.segdRecords[e.record].sampleIntervalUs(int(e.scanType), cs)

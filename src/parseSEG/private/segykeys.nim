@@ -710,8 +710,8 @@ func segyStatus*(code: int16, major: int): TraceStatus =
     return tsUnknown
   case base
   of 1, 11 .. 17, 25, 27 .. 41:
+    # seismic, sensors, depth-domain seismic, EM, rotational
     tsLive
-  # seismic, sensors, depth-domain seismic, EM, rotational
   of 2, 3:
     tsDead
   else:

@@ -1589,8 +1589,8 @@ proc flushSegdKeys(s: var WriterState) =
         of tsDead:
           1'u8
         of tsUnknown:
+          # stored as live: SEG-D has no unknown seismic status
           0'u8
-        # stored as live: SEG-D has no unknown seismic status
         of tsLive, tsAuxiliary:
           0'u8,
     )

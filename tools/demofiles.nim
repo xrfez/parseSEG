@@ -300,11 +300,11 @@ proc writeShotSegd*(path: string) =
       v = newSeq[float64](ns)
       case cs
       of 1:
+        # time break at time zero
         v[0] = 1
-      # time break at time zero
       of 2:
+        # up hole at 120 ms
         v[120] = 0.5
-      # up hole at 120 ms
       else: # the pilot: a short sweep
         for i in 0 ..< 1000:
           let ts = float64(i) * 0.001
