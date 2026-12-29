@@ -1307,7 +1307,8 @@ proc setReceiverStation(e: var SegdTraceHeaderExt1Rev3, line, point: float64) =
   one(e.receiverLineNumber, e.extReceiverLineNumber, line)
   one(e.receiverPointNumber, e.extReceiverPointNumber, point)
 
-proc noteSetT0(s: var WriterState, ct: SegdChannelType, t0: int32) =
+proc newSetT0(s: WriterState, ct: SegdChannelType, t0: int32): bool =
+  # Check the set's start and say whether the accepted trace would set it.
   for c in s.segdSetT0:
     if c.channelType == ct:
       if c.t0Us != t0:
@@ -1316,17 +1317,19 @@ proc noteSetT0(s: var WriterState, ct: SegdChannelType, t0: int32) =
             $(float64(c.t0Us) / 1000) & " ms; this trace has " & $(float64(t0) / 1000) &
             " ms (a channel set has one sample window)"
         )
-      return
-  s.segdSetT0.add SegdSetT0(channelType: ct, t0Us: t0)
+      return false
+  true
 
 proc sameNum(a, b: float64): bool {.inline.} =
   a == b or (a.isNaN and b.isNaN)
 
-proc noteSource(s: var WriterState, k: TraceKeys, hasSt, hasXY: bool) =
+proc noteSource(
+    src: var SegdSourceFix, k: TraceKeys, hasSt, hasXY: bool, recNo: int64
+) =
   if not hasSt and not hasXY:
     return
-  if not s.segdSource.seen:
-    s.segdSource = SegdSourceFix(
+  if not src.seen:
+    src = SegdSourceFix(
       seen: true,
       hasStation: hasSt,
       hasXY: hasXY,
@@ -1338,7 +1341,6 @@ proc noteSource(s: var WriterState, k: TraceKeys, hasSt, hasXY: bool) =
       index: k.srcIndex,
     )
     return
-  let src = s.segdSource
   let stationDiff =
     hasSt != src.hasStation or (
       hasSt and
@@ -1354,7 +1356,7 @@ proc noteSource(s: var WriterState, k: TraceKeys, hasSt, hasXY: bool) =
     )
   if stationDiff or xyDiff:
     refuse(
-      "SEG-D record " & $s.segdRecNo & " has one source (the general header); " &
+      "SEG-D record " & $recNo & " has one source (the general header); " &
         "this trace's source differs"
     )
 
@@ -1364,16 +1366,17 @@ func knownStation(line, point: float64): bool {.inline.} =
   not line.isNaN and not point.isNaN and not (line == 0.0 and point == 0.0)
 
 proc noteReceiver(
-    s: var WriterState,
+    r: var SegdReceiverFix,
     k: TraceKeys,
     hasSt, hasXY: bool,
+    recNo: int64,
     channel: int,
     ct: SegdChannelType,
 ) =
   # A receiver gather is one receiver. The first trace fixes it; a later
   # trace that differs is the caller's error, named by its channel.
-  if not s.segdReceiver.seen:
-    s.segdReceiver = SegdReceiverFix(
+  if not r.seen:
+    r = SegdReceiverFix(
       seen: true,
       hasStation: hasSt,
       hasXY: hasXY,
@@ -1385,7 +1388,6 @@ proc noteReceiver(
       index: k.rcvIndex,
     )
     return
-  let r = s.segdReceiver
   let stationDiff =
     hasSt != r.hasStation or (
       hasSt and
@@ -1401,8 +1403,8 @@ proc noteReceiver(
     )
   if stationDiff or xyDiff:
     refuse(
-      "SEG-D record " & $s.segdRecNo & " is one receiver; trace channel " & $channel &
-        " (" & $ct & ") has a different receiver"
+      "SEG-D record " & $recNo & " is one receiver; trace channel " & $channel & " (" &
+        $ct & ") has a different receiver"
     )
 
 proc sourceExtBytes(
@@ -1781,7 +1783,7 @@ const MaxExternalHeader = 0xFF_FFFF * SegdBlockSize
   ## this long). The reader holds at most `DefaultMaxHeaderBytes` (256 MiB) of header
   ## areas by default; a longer header reads back `incomplete`.
 
-proc checkExternal(s: WriterState, h: openArray[byte]) =
+proc checkExternal(s: WriterState, h: openArray[byte], sameRecord: bool) =
   # An external header of the keys form: its length, and agreement with the
   # one the record's first trace set. Nothing is changed.
   if h.len == 0:
@@ -1795,7 +1797,7 @@ proc checkExternal(s: WriterState, h: openArray[byte]) =
       "an external header of " & $h.len & " bytes is longer than " & $MaxExternalHeader &
         " (General Header #2's 24-bit block count could not hold it)"
     )
-  if s.segdHaveRec and (
+  if sameRecord and (
     h.len != s.segdExternal.len or
     not equalMem(unsafeAddr h[0], unsafeAddr s.segdExternal[0], h.len)
   ):
@@ -1815,7 +1817,7 @@ proc writeSegdKeys*[T: SampleType](
     orientation: Option[TraceOrientation],
     externalHeader: openArray[byte],
 ) =
-  ## **Internal.** Checks a trace built from keys and buffers it until its record ends.
+  ## **Internal.** Validates a trace built from keys before flushing or changing its record.
   let n = s.segdOpts.numSamples
   if samples.len != n:
     refuse(
@@ -1823,16 +1825,16 @@ proc writeSegdKeys*[T: SampleType](
         " (SegdOutputOptions.numSamples); this trace has " & $samples.len
     )
   let recNo = fileNumberOf(k)
-  if s.segdHaveRec and recNo < s.segdRecNo:
+  # The first valid record can be 0, the initial value of segdRecNo.
+  if recNo < s.segdRecNo:
     refuse(
       "SEG-D records are written in order; record " & $recNo & " follows record " &
         $s.segdRecNo
     )
-  if s.segdHaveRec and recNo > s.segdRecNo:
-    s.flushSegdKeys()
   if not s.open:
     return
-  checkExternal(s, externalHeader)
+  let sameRecord = s.segdHaveRec and recNo == s.segdRecNo
+  checkExternal(s, externalHeader, sameRecord)
   if not k.intervalUs.isNaN and
       wholeInterval(k.intervalUs) != s.segdOpts.sampleIntervalUs:
     refuse(
@@ -1855,7 +1857,11 @@ proc writeSegdKeys*[T: SampleType](
         "or crsText"
     )
   let ch = channelOf(k)
-  let num = s.chNumber(channelType, ch)
+  let num =
+    if sameRecord:
+      s.chNumber(channelType, ch)
+    else:
+      max(ch, 1)
   let t0 = t0Of(k)
   let dt = s.segdOpts.sampleIntervalUs
   if float64(t0) + dt * float64(n) > float64(high(int32)):
@@ -1869,18 +1875,25 @@ proc writeSegdKeys*[T: SampleType](
     refuse("receiver point index " & $k.rcvIndex & " does not fit a SEG-D Rev 3 int8")
   if hasSrc and (k.srcIndex < 0 or k.srcIndex > 255):
     refuse("source point index " & $k.srcIndex & " does not fit a SEG-D Rev 3 byte")
-  if not s.segdHaveRec:
-    s.segdRecTime = recordingTime(k, s.segdOpts, recNo)
-  elif not k.time.isNaN:
-    checkRecordingTime(k.time, "keys.time")
-  let recorded = if k.time.isNaN: s.segdRecTime else: k.time
+  var recTime: float64
+  var src: SegdSourceFix
+  var rcv: SegdReceiverFix
+  if sameRecord:
+    if not k.time.isNaN:
+      checkRecordingTime(k.time, "keys.time")
+    recTime = s.segdRecTime
+    src = s.segdSource
+    rcv = s.segdReceiver
+  else:
+    recTime = recordingTime(k, s.segdOpts, recNo)
+  let recorded = if k.time.isNaN: recTime else: k.time
   if orientation.isSome:
     checkOrientation(orientation.get)
   if s.segdOpts.receiverGather:
-    s.noteReceiver(k, hasRcv, k.hasReceiverXY, num, channelType)
+    rcv.noteReceiver(k, hasRcv, k.hasReceiverXY, recNo, num, channelType)
   else:
-    s.noteSource(k, hasSrc, k.hasSourceXY)
-  s.noteSetT0(channelType, t0)
+    src.noteSource(k, hasSrc, k.hasSourceXY, recNo)
+  let addSetT0 = not sameRecord or s.newSetT0(channelType, t0)
   # A bad override fails here, before the trace joins the record.
   var probe = SegdTrace(layout: slRev3, ext1Rev3: some(SegdTraceHeaderExt1Rev3()))
   for o in overrides:
@@ -1905,7 +1918,7 @@ proc writeSegdKeys*[T: SampleType](
   let sample0UtcUs =
     if exact.isSome:
       exact.get
-    elif s.segdHaveRec and recorded == s.segdRecTime:
+    elif sameRecord and recorded == recTime:
       s.segdZeroUtcUs + t0
     else:
       int64(round(recorded * 1e6)) + t0
@@ -1916,15 +1929,22 @@ proc writeSegdKeys*[T: SampleType](
       utcUsToGpsUs(sample0UtcUs)
   if sampleGps < low(int64) + max(t0, 0) or sampleGps > high(int64) + min(t0, 0):
     refuse("SEG-D shot time does not fit a timestamp for trace channel " & $num)
-  # Keep record zero in UTC, but subtract the trace delay on the file clock.
-  if not s.segdHaveRec:
+  # A refusal must leave even a preceding record buffered.
+  if s.segdHaveRec and recNo > s.segdRecNo:
+    s.flushSegdKeys()
+  if not sameRecord:
+    # Keep record zero in UTC, but subtract the trace delay on the file clock.
+    s.segdRecTime = recTime
     s.segdZeroUtcUs = sample0UtcUs - t0
+    s.segdExternal = @externalHeader # the record's first trace sets it
+  s.segdSource = src
+  s.segdReceiver = rcv
+  if addSetT0:
+    s.segdSetT0.add SegdSetT0(channelType: channelType, t0Us: t0)
   if (not k.rcvZ.isNaN and not k.hasReceiverXY) or
       (not k.srcZ.isNaN and not k.hasSourceXY):
     inc s.segdNoZ
   s.noteChannel(channelType, num)
-  if not s.segdHaveRec:
-    s.segdExternal = @externalHeader # the record's first trace sets it
   s.segdPending.add SegdKeyTrace(
     keys: k,
     channelType: channelType,

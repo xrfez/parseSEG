@@ -42,12 +42,16 @@
 ##   one delay late.
 ## - leap_second_before_sample_zero: the delay taken off in GPS microseconds
 ##   put record zero one second off.
+## - refused_keys_leave_no_state: the original early flush lost the record order,
+##   and setting the source, receiver, clock and delay before validation leaked them.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 
 import parseSEG
 
 import ./utils/testutils
+when defined(posix):
+  import ./utils/filesizelimit
 
 proc same(a, b: float64): bool {.inline.} =
   (a.isNaN and b.isNaN) or a == b
@@ -895,6 +899,253 @@ proc main*() =
     expect("closed"):
       closed.writeTrace(shot(1, 1, true), @[1'f32])
 
+  block refused_keys_leave_no_state:
+    type Refusal = enum
+      badSourceOverride
+      badReceiverOverride
+      badFirstClock
+      badCount
+      badSamples
+      badRecord
+      badOrder
+      badInterval
+      fractionalInterval
+      badSeismicStatus
+      badAuxStatus
+      infiniteX
+      noCrs
+      badChannel
+      duplicateChannel
+      badStart
+      badEnd
+      partialStation
+      largeStation
+      badReceiverIndex
+      badSourceIndex
+      otherSource
+      otherReceiver
+      otherDelay
+      missingTime
+      badTime
+      badRotation
+      badNorthFlag
+      infiniteAttitudeTime
+      largeAttitudeTime
+      badExternalSize
+      otherExternalBytes
+      otherExternalSize
+
+    let row = [1'f32, 2]
+    let attitude = some(initTraceOrientation(0.1'f32, 0, 0))
+    var header, otherHeader: array[SegdBlockSize, byte]
+    header[0] = 1
+    otherHeader[0] = 2
+    for fault in Refusal:
+      var o = opts(2)
+      o.format = sd8036
+      o.receiverGather = fault in {badReceiverOverride, otherReceiver}
+      let buffered =
+        fault notin {badSourceOverride, badReceiverOverride, badFirstClock, missingTime}
+      var first = shot(5, 1, true)
+      first.t0Ms = 6
+      if fault == badSourceOverride:
+        first = initTraceKeys()
+        first.record = 2
+      if fault == noCrs:
+        o.units = cuUnknown
+        first.srcX = NaN
+        first.srcY = NaN
+        first.rcvX = NaN
+        first.rcvY = NaN
+      if fault == missingTime:
+        o.time = NaN
+        first.time = ShotTime
+
+      for onDisk in [false, true]:
+        let path = tmp / "refused_keys.sgd"
+        var expected: seq[byte] = @[]
+        for withRefusal in [false, true]:
+          var w =
+            if onDisk:
+              openSeismicWriter(path, o)
+            else:
+              openSeismicWriterBytes(o)
+          template put(
+              k, x: untyped,
+              h: untyped = [],
+              ov: untyped = [],
+              att: untyped = attitude,
+              ct: untyped = sctSeismic,
+          ) =
+            if onDisk:
+              w.writeTrace(k, x, ov, ct, att, h)
+            else:
+              w.writeTrace(k, x.mapIt(float64(it)), ov, ct, att, h)
+
+          if buffered:
+            put(first, row, header)
+          if withRefusal:
+            var bad = first
+            bad.record = 6
+            bad.channel = 1
+            var data = @row
+            var ext = @otherHeader
+            var overrides: seq[HeaderOverride] = @[]
+            var att = attitude.get
+            var ct = sctSeismic
+            let message =
+              case fault
+              of badSourceOverride, badReceiverOverride:
+                bad.record = 1
+                bad.srcLine = 88
+                bad.srcPoint = 99
+                if fault == badReceiverOverride:
+                  bad.rcvPoint = 42
+                overrides = @[headerOverride("trace.nope", 1)]
+                "trace.nope"
+              of badFirstClock:
+                bad.t0Ms = 5
+                bad.time = ShotTime + 60
+                overrides = @[headerOverride("timestamp.timeZeroOfData", low(int64))]
+                "shot time does not fit"
+              of badCount:
+                data.setLen(1)
+                "one sample count"
+              of badSamples:
+                data[0] = Inf
+                "8036"
+              of badRecord:
+                bad.record = 5.5
+                "no SEG-D file number"
+              of badOrder:
+                bad.record = 4
+                "written in order"
+              of badInterval:
+                bad.intervalUs = 2000
+                "the keys' sample interval"
+              of fractionalInterval:
+                bad.intervalUs = 1000.5
+                "the keys' sample interval"
+              of badSeismicStatus:
+                bad.status = tsAuxiliary
+                "auxiliary SEG-D channel type"
+              of badAuxStatus:
+                ct = sctTimeBreak
+                "reads back as auxiliary"
+              of infiniteX:
+                bad.srcX = Inf
+                "source X is infinite"
+              of noCrs:
+                bad.srcX = 1
+                bad.srcY = 2
+                "coordinates need a CRS"
+              of badChannel:
+                bad.channel = 0
+                "is not a SEG-D trace number"
+              of duplicateChannel:
+                bad.record = first.record
+                ext = @header
+                "already used"
+              of badStart:
+                bad.t0Ms = 2_147_484
+                "does not fit a SEG-D Rev 3 channel set"
+              of badEnd:
+                bad.t0Ms = 2_147_483
+                "channel set end time"
+              of partialStation:
+                bad.rcvPoint = NaN
+                "both a line and a point"
+              of largeStation:
+                bad.srcLine = 8_388_608
+                "does not fit a SEG-D Rev 3 field"
+              of badReceiverIndex:
+                bad.rcvIndex = 128
+                "receiver point index"
+              of badSourceIndex:
+                bad.srcIndex = -1
+                "source point index"
+              of otherSource, otherReceiver, otherDelay:
+                bad.record = first.record
+                bad.channel = 2
+                ext = @header
+                case fault
+                of otherSource:
+                  bad.srcPoint = 5
+                  "one source"
+                of otherReceiver:
+                  bad.rcvPoint = 5
+                  "different receiver"
+                else:
+                  bad.t0Ms = 5
+                  "one start time"
+              of missingTime:
+                bad.time = NaN
+                "has no recording time"
+              of badTime:
+                bad.time = 1e10
+                "1950-2049"
+              of badRotation:
+                att.rotationX = NaN
+                "rotationX is not a finite rotation"
+              of badNorthFlag:
+                att.rotationNorthApplied = true
+                "rotationNorthApplied is set"
+              of infiniteAttitudeTime:
+                att.time = Inf
+                "orientation time is not finite"
+              of largeAttitudeTime:
+                att.time = 1e14
+                "orientation time does not fit"
+              of badExternalSize:
+                ext.setLen(1)
+                "whole 32-byte blocks"
+              of otherExternalBytes, otherExternalSize:
+                bad.record = first.record
+                bad.channel = 2
+                if fault == otherExternalSize:
+                  ext.add header
+                "the external header differs"
+            let count = w.len
+            if fault == badSamples:
+              doAssertRaises SegFormatError:
+                put(bad, data, ext, overrides, some(att), ct)
+            else:
+              expect(message):
+                put(bad, data, ext, overrides, some(att), ct)
+            doAssert w.len == count, $fault
+            for _, state in fieldPairs(w):
+              doAssert state.segdHaveRec == buffered,
+                "a refused trace flushed the record: " & $fault
+            if fault == badInterval:
+              bad = first
+              bad.record = 4
+              expect("written in order"):
+                put(bad, row)
+          var next = first
+          next.channel = NaN
+          put(next, row, header)
+          for _, state in fieldPairs(w):
+            doAssert state.segdSetT0.len == 1, "the channel set has one stored delay"
+          next.record = 6
+          next.channel = 1
+          next.t0Ms = 7
+          next.time = ShotTime + 120
+          next.srcPoint = 12
+          next.srcLine = 3
+          next.rcvPoint = 37
+          next.rcvLine = 4
+          put(next, row, otherHeader)
+          let actual =
+            if onDisk:
+              discard w.close()
+              readBytes(path)
+            else:
+              w.finishBytes()
+          if withRefusal:
+            doAssert actual == expected, "a refused trace changed output: " & $fault
+          else:
+            expected = actual
+
   block channel_numbers_unique:
     # A trace number is unique in its channel set. Without the refusal, two
     # traces numbered 1 both read back as 1. And the automatic number advanced
@@ -919,6 +1170,25 @@ proc main*() =
     var f = openSeismic(auto, keys = true)
     doAssert f.len == 2 and f.traceKeys(0).channel == 2 and f.traceKeys(1).channel == 1
     f.close()
+
+  when defined(posix):
+    block failed_keys_flush_discards_writer:
+      let path = tmp / "failed_keys_flush.sgd"
+      # The trace must exceed the disk sink's 1 MiB buffer to fail in writeTrace.
+      let row = samples(270_000, 1)
+      var w = openOut(path, opts(row.len))
+      w.writeTrace(shot(5, 1, true), row)
+      var bad = shot(6, 1, true)
+      bad.intervalUs = 2000
+      withStdioOutsideLimit:
+        withFileSizeLimit(0):
+          expect("sample interval"):
+            w.writeTrace(bad, row)
+          doAssertRaises IOError:
+            w.writeTrace(shot(6, 1, true), row)
+      expect("closed"):
+        w.writeTrace(shot(6, 1, true), row)
+      doAssert not fileExists(path)
 
   block window_fits_channel_set:
     # A channel set's end time is int32 microseconds: start + (samples - 1) *

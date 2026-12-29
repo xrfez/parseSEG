@@ -11,8 +11,9 @@ needs no parser of its own per format.
 - **Samples go straight into tensors:** Arraymancer `Tensor[float32]` or `float64` shaped
   `[traces, samples]`, for a range, a list of traces or a sample window, from several threads.
 - **Headers by name,** per-trace geometry, gathers, and the SEG-Y textual header.
-- **Safe writes.** Header edits are journaled and can be undone; writers produce files like
-  the input; conversions report what they lose.
+- **Safe writes.** Header edits are journaled and can be undone. Writers produce files like
+  the input, and conversions report what they lose. A SEG-D trace refused by the writer from keys
+  leaves its buffered record intact.
 - **Diagnostics for file problems.** Check `f.log` after opening. Strict `readTraces`
   raises on undecodable samples. Pass a log to get zero rows and diagnostics.
 - **Files in memory** can be written and read with no temporary file.

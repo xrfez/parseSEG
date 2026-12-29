@@ -488,9 +488,12 @@ other demultiplexed codes, 90xx on Rev 3.1) from the options. Traces are grouped
 by `keys.record`, one channel set per channel type, in the order written. `TraceKeys` has no
 channel-type field, so pass one (`sctSeismic` when omitted; `sctTimeBreak`, `sctUpHole`,
 `sctSourceRefPilot`, `sctSourceRefSweep` and the other Rev 3 codes the reader knows). A record
-is held until the next record number or `close`, then written whole; record numbers must not
-go backwards. The record's clock comes from its first trace's `keys.time` when set, otherwise
-`SegdOutputOptions.time`. A record with neither is refused. The writer uses exact clocks from
+is held until a trace with a higher record number passes validation or until `close`, then
+written whole. Record numbers must not go backwards, including after a record has been
+written. If `writeTrace` refuses a trace, the writer keeps the buffered record and accepts
+subsequent traces as if the refused trace had never arrived. The record's clock comes from
+its first trace's `keys.time` when set, otherwise `SegdOutputOptions.time`. A record with
+neither is refused. The writer uses exact clocks from
 the keys when available and rounds caller clocks to UTC microseconds. Time zero is the first
 trace's sample 0 minus its delay, with a NaN `t0Ms` treated as 0. This also applies when that
 trace's `time` is at sample 0 (`toFirstSample`). Both general headers use that zero. An
@@ -543,8 +546,9 @@ holds one source for the whole record, so it cannot). The shot's Position block 
 the description and any Additional Source Info. Rev 3 requires every trace of a channel set to
 carry the same header extensions, equal to the descriptor's count, so the writer fixes the
 set's skeleton before it writes the first trace (the record is buffered until the next
-record or `close`). If any trace of the set has a source description or a source position,
-every trace gets those blocks, with 0/0 and an invalid position where the trace has none.
+accepted record number or `close`). If any trace of the set has a source description or a
+source position, every trace gets those blocks, with 0/0 and an invalid position where the
+trace has none.
 A gather with distinct shot times gives each trace a Timestamp for its first sample
 and an explicit shot time, including the first shot. The file keeps write order.
 Sort by source line then source point before writing if needed. A record of only auxiliary

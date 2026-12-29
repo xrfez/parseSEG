@@ -777,10 +777,11 @@ proc openSeismicWriter*(path: string, opts: SegdOutputOptions): SeismicWriter =
   ## A writer of a new SEG-D Rev 3 file at `path`, for traces built from
   ## `TraceKeys` (`writeTrace(w, keys, samples)`), grouped into records by
   ## `keys.record`. The sample interval, sample count and sample format come
-  ## from `opts`; a record is buffered until the next record number or
-  ## `close`, then written whole. Raises `ValueError` for a revision other
-  ## than 3.0 or 3.1, a format that revision lacks, a sample interval that
-  ## is not a whole number of microseconds from 1 to 2^32-1, a sample count
+  ## from `opts`; a record is buffered until a trace with a higher record
+  ## number passes validation or until `close`, then written whole. Raises
+  ## `ValueError` for a revision other than 3.0 or 3.1, a format that revision
+  ## lacks, a sample interval that is not a whole number of microseconds
+  ## from 1 to 2^32-1, a sample count
   ## below 1, a window (count times the interval) longer than
   ## 2^32-1 µs, format 8015 with a count that is not a multiple of 4,
   ## coordinate units other than metres, feet or unknown, or a `time` that
@@ -1491,8 +1492,10 @@ proc writeTrace*[T: SampleType](
   ##
   ## SEG-D Rev 3 (a writer from `SegdOutputOptions`) groups traces into
   ## records by `keys.record` (the file number), in the order written, and
-  ## writes a record when a higher number arrives or on `close`. Records
-  ## must not go backwards. One channel set per channel type in a record,
+  ## writes a record when a trace with a higher number passes validation
+  ## or on `close`. Record numbers must not go backwards, including after
+  ## a record has been written. When a trace fails validation, the writer
+  ## retains its state. One channel set per channel type in a record,
   ## in the order that type first appears; every trace of a set has
   ## `numSamples` samples and the options' interval (a keys `intervalUs`
   ## that differs is refused, a NaN one is left to the options). `channel`
