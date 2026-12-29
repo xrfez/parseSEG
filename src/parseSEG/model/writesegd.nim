@@ -1851,8 +1851,8 @@ proc writeSegdKeys*[T: SampleType](
         " (SegdOutputOptions.numSamples); this trace has " & $samples.len
     )
   let recNo = fileNumberOf(k)
-  # The first valid record can be 0, the initial value of segdRecNo.
-  if recNo < s.segdRecNo:
+  # The buffered record takes more traces of its number, a written one takes none.
+  if recNo <= s.segdLastRecNo or recNo < s.segdRecNo:
     refuse(
       "SEG-D records are written in order; record " & $recNo & " follows record " &
         $s.segdRecNo

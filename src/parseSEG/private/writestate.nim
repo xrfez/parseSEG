@@ -109,7 +109,8 @@ type
     segdOpts*: SegdOutputOptions
     segdHaveRec*: bool ## A record from keys is in progress (buffered).
     segdRecNo*: int64
-    segdLastRecNo*: int64 ## Last record from keys written, or 0 before the first.
+    segdLastRecNo*: int64
+      ## Last record from keys written; -1 before the first, as 0 is a valid number.
     segdRecTime*: float64 ## First trace's clock or option in POSIX seconds.
     segdZeroUtcUs*: int64
     segdPending*: seq[SegdKeyTrace]

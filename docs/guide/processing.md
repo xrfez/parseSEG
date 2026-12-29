@@ -491,10 +491,10 @@ channel-type field, so pass one (`sctSeismic` when omitted; `sctTimeBreak`, `sct
 is held until a trace with a higher record number passes validation or until `close`, then
 written whole. The next number must be at least the buffered record's number.
 `abandonRecord` drops that record's traces and closing diagnostics, on disk or in memory.
-The next record number can be as low as the last one written. If `writeTrace` refuses a
-trace, the writer keeps the buffered record and accepts subsequent traces as if the refused
-trace had never arrived. The record's clock comes from its first trace's `keys.time` when
-set, otherwise `SegdOutputOptions.time`. A record with
+The next record number can then be the dropped one, or any above the last one written.
+If `writeTrace` refuses a trace, the writer keeps the buffered record and accepts
+subsequent traces as if the refused trace had never arrived. The record's clock comes from
+its first trace's `keys.time` when set, otherwise `SegdOutputOptions.time`. A record with
 neither is refused. The writer uses exact clocks from
 the keys when available and rounds caller clocks to UTC microseconds. Time zero is the first
 trace's sample 0 minus its delay, with a NaN `t0Ms` treated as 0. This also applies when that

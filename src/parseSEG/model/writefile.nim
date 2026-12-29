@@ -764,6 +764,7 @@ proc openNewSegd(path: string, memory: bool, opts: SegdOutputOptions): SeismicWr
       memory: memory,
       segdFresh: true,
       segdOpts: fixed,
+      segdLastRecNo: -1,
       segdRecTime: NaN,
     )
   )
@@ -1294,8 +1295,8 @@ proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
 proc abandonRecord*(w: var SeismicWriter) =
   ## Drops the buffered SEG-D record or the pending `startSubset` list.
   ## Drops its traces from `len` and its diagnostics from the closing log.
-  ## A writer from keys can reuse the dropped record number or take any
-  ## number at least as high as the last one written.
+  ## A writer from keys then takes the dropped record number again, or any
+  ## number above the last one written.
   ## Does nothing for an open SEG-Y or SEG-2 writer. Raises `ValueError`
   ## for a closed writer.
   if not w.s.open:
@@ -1497,7 +1498,8 @@ proc writeTrace*[T: SampleType](
   ## records by `keys.record` (the file number), in the order written, and
   ## writes a record when a trace with a higher number passes validation
   ## or on `close`. The next number must be at least the number of the
-  ## buffered record, or the last written record after `abandonRecord`.
+  ## buffered record. After `abandonRecord` it can be the dropped number,
+  ## or any number above the last one written. The first can be any, 0 too.
   ## When a trace fails validation, the writer retains its state.
   ## One channel set per channel type in a record,
   ## in the order that type first appears; every trace of a set has
@@ -1569,7 +1571,8 @@ proc writeTrace*[T: SampleType](
   ## `summary.coordinateUnits` reads; a caller-supplied `crsText` is written
   ## in 0x55 blocks as given. Raises `ValueError` for a closed writer, a
   ## SEG-D writer not opened from `SegdOutputOptions`, a SEG-2 writer, a
-  ## record number going backwards, a sample count other than the options',
+  ## record number already written or below the buffered record's, a sample
+  ## count other than the options',
   ## a start time that differs inside a channel set, a second source in a
   ## shot record (`receiverGather` false), a receiver that differs inside a
   ## receiver-gather record (the message names the trace's channel), a

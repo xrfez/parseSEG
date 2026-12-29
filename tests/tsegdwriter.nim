@@ -48,6 +48,9 @@
 ##   from their controls and warned about the abandoned elevations.
 ## - abandon_keys_order: skipping the record number reset said record 1 followed 5.
 ##   Skipping the joined planner presence check raised `UnpackDefect` on a keys writer.
+## - abandon_keys_written_number: comparing only with `segdRecNo` accepted record 1
+##   after 1 was written and 2 dropped. Starting `segdLastRecNo` at 0 refused a first
+##   record 0.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 
@@ -228,6 +231,46 @@ proc main*() =
     doAssert log.len == 1 and $log == $controlLog, $log
     expect("closed"):
       w.abandonRecord()
+
+  block abandon_keys_written_number:
+    # The record kept (-1: none), the one dropped after it and the next one taken.
+    let row = [1'f32, 2]
+    let path = tmp / "written.sgd"
+    for memory in [false, true]:
+      for (kept, dropped, next) in [
+        (1, 2, 2), (1, 2, 3), (0, 1, 1), (-1, 5, 3), (-1, 5, 0), (-1, 0, 0)
+      ]:
+        let label = $(kept, dropped, next) & ", memory " & $memory
+        var control: seq[byte] = @[]
+        for abandon in [false, true]:
+          var w =
+            if memory:
+              openSeismicWriterBytes(opts(row.len))
+            else:
+              openOut(path, opts(row.len))
+          if kept >= 0:
+            w.writeTrace(shot(float64(kept), 1, true), row)
+          if abandon:
+            w.writeTrace(shot(float64(dropped), 1, true), row)
+            w.abandonRecord()
+            if kept >= 0:
+              expect("written in order; record " & $kept & " follows record " & $kept):
+                w.writeTrace(shot(float64(kept), 2, true), row)
+              doAssert w.len == 1, label
+          w.writeTrace(shot(float64(next), 1, true), row)
+          let data =
+            if memory:
+              w.finishBytes()
+            else:
+              discard w.close()
+              readBytes(path)
+          if abandon:
+            doAssert data == control, label & ": bytes differ after the refusal"
+          else:
+            control = data
+        var f = openSeismicBytes(control, "written", keys = true)
+        doAssert f.traceKeys(f.len - 1).record == float64(next), label
+        f.close()
 
   block orientation_clock:
     # Rounding to the next UTC second also changes the GPS offset here.
