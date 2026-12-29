@@ -6,9 +6,20 @@
 ## the random walk. Removing the framing checks breaks the gap and damage fixtures.
 ## Propagating a damaged next header from status loses the known position.
 ## Checking the buffer before the image size reports a cut record as oversized.
+## Removing the record backends' open checks crashes reads and writes or accepts
+## a seek. Removing the failed-sink check accepts small records and marks after
+## /dev/full rejects a large record. Advancing the offset per write counts its header.
 
 import std/[assertions, os, random, strutils, tempfiles]
 import parseSEG
+
+template expectIo(message: string, body: untyped) =
+  block:
+    try:
+      body
+      doAssert false, "expected IOError from " & astToStr(body)
+    except IOError as e:
+      doAssert e.msg == message, e.msg
 
 proc writeImage(path: string, items: openArray[TapeItem], padOdd = true) =
   let sink = openTapeImageSink(path, padOdd)
@@ -126,6 +137,80 @@ proc main*() =
   defer:
     removeDir(tmp)
   let path = tmp / "first.tap"
+
+  block closed_image_source:
+    writeImage(path, @[TapeItem(kind: tiBlock, data: @[1'u8]), TapeItem(kind: tiMark)])
+    let src = openTapeImageSource(path)
+    var buf: seq[byte]
+    doAssert src.seekForward(1) == -1 and src.offset == 0
+    doAssert src.readRecord(buf) == rkData
+    src.close()
+    src.close()
+    let message = path & ": the file is closed"
+    expectIo(message):
+      discard src.readRecordImpl(buf, 1)
+    expectIo(message):
+      discard src.readRecord(buf)
+    expectIo(message):
+      discard src.seekForward(1)
+    doAssert src.offset == 10 and src.dataOffset == 4
+    doAssert src.recordIndex == 1 and src.fileIndex == 0 and buf == @[1'u8]
+
+  block closed_image_source_at_end:
+    writeImage(path, @[TapeItem(kind: tiMark), TapeItem(kind: tiMark)])
+    let src = openTapeImageSource(path)
+    var buf: seq[byte]
+    doAssert src.readRecord(buf) == rkTapeMark
+    doAssert src.readRecord(buf) == rkEndOfData
+    doAssert src.readRecord(buf) == rkEndOfData
+    src.close()
+    expectIo(path & ": the file is closed"):
+      discard src.readRecord(buf)
+    doAssert src.atEnd and src.offset == 8 and src.recordIndex == 0 and
+      src.fileIndex == 1
+
+  block closed_image_sink:
+    let sink = openTapeImageSink(path)
+    sink.writeRecord([1'u8])
+    sink.writeTapeMark()
+    sink.close()
+    sink.close()
+    let message = path & ": the file is closed"
+    expectIo(message):
+      sink.writeRecordImpl([2'u8])
+    expectIo(message):
+      sink.writeRecord([2'u8])
+    expectIo(message):
+      sink.writeTapeMarkImpl()
+    expectIo(message):
+      sink.writeTapeMark(2)
+    doAssert sink.offset == 14 and sink.recordIndex == 1 and sink.fileIndex == 1
+    doAssert getFileSize(path) == 14
+
+  when defined(linux):
+    block failed_image_sink:
+      let sink = openTapeImageSink("/dev/full")
+      sink.writeTapeMark() # Buffered by stdio before the large record fails.
+      doAssertRaises IOError:
+        sink.writeRecord(newSeq[byte](1 shl 20))
+      doAssert sink.offset == 4 and sink.recordIndex == 0 and sink.fileIndex == 1,
+        "a failed image write advanced the sink"
+      const message = "an earlier write failed: /dev/full is incomplete"
+      expectIo(message):
+        sink.writeRecordImpl([1'u8])
+      expectIo(message):
+        sink.writeRecord([1'u8])
+      expectIo(message):
+        sink.writeTapeMarkImpl()
+      expectIo(message):
+        sink.writeTapeMark()
+      expectIo(message):
+        sink.writeTapeMark(2)
+      doAssert sink.offset == 4 and sink.recordIndex == 0 and sink.fileIndex == 1
+      sink.close()
+      sink.close()
+      expectIo("/dev/full: the file is closed"):
+        sink.writeRecord([1'u8])
 
   block positioning:
     let items = @[

@@ -11,6 +11,8 @@
 ## let the patch overwrite a byte within the file size limit.
 ## The failed SEG-2 writer block was seen failing on the writer that listed the
 ## trace before writing it and stayed usable: `len` was 1 after the failure.
+## Removing the backend open checks crashes the readers or lets writers finish
+## on a closed sink. Removing the failed-disk check accepts another tape mark.
 
 import std/[assertions, os, strutils]
 
@@ -99,6 +101,40 @@ else:
 
 proc main*() =
   tmp = scratchDir("parseseg_twritefail")
+
+  block streaming_with_closed_backends:
+    let path = tmp / "closed"
+    for image in [false, true]:
+      let sink: RecordSink =
+        if image:
+          RecordSink(openTapeImageSink(path))
+        else:
+          RecordSink(openDiskSink(path))
+      let segySource = openDiskSource(demoDir() / "survey.sgy")
+      var segyReader = openSegy(segySource)
+      doAssert not segyReader.log.isFatal
+      defer:
+        segySource.close()
+      var segy =
+        openSegyWriter(sink, segyReader.file, initSegyWriteOptions(segyReader.file))
+      var segd = openSegdWriter(sink)
+      sink.close()
+      doAssertRaises IOError:
+        segy.close()
+      doAssertRaises IOError:
+        segd.close()
+
+      let src: RecordSource =
+        if image:
+          RecordSource(openTapeImageSource(path))
+        else:
+          RecordSource(openDiskSource(path))
+      src.close()
+      let message = path & ": the file is closed"
+      let y = openSegy(src)
+      doAssert y.log.has(message, sevFatal), "SEG-Y did not report its closed source"
+      let d = openSegd(src)
+      doAssert d.log.has(message, sevFatal), "SEG-D did not report its closed source"
 
   block a_directory_as_destination_is_refused_before_any_work:
     let dir = tmp / "taken.sgy"
@@ -407,10 +443,22 @@ proc main*() =
         limitFileSize(-1)
       doAssert failedAt > 0, "3.6 MB were written under a limit of 1.5 MiB"
       # With room again, the missing bytes are still missing.
+      let offset = sink.offset
+      doAssert sink.recordIndex == failedAt and offset == int64(failedAt * rec.len)
       doAssertRaises(IOError):
         sink.writeRecord(rec)
+      try:
+        sink.writeTapeMark()
+        doAssert false, "expected IOError from a failed disk sink's tape mark"
+      except IOError as e:
+        doAssert e.msg == "an earlier write failed: " & path & " is incomplete", e.msg
+      doAssertRaises(IOError):
+        sink.patch(0, [1'u8])
+      doAssert sink.offset == offset and sink.recordIndex == failedAt and
+        sink.fileIndex == 0
       doAssertRaises(IOError):
         sink.close()
+      sink.close()
       removeFile(path)
 
     block a_failed_record_flush_before_patching_stays_failed:

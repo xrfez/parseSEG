@@ -6,6 +6,9 @@
 ## makes a second close access the released file.
 ## Leaving the head in place on an EOD jump fails the position assertion.
 ## Removing either MemoryTape spacing boundary check fails the typed-error assertions.
+## Removing the disk open checks accepts writes and marks or crashes on reads,
+## seeks, large writes, and patches. Skipping the closed check at EOF returns EOF.
+## Writing a batch of tape marks one at a time counts its partial write on failure.
 
 import std/[assertions, os]
 
@@ -62,6 +65,14 @@ const sampleKinds = @[
   (rkTapeMark, 0),
   (rkEndOfData, 0),
 ]
+
+template expectIo(message: string, body: untyped) =
+  block:
+    try:
+      body
+      doAssert false, "expected IOError from " & astToStr(body)
+    except IOError as e:
+      doAssert e.msg == message, e.msg
 
 proc main*() =
   let tmp = getTempDir() / "parseseg_tio"
@@ -222,8 +233,8 @@ proc main*() =
         let sink: RecordSink = openTapeImageSink(tmp / "block_write.tap")
         doAssertRaises IOError:
           sink.writeRecord bytes(64 * limit)
-        # Buffer a mark after the short write so cleanup also has bytes to flush.
-        sink.writeTapeMark()
+        expectIo("an earlier write failed: " & sink.name & " is incomplete"):
+          sink.writeTapeMark()
         sink.close()
         sink.close()
 
@@ -231,6 +242,8 @@ proc main*() =
         let sink: RecordSink = openTapeImageSink(tmp / "mark_write.tap")
         doAssertRaises IOError:
           sink.writeTapeMark(64 * limit)
+        doAssert sink.offset == 0 and sink.fileIndex == 0,
+          "a failed batch of image marks advanced the sink"
         sink.close()
         sink.close()
 
@@ -299,6 +312,8 @@ proc main*() =
       doAssert false, "truncated record must raise"
     except SegTruncatedError as e:
       doAssert e.offset == 4
+    doAssert src.offset == 0 and src.dataOffset == 0 and src.recordIndex == 0,
+      "a truncated image record advanced the source"
     src.close
     # A trailer word that differs from the header word, and a record class
     # other than 0: where the next record starts is unknown, so both are
@@ -343,6 +358,59 @@ proc main*() =
   block disk_missing_file:
     doAssertRaises IOError:
       discard openDiskSource(tmp / "does-not-exist")
+
+  block closed_disk_source:
+    let path = tmp / "closed_source.bin"
+    writeFile(path, "abc")
+    let src = openDiskSource(path)
+    var buf: seq[byte]
+    doAssert src.readRecord(buf, 1) == rkData
+    src.close()
+    src.close()
+    let message = path & ": the file is closed"
+    expectIo(message):
+      discard src.readRecordImpl(buf, 1)
+    expectIo(message):
+      discard src.readRecord(buf, 1)
+    expectIo(message):
+      discard src.seekForward(1)
+    doAssert src.offset == 1 and src.dataOffset == 0
+    doAssert src.recordIndex == 1 and src.fileIndex == 0 and buf == @[byte('a')]
+
+  block closed_disk_source_at_end:
+    let path = tmp / "closed_source_at_end.bin"
+    writeFile(path, "")
+    let src = openDiskSource(path)
+    var buf: seq[byte]
+    doAssert src.readRecord(buf) == rkEndOfData
+    src.close()
+    expectIo(path & ": the file is closed"):
+      discard src.readRecord(buf)
+    doAssert src.atEnd and src.offset == 0 and src.recordIndex == 0 and
+      src.fileIndex == 0
+
+  block closed_disk_sink:
+    let path = tmp / "closed_sink.bin"
+    let sink = openDiskSink(path)
+    sink.writeRecord([1'u8])
+    sink.writeTapeMark()
+    sink.close()
+    sink.close()
+    let message = path & ": the file is closed"
+    expectIo(message):
+      sink.writeRecordImpl([2'u8])
+    expectIo(message):
+      sink.writeRecord([2'u8])
+    expectIo(message):
+      sink.writeRecord(newSeq[byte](8 * SinkBufferSize))
+    expectIo(message):
+      sink.patch(0, [2'u8])
+    expectIo(message):
+      sink.writeTapeMarkImpl()
+    expectIo(message):
+      sink.writeTapeMark(2)
+    doAssert sink.offset == 1 and sink.recordIndex == 1 and sink.fileIndex == 1
+    doAssert readFile(path) == "\x01"
 
   block cursor_spans_blocks_and_stops_at_marks:
     let tape = newMemoryTape(

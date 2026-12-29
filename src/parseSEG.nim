@@ -121,7 +121,8 @@ export writeback except KeysPlan, planKeys, finishKeys # internal: model/writefi
 import
   parseSEG/io/
     [records, diskio, memsource, tapeimage, tapedevice, filecopy, rawcopy, tapeappend]
-export records, diskio, tapeimage, tapedevice
+export records except markClosed, writeTapeMarksImpl
+export diskio, tapeimage, tapedevice
 export filecopy.copySegd, filecopy.copySegy
 export rawcopy.RawCopyEnd, rawcopy.RawCopyResult, rawcopy.copySection
 export

@@ -1751,7 +1751,7 @@ Raises nothing.
 method readRecordImpl(s: DiskSource; buf: var seq[byte]; maxLen: int): RecordKind
 ```
 
-Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file.
+Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file. Raises `IOError` after close.
 
 Raises: CatchableError.
 
@@ -1771,7 +1771,7 @@ Raises nothing.
 method seekForward(s: DiskSource; n: int64): int64
 ```
 
-Seeks ahead; -1 for a pipe or device.
+Seeks ahead; -1 for a pipe or device. Raises `IOError` after close.
 
 Raises: CatchableError.
 
@@ -1801,7 +1801,7 @@ Raises: IOError.
 method writeRecordImpl(s: DiskSink; data: openArray[byte])
 ```
 
-Appends the bytes. Raises `IOError` when a write fails, and on every call after that.
+Appends the bytes. Raises `IOError` on a write failure, after failure or after close.
 
 Raises: CatchableError.
 
@@ -1811,7 +1811,7 @@ Raises: CatchableError.
 method writeTapeMarkImpl(s: DiskSink)
 ```
 
-Does nothing: disk files store no tape marks.
+Discards a tape mark. Raises `IOError` after a write failure or close.
 
 Raises: CatchableError.
 
@@ -1821,7 +1821,7 @@ Raises: CatchableError.
 proc patch(s: DiskSink; at: int; data: openArray[byte])
 ```
 
-Overwrites bytes at `at` already accepted by `writeRecord` (the back-patching of counts known at the end, as `MemSink.patch`). Bytes still in the buffer are patched there; bytes already flushed are patched in the file, and the file position returns to the end of what was flushed. Raises `IndexDefect` when the range is outside what was written, and `IOError` when a pending write or the patch fails.
+Overwrites bytes at `at` already accepted by `writeRecord` (the back-patching of counts known at the end, as `MemSink.patch`). Bytes still in the buffer are patched there; bytes already flushed are patched in the file, and the file position returns to the end of what was flushed. Raises `IndexDefect` when the range is outside what was written, and `IOError` on a write failure, after failure or after close.
 
 Raises: IOError, IOError.
 
@@ -1831,7 +1831,7 @@ Raises: IOError, IOError.
 method close(s: DiskSink)
 ```
 
-Writes the buffered records and closes the file. Raises `IOError` when bytes did not reach it, now or in an earlier write (the file is closed all the same).
+Writes the buffered records and closes the file. Raises `IOError` when bytes did not reach it, now or in an earlier write (the file is closed all the same). Repeated close calls are harmless.
 
 Raises: CatchableError.
 
@@ -2282,9 +2282,9 @@ Raises: CatchableError.
 proc readRecord(s: RecordSource; buf: var seq[byte]; maxLen = DefaultChunkSize): RecordKind
 ```
 
-Reads the next record into `buf`. Two consecutive tape marks are reported as one `rkTapeMark` followed by `rkEndOfData`; after end-of-data every call returns `rkEndOfData` without touching the medium. Raises `IOError` or `OSError` on device failures and `SegFormatError` on a corrupt medium.
+Reads the next record into `buf`. Two consecutive tape marks are reported as one `rkTapeMark` followed by `rkEndOfData`. An open source reports cached end-of-data without touching the medium. Raises `IOError` after a disk file or tape image is closed. Device failures raise `IOError` or `OSError`, and corrupt media raise `SegFormatError`.
 
-Raises: CatchableError.
+Raises: IOError, CatchableError.
 
 ### `atEnd`
 
@@ -2302,7 +2302,7 @@ Raises nothing.
 proc writeRecord(s: RecordSink; data: openArray[byte])
 ```
 
-Writes `data` as one record (appends it, for byte-stream sinks).
+Writes `data` as one record (appends it, for byte-stream sinks). Disk and tape image sinks raise `IOError` after a write failure or close.
 
 Raises: CatchableError.
 
@@ -2312,7 +2312,7 @@ Raises: CatchableError.
 proc writeTapeMark(s: RecordSink; count: Positive = 1)
 ```
 
-Writes `count` tape marks. Write 2 to mark end-of-data on tape.
+Writes `count` tape marks. Write 2 to mark end-of-data on tape. Disk and tape image sinks raise `IOError` after a write failure or close. Tape image offsets and counters advance only after all marks are written.
 
 Raises: CatchableError.
 
@@ -2362,7 +2362,7 @@ proc stoppedAt(c: var RecordCursor): RecordKind
 
 What lies ahead: `rkData` if bytes are available, else the tape mark or end-of-data that blocks the stream.
 
-Raises: CatchableError.
+Raises: IOError, CatchableError.
 
 ### `skipTapeMark`
 
@@ -2372,7 +2372,7 @@ proc skipTapeMark(c: var RecordCursor)
 
 Consumes a pending tape mark so reading can continue into the next file.
 
-Raises: CatchableError.
+Raises: IOError, CatchableError.
 
 ### `offset`
 
@@ -2412,7 +2412,7 @@ proc read(c: var RecordCursor; dst: var openArray[byte]): int
 
 Reads up to `dst.len` bytes, stopping early only at a tape mark or end of data. Returns the number of bytes read.
 
-Raises: CatchableError.
+Raises: IOError, CatchableError.
 
 ### `readExactly`
 
@@ -2422,7 +2422,7 @@ proc readExactly(c: var RecordCursor; dst: var openArray[byte])
 
 Reads exactly `dst.len` bytes or raises `SegTruncatedError` (with the offset where data ran out).
 
-Raises: CatchableError, SegTruncatedError.
+Raises: IOError, CatchableError, SegTruncatedError.
 
 ### `skip`
 
@@ -2432,7 +2432,7 @@ proc skip(c: var RecordCursor; n: int64): int64
 
 Passes over up to `n` bytes, stopping early only at a tape mark or end of data, and returns how many were passed. Byte streams that can seek (disk files, memory maps) skip without reading; other media read and discard.
 
-Raises: CatchableError.
+Raises: CatchableError, IOError.
 
 ### `readRecordRest`
 
@@ -3217,7 +3217,17 @@ Raises: IOError.
 method readRecordImpl(s: TapeImageSource; buf: var seq[byte]; maxLen: int): RecordKind
 ```
 
-Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image that ends inside a record and `SegUnlocatableError` for a bad record class or trailer word.
+Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image that ends inside a record and `SegUnlocatableError` for a bad record class or trailer word. Raises `IOError` after close.
+
+Raises: CatchableError.
+
+### `seekForward`
+
+```nim fragment
+method seekForward(s: TapeImageSource; n: int64): int64
+```
+
+Returns -1 because records cannot be skipped by byte count. Raises `IOError` after close.
 
 Raises: CatchableError.
 
@@ -3337,7 +3347,7 @@ Raises: IOError.
 method writeRecordImpl(s: TapeImageSink; data: openArray[byte])
 ```
 
-Writes one record. Raises `SegFormatError` for an empty one or one over 268435455 bytes, `IOError` on a write failure.
+Writes one record. Raises `SegFormatError` for an empty one or one over 268435455 bytes, `IOError` on a write failure, after failure or after close.
 
 Raises: CatchableError.
 
@@ -3347,7 +3357,7 @@ Raises: CatchableError.
 method writeTapeMarkImpl(s: TapeImageSink)
 ```
 
-Writes a zero length word.
+Writes a zero length word. Raises `IOError` on a write failure, after failure or after close.
 
 Raises: CatchableError.
 

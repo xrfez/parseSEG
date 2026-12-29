@@ -11,6 +11,11 @@ import records
 import ../private/sharedfile
 
 type
+  SinkState = enum
+    ssClosed
+    ssOpen
+    ssFailed
+
   DiskSource* {.acyclic.} = ref object of RecordSource
     ## Reads a disk file as a byte stream, in chunks; seeks to skip. Acyclic
     ## (it refers to nothing that could lead back to it): it may be released
@@ -26,12 +31,25 @@ type
     f: File
     buf: seq[byte] ## Records not yet written (allocated by the first one).
     used: int ## Bytes of `buf` in use.
-    failed: bool ## A write failed: bytes are missing, so every later call raises.
+    state: SinkState
 
 const SinkBufferSize* = 1 shl 20
   ## Bytes a `DiskSink` collects before it writes them. One write per record
   ## cost two system calls per trace (stdio's own buffer is 4 KiB): 0.96 s
   ## of system time per GB of 8 kB traces, against 0.13 s in 1 MiB writes.
+
+proc requireOpen(s: DiskSource | DiskSink) {.inline.} =
+  let unavailable =
+    when s is DiskSink:
+      s.state != ssOpen
+    else:
+      s.f == nil
+  if unavailable:
+    when s is DiskSink:
+      if s.state == ssFailed:
+        raise
+          newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
+    raise newException(IOError, s.name & ": the file is closed")
 
 proc openDiskSource*(path: string): DiskSource =
   ## Opens `path` for reading. Raises `IOError` if it cannot be opened.
@@ -66,6 +84,8 @@ method readRecordImpl*(
     s: DiskSource, buf: var seq[byte], maxLen: int
 ): RecordKind {.raises: [CatchableError].} =
   ## Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file.
+  ## Raises `IOError` after close.
+  s.requireOpen()
   # Never size the buffer beyond the bytes left: a 4 KB file must not cost a
   # zeroed 1 MB buffer per open.
   if s.size >= 0 and s.offset >= s.size:
@@ -90,7 +110,8 @@ method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = ## A byte stre
   false
 
 method seekForward*(s: DiskSource, n: int64): int64 {.raises: [CatchableError].} =
-  ## Seeks ahead; -1 for a pipe or device.
+  ## Seeks ahead; -1 for a pipe or device. Raises `IOError` after close.
+  s.requireOpen()
   if s.size < 0:
     return -1
   if n > s.size - s.offset:
@@ -104,13 +125,14 @@ method close*(s: DiskSource) {.raises: [CatchableError].} =
   if s.f != nil:
     close(s.f)
     s.f = nil
+    s.markClosed()
 
 proc openDiskSink*(path: string): DiskSink =
   ## Creates (or truncates) `path` for writing. Raises `IOError` on failure.
   var f: File
   if not open(f, path, fmWrite):
     raise newException(IOError, "cannot open for writing: " & path)
-  DiskSink(f: f, name: path)
+  DiskSink(f: f, name: path, state: ssOpen)
 
 proc put(s: DiskSink, p: pointer, n: int) {.raises: [IOError].} =
   # Writes `n` bytes to the file; a failure marks the sink for good.
@@ -118,10 +140,10 @@ proc put(s: DiskSink, p: pointer, n: int) {.raises: [IOError].} =
   try:
     written = writeBuffer(s.f, p, n)
   except IOError as e:
-    s.failed = true
+    s.state = ssFailed
     raise newException(IOError, "write failed: " & s.name & ": " & e.msg)
   if written != n:
-    s.failed = true
+    s.state = ssFailed
     raise newException(IOError, "write failed: " & s.name)
 
 proc flushBuffer(s: DiskSink) {.raises: [IOError].} =
@@ -133,9 +155,8 @@ proc flushBuffer(s: DiskSink) {.raises: [IOError].} =
 method writeRecordImpl*(
     s: DiskSink, data: openArray[byte]
 ) {.raises: [CatchableError].} =
-  ## Appends the bytes. Raises `IOError` when a write fails, and on every call after that.
-  if s.failed:
-    raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
+  ## Appends the bytes. Raises `IOError` on a write failure, after failure or after close.
+  s.requireOpen()
   if data.len > 0:
     if s.used + data.len > SinkBufferSize:
       s.flushBuffer()
@@ -149,8 +170,8 @@ method writeRecordImpl*(
   s.offset += data.len
 
 method writeTapeMarkImpl*(s: DiskSink) {.raises: [CatchableError].} =
-  ## Does nothing: disk files store no tape marks.
-  discard "disk files store no tape marks"
+  ## Discards a tape mark. Raises `IOError` after a write failure or close.
+  s.requireOpen()
 
 proc c_fflush(f: File): cint {.importc: "fflush", header: "<stdio.h>".}
 proc c_strerror(code: cint): cstring {.importc: "strerror", header: "<string.h>".}
@@ -169,9 +190,8 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
   ## in the buffer are patched there; bytes already flushed are patched in the
   ## file, and the file position returns to the end of what was flushed.
   ## Raises `IndexDefect` when the range is outside what was written, and
-  ## `IOError` when a pending write or the patch fails.
-  if s.failed:
-    raise newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
+  ## `IOError` on a write failure, after failure or after close.
+  s.requireOpen()
   if at < 0 or data.len > int(s.offset) - at:
     raise newException(IndexDefect, "patch outside the bytes written")
   if data.len == 0:
@@ -182,7 +202,7 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
     try:
       flushChecked(s.f, s.name)
     except IOError:
-      s.failed = true
+      s.state = ssFailed
       raise
     let pos = getFilePos(s.f)
     var pending: ref IOError = nil
@@ -193,7 +213,7 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
           raise newException(IOError, "cannot patch " & s.name)
         flushChecked(s.f, s.name)
       except IOError as e:
-        s.failed = true
+        s.state = ssFailed
         pending = e
     except IOError as e:
       pending = e
@@ -202,7 +222,7 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
         setFilePos(s.f, pos)
       except IOError as e:
         if pending.isNil:
-          s.failed = true
+          s.state = ssFailed
           pending = e
     if not pending.isNil:
       raise pending
@@ -216,17 +236,19 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
 method close*(s: DiskSink) {.raises: [CatchableError].} =
   ## Writes the buffered records and closes the file. Raises `IOError` when
   ## bytes did not reach it, now or in an earlier write (the file is closed
-  ## all the same).
+  ## all the same). Repeated close calls are harmless.
   if s.f != nil:
     let f = s.f
     try:
-      if not s.failed:
+      if s.state == ssOpen:
         s.flushBuffer()
     except IOError:
       discard # reported below: the sink is marked
     s.f = nil
     s.buf = @[]
-    if s.failed:
+    let failed = s.state == ssFailed
+    s.state = ssClosed
+    if failed:
       close(f)
       raise newException(IOError, "write failed: " & s.name & " is incomplete")
     closeChecked(f, s.name)
