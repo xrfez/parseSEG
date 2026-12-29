@@ -122,17 +122,18 @@ proc fileField*(f: SeismicFile, name: string): FieldValue =
 proc findTraceField*(f: SeismicFile, trace: int, name: string): Option[FieldValue] =
   ## `traceField` as an `Option`: none when the field cannot be read (an
   ## unknown name, a trace without that block such as `ext1`, a trace out of
-  ## range). A file found cut short still raises `SegTruncatedError`.
+  ## range, or a closed file). A file found cut short still raises
+  ## `SegTruncatedError`.
   f.lookup(hsTrace, trace, name).optional
 
 proc findRecordField*(f: SeismicFile, record: int, name: string): Option[FieldValue] =
-  ## `recordField` as an `Option`: none when the field cannot be read. A file
-  ## found cut short still raises `SegTruncatedError`.
+  ## `recordField` as an `Option`: none when the field cannot be read,
+  ## including after close. A file found cut short still raises `SegTruncatedError`.
   f.lookup(hsRecord, record, name).optional
 
 proc findFileField*(f: SeismicFile, name: string): Option[FieldValue] =
-  ## `fileField` as an `Option`: none when the field cannot be read. A file
-  ## found cut short still raises `SegTruncatedError`.
+  ## `fileField` as an `Option`: none when the field cannot be read,
+  ## including after close. A file found cut short still raises `SegTruncatedError`.
   f.lookup(hsFile, 0, name).optional
 
 proc blockKind*(
@@ -151,8 +152,10 @@ proc blockKind*(
 
 proc seg2Strings*(f: SeismicFile, trace: int): seq[Seg2String] =
   ## The keyword strings of SEG-2 trace `trace`, or of the File Descriptor
-  ## Block when `trace` is -1, in file order. Raises `ValueError` for a file
-  ## that is not SEG-2 or is closed, or a trace out of range.
+  ## Block when `trace` is -1, in file order. The File Descriptor Block
+  ## strings come from the index and remain available after close.
+  ## Raises `ValueError` for a file of another standard, a trace out of
+  ## range, or a trace lookup on a closed file.
   f.requireKind(skSeg2)
   if trace == -1:
     f.index.seg2.strings

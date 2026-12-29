@@ -4034,7 +4034,7 @@ Raises: ValueError, SegTruncatedError, IOError.
 proc findTraceField(f: SeismicFile; trace: int; name: string): Option[FieldValue]
 ```
 
-`traceField` as an `Option`: none when the field cannot be read (an unknown name, a trace without that block such as `ext1`, a trace out of range). A file found cut short still raises `SegTruncatedError`.
+`traceField` as an `Option`: none when the field cannot be read (an unknown name, a trace without that block such as `ext1`, a trace out of range, or a closed file). A file found cut short still raises `SegTruncatedError`.
 
 Raises: ValueError, SegTruncatedError, IOError.
 
@@ -4045,7 +4045,7 @@ proc findRecordField(f: SeismicFile; record: int; name: string): Option[
     FieldValue]
 ```
 
-`recordField` as an `Option`: none when the field cannot be read. A file found cut short still raises `SegTruncatedError`.
+`recordField` as an `Option`: none when the field cannot be read, including after close. A file found cut short still raises `SegTruncatedError`.
 
 Raises: ValueError, SegTruncatedError, IOError.
 
@@ -4055,7 +4055,7 @@ Raises: ValueError, SegTruncatedError, IOError.
 proc findFileField(f: SeismicFile; name: string): Option[FieldValue]
 ```
 
-`fileField` as an `Option`: none when the field cannot be read. A file found cut short still raises `SegTruncatedError`.
+`fileField` as an `Option`: none when the field cannot be read, including after close. A file found cut short still raises `SegTruncatedError`.
 
 Raises: ValueError, SegTruncatedError, IOError.
 
@@ -4076,7 +4076,7 @@ Raises: ValueError.
 proc seg2Strings(f: SeismicFile; trace: int): seq[Seg2String]
 ```
 
-The keyword strings of SEG-2 trace `trace`, or of the File Descriptor Block when `trace` is -1, in file order. Raises `ValueError` for a file that is not SEG-2 or is closed, or a trace out of range.
+The keyword strings of SEG-2 trace `trace`, or of the File Descriptor Block when `trace` is -1, in file order. The File Descriptor Block strings come from the index and remain available after close. Raises `ValueError` for a file of another standard, a trace out of range, or a trace lookup on a closed file.
 
 Raises: ValueError, IOError, SegTruncatedError.
 
@@ -4284,7 +4284,7 @@ proc exportHeaders(f: SeismicFile; path: string; raw = true;
                    progress: Progress = nil)
 ```
 
-Writes every named header field of `f` to the NIF file `path`, streamed through a buffer (memory does not grow with the file). `raw` adds each block's bytes, and each trace's whole header, as hex. The document is written to a new temporary file next to `path` and renamed when complete. Raises `IOError` if writing or the final flush fails, and `ValueError` if `f` is closed or `path` is the seismic file itself. SEG-2 blocks also list their keyword strings (see the module doc).
+Writes every named header field of `f` to the NIF file `path`, streamed through a buffer (memory does not grow with the file). `raw` adds each block's bytes, and each trace's whole header, as hex. The document is written to a new temporary file next to `path` and renamed when complete. Raises `ValueError` before writing if `f` is closed (even without traces) or `path` is the seismic file itself. Raises `IOError` if writing or the final flush fails. SEG-2 blocks also list their keyword strings (see the module doc).
 
 `progress` is called about every MiB of the file (the share of traces written, in bytes) and once at the end; when it returns false the export stops with `SegCancelledError` and nothing is written (like a failed write, a cancel raises: this call reports by exceptions). A file that another program cut short while it was open (`cutShort`) stops it with `SegTruncatedError`, also when the export finds the cut, and nothing is written.
 
@@ -5632,7 +5632,7 @@ Raises: ValueError, KeyError.
 proc summary(f: SeismicFile): FileSummary
 ```
 
-The file's common metadata: standard, revision, byte order, sample format, trace and record counts, first and last field record, sample interval, samples per trace, record length, coordinate units and the CRS text's format. Reads the index and at most two trace headers. An unrecognized file gives `standard == skUnknown` and zero counts. Raises `ValueError` for a SEG-Y file that has been closed (its trace headers are read from the map).
+The file's common metadata: standard, revision, byte order, sample format, trace and record counts, first and last field record, sample interval, samples per trace, record length, coordinate units and the CRS text's format. Reads the index and at most two trace headers. An unrecognized file gives `standard == skUnknown` and zero counts. Raises `ValueError` for a closed SEG-Y or SEG-2 file with traces (their trace headers are read from the file).
 
 Raises: ValueError, SegTruncatedError, IOError.
 

@@ -97,6 +97,8 @@ whose size changed since it was opened. `release(ed)` ends the session like `clo
 the file back, still mapped and showing the edits. A prefetcher running on the file keeps
 its own map and sees the edits too.
 
+Use only one editor per file at a time across all programs, since a second editor goes undetected.
+
 ```nim
 import std/os
 import parseSEG
@@ -223,7 +225,8 @@ doAssert redo.len == 0 and readFile("undo.sgy") != original
 ## Header documents: export, edit, import as a patch
 
 `exportHeaders(f, path)` streams every named header field of a file (and, with `raw`, each
-block's bytes in hex) to a NIF document. Edit it with any tool, then `importHeaders` applies
+block's bytes in hex) to a NIF document. A closed file raises `ValueError` before any output is
+written, even if the file has no traces. Edit the document with any tool, then `importHeaders` applies
 it as a **patch**: each field is compared with the file and only the changed ones are
 written, through the journaled editor, into the file itself or into a copy (`outPath`).
 Start with a dry run.

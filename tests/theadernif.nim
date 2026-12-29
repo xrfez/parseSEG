@@ -59,6 +59,32 @@ when defined(linux):
 proc main*() =
   tmp = scratchDir("parseseg_theadernif")
 
+  block closed_files_leave_no_export:
+    # With the open check conditional on having traces, raw SEG-Y export crashed.
+    let dest = tmp / "closed.nif"
+    for (name, kind) in [
+      ("survey.sgy", skSegy), ("line.sg2", skSeg2), ("shot.sgd", skSegd)
+    ]:
+      let source = demoDir() / name
+      var original = openSeismic(source)
+      let firstTrace = int(original.index.entries[0].offset)
+      original.close()
+      let headers = tmp / name
+      var bytes = readFile(source)[0 ..< firstTrace]
+      if kind == skSeg2:
+        bytes[6 .. 7] = "\0\0" # File Descriptor Block trace count.
+      writeFile(headers, bytes)
+      for access in [faMapped, faUnmapped]:
+        for input in [headers, source]:
+          var f = openSeismic(input, opts = OpenOptions(kind: kind, access: access))
+          doAssert f.kind == kind and f.access == access
+          doAssert (f.len == 0) == (input == headers), name
+          f.close()
+          for raw in [true, false]:
+            doAssertRaises(ValueError):
+              f.exportHeaders(dest, raw = raw)
+            doAssert not fileExists(dest)
+
   sampleBlock round_trips_change_nothing:
     for n in [
       "BO_3D-Inglewood_rev21_v7.sgy", "Sweep0.sgy", "63.sgd", "inova_rev30_5traces.sgd"

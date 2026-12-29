@@ -280,8 +280,8 @@ proc summary*(f: SeismicFile): FileSummary =
   ## format, trace and record counts, first and last field record, sample
   ## interval, samples per trace, record length, coordinate units and the
   ## CRS text's format. Reads the index and at most two trace headers. An unrecognized file gives
-  ## `standard == skUnknown` and zero counts. Raises `ValueError` for a SEG-Y
-  ## file that has been closed (its trace headers are read from the map).
+  ## `standard == skUnknown` and zero counts. Raises `ValueError` for a closed
+  ## SEG-Y or SEG-2 file with traces (their trace headers are read from the file).
   template ix(): untyped =
     f.index
 

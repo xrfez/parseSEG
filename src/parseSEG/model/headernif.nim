@@ -186,8 +186,9 @@ proc exportHeaders*(
   ## through a buffer (memory does not grow with the file). `raw` adds each
   ## block's bytes, and each trace's whole header, as hex. The document is
   ## written to a new temporary file next to `path` and renamed when
-  ## complete. Raises `IOError` if writing or the final flush fails, and
-  ## `ValueError` if `f` is closed or `path` is the seismic file itself.
+  ## complete. Raises `ValueError` before writing if `f` is closed (even
+  ## without traces) or `path` is the seismic file itself. Raises `IOError`
+  ## if writing or the final flush fails.
   ## SEG-2 blocks also list their keyword strings (see the module doc).
   ##
   ## `progress` is called about every MiB of the file (the share of traces
@@ -197,8 +198,7 @@ proc exportHeaders*(
   ## that another program cut short while it was open (`cutShort`) stops it
   ## with `SegTruncatedError`, also when the export finds the cut, and
   ## nothing is written.
-  if f.len > 0:
-    f.requireOpen()
+  f.requireOpen()
   f.requireUncut()
   if not f.inMemory and (
     path == f.path or (fileExists(path) and sameFile(path, f.path))
