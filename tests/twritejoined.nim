@@ -3,6 +3,11 @@
 ## written into the template's headers, for SEG-Y, SEG-D Rev 2 and Rev 3 and
 ## SEG-2; values with no slot are reported by `close`, never dropped
 ## silently. Runs on the demo files (`tools/demofiles`).
+## Seen failing with the old drop: close counted the abandoned receiver X/Y.
+## Planning a new record's first joined trace in the current planner raised the count to
+## four joined traces. Taking a checkpoint for every joined trace left one warning
+## on plain output. Skipping either option check raised `UnpackDefect`. Removing the
+## new-subset case from the record match raised "0 of the 2 traces of its subset were written".
 
 import std/[assertions, math, os, strutils]
 
@@ -120,6 +125,8 @@ proc main*() =
     var w = openSeismicWriter(tmp / "record_joined.sgy", like = f)
     for i in 0 ..< f.len:
       w.writeTrace(f, i, f.doubled(i), f.index.keys[i])
+    w.abandonRecord()
+    doAssert w.len == f.len
     doAssert not w.close().hasErrors
     var o = openSeismic(tmp / "record_joined.sgy", keys = true)
     doAssert o.traceKeys(seismic).rcvX == 500100 and o.traceKeys(seismic).rcvZ == 12.5
@@ -187,6 +194,62 @@ proc main*() =
     o.close()
     f.close()
 
+  block abandoned_joined_record:
+    let src = tmp / "abandon_source.sgd"
+    let row = [1'f32, 2]
+    let opts = SegdOutputOptions(
+      sampleIntervalUs: 1000, numSamples: row.len, time: 1_709_273_228.0
+    )
+    var source = openSeismicWriter(src, opts)
+    var survey = initSurveyGeometry()
+    for i in 0 ..< 8:
+      var k = initTraceKeys()
+      k.record = float64(i div 2 + 1)
+      k.rcvLine = 10
+      k.rcvPoint = float64(i + 1)
+      k.rcvIndex = 1
+      survey.addReceiver(k.rcvLine, k.rcvPoint, k.rcvIndex, 500_100, 6_000_000)
+      source.writeTrace(k, row)
+    discard source.close()
+    var f = openSeismic(src, keys = true)
+    doAssert f.applySurvey(survey) == f.len
+    doAssert f.traceKeys(0).rcvX == 500_100
+
+    var failures: seq[string] = @[]
+    for subset in [false, true]:
+      for (keepJoined, joinFirst) in [(false, true), (true, false), (true, true)]:
+        let dst = tmp / "abandon_joined.sgd"
+        var w = openSeismicWriter(dst, like = f)
+        if keepJoined:
+          if subset:
+            w.startSubset(f, [0, 1])
+          w.writeTrace(f, 0, row)
+          w.writeTrace(f, 1, row, f.traceKeys(1))
+        if subset:
+          w.startSubset(f, [2, 3])
+        if joinFirst:
+          w.writeTrace(f, 2, row, f.traceKeys(2))
+        else:
+          w.writeTrace(f, 2, row)
+        w.writeTrace(f, 3, row, f.traceKeys(3))
+        w.abandonRecord()
+        if keepJoined:
+          w.writeTrace(f, 4, row, f.traceKeys(4))
+        else:
+          w.writeTrace(f, 4, row)
+        w.writeTrace(f, 5, row)
+        if keepJoined:
+          w.writeTrace(f, 6, row, f.traceKeys(6))
+          w.writeTrace(f, 7, row)
+        let log = w.close()
+        if keepJoined:
+          if not log.warned("not written in 3 traces (the first is trace 1)"):
+            failures.add "subset " & $subset & ", kept joined traces: " & $log
+        elif log.warned("receiver X/Y"):
+          failures.add "subset " & $subset & ", plain output: " & $log
+    f.close()
+    doAssert failures.len == 0, failures.join("\n")
+
   block seg2_strings:
     # SEG-2: locations, station numbers and the line go into the trace
     # strings; a source line other than the receiver line has no slot.
@@ -202,6 +265,8 @@ proc main*() =
       (k.rcvPoint, k.srcPoint) = (float64(200 + i), 199.0)
       (k.rcvLine, k.srcLine) = (7.0, if i == 3: 8.0 else: 7.0)
       w.writeTrace(f, i, f.doubled(i), k)
+    w.abandonRecord()
+    doAssert w.len == f.len
     let log = w.close()
     doAssert log.warned("SEG-2 has one LINE_ID"), $log
     var o = openSeismic(dst, keys = true)

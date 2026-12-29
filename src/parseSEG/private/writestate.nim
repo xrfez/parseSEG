@@ -109,6 +109,7 @@ type
     segdOpts*: SegdOutputOptions
     segdHaveRec*: bool ## A record from keys is in progress (buffered).
     segdRecNo*: int64
+    segdLastRecNo*: int64 ## Last record from keys written, or 0 before the first.
     segdRecTime*: float64 ## First trace's clock or option in POSIX seconds.
     segdZeroUtcUs*: int64
     segdPending*: seq[SegdKeyTrace]
@@ -118,7 +119,8 @@ type
     segdReceiver*: SegdReceiverFix
     segdSetT0*: seq[SegdSetT0]
     segdChannels*: seq[SegdSetChannels]
-    segdNoZ*: int ## Traces whose elevation has no X/Y, so is not written.
+    segdNoZ*: int ## Written traces whose elevation has no X/Y.
+    segdPendingNoZ*: int ## Such traces in the buffered record.
     inRecord*: bool
     recPath*: string ## The record in progress: its file, index and traces.
     recMem*: int ## `recPath`'s `memoryId` (0 for a disk file).
@@ -155,6 +157,8 @@ type
     seg2Format*: Option[Seg2SampleFormat] ## none: each trace's own.
     # Traces written with keys (`writeTrace(w, src, trace, samples, keys)`)
     keysPlan*: KeysPlan ## Write-back's planner for the template file.
+    likeKeysBeforeRecord*: Option[KeysPlan]
+      ## SEG-D write-back before the buffered record.
     hdr*: seq[byte] ## A template trace's header bytes, reused.
     seg2NoSlot*: array[Seg2NoSlot, int] ## SEG-2 key values without a string to go in.
     seg2NoSlotFirst*: array[Seg2NoSlot, int] ## The first trace of each.

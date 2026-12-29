@@ -13,7 +13,7 @@ import ./[traceindex, fieldvalues, keytypes, writeoptions]
 from ./summary import CoordinateUnits
 from ./keys import traceShotTime
 from ../survey/join import GeometryFields
-from ../survey/writeback import planKeys
+from ../survey/writeback import KeysPlan, planKeys
 import ../private/[fieldaccess, segyencode, writestate]
 
 proc loadSegdTrace(
@@ -445,10 +445,26 @@ proc applySubset(
     of slRev3:
       setRev3RecordLength(rec, longest, recNo, path)
 
+proc resetSegdKeys(s: var WriterState) =
+  s.segdPending.setLen 0
+  s.segdHaveRec = false
+  s.segdRecNo = s.segdLastRecNo
+  s.segdRecTime = NaN
+  s.segdZeroUtcUs = 0
+  s.segdExternal.setLen 0
+  s.segdSource = SegdSourceFix()
+  s.segdReceiver = SegdReceiverFix()
+  s.segdSetT0.setLen 0
+  s.segdChannels.setLen 0
+  s.segdPendingNoZ = 0
+
 proc dropRecord*(s: var WriterState) =
-  ## **Internal.** Forgets the record in progress and a pending subset. Nothing of a record
-  ## is written before it ends, so nothing is on disk.
-  s.written -= s.likeTraces.len
+  ## **Internal.** Forgets the buffered record, its diagnostics and any pending subset.
+  s.written -= s.likeTraces.len + s.segdPending.len
+  s.resetSegdKeys()
+  if s.likeKeysBeforeRecord.isSome:
+    s.keysPlan = move s.likeKeysBeforeRecord.get()
+    s.likeKeysBeforeRecord = none(KeysPlan)
   s.likeTraces.setLen 0
   s.inRecord = false
   s.subset.setLen 0
@@ -479,6 +495,7 @@ proc finishRecord*(s: var WriterState) =
     for t in s.likeTraces:
       s.segd.writeTrace(t)
     s.segd.endRecord()
+    s.likeKeysBeforeRecord = none(KeysPlan)
     s.inRecord = false
     s.likeTraces.setLen 0
     s.likeKept.setLen 0
@@ -505,6 +522,7 @@ proc finishRecord*(s: var WriterState) =
   for t in s.likeTraces:
     s.segd.writeTrace(t)
   s.segd.endRecord()
+  s.likeKeysBeforeRecord = none(KeysPlan)
   s.inRecord = false
   s.likeTraces.setLen 0
   s.likeN = 0
@@ -1012,13 +1030,23 @@ proc writeSegd*[T: SampleType](
       s.subset.len > 0 or s.likeKept.len > 0
     ) and rec.startTimeMs(int(e.scanType), e.channelSetIndex) == 0 and
     traceShotTime(s.hdr.toOpenArray(extAt, s.hdr.high), rec.gh3.timeZero).isSome
-  if keys != nil:
-    s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
-  var t = loadSegdTrace(src, trace, rec, s.hdr)
   # A finished subset record ends when a trace that starts a record comes.
   if s.subset.len == 0 and s.likeKept.len > 0 and s.likePos == s.likeKept.len and
       (trace == 0 or int(src.index.entries[trace - 1].record) != r):
     s.finishRecord()
+  let continuing =
+    s.inRecord and s.recPath == src.path and s.recMem == src.memoryId and s.recIndex == r
+  var nextPlan = none(KeysPlan)
+  if keys != nil:
+    if continuing:
+      if s.likeKeysBeforeRecord.isNone:
+        s.likeKeysBeforeRecord = some(s.keysPlan)
+      s.keysPlan.planKeys(src, trace, keys[], s.hdr, fields)
+    else:
+      # A refused first trace must leave the previous record's planner intact.
+      nextPlan = some(s.keysPlan)
+      nextPlan.get().planKeys(src, trace, keys[], s.hdr, fields)
+  var t = loadSegdTrace(src, trace, rec, s.hdr)
   # A subset's traces take the record's patch first, then the overrides.
   if s.subset.len == 0 and s.likeKept.len == 0:
     if overrides.hasVendorOverride:
@@ -1027,8 +1055,7 @@ proc writeSegd*[T: SampleType](
   let begun = s.subset.len > 0
   if begun:
     s.beginSubset(src, trace)
-  let sameRec =
-    s.inRecord and s.recPath == src.path and s.recMem == src.memoryId and s.recIndex == r
+  let sameRec = begun or continuing
   var flip = false
   var shot = none(KeptShot)
   try:
@@ -1129,6 +1156,9 @@ proc writeSegd*[T: SampleType](
     if t.layout == slRev3 and findBlock(t.extensions, TimestampBlockType) >= 0:
       s.likeStamped.incl (int(e.scanType), e.channelSetIndex)
     s.likeTraces.add t
+    if nextPlan.isSome:
+      s.likeKeysBeforeRecord = some(move s.keysPlan)
+      s.keysPlan = move nextPlan.get()
     if flip:
       s.likeSame = false
     s.nextTrace = trace + 1
@@ -1769,13 +1799,9 @@ proc flushSegdKeys(s: var WriterState) =
   except CatchableError:
     s.discardOutput()
     raise
-  s.segdPending.setLen 0
-  s.segdHaveRec = false
-  s.segdRecTime = NaN
-  s.segdSource = SegdSourceFix()
-  s.segdReceiver = SegdReceiverFix()
-  s.segdSetT0.setLen 0
-  s.segdChannels.setLen 0
+  s.segdLastRecNo = fileNo
+  s.segdNoZ += s.segdPendingNoZ
+  s.resetSegdKeys()
 
 const MaxExternalHeader = 0xFF_FFFF * SegdBlockSize
   ## Bytes of a SEG-D external header the writer accepts: General Header #2's extended
@@ -1943,7 +1969,7 @@ proc writeSegdKeys*[T: SampleType](
     s.segdSetT0.add SegdSetT0(channelType: channelType, t0Us: t0)
   if (not k.rcvZ.isNaN and not k.hasReceiverXY) or
       (not k.srcZ.isNaN and not k.hasSourceXY):
-    inc s.segdNoZ
+    inc s.segdPendingNoZ
   s.noteChannel(channelType, num)
   s.segdPending.add SegdKeyTrace(
     keys: k,

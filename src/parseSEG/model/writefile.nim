@@ -227,7 +227,8 @@ proc `=copy`(dst: var SeismicWriter, src: SeismicWriter) {.error.}
 proc `=dup`(src: SeismicWriter): SeismicWriter {.error.}
 
 func len*(w: SeismicWriter): int {.inline.} =
-  ## Traces written so far.
+  ## Counts traces written or buffered. `abandonRecord` removes the dropped
+  ## SEG-D record's traces from the count.
   w.s.written
 
 func path*(w: SeismicWriter): lent string {.inline.} =
@@ -1291,10 +1292,12 @@ proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
   w.s.vctx = VendorContext()
 
 proc abandonRecord*(w: var SeismicWriter) =
-  ## Drops the SEG-D record in progress, or the subset listed by
-  ## `startSubset` whose traces were not written, with the traces buffered
-  ## for it. Nothing of a record is on disk before it ends, so the output
-  ## holds the records before it. Raises `ValueError` for a closed writer.
+  ## Drops the buffered SEG-D record or the pending `startSubset` list.
+  ## Drops its traces from `len` and its diagnostics from the closing log.
+  ## A writer from keys can reuse the dropped record number or take any
+  ## number at least as high as the last one written.
+  ## Does nothing for an open SEG-Y or SEG-2 writer. Raises `ValueError`
+  ## for a closed writer.
   if not w.s.open:
     refuse("the writer is closed")
   w.s.dropRecord()
@@ -1493,9 +1496,10 @@ proc writeTrace*[T: SampleType](
   ## SEG-D Rev 3 (a writer from `SegdOutputOptions`) groups traces into
   ## records by `keys.record` (the file number), in the order written, and
   ## writes a record when a trace with a higher number passes validation
-  ## or on `close`. Record numbers must not go backwards, including after
-  ## a record has been written. When a trace fails validation, the writer
-  ## retains its state. One channel set per channel type in a record,
+  ## or on `close`. The next number must be at least the number of the
+  ## buffered record, or the last written record after `abandonRecord`.
+  ## When a trace fails validation, the writer retains its state.
+  ## One channel set per channel type in a record,
   ## in the order that type first appears; every trace of a set has
   ## `numSamples` samples and the options' interval (a keys `intervalUs`
   ## that differs is refused, a NaN one is left to the options). `channel`

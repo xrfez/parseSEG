@@ -294,7 +294,7 @@ Options and rules:
   input trace's headers before writing geometry from keys. If the trace has a
   Timestamp and states its shot time in its own source info, `writeTrace`
   raises `ValueError` naming the trace before any of the record is written.
-  Use `abandonRecord` to drop a record with traces already buffered. The other kept
+  Use `abandonRecord` to drop a buffered record and its closing diagnostics. The other kept
   traces with Timestamps must belong to one shot: each `writeTrace` compares the input
   Timestamp minus the channel set's start with that of the record's first such trace,
   and raises `ValueError` naming both traces and the difference in microseconds.
@@ -489,10 +489,12 @@ by `keys.record`, one channel set per channel type, in the order written. `Trace
 channel-type field, so pass one (`sctSeismic` when omitted; `sctTimeBreak`, `sctUpHole`,
 `sctSourceRefPilot`, `sctSourceRefSweep` and the other Rev 3 codes the reader knows). A record
 is held until a trace with a higher record number passes validation or until `close`, then
-written whole. Record numbers must not go backwards, including after a record has been
-written. If `writeTrace` refuses a trace, the writer keeps the buffered record and accepts
-subsequent traces as if the refused trace had never arrived. The record's clock comes from
-its first trace's `keys.time` when set, otherwise `SegdOutputOptions.time`. A record with
+written whole. The next number must be at least the buffered record's number.
+`abandonRecord` drops that record's traces and closing diagnostics, on disk or in memory.
+The next record number can be as low as the last one written. If `writeTrace` refuses a
+trace, the writer keeps the buffered record and accepts subsequent traces as if the refused
+trace had never arrived. The record's clock comes from its first trace's `keys.time` when
+set, otherwise `SegdOutputOptions.time`. A record with
 neither is refused. The writer uses exact clocks from
 the keys when available and rounds caller clocks to UTC microseconds. Time zero is the first
 trace's sample 0 minus its delay, with a NaN `t0Ms` treated as 0. This also applies when that

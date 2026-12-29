@@ -44,6 +44,10 @@
 ##   put record zero one second off.
 ## - refused_keys_leave_no_state: the original early flush lost the record order,
 ##   and setting the source, receiver, clock and delay before validation leaked them.
+## - abandon_keys: the old drop kept the traces, so all four outputs differed
+##   from their controls and warned about the abandoned elevations.
+## - abandon_keys_order: skipping the record number reset said record 1 followed 5.
+##   Skipping the joined planner presence check raised `UnpackDefect` on a keys writer.
 
 import std/[assertions, math, options, os, sequtils, strutils]
 
@@ -150,6 +154,80 @@ proc subsetTimeGather*(
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdwriter")
+
+  block abandon_keys:
+    let row = [1'f32, 2]
+    var failures: seq[string] = @[]
+    for receiverGather in [false, true]:
+      for memory in [false, true]:
+        var o = opts(row.len)
+        o.receiverGather = receiverGather
+        let label = "receiver gather " & $receiverGather & ", memory " & $memory
+        let path = tmp / "abandon.sgd"
+        var control: seq[byte] = @[]
+        for abandon in [false, true]:
+          var w =
+            if memory:
+              openSeismicWriterBytes(o)
+            else:
+              openOut(path, o)
+          if abandon:
+            var lost = shot(1, 1, true)
+            lost.srcPoint = 16
+            lost.rcvPoint = 12
+            lost.time = ShotTime - 60
+            lost.t0Ms = 7
+            lost.srcX = NaN
+            lost.srcY = NaN
+            var header: array[SegdBlockSize, byte]
+            header[0] = 42
+            w.writeTrace(lost, row, externalHeader = header)
+            lost.channel = 2
+            w.writeTrace(lost, row)
+            w.abandonRecord()
+            if w.len != 0:
+              failures.add label & ": abandoned traces counted in len"
+          w.writeTrace(shot(2, 1, true), row)
+          var log: DiagLog
+          let data =
+            if memory:
+              w.finishBytes(log)
+            else:
+              log = w.close()
+              readBytes(path)
+          if abandon:
+            if data != control:
+              failures.add label & ": bytes differ after abandon"
+            if log.len != 0:
+              failures.add label & ": " & $log
+          else:
+            control = data
+    doAssert failures.len == 0, failures.join("\n")
+
+  block abandon_keys_order:
+    let row = [1'f32, 2]
+    var w = openSeismicWriterBytes(opts(row.len))
+    var first = shot(2, 1, true)
+    first.rcvX = NaN
+    first.rcvY = NaN
+    w.writeTrace(first, row)
+    w.writeTrace(shot(5, 1, true), row)
+    w.abandonRecord()
+    expect("record 1 follows record 2"):
+      w.writeTrace(shot(1, 1, true), row)
+    w.writeTrace(shot(3, 1, true), row)
+    w.abandonRecord()
+    w.abandonRecord()
+    w.writeTrace(shot(3, 1, true), row)
+    var control = openSeismicWriterBytes(opts(row.len))
+    control.writeTrace(first, row)
+    control.writeTrace(shot(3, 1, true), row)
+    doAssert w.len == 2
+    var log, controlLog: DiagLog
+    doAssert w.finishBytes(log) == control.finishBytes(controlLog)
+    doAssert log.len == 1 and $log == $controlLog, $log
+    expect("closed"):
+      w.abandonRecord()
 
   block orientation_clock:
     # Rounding to the next UTC second also changes the GPS offset here.
