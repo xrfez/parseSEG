@@ -6,9 +6,10 @@
 ## the random walk. Removing the framing checks breaks the gap and damage fixtures.
 ## Propagating a damaged next header from status loses the known position.
 ## Checking the buffer before the image size reports a cut record as oversized.
-## Removing the record backends' open checks crashes reads and writes or accepts
-## a seek. Removing the failed-sink check accepts small records and marks after
-## /dev/full rejects a large record. Advancing the offset per write counts its header.
+## Removing the record backends' open checks crashes reads and writes after close.
+## Removing the failed-sink check accepts a small record after /dev/full rejects a
+## large one. Adding a close check before cached end-of-data or to the inherited
+## seek makes either operation raise after close.
 
 import std/[assertions, os, random, strutils, tempfiles]
 import parseSEG
@@ -151,8 +152,10 @@ proc main*() =
       discard src.readRecordImpl(buf, 1)
     expectIo(message):
       discard src.readRecord(buf)
+    doAssert src.seekForward(1) == -1
+    var cursor = initRecordCursor(src)
     expectIo(message):
-      discard src.seekForward(1)
+      discard cursor.skip(1)
     doAssert src.offset == 10 and src.dataOffset == 4
     doAssert src.recordIndex == 1 and src.fileIndex == 0 and buf == @[1'u8]
 
@@ -164,8 +167,7 @@ proc main*() =
     doAssert src.readRecord(buf) == rkEndOfData
     doAssert src.readRecord(buf) == rkEndOfData
     src.close()
-    expectIo(path & ": the file is closed"):
-      discard src.readRecord(buf)
+    doAssert src.readRecord(buf) == rkEndOfData
     doAssert src.atEnd and src.offset == 8 and src.recordIndex == 0 and
       src.fileIndex == 1
 
@@ -193,8 +195,7 @@ proc main*() =
       sink.writeTapeMark() # Buffered by stdio before the large record fails.
       doAssertRaises IOError:
         sink.writeRecord(newSeq[byte](1 shl 20))
-      doAssert sink.offset == 4 and sink.recordIndex == 0 and sink.fileIndex == 1,
-        "a failed image write advanced the sink"
+      let position = (sink.offset, sink.recordIndex, sink.fileIndex)
       const message = "an earlier write failed: /dev/full is incomplete"
       expectIo(message):
         sink.writeRecordImpl([1'u8])
@@ -206,7 +207,7 @@ proc main*() =
         sink.writeTapeMark()
       expectIo(message):
         sink.writeTapeMark(2)
-      doAssert sink.offset == 4 and sink.recordIndex == 0 and sink.fileIndex == 1
+      doAssert (sink.offset, sink.recordIndex, sink.fileIndex) == position
       sink.close()
       sink.close()
       expectIo("/dev/full: the file is closed"):

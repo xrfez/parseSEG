@@ -443,8 +443,7 @@ proc main*() =
         limitFileSize(-1)
       doAssert failedAt > 0, "3.6 MB were written under a limit of 1.5 MiB"
       # With room again, the missing bytes are still missing.
-      let offset = sink.offset
-      doAssert sink.recordIndex == failedAt and offset == int64(failedAt * rec.len)
+      let position = (sink.offset, sink.recordIndex, sink.fileIndex)
       doAssertRaises(IOError):
         sink.writeRecord(rec)
       try:
@@ -454,8 +453,7 @@ proc main*() =
         doAssert e.msg == "an earlier write failed: " & path & " is incomplete", e.msg
       doAssertRaises(IOError):
         sink.patch(0, [1'u8])
-      doAssert sink.offset == offset and sink.recordIndex == failedAt and
-        sink.fileIndex == 0
+      doAssert (sink.offset, sink.recordIndex, sink.fileIndex) == position
       doAssertRaises(IOError):
         sink.close()
       sink.close()

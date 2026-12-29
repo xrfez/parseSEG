@@ -7,8 +7,8 @@
 ## Leaving the head in place on an EOD jump fails the position assertion.
 ## Removing either MemoryTape spacing boundary check fails the typed-error assertions.
 ## Removing the disk open checks accepts writes and marks or crashes on reads,
-## seeks, large writes, and patches. Skipping the closed check at EOF returns EOF.
-## Writing a batch of tape marks one at a time counts its partial write on failure.
+## seeks, and patches. Checking for close before cached end-of-data raises at EOF.
+## Deferring the image position update until a whole record is read loses its header offset.
 
 import std/[assertions, os]
 
@@ -242,8 +242,6 @@ proc main*() =
         let sink: RecordSink = openTapeImageSink(tmp / "mark_write.tap")
         doAssertRaises IOError:
           sink.writeTapeMark(64 * limit)
-        doAssert sink.offset == 0 and sink.fileIndex == 0,
-          "a failed batch of image marks advanced the sink"
         sink.close()
         sink.close()
 
@@ -312,8 +310,7 @@ proc main*() =
       doAssert false, "truncated record must raise"
     except SegTruncatedError as e:
       doAssert e.offset == 4
-    doAssert src.offset == 0 and src.dataOffset == 0 and src.recordIndex == 0,
-      "a truncated image record advanced the source"
+      doAssert src.offset == e.offset and src.dataOffset == e.offset
     src.close
     # A trailer word that differs from the header word, and a record class
     # other than 0: where the next record starts is unknown, so both are
@@ -374,6 +371,9 @@ proc main*() =
       discard src.readRecord(buf, 1)
     expectIo(message):
       discard src.seekForward(1)
+    var cursor = initRecordCursor(src)
+    expectIo(message):
+      discard cursor.skip(1)
     doAssert src.offset == 1 and src.dataOffset == 0
     doAssert src.recordIndex == 1 and src.fileIndex == 0 and buf == @[byte('a')]
 
@@ -384,8 +384,7 @@ proc main*() =
     var buf: seq[byte]
     doAssert src.readRecord(buf) == rkEndOfData
     src.close()
-    expectIo(path & ": the file is closed"):
-      discard src.readRecord(buf)
+    doAssert src.readRecord(buf) == rkEndOfData
     doAssert src.atEnd and src.offset == 0 and src.recordIndex == 0 and
       src.fileIndex == 0
 

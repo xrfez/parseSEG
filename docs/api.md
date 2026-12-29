@@ -2282,9 +2282,9 @@ Raises: CatchableError.
 proc readRecord(s: RecordSource; buf: var seq[byte]; maxLen = DefaultChunkSize): RecordKind
 ```
 
-Reads the next record into `buf`. Two consecutive tape marks are reported as one `rkTapeMark` followed by `rkEndOfData`. An open source reports cached end-of-data without touching the medium. Raises `IOError` after a disk file or tape image is closed. Device failures raise `IOError` or `OSError`, and corrupt media raise `SegFormatError`.
+Reads the next record into `buf`. Two consecutive tape marks are reported as one `rkTapeMark` followed by `rkEndOfData`. After end-of-data every call returns `rkEndOfData` without touching the medium, even after close. Raises `IOError` on a disk or tape image closed before end-of-data, `IOError` or `OSError` on device failures and `SegFormatError` on a corrupt medium.
 
-Raises: IOError, CatchableError.
+Raises: CatchableError.
 
 ### `atEnd`
 
@@ -2312,7 +2312,7 @@ Raises: CatchableError.
 proc writeTapeMark(s: RecordSink; count: Positive = 1)
 ```
 
-Writes `count` tape marks. Write 2 to mark end-of-data on tape. Disk and tape image sinks raise `IOError` after a write failure or close. Tape image offsets and counters advance only after all marks are written.
+Writes `count` tape marks. Write 2 to mark end-of-data on tape. Disk and tape image sinks raise `IOError` after a write failure or close.
 
 Raises: CatchableError.
 
@@ -2362,7 +2362,7 @@ proc stoppedAt(c: var RecordCursor): RecordKind
 
 What lies ahead: `rkData` if bytes are available, else the tape mark or end-of-data that blocks the stream.
 
-Raises: IOError, CatchableError.
+Raises: CatchableError.
 
 ### `skipTapeMark`
 
@@ -2372,7 +2372,7 @@ proc skipTapeMark(c: var RecordCursor)
 
 Consumes a pending tape mark so reading can continue into the next file.
 
-Raises: IOError, CatchableError.
+Raises: CatchableError.
 
 ### `offset`
 
@@ -2412,7 +2412,7 @@ proc read(c: var RecordCursor; dst: var openArray[byte]): int
 
 Reads up to `dst.len` bytes, stopping early only at a tape mark or end of data. Returns the number of bytes read.
 
-Raises: IOError, CatchableError.
+Raises: CatchableError.
 
 ### `readExactly`
 
@@ -2422,7 +2422,7 @@ proc readExactly(c: var RecordCursor; dst: var openArray[byte])
 
 Reads exactly `dst.len` bytes or raises `SegTruncatedError` (with the offset where data ran out).
 
-Raises: IOError, CatchableError, SegTruncatedError.
+Raises: CatchableError, SegTruncatedError.
 
 ### `skip`
 
@@ -2432,7 +2432,7 @@ proc skip(c: var RecordCursor; n: int64): int64
 
 Passes over up to `n` bytes, stopping early only at a tape mark or end of data, and returns how many were passed. Byte streams that can seek (disk files, memory maps) skip without reading; other media read and discard.
 
-Raises: CatchableError, IOError.
+Raises: CatchableError.
 
 ### `readRecordRest`
 
@@ -3218,16 +3218,6 @@ method readRecordImpl(s: TapeImageSource; buf: var seq[byte]; maxLen: int): Reco
 ```
 
 Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image that ends inside a record and `SegUnlocatableError` for a bad record class or trailer word. Raises `IOError` after close.
-
-Raises: CatchableError.
-
-### `seekForward`
-
-```nim fragment
-method seekForward(s: TapeImageSource; n: int64): int64
-```
-
-Returns -1 because records cannot be skipped by byte count. Raises `IOError` after close.
 
 Raises: CatchableError.
 

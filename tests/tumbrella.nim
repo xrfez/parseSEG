@@ -53,8 +53,8 @@ proc main*() =
     const privateMods = [
       "bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess", "filemap",
       "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
-      "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys", "segyrev",
-      "segywalk", "sharedfile", "tapewritestate", "tensorrows", "textlabel",
+      "recordstate", "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys",
+      "segyrev", "segywalk", "sharedfile", "tapewritestate", "tensorrows", "textlabel",
       "writestate",
     ]
     doAssert sorted(privateModules()) == @privateMods,

@@ -8,14 +8,9 @@
 when defined(posix):
   import std/posix
 import records
-import ../private/sharedfile
+import ../private/[recordstate, sharedfile]
 
 type
-  SinkState = enum
-    ssClosed
-    ssOpen
-    ssFailed
-
   DiskSource* {.acyclic.} = ref object of RecordSource
     ## Reads a disk file as a byte stream, in chunks; seeks to skip. Acyclic
     ## (it refers to nothing that could lead back to it): it may be released
@@ -39,17 +34,10 @@ const SinkBufferSize* = 1 shl 20
   ## of system time per GB of 8 kB traces, against 0.13 s in 1 MiB writes.
 
 proc requireOpen(s: DiskSource | DiskSink) {.inline.} =
-  let unavailable =
-    when s is DiskSink:
-      s.state != ssOpen
-    else:
-      s.f == nil
-  if unavailable:
-    when s is DiskSink:
-      if s.state == ssFailed:
-        raise
-          newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
-    raise newException(IOError, s.name & ": the file is closed")
+  when s is DiskSink:
+    requireOpen(s.state, s.name)
+  else:
+    requireOpen(s.f, s.name)
 
 proc openDiskSource*(path: string): DiskSource =
   ## Opens `path` for reading. Raises `IOError` if it cannot be opened.
@@ -125,7 +113,6 @@ method close*(s: DiskSource) {.raises: [CatchableError].} =
   if s.f != nil:
     close(s.f)
     s.f = nil
-    s.markClosed()
 
 proc openDiskSink*(path: string): DiskSink =
   ## Creates (or truncates) `path` for writing. Raises `IOError` on failure.

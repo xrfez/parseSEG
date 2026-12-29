@@ -45,7 +45,6 @@ type
     recordIndex: int ## Data records returned so far.
     fileIndex: int ## Tape marks passed so far.
     lastWasMark, ended: bool
-    closed: bool
 
   RecordSink* = ref object of RootObj ## Base type of all record writers.
     name*: string ## File path or device name, for diagnostics.
@@ -86,10 +85,6 @@ method close*(s: RecordSource) {.base, raises: [CatchableError].} =
   ## Releases the underlying file or device.
   discard
 
-proc markClosed*(s: RecordSource) {.inline.} =
-  ## Backend hook: records a closed file so reads also fail after cached end-of-data.
-  s.closed = true
-
 method seekForward*(
     s: RecordSource, n: int64
 ): int64 {.base, raises: [CatchableError].} =
@@ -109,13 +104,6 @@ method writeTapeMarkImpl*(s: RecordSink) {.base, raises: [CatchableError].} =
   ## Backend hook: writes one tape mark. Must update `s.offset`.
   raiseAssert "writeTapeMarkImpl not implemented for this sink"
 
-method writeTapeMarksImpl*(
-    s: RecordSink, count: Positive
-): bool {.base, raises: [CatchableError].} =
-  ## Backend hook: writes a batch and updates `s.offset` on success.
-  ## Returns false when the backend writes only individual marks.
-  false
-
 method close*(s: RecordSink) {.base, raises: [CatchableError].} =
   ## Flushes and releases the underlying file or device.
   discard
@@ -124,13 +112,11 @@ proc readRecord*(
     s: RecordSource, buf: var seq[byte], maxLen = DefaultChunkSize
 ): RecordKind =
   ## Reads the next record into `buf`. Two consecutive tape marks are reported
-  ## as one `rkTapeMark` followed by `rkEndOfData`. An open source reports
-  ## cached end-of-data without touching the medium. Raises `IOError`
-  ## after a disk file or tape image is closed. Device failures raise `IOError`
-  ## or `OSError`, and corrupt media raise `SegFormatError`.
+  ## as one `rkTapeMark` followed by `rkEndOfData`. After end-of-data every call
+  ## returns `rkEndOfData` without touching the medium, even after close.
+  ## Raises `IOError` on a disk or tape image closed before end-of-data,
+  ## `IOError` or `OSError` on device failures and `SegFormatError` on a corrupt medium.
   if s.ended:
-    if s.closed:
-      raise newException(IOError, s.name & ": the file is closed")
     buf.setLen 0
     return rkEndOfData
   result = s.readRecordImpl(buf, maxLen)
@@ -163,13 +149,9 @@ proc writeRecord*(s: RecordSink, data: openArray[byte]) =
 proc writeTapeMark*(s: RecordSink, count: Positive = 1) =
   ## Writes `count` tape marks. Write 2 to mark end-of-data on tape.
   ## Disk and tape image sinks raise `IOError` after a write failure or close.
-  ## Tape image offsets and counters advance only after all marks are written.
-  if count > 1 and s.writeTapeMarksImpl(count):
-    s.fileIndex += count
-  else:
-    for _ in 1 .. count:
-      s.writeTapeMarkImpl()
-      inc s.fileIndex
+  for _ in 1 .. count:
+    s.writeTapeMarkImpl()
+    inc s.fileIndex
 
 # ------------------------------------------------------------------ cursor --
 

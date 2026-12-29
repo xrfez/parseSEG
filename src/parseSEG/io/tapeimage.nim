@@ -17,7 +17,7 @@
 from std/strutils import toHex
 import ../common/[errors, diagnostics]
 import records, tapedevice
-import ../private/sharedfile
+import ../private/[recordstate, sharedfile]
 
 const
   TapMark = 0x0000_0000'u32
@@ -28,11 +28,6 @@ const
   TapClassMask = 0xF000_0000'u32
 
 type
-  SinkState = enum
-    ssClosed
-    ssOpen
-    ssFailed
-
   TapeImageSource* {.acyclic.} = ref object of RecordSource
     ## Acyclic: it may be released on another thread than the one that opened it.
     f: File
@@ -52,17 +47,10 @@ type
     blocks: int # blocks passed in the current section; -1 after a backward seek
 
 proc requireOpen(s: TapeImageSource | TapeImageSink) {.inline.} =
-  let unavailable =
-    when s is TapeImageSink:
-      s.state != ssOpen
-    else:
-      s.f == nil
-  if unavailable:
-    when s is TapeImageSink:
-      if s.state == ssFailed:
-        raise
-          newException(IOError, "an earlier write failed: " & s.name & " is incomplete")
-    raise newException(IOError, s.name & ": the file is closed")
+  when s is TapeImageSink:
+    requireOpen(s.state, s.name)
+  else:
+    requireOpen(s.f, s.name)
 
 func le32(b: openArray[byte]): uint32 =
   uint32(b[0]) or (uint32(b[1]) shl 8) or (uint32(b[2]) shl 16) or (uint32(b[3]) shl 24)
@@ -148,29 +136,20 @@ method readRecordImpl*(
   ## that ends inside a record and `SegUnlocatableError` for a bad record class or trailer
   ## word. Raises `IOError` after close.
   s.requireOpen()
-  var offset = s.offset
   var word: uint32
-  result = readHeader(s.f, offset, word)
+  result = readHeader(s.f, s.offset, word)
   if result == rkData:
     let n = int(word)
-    let dataOffset = offset
     buf.setLenUninit n # filled by the read
-    readPayload(s.f, offset, addr buf[0], n)
-    readTrailer(s.f, offset, word, s.padOdd)
-    s.dataOffset = dataOffset
-  s.offset = offset
-
-method seekForward*(s: TapeImageSource, n: int64): int64 {.raises: [CatchableError].} =
-  ## Returns -1 because records cannot be skipped by byte count. Raises `IOError` after close.
-  s.requireOpen()
-  -1
+    s.dataOffset = s.offset
+    readPayload(s.f, s.offset, addr buf[0], n)
+    readTrailer(s.f, s.offset, word, s.padOdd)
 
 method close*(s: TapeImageSource) {.raises: [CatchableError].} =
   ## Closes the file; harmless when already closed.
   if s.f != nil:
     close(s.f)
     s.f = nil
-    s.markClosed()
 
 proc openImageTape*(path: string, padOdd = true): ImageTape =
   ## Opens an image at the beginning of tape. Use `padOdd = false` for E11 images.
@@ -359,6 +338,7 @@ proc writeBytes(s: TapeImageSink, p: pointer, n: int) =
   except IOError:
     s.state = ssFailed
     raise
+  s.offset += n
 
 proc writeWord(s: TapeImageSink, w: uint32) =
   var b = [
@@ -381,29 +361,15 @@ method writeRecordImpl*(
     )
   s.writeWord uint32(data.len)
   s.writeBytes(addr data[0], data.len)
-  var size = data.len + 2 * sizeof(uint32)
   if s.padOdd and (data.len and 1) == 1:
     var pad = 0'u8
     s.writeBytes(addr pad, 1)
-    inc size
   s.writeWord uint32(data.len)
-  s.offset += size
 
 method writeTapeMarkImpl*(s: TapeImageSink) {.raises: [CatchableError].} =
   ## Writes a zero length word. Raises `IOError` on a write failure, after failure or after close.
   s.requireOpen()
   s.writeWord TapMark
-  s.offset += sizeof(uint32)
-
-method writeTapeMarksImpl(
-    s: TapeImageSink, count: Positive
-): bool {.raises: [CatchableError].} =
-  ## Writes a batch of marks. Raises `IOError` on a write failure, after failure or after close.
-  s.requireOpen()
-  for _ in 1 .. count:
-    s.writeWord TapMark
-  s.offset += int64(count) * sizeof(uint32)
-  true
 
 method close*(s: TapeImageSink) {.raises: [CatchableError].} =
   ## Flushes and closes the image. Raises `IOError` if the last bytes could
