@@ -131,6 +131,31 @@ jobs:
             rm record.sgy line.sgd
           done
 
+      # Nimble installs what lies under src/ and the nimble file, nothing else, so only an
+      # installed copy shows that the library misses a file there. The checkout is installed and
+      # then required by name: a `file://` requirement would compile from the checkout itself. The
+      # dependencies come from GitHub and are tried again, as the Nim download is.
+      - name: Install with Nimble and use it
+        run: |
+          export NIMBLE_DIR="$RUNNER_TEMP/nimble"
+          mkdir -p "$NIMBLE_DIR" "$RUNNER_TEMP/user/src"
+          for try in 1 2 3; do
+            nimble install -y && break
+            [ "$try" = 3 ] && exit 1
+            sleep 5
+          done
+          want=$(sed -n 's/^version *= *"\(.*\)"/\1/p' parseSEG.nimble)
+          cd "$RUNNER_TEMP/user"
+          printf '%s\n' 'version = "0.1.0"' 'author = "ci"' 'description = "uses parseSEG"' \
+            'license = "MIT"' 'srcDir = "src"' 'bin = @["user"]' \
+            "requires \"parseSEG == $want\"" > user.nimble
+          printf '%s\n' 'import parseSEG' \
+            'echo PackageVersion, " ", utcMinusGps(1_700_000_000_000_000)' > src/user.nim
+          nimble build -y
+          got=$(./user)
+          echo "$got"
+          test "$got" = "$want -18"
+
       - name: Upload the Linux build
         uses: actions/upload-artifact@v4
         with:

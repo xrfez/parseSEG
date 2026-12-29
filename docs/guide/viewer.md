@@ -1337,7 +1337,7 @@ standard bytes 189-192 only, which this file leaves at 0.
 
 ## leap seconds: the file, replacing it, adding one
 
-The GPS−UTC offset is not compiled in. `data/leapseconds.nif` is the shipped
+The GPS−UTC offset is not compiled in. `src/parseSEG/common/leapseconds.nif` is the shipped
 table (IERS Bulletin C, complete through 2026-06-30), embedded so the library
 works with no file present. `defaultLeapTable` is that table.
 `currentLeapTable` is the one every converter uses, the shipped one until

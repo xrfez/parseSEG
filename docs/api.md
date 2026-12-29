@@ -79,7 +79,7 @@ For tasks and examples start at [index.md](index.md).
 - [parseSEG/vendor/columns](#parsesegvendorcolumns): Vendor fields by name: the fields the loaded vendor maps can decode for a file (`vendorFieldNames`) and one field's value for every trace (`vendorColumn`, `vendorColumnInt`), for a display line, a sort key or a file-name token.
 - [parseSEG/vendor/maps](#parsesegvendormaps): Vendor maps: declarative NIF descriptions of vendor-specific header areas, loaded at runtime (design: `docs/design/vendor_maps.md`).
 - [parseSEG/vendor/scaffold](#parsesegvendorscaffold): Vendor map scaffolding: finds the vendor areas of a file that no loaded map or decoder handles, and writes a skeleton map for them, the starting point for describing a new vendor's layout.
-- [parseSEG/version](#parsesegversion): The package version, defined once: in `parseSEG.nimble`.
+- [parseSEG/version](#parsesegversion): The package version, defined once: in `parseSEG.nimble`, which every build reads at compile time.
 
 ## parseSEG/common/coordref
 
@@ -1102,7 +1102,7 @@ GPS−UTC leap seconds as a NIF document a caller can replace.
 
 The form is `(leapSeconds (version 1) (checkedTo 2026 6 30) (leap (date 2017 1 1) (gpsMinusUtc 18)) ...)`. A `;` comment may name the source of the dates. A leading `(.nif27)` directive is ignored. `checkedTo` is the last UTC date the table is known complete. Each `leap` is the UTC date a new offset starts (00:00:00 that day) and the total GPS−UTC in whole seconds from then. Dates are in order, each step is +1 or −1 (a negative leap second is allowed), and every date is a real proleptic Gregorian date, and each offset is inside −1000..1000. The first entry is at or before 1980-01-06, with offset 0 or `LeapStartOffset` (−9: GPS−UTC from 1972-01-01 until the leap of 1972-06-30, which is (TAI−UTC) − 19).
 
-The shipped table is `data/leapseconds.nif` (IERS Bulletin C, complete through 2026-06-30), embedded with `staticRead`, so the library works with no file present. `useLeapTable` replaces the table every converter and every reader uses from then on. Keys already read keep the instants they were given: a caller that changes the table re-reads keys.
+The shipped table is `leapseconds.nif` beside this module (IERS Bulletin C, complete through 2026-06-30), embedded with `staticRead`, so the library works with no file present. `useLeapTable` replaces the table every converter and every reader uses from then on. Keys already read keep the instants they were given: a caller that changes the table re-reads keys.
 
 `leapKnownAt` is false after `checkedTo`. Converters still return the last offset then, so a caller can warn without a different answer.
 
@@ -1182,7 +1182,7 @@ Raises: ValueError.
 proc defaultLeapTable(): LeapTable
 ```
 
-The shipped table, parsed from the embedded `data/leapseconds.nif`.
+The shipped table, parsed from the embedded `leapseconds.nif`.
 
 Raises nothing.
 
@@ -15285,9 +15285,9 @@ Raises nothing.
 
 ## parseSEG/version
 
-The package version, defined once: in `parseSEG.nimble`.
+The package version, defined once: in `parseSEG.nimble`, which every build reads at compile time.
 
-Nimble builds pass it as `-d:NimblePkgVersion`. Other builds read it from the nimble file at compile time.
+`-d:NimblePkgVersion` is not read: Nimble sets it to the version of the package it builds, which is the user's program.
 
 ### `PackageVersion`
 

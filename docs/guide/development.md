@@ -45,5 +45,5 @@ cannot be reached from [index.md](../index.md). `tests/tdocs.nim` runs the examp
 - `src/parseSEG/` holds the modules by area: `common`, `io`, `segy`, `segd`, `seg2`,
   `model`, `convert`, `survey` and `vendor`, plus `private` for internals.
 - `vendormaps/` holds the built-in vendor header maps.
-- `data/leapseconds.nif` is the built-in GPS−UTC table. `useLeapTable` installs a
+- `src/parseSEG/common/leapseconds.nif` is the built-in GPS−UTC table. `useLeapTable` installs a
   replacement and keeps the previous one for the life of the process. Readers take no locks.

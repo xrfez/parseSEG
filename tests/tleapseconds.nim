@@ -104,7 +104,8 @@ proc main*() =
 
   block default_equals_the_old_table:
     let root = currentSourcePath().parentDir.parentDir
-    let fromFile = parseLeapTable(readFile(root / "data" / "leapseconds.nif"))
+    let fromFile =
+      parseLeapTable(readFile(root / "src" / "parseSEG" / "common" / "leapseconds.nif"))
     doAssert fromFile.problems.len == 0, $fromFile.problems
     let t = defaultLeapTable()
     doAssert t == fromFile.table

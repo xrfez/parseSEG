@@ -12,7 +12,7 @@
 ## `LeapStartOffset` (−9: GPS−UTC from 1972-01-01 until the leap of 1972-06-30,
 ## which is (TAI−UTC) − 19).
 ##
-## The shipped table is `data/leapseconds.nif` (IERS Bulletin C, complete
+## The shipped table is `leapseconds.nif` beside this module (IERS Bulletin C, complete
 ## through 2026-06-30), embedded with `staticRead`, so the library works with
 ## no file present. `useLeapTable` replaces the table every converter and
 ## every reader uses from then on. Keys already read keep the instants they
@@ -326,7 +326,7 @@ proc retainReplaced(previous: ptr Published) =
   retiredTail = node
 
 proc defaultLeapTable*(): LeapTable {.gcsafe, raises: [].} =
-  ## The shipped table, parsed from the embedded `data/leapseconds.nif`.
+  ## The shipped table, parsed from the embedded `leapseconds.nif`.
   copyPublished(defaultSlot)
 
 proc currentLeapTable*(): LeapTable {.gcsafe, raises: [].} =
@@ -377,7 +377,7 @@ proc leapOffsetAt*(unixSec: int64): int {.gcsafe, raises: [].} =
     else:
       break
 
-const embeddedLeapNif = staticRead("../../../data/leapseconds.nif")
+const embeddedLeapNif = staticRead("leapseconds.nif")
 
 proc installDefault() =
   let parsed = parseLeapTable(embeddedLeapNif)
