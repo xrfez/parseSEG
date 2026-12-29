@@ -18,6 +18,8 @@ nim docs               # HTML API docs into htmldocs/
 Use nph 0.7.0 for formatting and the format check. CI and the x86-64 development container install
 that version. The test suite requires it on x86-64 Linux and checks it when installed elsewhere.
 
+Run `git config blame.ignoreRevsFile .git-blame-ignore-revs` to skip the formatting commit.
+
 ## Tests
 
 A file `tests/t*.nim` keeps its checks in `proc main*()` and ends with
