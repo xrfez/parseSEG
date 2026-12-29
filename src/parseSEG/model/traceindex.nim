@@ -1332,7 +1332,7 @@ proc ensureKeys*(f: var SeismicFile, progress: Progress = nil) =
 
 func keepJoined(k: var TraceKeys, old: TraceKeys, groups: set[JoinGroup]) =
   # The values a join wrote win over the headers (Phase 16, D2), group by
-  # group: what the join did not change follows the headers (`k`, as just
+  # group: what the join did not write follows the headers (`k`, as just
   # read from them), so an edit of it shows and `writeGeometry` does not
   # write the old value back.
   func same(x, y: float64): bool {.inline.} =
@@ -2428,7 +2428,7 @@ proc applyGeometry*(ix: var TraceIndex, g: GeometryTable, overwrite = false): in
     let before = k
     if k.applyGeometry(g, overwrite):
       inc result
-      ix.markJoined(i, changedGroups(before, k))
+      ix.markJoined(i, writtenGroups(before, k, overwrite))
   if result > 0:
     ix.joined = true # only now: an index no join changed is still the file's own
     inc ix.keysRevision

@@ -4447,9 +4447,9 @@ TraceIndex = object
   joined*: bool ## `keys` were changed by `applyGeometry` or `applySurvey`, so they are
                 ## no longer the file's own (`saveIndex` refuses such an index).
   joinedTraces*: seq[set[JoinGroup]] ## Per trace, the groups of keys a join (`applyGeometry`, `applySurvey`)
-                                     ## changed; empty until a join changes one. A `HeaderEditor` keeps these
-                                     ## values when it refreshes a trace's keys from its edited headers; the
-                                     ## trace's other keys follow the headers.
+                                     ## wrote (`writtenGroups`); empty until a join changes a trace. A
+                                     ## `HeaderEditor` keeps these values when it refreshes a trace's keys
+                                     ## from its edited headers; the trace's other keys follow the headers.
   keysRevision*: int ## 0 as opened; goes up whenever `keys` change (`ensureKeys`,
                      ## `applyGeometry`, `applySurvey`, `HeaderEditor` writes). Data derived
                      ## from the keys can be tagged with it and rebuilt when it changes.
@@ -4471,7 +4471,17 @@ NoChannelSet = 0xFFFF'u16
 func changedGroups(before, after: TraceKeys): set[JoinGroup]
 ```
 
-The groups in which `after` differs from `before` (two unknown values, NaN, are the same): what a join changed in a trace's keys, for `markJoined`.
+The groups in which `after` differs from `before` (two unknown values, NaN, are the same): what a join changed in a trace's keys. For `markJoined`, a join that replaces known values takes `writtenGroups`.
+
+Raises nothing.
+
+### `writtenGroups`
+
+```nim fragment
+func writtenGroups(before, after: TraceKeys; overwrite: bool): set[JoinGroup]
+```
+
+The groups a join wrote in a trace's keys, for `markJoined`: those it changed (`changedGroups`), and with `overwrite` also the offset and the midpoint, equal or not, when it changed a source or receiver X/Y and both ends are known in `after`. Such a join derives both from the new ends (`deriveGeometry`). Empty when nothing changed.
 
 Raises nothing.
 
@@ -4481,7 +4491,7 @@ Raises nothing.
 proc markJoined(ix: var TraceIndex; trace: int; groups: set[JoinGroup])
 ```
 
-Records that a join changed the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `changedGroups` gives them from the keys before and after. Mark only what the join changed: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. It derives each marked offset (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates of an unjoined end change and both ends are known. The joining code bumps `keysRevision` once per join that changed keys.
+Records that a join wrote the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `writtenGroups` gives them from the keys before and after. Mark only what the join changed, and the offset and midpoint it derived from ends it replaced even if they came out equal: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. It derives each marked offset (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates of an unjoined end change and both ends are known. The joining code bumps `keysRevision` once per join that changed keys.
 
 Raises nothing.
 
@@ -4491,7 +4501,7 @@ Raises nothing.
 func joinedGroups(ix: TraceIndex; trace: int): set[JoinGroup]
 ```
 
-The groups of trace `trace`'s keys a join changed (none before a join).
+The groups of trace `trace`'s keys a join wrote (none before a join).
 
 Raises nothing.
 

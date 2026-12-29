@@ -6,6 +6,9 @@
 ## failed to update the keys or bump their revisions after a partial join.
 ## The independent group checks also exercise unconditional marking or
 ## copying, and unconditional derivation loses a custom join's values.
+## With only the values that differ marked, a join with `overwrite` that moved
+## both ends and left the offset (or the midpoint) equal lost it at the next
+## edit of a scalar: 5000 for 500, and 11500 for 1150.
 
 import std/[assertions, math, os]
 
@@ -78,6 +81,20 @@ proc sourceSurvey(): SurveyGeometry =
   (r.rcvLine, r.fromReceiver, r.toReceiver, r.rcvIndex) = (20.0, 201.0, 204.0, 1)
   sps.relations.add r
   result.addSps(sps)
+
+proc bothEndsFile(path: string) =
+  ## One SEG-Y trace whose header holds both ends (1000/2000 and 1300/2400:
+  ## offset 500, midpoint 1150/2200), but no offset and no CDP X/Y.
+  if fileExists(path & ".edits.nif"):
+    removeFile(path & ".edits.nif")
+  var w = openSeismicWriter(
+    path, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+  )
+  var k = initTraceKeys()
+  (k.record, k.channel, k.intervalUs, k.status) = (1.0, 1.0, 2000.0, tsLive)
+  (k.srcX, k.srcY, k.rcvX, k.rcvY) = (1000.0, 2000.0, 1300.0, 2400.0)
+  w.writeTrace(k, [1'f32, 2, 3, 4])
+  discard w.close()
 
 proc main*() =
   tmp = scratchDir("parseseg_teditkeys")
@@ -298,13 +315,88 @@ proc main*() =
       # Fill the matching stations so the independent table join can use them.
       doAssert f.applySurvey(initSurveyGeometry(), g) == 4
       doAssert f.applyGeometry(g.table, overwrite) == 4
-      let joined = f.traceKeys(2)
+      let joined = [f.traceKeys(2), f.traceKeys(3)]
       var ed = openEditor(move f)
       doAssert ed.setTraceField(2, "trace.offset", 444)
-      let want = if overwrite: joined.offset else: 444.0
+      let want =
+        if overwrite:
+          joined[0].offset
+        else:
+          444.0
       doAssert ed.file.traceKeys(2).offset == want, "table overwrite = " & $overwrite
-      doAssert ed.file.traceKeys(2).cmpX == joined.cmpX
+      doAssert ed.file.traceKeys(2).cmpX == joined[0].cmpX
+      doAssert ed.setTraceField(3, "trace.cdpX", 777_000)
+      let wantX =
+        if overwrite:
+          joined[1].cmpX
+        else:
+          777.0
+      doAssert ed.file.traceKeys(3).cmpX == wantX, "table overwrite = " & $overwrite
+      doAssert ed.file.traceKeys(3).offset == joined[1].offset
       ed.close()
+
+  block an_overwriting_join_owns_an_offset_or_midpoint_that_stays_equal:
+    # The header's own ends would give other values than the joined ones.
+    type Ends = tuple[srcX, srcY, rcvX, rcvY: float64]
+    let cases: array[2, Ends] = [
+      (51000.0, 52000.0, 51300.0, 52400.0), # both moved by 50000: the offset stays
+      (1100.0, 2100.0, 1200.0, 2300.0), # moved towards each other: the midpoint stays
+    ]
+    for i, ends in cases:
+      for survey in [false, true]:
+        let label = "case " & $i & ", survey = " & $survey & ": "
+        let p = tmp / ("equal_" & $i & "_" & $survey & ".sgy")
+        bothEndsFile(p)
+        var g = sourceSurvey()
+        g.addSource(10, 100, 1, ends.srcX, ends.srcY)
+        g.addReceiver(20, 201, 1, ends.rcvX, ends.rcvY)
+        var f = openSeismic(p, keys = true)
+        # The stations alone, which the table join looks up.
+        doAssert f.applySurvey(initSurveyGeometry(), g) == 1
+        doAssert f.index.joinedGroups(0) == {jgSourceStation, jgReceiverStation}
+        let header = f.traceKeys(0)
+        doAssert header.offset == 500 and header.cmpX == 1150 and header.cmpY == 2200
+        let changed =
+          if survey:
+            f.applySurvey(g, overwrite = true)
+          else:
+            f.applyGeometry(g.table, overwrite = true)
+        doAssert changed == 1 and f.keysRevision == 2
+        let joined = f.traceKeys(0)
+        if i == 0:
+          doAssert joined.offset == 500 and joined.cmpX == 51150, $joined
+        else:
+          doAssert joined.cmpX == 1150 and joined.cmpY == 2200, $joined
+          doAssert joined.offset == hypot(100.0, 200.0), $joined
+        var ed = openEditor(move f)
+        doAssert ed.setTraceField(0, "trace.coordinateScalar", -100)
+        var k = ed.file.traceKeys(0)
+        doAssert k.offset == joined.offset, label & "offset " & $k.offset
+        doAssert k.cmpX == joined.cmpX and k.cmpY == joined.cmpY,
+          label & "midpoint " & $k.cmpX & "/" & $k.cmpY
+        doAssert not ed.rollbackJournal().hasErrors
+        doAssert sameKeys(ed.file.traceKeys(0), joined), label & "undo"
+        let raw = ed.currentTraceField(0, "trace.groupX").intVal
+        doAssert ed.setTraceField(0, "trace.groupX", raw + 700_000)
+          # the scalar is -1000: 700 more
+        k = ed.file.traceKeys(0)
+        doAssert sameKeys(k, joined), label & "receiver edit " & $k
+        doAssert not ed.rollbackJournal().hasErrors
+        doAssert not ed.applyJournal().hasErrors
+        doAssert sameKeys(ed.file.traceKeys(0), joined), label & "redo"
+        discard ed.writeGeometry()
+        doAssert sameKeys(ed.file.traceKeys(0), joined), label & "written"
+        f = release(move ed)
+        let dst = tmp / "equal_written.sgy"
+        var w = openSeismicWriter(dst, like = f)
+        w.writeTrace(f, 0, [1'f32, 2, 3, 4], f.traceKeys(0))
+        doAssert not w.close().hasErrors
+        f.close()
+        for path in [p, dst]:
+          k = freshKeys(path)[0]
+          doAssert k.srcX == ends.srcX and k.rcvX == ends.rcvX, label & $k
+          doAssert abs(k.offset - joined.offset) <= 0.5 and k.cmpX == joined.cmpX,
+            label & $k
 
   block survey_and_table_joins_in_segd_and_seg2:
     let seg2 = tmp / "joins.sg2"
@@ -324,6 +416,11 @@ proc main*() =
     g.addSource(10, 100, 1, 500, 600)
     g.addSource(20, 99.5, 1, 500, 600)
     g.addReceiver(10, 104, 1, 1000, 600)
+    var moved = initSurveyGeometry()
+    moved.addSource(10, 100, 1, 50500, 50600)
+    moved.addSource(20, 99.5, 1, 50500, 50600)
+    for point in [104.0, 105.0]: # the SEG-D edit below makes it 105
+      moved.addReceiver(10, point, 1, 51000, 50600)
     for segd in [true, false]:
       for survey in [false, true]:
         for overwrite in [false, true]:
@@ -356,6 +453,18 @@ proc main*() =
             doAssert not outFile.close().hasErrors
             let written = freshKeys(dst)[0]
             doAssert written.offset == k.offset and written.cmpX == k.cmpX
+          if overwrite:
+            # Both ends move alike and the offset stays 500: joined all the
+            # same. The first join's marks go, or they would hide it.
+            f.mindex.joinedTraces = @[]
+            let again =
+              if survey:
+                f.applySurvey(moved, overwrite)
+              else:
+                f.applyGeometry(moved.table, overwrite)
+            doAssert again == 1 and f.traceKeys(0).offset == 500, $f.traceKeys(0)
+            doAssert f.index.joinedGroups(0) ==
+              {jgSourceXy, jgReceiverXy, jgOffset, jgMidpoint}, $f.index.joinedGroups(0)
           f.close()
 
   block a_custom_join_keeps_its_values_until_an_end_moves:
@@ -392,6 +501,26 @@ proc main*() =
     b.offset = 6
     b.srcPoint = 7
     doAssert changedGroups(a, b) == {jgSourceZ, jgReceiverXy, jgOffset, jgSourceStation}
+
+  block written_groups_add_what_an_overwriting_join_derived:
+    var a = initTraceKeys()
+    (a.srcX, a.srcY, a.offset) = (1.0, 2.0, 5.0)
+    var b = a
+    b.srcX = 11
+    doAssert writtenGroups(a, b, overwrite = true) == {jgSourceXy} # no receiver
+    b = initTraceKeys()
+    (b.rcvX, b.rcvY) = (4.0, 6.0)
+    doAssert writtenGroups(initTraceKeys(), b, overwrite = true) == {jgReceiverXy}
+      # no source
+    (a.rcvX, a.rcvY) = (4.0, 6.0)
+    doAssert writtenGroups(a, a, overwrite = true) == {}
+    b = a
+    b.srcZ = 3
+    doAssert writtenGroups(a, b, overwrite = true) == {jgSourceZ} # the ends stay
+    b.rcvY = 7
+    doAssert writtenGroups(a, b, overwrite = true) ==
+      {jgSourceZ, jgReceiverXy, jgOffset, jgMidpoint}
+    doAssert writtenGroups(a, b, overwrite = false) == {jgSourceZ, jgReceiverXy}
 
   block rollback_restores_record_headers:
     let p = copyOf("record.sgd", "record.sgd")

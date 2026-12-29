@@ -1627,14 +1627,14 @@ proc join(
     match: var JoinMatch,
 ): set[JoinGroup] =
   # `applySurvey` on one trace: how it matched, and the groups of values
-  # that are not what they were (none for a trace that already holds the
-  # survey's values, also with `overwrite`).
+  # the join wrote (none for a trace that already holds the survey's values,
+  # also with `overwrite`).
   let before = k
   match = k.joinStations(relations)
   if match != jmAuxiliary:
     discard k.applyGeometry(stations.table, overwrite)
     stations.applyReceiverChoice(k, overwrite, before)
-  changedGroups(before, k)
+  writtenGroups(before, k, overwrite)
 
 proc applySurvey*(k: var TraceKeys, g: SurveyGeometry, overwrite = false): bool =
   ## Fills `k` from the survey: the stations its header lacks
