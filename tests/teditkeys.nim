@@ -2,10 +2,15 @@
 ## file and record edits refresh them and bump `keysRevision`; values a join
 ## wrote win over the headers; `rollbackJournal(ed)` and `applyJournal(ed)`
 ## on the open editor restore and redo the keys and the cached headers.
+## With the shared join flag, edits to the header's offset and midpoint both
+## failed to update the keys or bump their revisions after a partial join.
+## The independent group checks also exercise unconditional marking or
+## copying, and unconditional derivation loses a custom join's values.
 
 import std/[assertions, math, os]
 
 import parseSEG
+from parseSEG/model/traceindex import mindex
 
 import ./utils/testutils
 
@@ -42,7 +47,7 @@ proc matchesFresh(ed: HeaderEditor, path: string): bool =
 
 proc receiverFile(path: string) =
   ## Four SEG-Y traces of record 1 whose headers hold the receiver X/Y and
-  ## elevation only; trace 3 also a (binned) CDP X/Y.
+  ## elevation; trace 2 also holds an offset and trace 3 a (binned) CDP X/Y.
   if fileExists(path & ".edits.nif"):
     removeFile(path & ".edits.nif")
   var w = openSeismicWriter(
@@ -53,7 +58,9 @@ proc receiverFile(path: string) =
     (k.record, k.channel, k.intervalUs, k.status) =
       (1.0, float64(i + 1), 2000.0, tsLive)
     (k.rcvX, k.rcvY, k.rcvZ) = (1000.0 + 10.0 * float64(i), 2000.0, 30.0)
-    if i == 3:
+    if i == 2:
+      k.offset = 333
+    elif i == 3:
       (k.cmpX, k.cmpY) = (750.0, 1250.0)
     w.writeTrace(k, [1'f32, 2, 3, 4])
   discard w.close()
@@ -176,19 +183,40 @@ proc main*() =
     var f = openSeismic(p, keys = true)
     doAssert f.applySurvey(sourceSurvey()) == 4
     doAssert f.index.joinedGroups(2) ==
-      {jgSourceXy, jgDerived, jgSourceStation, jgReceiverStation},
-      $f.index.joinedGroups(2)
-    doAssert f.traceKeys(2).offset == hypot(1020.0 - 500, 2000.0 - 600)
+      {jgSourceXy, jgMidpoint, jgSourceStation, jgReceiverStation},
+      "trace 2 should keep its header offset: " & $f.index.joinedGroups(2)
+    doAssert f.index.joinedGroups(3) ==
+      {jgSourceXy, jgOffset, jgSourceStation, jgReceiverStation},
+      "trace 3 should keep its header midpoint: " & $f.index.joinedGroups(3)
+    doAssert f.traceKeys(2).offset == 333
     doAssert f.traceKeys(3).cmpX == 750 # the header's midpoint is kept (no overwrite)
+    let original = [f.traceKeys(2), f.traceKeys(3)]
     var ed = openEditor(move f)
+    let beforeOffset = ed.file.keysRevision
+    doAssert ed.setTraceField(2, "trace.offset", 444)
+    let offsetEdit = (ed.file.traceKeys(2).offset, ed.file.keysRevision - beforeOffset)
+    let beforeCdp = ed.file.keysRevision
+    doAssert ed.setTraceField(3, "trace.cdpX", 777_000)
+    let cdpEdit = (ed.file.traceKeys(3).cmpX, ed.file.keysRevision - beforeCdp)
+    doAssert offsetEdit == (444.0, 1) and cdpEdit == (777.0, 1),
+      "offset and CDP X edits should update their keys and revisions: " & $offsetEdit &
+        " and " & $cdpEdit
+    doAssert ed.setTraceField(3, "trace.cdpY", 1_255_000)
+    doAssert ed.file.traceKeys(3).cmpY == 1255
+    # Header edits of the values the join did change leave the joined keys in place.
+    doAssert ed.setTraceField(2, "trace.cdpX", 888_000)
+    doAssert ed.setTraceField(3, "trace.offset", 555)
+    doAssert ed.file.traceKeys(2).cmpX == original[0].cmpX
+    doAssert ed.file.traceKeys(3).offset == original[1].offset
     let raw = ed.currentTraceField(2, "trace.groupX").intVal
     doAssert ed.setTraceField(2, "trace.groupX", raw + 7000)
       # the scalar is -1000: 7 more
     var k = ed.file.traceKeys(2)
     doAssert k.rcvX == 1027 and k.srcX == 500 and k.srcPoint == 100 and k.rcvPoint == 203,
       $k
-    doAssert k.offset == hypot(1027.0 - 500, 2000.0 - 600), $k.offset
-    doAssert k.cmpX == (500.0 + 1027) / 2 and k.cmpY == (600.0 + 2000) / 2
+    doAssert k.offset == 444 and k.cmpX == (500.0 + 1027) / 2 and
+      k.cmpY == (600.0 + 2000) / 2,
+      "receiver move should rederive only the midpoint: " & $k
     # The elevation was never joined: it follows its header too.
     doAssert ed.setTraceField(
       2,
@@ -202,22 +230,45 @@ proc main*() =
       3, "trace.groupX", ed.currentTraceField(3, "trace.groupX").intVal + 7000
     )
     k = ed.file.traceKeys(3)
-    doAssert k.cmpX == 750 and k.cmpY == 1250 and
+    doAssert k.cmpX == 777 and k.cmpY == 1255 and
       k.offset == hypot(1037.0 - 500, 2000.0 - 600), $k
+    let edited = [ed.file.traceKeys(2), ed.file.traceKeys(3)]
+    doAssert not ed.rollbackJournal().hasErrors
+    doAssert sameKeys(ed.file.traceKeys(2), original[0])
+    doAssert sameKeys(ed.file.traceKeys(3), original[1])
+    doAssert not ed.applyJournal().hasErrors
+    doAssert sameKeys(ed.file.traceKeys(2), edited[0])
+    doAssert sameKeys(ed.file.traceKeys(3), edited[1])
     # An edit elsewhere in the header changes none of the joined values.
     let before = ed.file.traceKeys(1)
     doAssert ed.setTraceField(1, "trace.delayRecordingTime", 8)
     var want = before
     want.t0Ms = 8
     doAssert sameKeys(ed.file.traceKeys(1), want)
+    let joinedPath = tmp / "partial_joined.sgy"
+    var w = openSeismicWriter(joinedPath, like = ed.file)
+    for i in [2, 3]:
+      w.writeTrace(ed.file, i, [1'f32, 2, 3, 4], ed.file.traceKeys(i))
+    doAssert not w.close().hasErrors
+    let joined = freshKeys(joinedPath)
+    doAssert joined[0].offset == 444 and joined[0].cmpX == edited[0].cmpX
+    doAssert joined[1].cmpX == 777 and joined[1].cmpY == 1255
+    let preview = ed.file.geometryChanges()
     let ch = ed.writeGeometry()
-    doAssert ch.sourceXy == 4 and ch.receiverXy == 0, $ch
+    doAssert ch == preview and ch.sourceXy == 4 and ch.receiverXy == 0, $ch
     doAssert ed.currentTraceField(2, "trace.groupX").intVal == raw + 7000
       # the edit stands
-    ed.close()
+    doAssert ed.currentTraceField(2, "trace.offset").intVal == 444
+    doAssert ed.currentTraceField(3, "trace.cdpX").intVal == 777_000
+    doAssert ed.currentTraceField(3, "trace.cdpY").intVal == 1_255_000
+    f = release(move ed)
+    doAssert f.traceKeys(2).offset == 444 and f.traceKeys(3).cmpX == 777
+    f.close()
     let fresh = freshKeys(p)
     doAssert fresh[2].rcvX == 1027 and fresh[2].srcX == 500 and fresh[2].rcvZ == 60
-    doAssert abs(fresh[2].offset - hypot(1027.0 - 500, 2000.0 - 600)) <= 0.5
+    doAssert fresh[2].offset == 444 and fresh[2].cmpX == edited[0].cmpX
+    doAssert fresh[3].cmpX == 777 and fresh[3].cmpY == 1255
+    doAssert abs(fresh[3].offset - edited[1].offset) <= 0.5
 
   block a_join_of_both_ends_keeps_what_it_derived:
     let p = tmp / "both.sgy"
@@ -228,7 +279,7 @@ proc main*() =
     var f = openSeismic(p, keys = true)
     doAssert f.applySurvey(g, overwrite = true) == 4
     doAssert f.index.joinedGroups(0) == {
-      jgSourceXy, jgReceiverXy, jgReceiverZ, jgDerived, jgSourceStation,
+      jgSourceXy, jgReceiverXy, jgReceiverZ, jgOffset, jgMidpoint, jgSourceStation,
       jgReceiverStation,
     }, $f.index.joinedGroups(0)
     let joined = f.traceKeys(0)
@@ -236,6 +287,92 @@ proc main*() =
     doAssert ed.setTraceField(0, "trace.groupX", 1)
     doAssert ed.setTraceField(0, "trace.receiverElevation", 1)
     doAssert sameKeys(ed.file.traceKeys(0), joined) # every edited value was the join's
+    ed.close()
+
+  block a_table_join_respects_overwrite:
+    let g = sourceSurvey()
+    for overwrite in [false, true]:
+      let p = tmp / ("table_" & $overwrite & ".sgy")
+      receiverFile(p)
+      var f = openSeismic(p, keys = true)
+      # Fill the matching stations so the independent table join can use them.
+      doAssert f.applySurvey(initSurveyGeometry(), g) == 4
+      doAssert f.applyGeometry(g.table, overwrite) == 4
+      let joined = f.traceKeys(2)
+      var ed = openEditor(move f)
+      doAssert ed.setTraceField(2, "trace.offset", 444)
+      let want = if overwrite: joined.offset else: 444.0
+      doAssert ed.file.traceKeys(2).offset == want, "table overwrite = " & $overwrite
+      doAssert ed.file.traceKeys(2).cmpX == joined.cmpX
+      ed.close()
+
+  block survey_and_table_joins_in_segd_and_seg2:
+    let seg2 = tmp / "joins.sg2"
+    var header = initSeg2File(boLittle)
+    header.traceCount = 1
+    var w = openSeg2Writer(seg2, header)
+    var t = Seg2Trace(formatCode: 4)
+    t["LINE_ID"] = "10"
+    t["RECEIVER_LOCATION"] = "1000 600"
+    t["RECEIVER_STATION_NUMBER"] = "104"
+    t["SAMPLE_INTERVAL"] = "0.002"
+    t["SOURCE_STATION_NUMBER"] = "100"
+    w.writeTrace(t, [1'f32, 2, 3, 4])
+    w.close()
+    doAssert not w.log.hasErrors
+    var g = initSurveyGeometry()
+    g.addSource(10, 100, 1, 500, 600)
+    g.addSource(20, 99.5, 1, 500, 600)
+    g.addReceiver(10, 104, 1, 1000, 600)
+    for segd in [true, false]:
+      for survey in [false, true]:
+        for overwrite in [false, true]:
+          let p =
+            if segd:
+              copyOf("record.sgd", "joins.sgd")
+            else:
+              seg2
+          var f = openSeismic(p, keys = true)
+          let changed =
+            if survey:
+              f.applySurvey(g, overwrite)
+            else:
+              f.applyGeometry(g.table, overwrite)
+          let groups = f.index.joinedGroups(0)
+          doAssert changed == 1 and {jgOffset, jgMidpoint} <= groups, $groups
+          let k = f.traceKeys(0)
+          doAssert k.offset == 500 and k.cmpX == 750 and k.cmpY == 600, $k
+          if segd:
+            var ed = openEditor(move f)
+            doAssert ed.setTraceField(0, "ext1.receiverPointNumber", 105)
+            let edited = ed.file.traceKeys(0)
+            doAssert edited.rcvPoint == 105 and edited.offset == k.offset and
+              edited.cmpX == k.cmpX and edited.cmpY == k.cmpY, $edited
+            f = release(move ed)
+          else:
+            let dst = tmp / "joins_written.sg2"
+            var outFile = openSeismicWriter(dst, like = f)
+            outFile.writeTrace(f, 0, [1'f32, 2, 3, 4], k)
+            doAssert not outFile.close().hasErrors
+            let written = freshKeys(dst)[0]
+            doAssert written.offset == k.offset and written.cmpX == k.cmpX
+          f.close()
+
+  block a_custom_join_keeps_its_values_until_an_end_moves:
+    let p = tmp / "custom.sgy"
+    receiverFile(p)
+    var f = openSeismic(p, keys = true)
+    discard f.applySurvey(sourceSurvey())
+    let before = f.traceKeys(2)
+    var custom = before
+    (custom.offset, custom.cmpX, custom.cmpY) = (321.0, 765.0, 1255.0)
+    f.mindex.keys[2] = custom
+    f.mindex.markJoined(2, changedGroups(before, custom))
+    var ed = openEditor(move f)
+    doAssert ed.setTraceField(2, "trace.delayRecordingTime", 8)
+    custom.t0Ms = 8
+    doAssert sameKeys(ed.file.traceKeys(2), custom),
+      "an unrelated edit rederived geometry"
     ed.close()
 
   block changed_groups_name_what_differs:
@@ -248,15 +385,13 @@ proc main*() =
     b.rcvIndex = 1
     b.component = 12
     doAssert changedGroups(a, b) ==
-      {jgSourceXy, jgReceiverZ, jgDerived, jgReceiverStation, jgComponent}
+      {jgSourceXy, jgReceiverZ, jgMidpoint, jgReceiverStation, jgComponent}
     a = b
     b.srcZ = 4
     b.rcvX = 5
     b.offset = 6
     b.srcPoint = 7
-    doAssert changedGroups(a, b) == {
-      jgSourceZ, jgReceiverXy, jgDerived, jgSourceStation
-    }
+    doAssert changedGroups(a, b) == {jgSourceZ, jgReceiverXy, jgOffset, jgSourceStation}
 
   block rollback_restores_record_headers:
     let p = copyOf("record.sgd", "record.sgd")

@@ -3404,7 +3404,7 @@ The journal is NIF, one entry per line, so it can be read back even when the las
 (edit 3816 "0007d000" "0007d0f0" "trace 0 trace.sourceX")
 ```
 
-Stored keys (`openSeismic(keys = true)`) follow the edits: a trace, record or keyed binary field edit refreshes the keys of the traces it touches once its bytes are on the map (a batch's at `endBatch`, trace and record edits alike: one sync and one refresh for the batch) and bumps `keysRevision` when they changed. Keys a join wrote (`applyGeometry`, `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined values; the trace's other keys follow its headers, and an offset and midpoint the join derived follow an end it left to the headers.
+Stored keys (`openSeismic(keys = true)`) follow the edits: a trace, record or keyed binary field edit refreshes the keys of the traces it touches once its bytes are on the map (a batch's at `endBatch`, trace and record edits alike: one sync and one refresh for the batch) and bumps `keysRevision` when they changed. Keys a join wrote (`applyGeometry`, `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined values. When a header edit moves an unjoined end, a joined offset or midpoint is derived again if both ends are known. All unmarked keys follow the headers.
 
 `rollbackJournal` undoes a journal (newest first), `applyJournal` replays it (oldest first); their editor forms do it on the open file and refresh its cached headers and keys. Both check each location first: bytes that already hold the target are skipped, and so are the bytes of an edit that was journaled but never written (an interrupted session), also where that edit overlaps or abuts an earlier one. Bytes that hold none of the values the journal's edits gave them are a conflict, logged and left alone.
 
@@ -4409,13 +4409,14 @@ JoinGroup = enum
   jgReceiverXy,             ## `rcvX`, `rcvY`.
   jgSourceZ,                ## `srcZ`.
   jgReceiverZ,              ## `rcvZ`.
-  jgDerived,                ## `offset`, `cmpX`, `cmpY`: derived from the two ends.
+  jgOffset,                 ## `offset`: distance between the two ends.
   jgSourceStation,          ## `srcLine`, `srcPoint`, `srcIndex`.
   jgReceiverStation,        ## `rcvLine`, `rcvPoint`, `rcvIndex`.
-  jgComponent                ## `component`.
+  jgComponent,              ## `component`.
+  jgMidpoint                 ## `cmpX`, `cmpY`: midpoint of the two ends.
 ```
 
-The `TraceKeys` values a join can change, in the groups it changes them by (a `set[JoinGroup]` is one byte).
+The `TraceKeys` values a join can change, in the groups it changes them by (a `set[JoinGroup]` is two bytes).
 
 ### `TraceIndex`
 
@@ -4480,7 +4481,7 @@ Raises nothing.
 proc markJoined(ix: var TraceIndex; trace: int; groups: set[JoinGroup])
 ```
 
-Records that a join changed the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `changedGroups` gives them from the keys before and after. Mark only what the join changed: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. An offset and midpoint marked `jgDerived` beside only one joined end (or none) are derived again from the coordinates when the other end's header coordinates are edited. It does not bump `keysRevision`: the joining code does, once per join that changed keys.
+Records that a join changed the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `changedGroups` gives them from the keys before and after. Mark only what the join changed: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. It derives each marked offset (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates of an unjoined end change and both ends are known. The joining code bumps `keysRevision` once per join that changed keys.
 
 Raises nothing.
 

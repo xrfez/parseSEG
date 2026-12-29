@@ -1353,25 +1353,20 @@ func keepJoined(k: var TraceKeys, old: TraceKeys, groups: set[JoinGroup]) =
     (k.rcvLine, k.rcvPoint, k.rcvIndex) = (old.rcvLine, old.rcvPoint, old.rcvIndex)
   if jgComponent in groups:
     k.component = old.component
-  if jgDerived in groups:
-    let endsMoved = not (
-      same(k.srcX, old.srcX) and same(k.srcY, old.srcY) and same(k.rcvX, old.rcvX) and
-      same(k.rcvY, old.rcvY)
-    )
-    if not endsMoved:
-      (k.offset, k.cmpX, k.cmpY) = (old.offset, old.cmpX, old.cmpY)
-    else:
-      # An end the join left to the headers was edited, so the offset and
-      # midpoint the join derived are stale: derive them again from the ends
-      # as they are now (the join's stay where an end is unknown now). A
-      # header value the join had kept (the stored one still equals it) stays.
-      var d = k
-      (d.offset, d.cmpX, d.cmpY) = (old.offset, old.cmpX, old.cmpY)
-      d.deriveGeometry(overwrite = true)
-      if not same(k.offset, old.offset):
-        k.offset = d.offset
-      if not (same(k.cmpX, old.cmpX) and same(k.cmpY, old.cmpY)):
-        (k.cmpX, k.cmpY) = (d.cmpX, d.cmpY)
+  var d = old
+  if groups * {jgOffset, jgMidpoint} != {} and
+      not (
+        same(k.srcX, old.srcX) and same(k.srcY, old.srcY) and same(k.rcvX, old.rcvX) and
+        same(k.rcvY, old.rcvY)
+      ):
+    # An end the join left to the headers moved. Keep the old values if an
+    # end is now unknown.
+    (d.srcX, d.srcY, d.rcvX, d.rcvY) = (k.srcX, k.srcY, k.rcvX, k.rcvY)
+    d.deriveGeometry(overwrite = true)
+  if jgOffset in groups:
+    k.offset = d.offset
+  if jgMidpoint in groups:
+    (k.cmpX, k.cmpY) = (d.cmpX, d.cmpY)
 
 func sameKeys(a, b: TraceKeys): bool =
   result = true

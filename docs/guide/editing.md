@@ -118,11 +118,14 @@ doAssert rollbackJournal("view.sgy", "view.sgy.edits.nif").len == 0
 
 When the file has stored keys, they follow the edits: a trace, record or keyed binary field
 edit refreshes the affected traces' keys once the bytes are on the map (a batch's at
-`endBatch`), and `keysRevision` goes up. Values that a survey join wrote stay as joined, group
-by group (`JoinGroup`: source X/Y, receiver X/Y, each elevation, each station, the
-component); the trace's other keys follow its headers. After a join that filled the source
-coordinates only, an edit of the header's receiver coordinates shows in the keys, and the
-offset and midpoint the join derived are derived again. On the open editor,
+`endBatch`), and `keysRevision` goes up when the keys change. Values that a survey or table
+join wrote stay as joined, group by group (`JoinGroup` includes source X/Y, receiver X/Y,
+each elevation, the offset, the midpoint, each station and the component). The trace's
+other keys follow its headers.
+If a join fills the midpoint and leaves the offset as it was, an edit of the header's
+offset shows in the keys and survives `writeGeometry(ed)`. When a header edit moves an
+end the join left to the headers, any joined offset or midpoint is derived again if both
+ends are known. On the open editor,
 `rollbackJournal(ed)` and `applyJournal(ed)` undo and redo the session's journal and refresh
 the cached headers and keys too. A re-read that meets a stop is a fatal line; copies past
 the stop stay as they were.

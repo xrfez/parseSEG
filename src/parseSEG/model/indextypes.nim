@@ -84,15 +84,16 @@ type
 
   JoinGroup* = enum
     ## The `TraceKeys` values a join can change, in the groups it changes
-    ## them by (a `set[JoinGroup]` is one byte).
+    ## them by (a `set[JoinGroup]` is two bytes).
     jgSourceXy ## `srcX`, `srcY`.
     jgReceiverXy ## `rcvX`, `rcvY`.
     jgSourceZ ## `srcZ`.
     jgReceiverZ ## `rcvZ`.
-    jgDerived ## `offset`, `cmpX`, `cmpY`: derived from the two ends.
+    jgOffset ## `offset`: distance between the two ends.
     jgSourceStation ## `srcLine`, `srcPoint`, `srcIndex`.
     jgReceiverStation ## `rcvLine`, `rcvPoint`, `rcvIndex`.
     jgComponent ## `component`.
+    jgMidpoint ## `cmpX`, `cmpY`: midpoint of the two ends.
 
   TraceIndex* = object ## Every trace's location plus the file-level headers.
     kind*: SeismicKind ## The standard the file was read as.
@@ -142,7 +143,7 @@ const NoChannelSet* = 0xFFFF'u16
 
 static:
   doAssert sizeof(TraceEntry) == 24
-  doAssert sizeof(set[JoinGroup]) == 1
+  doAssert sizeof(set[JoinGroup]) == 2
 
 func changedGroups*(before, after: TraceKeys): set[JoinGroup] =
   ## The groups in which `after` differs from `before` (two unknown values,
@@ -165,8 +166,10 @@ func changedGroups*(before, after: TraceKeys): set[JoinGroup] =
     result.incl jgSourceZ
   if not same(a.rcvZ, b.rcvZ):
     result.incl jgReceiverZ
-  if not (same(a.offset, b.offset) and same(a.cmpX, b.cmpX) and same(a.cmpY, b.cmpY)):
-    result.incl jgDerived
+  if not same(a.offset, b.offset):
+    result.incl jgOffset
+  if not (same(a.cmpX, b.cmpX) and same(a.cmpY, b.cmpY)):
+    result.incl jgMidpoint
   if not (
     same(a.srcLine, b.srcLine) and same(a.srcPoint, b.srcPoint) and
     a.srcIndex == b.srcIndex
@@ -185,11 +188,10 @@ proc markJoined*(ix: var TraceIndex, trace: int, groups: set[JoinGroup]) =
   ## (`joinedTraces`), for code that joins geometry itself; `changedGroups`
   ## gives them from the keys before and after. Mark only what the join
   ## changed: a `HeaderEditor` keeps the marked values over the trace's
-  ## headers, and lets the rest follow them. An offset and midpoint marked
-  ## `jgDerived` beside only one joined end (or none) are derived again from
-  ## the coordinates when the other end's header coordinates are edited. It
-  ## does not bump `keysRevision`: the joining code does, once per join that
-  ## changed keys.
+  ## headers, and lets the rest follow them. It derives each marked offset
+  ## (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates
+  ## of an unjoined end change and both ends are known. The joining code bumps
+  ## `keysRevision` once per join that changed keys.
   if groups == {}:
     return
   if ix.joinedTraces.len != ix.keys.len:

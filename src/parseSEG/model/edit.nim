@@ -69,8 +69,9 @@
 ## record edits alike: one sync and one refresh for the batch) and bumps
 ## `keysRevision` when they changed. Keys a join wrote (`applyGeometry`,
 ## `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined
-## values; the trace's other keys follow its headers, and an offset and
-## midpoint the join derived follow an end it left to the headers.
+## values. When a header edit moves an unjoined end, a joined offset or
+## midpoint is derived again if both ends are known. All unmarked keys
+## follow the headers.
 ##
 ## `rollbackJournal` undoes a journal (newest first), `applyJournal` replays
 ## it (oldest first); their editor forms do it on the open file and refresh
