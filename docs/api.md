@@ -7757,9 +7757,9 @@ Raises: ValueError, SegFormatError, IOError, IOError.
 proc writeTrace(w: var Seg2Writer; t: Seg2Trace; data: openArray[byte])
 ```
 
-Writes trace `t` with `data` as its Data Block (padded to 4 bytes): its strings, `formatCode` and `numSamples` are written as they are; `offset`, `blockSize` and `dataSize` follow from the layout. Raises `ValueError` when the file is full or, for a defined format, `data` is shorter than `numSamples` samples; `IOError` on a write failure; `SegFormatError` for a block the standard forbids (unless lenient).
+Writes trace `t` with `data` as its Data Block (padded to 4 bytes): its strings, `formatCode` and `numSamples` are written as they are; `offset`, `blockSize` and `dataSize` follow from the layout. Raises `ValueError` when the file is full or, for a defined format, `data` is shorter than `numSamples` samples; `IOError` on a write failure; `SegFormatError` for a block the standard forbids (unless lenient). A refused trace leaves the writer usable. After a write failure it is failed for good: every later `writeTrace` raises `IOError`.
 
-Raises: ValueError, SegFormatError, IOError.
+Raises: IOError, ValueError, SegFormatError.
 
 ### `writeTrace`
 
@@ -7786,9 +7786,9 @@ Raises nothing.
 proc close(w: var Seg2Writer)
 ```
 
-Writes the trace count and pointers into the File Descriptor Block and closes the file. The file is closed even when that fails: `IOError`, also when the last bytes did not reach the file (a full disk). A file without traces is refused (`SegFormatError`) unless lenient.
+Writes the trace count and pointers into the File Descriptor Block and closes the file. The file is closed even when that fails: `IOError`, also when the last bytes did not reach the file (a full disk). A file without traces is refused (`SegFormatError`) unless lenient. After a failed `writeTrace` write, closes the file without the count and pointers and raises `IOError`. Does nothing on a closed writer.
 
-Raises: CatchableError, IOError.
+Raises: IOError, CatchableError.
 
 ## parseSEG/segd/blocks
 

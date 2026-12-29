@@ -62,6 +62,7 @@ type
     buf: seq[byte]
     log: DiagLog
     open: bool
+    failed: bool ## A write failed: the file is incomplete.
 
 func log*(w: Seg2Writer): lent DiagLog {.inline.} =
   ## The problems logged so far (warnings, unless a write was refused).
@@ -137,8 +138,14 @@ proc stringList(s: openArray[Seg2String], f: Seg2File, dst: var seq[byte]) =
     dst.add 0
 
 proc put(w: var Seg2Writer, b: openArray[byte]) =
-  if b.len > 0 and w.file.writeBytes(b, 0, b.len) != b.len:
-    raise newException(IOError, "cannot write " & w.path)
+  # A failure marks the writer for good: how much reached the file is unknown.
+  if b.len > 0:
+    try:
+      if w.file.writeBytes(b, 0, b.len) != b.len:
+        raise newException(IOError, "cannot write " & w.path)
+    except IOError:
+      w.failed = true
+      raise
   w.pos += b.len
 
 proc openSeg2Writer*(path: string, f: Seg2File, opts = Seg2WriteOptions()): Seg2Writer =
@@ -240,11 +247,18 @@ proc writeBlock(
       "trace " & $trace & " would start past 4 GiB, which a " &
         "32-bit trace pointer cannot address",
     )
-  w.pointers.add uint32(w.pos)
+  let at = uint32(w.pos)
   w.put(w.buf)
   w.put(data)
   const zeros = [0'u8, 0, 0]
   w.put(zeros.toOpenArray(0, int(dataSize - data.len) - 1))
+  w.pointers.add at # only a trace that was written whole is listed
+
+proc checkUsable(w: Seg2Writer) =
+  if w.failed:
+    raise newException(IOError, "an earlier write failed: " & w.path & " is incomplete")
+  if not w.open:
+    raise newException(ValueError, "the writer is closed")
 
 proc writeTrace*(w: var Seg2Writer, t: Seg2Trace, data: openArray[byte]) =
   ## Writes trace `t` with `data` as its Data Block (padded to 4 bytes):
@@ -253,8 +267,9 @@ proc writeTrace*(w: var Seg2Writer, t: Seg2Trace, data: openArray[byte]) =
   ## `ValueError` when the file is full or, for a defined format, `data` is
   ## shorter than `numSamples` samples; `IOError` on a write failure;
   ## `SegFormatError` for a block the standard forbids (unless lenient).
-  if not w.open:
-    raise newException(ValueError, "the writer is closed")
+  ## A refused trace leaves the writer usable. After a write failure it is
+  ## failed for good: every later `writeTrace` raises `IOError`.
+  w.checkUsable()
   let fmt = t.format
   if fmt.isSome and data.len < dataBytes(fmt.get, int(t.numSamples)):
     raise newException(
@@ -272,8 +287,7 @@ proc writeTrace*[T: Seg2SampleType](
   ## `samples.len`; `twosComplement` writes format-3 mantissas as two's
   ## complement). Raises `SegFormatError` for a value the format cannot hold
   ## or an undefined format code, otherwise like the raw `writeTrace`.
-  if not w.open:
-    raise newException(ValueError, "the writer is closed")
+  w.checkUsable()
   let fmt = t.format
   if fmt.isNone:
     raiseFormat("sample format code " & $t.formatCode & " is not defined (1-5)")
@@ -294,9 +308,14 @@ proc close*(w: var Seg2Writer) =
   ## closes the file. The file is closed even when that fails: `IOError`,
   ## also when the last bytes did not reach the file (a full disk).
   ## A file without traces is refused (`SegFormatError`) unless lenient.
+  ## After a failed `writeTrace` write, closes the file without the count and
+  ## pointers and raises `IOError`. Does nothing on a closed writer.
   if not w.open:
     return
   w.open = false
+  if w.failed:
+    w.file.close()
+    raise newException(IOError, "write failed: " & w.path & " is incomplete")
   try:
     if w.pointers.len == 0:
       w.problem(

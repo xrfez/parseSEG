@@ -9,6 +9,8 @@
 ## `patch` of a read-only descriptor returned, and `close` did too.
 ## An unchecked flush before the patch lost pending record data and still
 ## let the patch overwrite a byte within the file size limit.
+## The failed SEG-2 writer block was seen failing on the writer that listed the
+## trace before writing it and stayed usable: `len` was 1 after the failure.
 
 import std/[assertions, os, strutils]
 
@@ -44,6 +46,11 @@ when defined(posix):
     doAssert getrlimit(RLIMIT_FSIZE, lim) == 0
     lim.rlim_cur = if bytes < 0: lim.rlim_max else: bytes
     doAssert setrlimit(RLIMIT_FSIZE, lim) == 0
+
+  proc openFiles(): int =
+    ## Open descriptors of this process (0 where /proc is absent).
+    for _ in walkDir("/proc/self/fd"):
+      inc result
 
   template failsUnder(limit: int, dst: string, body: untyped) =
     ## `body` writes `dst` through to its `close`: under a file size limit of
@@ -182,6 +189,26 @@ proc main*() =
     doAssert b[6] == '\0' and b[7] == '\0' # the trace count was never written
     removeFile(path)
 
+  block a_refused_trace_leaves_the_seg2_writer_usable:
+    var fdb = initSeg2File()
+    fdb.traceCount = 1
+    let path = tmp / "refused.sg2"
+    var w = openSeg2Writer(path, fdb)
+    let t = Seg2Trace(formatCode: 4, numSamples: 1)
+    var long = t
+    for i in 0 ..< 3:
+      long["NOTE" & $i] = repeat('x', 30000)
+    doAssertRaises(SegFormatError):
+      w.writeTrace(long, [1'f32]) # too many strings
+    doAssertRaises(SegFormatError):
+      w.writeTrace(Seg2Trace(formatCode: 9), newSeq[byte](0)) # no such format
+    w.writeTrace(t, [1'f32])
+    doAssertRaises(ValueError):
+      w.writeTrace(t, [1'f32]) # the pointer subblock is full
+    doAssert w.len == 1
+    w.close()
+    removeFile(path)
+
   block disk_sink_collects_records:
     # Records go out in 1 MiB writes: the file holds them all, in order, once
     # the sink is closed.
@@ -314,6 +341,54 @@ proc main*() =
           discard w.close()
         doAssert not fileExists(dst)
         noTempFiles()
+
+    block a_seg2_writer_that_failed_stays_failed:
+      const ns = 1 shl 18 # 1 MiB of float32
+      var fdb = initSeg2File()
+      fdb.traceCount = 2
+      let t = Seg2Trace(formatCode: 4, numSamples: ns)
+      let raw = newSeq[byte](4 * ns)
+      let samples = newSeq[float32](ns)
+      for encoded in [false, true]:
+        let path = tmp / "failed.sg2"
+        let incomplete = path & " is incomplete"
+        let openBefore = openFiles()
+        var w = openSeg2Writer(path, fdb)
+        template write() =
+          if encoded:
+            w.writeTrace(t, samples)
+          else:
+            w.writeTrace(t, raw)
+
+        var raised = false
+        limitFileSize(1 shl 16)
+        try:
+          write()
+        except IOError:
+          raised = true
+        finally:
+          limitFileSize(-1)
+        doAssert raised, "1 MiB was written under a limit of 64 KiB"
+        doAssert w.len == 0, "the failed trace is listed"
+        for attempt in 0 .. 1:
+          try:
+            write()
+            doAssert false, "a trace was written after a failed write"
+          except IOError as e:
+            doAssert e.msg == "an earlier write failed: " & incomplete, e.msg
+        try:
+          w.close()
+          doAssert false, "a failed writer closed without an error"
+        except IOError as e:
+          doAssert e.msg == "write failed: " & incomplete, e.msg
+        doAssert openFiles() == openBefore, "close left the file open"
+        w.close() # closed: nothing to do
+        w.abandon()
+        doAssertRaises(IOError):
+          write()
+        let b = readFile(path)
+        doAssert b[6] == '\0' and b[7] == '\0' # no trace count
+        removeFile(path)
 
     block a_disk_sink_that_failed_stays_failed:
       let path = tmp / "sink_full.bin"
