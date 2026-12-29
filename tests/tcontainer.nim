@@ -8,7 +8,8 @@
 ##
 ## Held for each checksum of Nim (Linux x64, Linux arm64, Windows x64): both files name it, with the
 ## same 64 hexadecimal digits, also where only one of them uses it (arm64 the Dockerfile, Windows
-## ci.yml). The nph version and checksum must also match. Each download verifies its checksum.
+## ci.yml). The nph checksum follows the same rule, and the container README and development guide
+## name the pinned nph version. Each download verifies its checksum.
 ##
 ## Seen to fail, one at a time: one digit changed in either file in `NIM_VERSION`, `NIM_NIGHTLY` or
 ## any of the three checksums of Nim; one digit added to a checksum in both files; one character
@@ -17,6 +18,7 @@
 ## line); "Nim 2.4.4" taken out of contrib/devcontainer/README.md; "contrib/devcontainer" taken
 ## out of README.md; the `docker build` line taken out of ci.yml; the `postCreateCommand`
 ## commented out in devcontainer.json. Changing one digit in either nph pin also failed.
+## Shortening both nph checksums, or removing the nph version from either page, failed separately.
 ## The parser checks failed with apt option and comment handling, command splitting, and the
 ## exemption removed. The Docker build checks failed with continuation or list-prefix handling
 ## removed, or with a partial command or context match. The README checks failed with partial
@@ -101,11 +103,12 @@ proc addresses(text: string): seq[string] =
       result.add part
 
 proc wrongSize(text: string): seq[string] =
-  ## The lines of `text` that set a `NIM_..SHA256..` value which is not 64 hexadecimal digits.
+  ## Lines setting a Nim or nph SHA-256 value that is not 64 hexadecimal digits.
   result = @[]
   for line in text.splitLines:
     let words = line.strip.multiReplace(("ARG ", ""), (": ", "=")).split('=')
-    if words[0].startsWith("NIM_") and "SHA256" in words[0] and words.len == 2:
+    if (words[0].startsWith("NIM_") or words[0].startsWith("NPH_")) and
+        "SHA256" in words[0] and words.len == 2:
       if words[1].len != 64 or not words[1].allCharsInSet(HexDigits):
         result.add line.strip
 
@@ -182,8 +185,14 @@ proc main*() =
   for package in ci.installed:
     doAssert package in there, "CI installs " & package & ", the Dockerfile does not"
 
-  doAssert unixLines(folder / "README.md").names("Nim " & nim),
+  let containerReadme = unixLines(folder / "README.md")
+  let nph = dockerfile.setting("ARG NPH_VERSION=")
+  doAssert containerReadme.names("Nim " & nim),
     "contrib/devcontainer/README.md does not name Nim " & nim
+  doAssert containerReadme.names("nph " & nph),
+    "contrib/devcontainer/README.md does not name nph " & nph
+  doAssert unixLines(root / "docs" / "guide" / "development.md").names("nph " & nph),
+    "docs/guide/development.md does not name nph " & nph
   doAssert unixLines(root / "README.md").names("contrib/devcontainer"),
     "README.md does not tell of contrib/devcontainer"
   let editor = parseJson(unixLines(folder / "devcontainer.json"))

@@ -1,16 +1,17 @@
-## Guard test: config.nims and every Nim file of `folders` are formatted as `nim fmt` leaves them
-## (nph). As a test it only checks: fix a failure with `nim fmt`, which is this program with
-## `--write`. The nimble file is left out: atlas.lock holds a copy of it.
+## Checks formatting of config.nims and .nim and .nims files under src/, tests/, tools/ and bench/.
+## Run `nim fmt` to format those files. The nimble file stays out because atlas.lock holds a copy.
 ##
 ## nph 0.7 cannot read syntax new in Nim 2.4, and skips a file whose result it cannot read back:
 ## name such a file in `unreadable`. (Its own `exclude` settings do nothing in 0.7.0.)
 
 ## Seen failing on the unformatted tree and when `RecordRuns.scattered` in survey/join.nim
 ## had an indented doc comment nph could not read back after formatting.
+## With nph 0.7.9 on PATH, the version check failed before checking any files.
 
 import std/[os, osproc, strutils]
 
 const
+  nphVersion = "0.7.0"
   folders = ["src", "tests", "tools", "bench"]
   unreadable: seq[string] = @[]
     ## Files nph cannot format, from the project's folder with `/`, and beside each why.
@@ -30,10 +31,16 @@ proc main(write: bool) =
     # CI installs nph on Linux only; x86-64 Linux is enough for a check of the text. nph 0.7.0 has
     # no program for arm64 (contrib/devcontainer on a computer with an Apple processor).
     doAssert not write and not (defined(linux) and defined(amd64)),
-      "nph, the formatter, is not installed: version 0.7.0 from " &
+      "nph, the formatter, is not installed: version " & nphVersion & " from " &
         "https://github.com/arnetheduck/nph/releases, or use contrib/devcontainer"
     echo "nph is not installed: formatting not checked here"
     return
+  let (output, code) = execCmdEx("nph --version")
+  var version = output.strip
+  version.removePrefix("v")
+  doAssert code == 0 and
+    (version == nphVersion or version.startsWith(nphVersion & "-0-g")),
+    "expected nph " & nphVersion & ", but nph --version reported " & output.strip
   let root = currentSourcePath().parentDir.parentDir
   for file in unreadable:
     doAssert fileExists(root / file), "listed in `unreadable` and gone: " & file

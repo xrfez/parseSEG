@@ -15,8 +15,8 @@ nim apidoc             # write docs/api.md from the doc comments
 nim docs               # HTML API docs into htmldocs/
 ```
 
-The test suite checks formatting with nph when it is installed. On x86-64 Linux it requires
-nph 0.7.0, which CI and the x86-64 development container install.
+Use nph 0.7.0 for formatting and the format check. CI and the x86-64 development container install
+that version. The test suite requires it on x86-64 Linux and checks it when installed elsewhere.
 
 ## Tests
 

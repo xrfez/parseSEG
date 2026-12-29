@@ -77,7 +77,7 @@ jobs:
 
       - name: nph, the formatter tformat checks with (keep in step with contrib/devcontainer)
         run: |
-          curl -fsSL -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
+          curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o "$RUNNER_TEMP/nph.tar.gz" "https://github.com/arnetheduck/nph/releases/download/v${NPH_VERSION}/nph-linux_x64.tar.gz"
           echo "${NPH_SHA256}  $RUNNER_TEMP/nph.tar.gz" | sha256sum --check --strict -
           mkdir -p "$HOME/.local/bin" && tar -xzf "$RUNNER_TEMP/nph.tar.gz" -C "$HOME/.local/bin" nph
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
