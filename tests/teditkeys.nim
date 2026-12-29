@@ -9,6 +9,10 @@
 ## With only the values that differ marked, a join with `overwrite` that moved
 ## both ends and left the offset (or the midpoint) equal lost it at the next
 ## edit of a scalar: 5000 for 500, and 11500 for 1150.
+## Restoring the overwrite-only rule leaves a derived zero offset unmarked
+## and the offset stays 0 when either join is followed by a 7-unit receiver edit.
+## Removing the end check marks derived values with only one end known.
+## Removing either write condition marks values that deriveGeometry kept.
 
 import std/[assertions, math, os]
 
@@ -335,6 +339,31 @@ proc main*() =
       doAssert ed.file.traceKeys(3).offset == joined[1].offset
       ed.close()
 
+  block a_join_marks_a_derived_zero_offset:
+    var g = sourceSurvey()
+    g.addSource(10, 100, 1, 1000, 2000)
+    var results: array[bool, tuple[marked: bool, offset: float64]]
+    for survey in [false, true]:
+      let p = tmp / ("zero_offset_" & $survey & ".sgy")
+      receiverFile(p)
+      var f = openSeismic(p, keys = true)
+      let before = f.traceKeys(0)
+      doAssert before.offset == 0 and not before.hasSourceXY
+      if survey:
+        doAssert f.applySurvey(g) == 4
+      else:
+        doAssert f.applySurvey(initSurveyGeometry(), g) == 4 # stations only
+        doAssert f.applyGeometry(g.table) == 4
+      doAssert f.traceKeys(0).offset == 0
+      let marked = jgOffset in f.index.joinedGroups(0)
+      var ed = openEditor(move f)
+      let raw = ed.currentTraceField(0, "trace.groupX").intVal
+      doAssert ed.setTraceField(0, "trace.groupX", raw + 7000) # scalar is -1000
+      results[survey] = (marked, ed.file.traceKeys(0).offset)
+      ed.close()
+    doAssert results == [(true, 7.0), (true, 7.0)],
+      "table and survey zero-offset joins: " & $results
+
   block an_overwriting_join_owns_an_offset_or_midpoint_that_stays_equal:
     # The header's own ends would give other values than the joined ones.
     type Ends = tuple[srcX, srcY, rcvX, rcvY: float64]
@@ -504,7 +533,7 @@ proc main*() =
 
   block written_groups_add_what_an_overwriting_join_derived:
     var a = initTraceKeys()
-    (a.srcX, a.srcY, a.offset) = (1.0, 2.0, 5.0)
+    (a.srcX, a.srcY, a.offset, a.cmpX, a.cmpY) = (1.0, 2.0, 5.0, 2.5, 4.0)
     var b = a
     b.srcX = 11
     doAssert writtenGroups(a, b, overwrite = true) == {jgSourceXy} # no receiver
@@ -521,6 +550,27 @@ proc main*() =
     doAssert writtenGroups(a, b, overwrite = true) ==
       {jgSourceZ, jgReceiverXy, jgOffset, jgMidpoint}
     doAssert writtenGroups(a, b, overwrite = false) == {jgSourceZ, jgReceiverXy}
+
+  block written_groups_match_the_derived_values:
+    let derived = {jgOffset, jgMidpoint}
+    for overwrite in [false, true]:
+      for offset in [0.0, NaN, 333.0]:
+        for cmp in [(NaN, NaN), (NaN, 2000.0), (1000.0, NaN), (1000.0, 2000.0)]:
+          let before = TraceKeys(
+            rcvX: 1000, rcvY: 2000, offset: offset, cmpX: cmp[0], cmpY: cmp[1]
+          )
+          var after = before
+          (after.srcX, after.srcY) = (1000.0, 2000.0)
+          var probe = after
+          # A derived value in the probe always differs from a held one.
+          probe.srcX += 10
+          probe.deriveGeometry(overwrite)
+          let expected = changedGroups(before, probe) * derived
+          after.deriveGeometry(overwrite)
+          let actual = writtenGroups(before, after, overwrite) * derived
+          doAssert actual == expected,
+            "derived marks for offset " & $offset & ", midpoint " & $cmp & ", overwrite " &
+              $overwrite & ": " & $actual & " expected " & $expected
 
   block rollback_restores_record_headers:
     let p = copyOf("record.sgd", "record.sgd")

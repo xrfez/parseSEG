@@ -184,22 +184,24 @@ func changedGroups*(before, after: TraceKeys): set[JoinGroup] =
     result.incl jgComponent
 
 func writtenGroups*(before, after: TraceKeys, overwrite: bool): set[JoinGroup] =
-  ## The groups a join wrote in a trace's keys, for `markJoined`: those it
-  ## changed (`changedGroups`), and with `overwrite` also the offset and the
-  ## midpoint, equal or not, when it changed a source or receiver X/Y and both
-  ## ends are known in `after`. Such a join derives both from the new ends
-  ## (`deriveGeometry`). Empty when nothing changed.
+  ## Returns the groups a join changed (`changedGroups`) for `markJoined`.
+  ## When a source or receiver X/Y changed and both ends are known in `after`,
+  ## also includes each value `deriveGeometry` wrote, even if equal. It writes
+  ## each with `overwrite` or when unset in `before` (offset NaN or zero,
+  ## either midpoint coordinate NaN). Empty when nothing changed.
   result = changedGroups(before, after)
-  # Moving both ends alike keeps the offset. Unmarked, it would be read again
-  # from the header's ends, which the join replaced.
-  if overwrite and result * {jgSourceXy, jgReceiverXy} != {} and after.hasSourceXY and
+  if result * {jgSourceXy, jgReceiverXy} != {} and after.hasSourceXY and
       after.hasReceiverXY:
-    result.incl {jgOffset, jgMidpoint}
+    if overwrite or before.offset.isNaN or before.offset == 0:
+      result.incl jgOffset
+    if overwrite or before.cmpX.isNaN or before.cmpY.isNaN:
+      result.incl jgMidpoint
 
 proc markJoined*(ix: var TraceIndex, trace: int, groups: set[JoinGroup]) =
   ## Records that a join wrote the `groups` of trace `trace`'s keys
   ## (`joinedTraces`), for code that joins geometry itself; `writtenGroups`
-  ## gives them from the keys before and after. Mark only what the join
+  ## gives them from the keys before and after. For a selective join, pass only
+  ## the groups whose joined values it kept. Mark only what the join
   ## changed, and the offset and midpoint it derived from ends it replaced
   ## even if they came out equal: a `HeaderEditor` keeps the marked values
   ## over the trace's headers, and lets the rest follow them. It derives each

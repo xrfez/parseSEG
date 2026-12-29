@@ -4481,7 +4481,7 @@ Raises nothing.
 func writtenGroups(before, after: TraceKeys; overwrite: bool): set[JoinGroup]
 ```
 
-The groups a join wrote in a trace's keys, for `markJoined`: those it changed (`changedGroups`), and with `overwrite` also the offset and the midpoint, equal or not, when it changed a source or receiver X/Y and both ends are known in `after`. Such a join derives both from the new ends (`deriveGeometry`). Empty when nothing changed.
+Returns the groups a join changed (`changedGroups`) for `markJoined`. When a source or receiver X/Y changed and both ends are known in `after`, also includes each value `deriveGeometry` wrote, even if equal. It writes each with `overwrite` or when unset in `before` (offset NaN or zero, either midpoint coordinate NaN). Empty when nothing changed.
 
 Raises nothing.
 
@@ -4491,7 +4491,7 @@ Raises nothing.
 proc markJoined(ix: var TraceIndex; trace: int; groups: set[JoinGroup])
 ```
 
-Records that a join wrote the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `writtenGroups` gives them from the keys before and after. Mark only what the join changed, and the offset and midpoint it derived from ends it replaced even if they came out equal: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. It derives each marked offset (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates of an unjoined end change and both ends are known. The joining code bumps `keysRevision` once per join that changed keys.
+Records that a join wrote the `groups` of trace `trace`'s keys (`joinedTraces`), for code that joins geometry itself; `writtenGroups` gives them from the keys before and after. For a selective join, pass only the groups whose joined values it kept. Mark only what the join changed, and the offset and midpoint it derived from ends it replaced even if they came out equal: a `HeaderEditor` keeps the marked values over the trace's headers, and lets the rest follow them. It derives each marked offset (`jgOffset`) or midpoint (`jgMidpoint`) again when the header coordinates of an unjoined end change and both ends are known. The joining code bumps `keysRevision` once per join that changed keys.
 
 Raises nothing.
 

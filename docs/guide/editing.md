@@ -123,11 +123,11 @@ join wrote stay as joined, group by group (`JoinGroup` includes source X/Y, rece
 each elevation, the offset, the midpoint, each station and the component). The trace's
 other keys follow its headers.
 If a join fills the midpoint and leaves the offset as it was, an edit of the header's
-offset shows in the keys and survives `writeGeometry(ed)`. A join with `overwrite` that
-replaces a coordinate and knows both ends owns the offset and the midpoint, also when one of
-them comes out as the number it was. When a header edit moves an end the join left to the
-headers, any joined offset or midpoint is derived again if both ends are known. On the open
-editor,
+offset shows in the keys and survives `writeGeometry(ed)`. When a join changes an end's X/Y
+and both ends are known afterwards, it marks each offset or midpoint it derives, even if
+the number stays the same (`overwrite` or an unset value before the join). When a header edit
+moves an end the join left to the headers, any joined offset or midpoint is derived again if
+both ends are known. On the open editor,
 `rollbackJournal(ed)` and `applyJournal(ed)` undo and redo the session's journal and refresh
 the cached headers and keys too. A re-read that meets a stop is a fatal line; copies past
 the stop stay as they were.
