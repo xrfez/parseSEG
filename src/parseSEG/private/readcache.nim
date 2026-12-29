@@ -18,8 +18,9 @@
 ## window after it is asked for ahead (`adviseRange`): a walk of the headers
 ## or a loop over traces makes few, large requests, which is what a network
 ## share needs (its cost is the round trips). Blocks no hold
-## pins stay loaded up to a budget (64 MiB a file), the least recently used
-## going first (their pages go back to the OS: Linux `MADV_DONTNEED`, fresh
+## pins stay loaded up to a budget (64 MiB a file), except those a failed
+## write touched, which are not kept and are read again. The least recently
+## used go first (their pages go back to the OS: Linux `MADV_DONTNEED`, fresh
 ## zero pages mapped over them elsewhere; Windows decommits them).
 ##
 ## One lock and one condition per file. A block another thread is reading is
