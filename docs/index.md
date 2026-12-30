@@ -5,6 +5,7 @@ For people and for coding agents. Start here, and read the one page your task ne
 | You want to | Read |
 |---|---|
 | use it for the first time, and understand trace numbers, records, keys, lifetimes and threads | [guide/getting-started.md](guide/getting-started.md) |
+| check format and operation support or choose a SEG-Y revision for sharing | [support.md](support.md) |
 | look up a function, a type or what it raises | [api.md](api.md) |
 | know the rules that hold everywhere (errors, lookups, ranges) | [guide/conventions.md](guide/conventions.md) |
 | know what it cannot do, what an error means, or the common mistakes | [limits.md](limits.md) |

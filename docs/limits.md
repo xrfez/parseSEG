@@ -3,28 +3,14 @@
 ## What it does not do
 
 - **No C, Python or other bindings.** It is a Nim library and a command line tool.
-- **SEG P1 does not say whether its points are sources or receivers; the program is told**
-  (`addP1`'s `kind`, sources when not said). The command line's `--p1` adds sources.
-- **SEG-2 header edits require a rewrite.** The editor and `importHeaders` refuse changes
-  to SEG-2 headers. Use `openSeg2Writer` to rewrite the descriptors.
-- **SEG-2 geometry write-back.** `writeGeometry`, `copyWithGeometry` and
-  `convertWithGeometry` refuse SEG-2. For a SEG-2 copy with joined geometry, open a
-  disk writer with `openSeismicWriter(path, like = f)` and pass the joined `TraceKeys`
-  to `writeTrace`.
+- See [format and operation support](support.md) for format-specific limits. The
+  command line's `--p1` adds sources.
 - **Vendor maps cover SEG-Y and SEG-D.** Read SEG-2 keywords with `fileField` or
   `traceField`.
-- **The SEG-2 writer takes a file path.** The memory writers support SEG-Y and SEG-D.
-- **SEG-2 indexing requires random access.** Use `openSeismic` (mapped or unmapped),
-  `openSeismicBytes`, or `buildIndex` with a `MemFileSource`. Tape streams lack the
-  random access SEG-2 trace pointers need.
-- **Multiplexed SEG-D needs demultiplexing before edits or an in-memory open.**
-  `openSeismic` reads it through a temporary demultiplexed copy. Use
-  `demultiplexSegd` to write a file you can edit.
 - **A file opened with `openSeismicBytes` cannot be edited in place or cached on disk.**
   `openEditor(f)` and `saveIndex` refuse these files.
 - **`crs` parses the file's coordinate reference text.** Coordinate transformations
   between reference systems are the caller's job.
-- **Tape drives** use the Linux or Windows adapter. Both systems can read SIMH tape images.
 - **Tape capacity and protection** are reported as `TapeFullError` and `TapeProtectedError`.
   A full-tape error can occur at the drive's early warning, while there is room for closing marks.
   `endAfterLastFile` requires a drive that counts blocks and marks in its position and a mark
@@ -39,7 +25,7 @@
   then a write raises `IOError`, whichever call took the report.
 - **Appending to a tape** requires a drive that reports its position and counts each
   tape mark as one item. `findAppendPoint` checks the closing marks. `proveAppendPoint`
-  checks the recorded end and append positions. A tape image is read-only.
+  checks the recorded end and append positions.
   If the drive reports a wrong position, or its end of data stands in front of older data
   (a tape written or erased in its middle), a write can overwrite recorded data. Compare the
   [last section](guide/conversion.md#append-after-the-recorded-data) with what the tape
@@ -63,15 +49,14 @@ Use `log.isFatal` to check for a fatal diagnostic and read its message before us
 
 | Fatal code | What happened | What to do |
 |---|---|---|
-| `dcUnsupportedFormat` | Detection, decoding, or the requested conversion could not handle the input | Check the message and the conversion pairs below. If only detection failed and you know the standard, pass `OpenOptions(kind: ...)` to `openSeismic` |
+| `dcUnsupportedFormat` | Detection, decoding, or the requested conversion could not handle the input | Check the message and the [supported conversions](support.md#format-and-operation-support). If only detection failed and you know the standard, pass `OpenOptions(kind: ...)` to `openSeismic` |
 | `dcTruncated` | The data ended inside a structure | Get a complete copy and check the index and log again |
 | `dcIo` | The operating system failed a read or write | Check the path, permissions and space |
 | `dcValidation` | The operation refused data or options, or an import stopped | Check the message. Edits from `importHeaders` may already have reached the file. Inspect `applied`, `refused` and the journal before retrying |
 | `dcTapeLayout` | A tape image record could not be framed | Check the reported offset and get a fresh copy |
 | `dcCancelled` | A `Progress` hook stopped the call | See the `cancelled` row of [guide/diagnostics.md](guide/diagnostics.md#how-to-act-on-each-code) |
 
-`convertFile` accepts SEG-Y, SEG-D and SEG-2 inputs for SEG-Y or SEG-2 output.
-For SEG-D output it accepts SEG-D and SEG-2. See the full code table in
+See the full code table in
 [guide/diagnostics.md](guide/diagnostics.md).
 
 ## Common mistakes

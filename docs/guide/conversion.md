@@ -44,6 +44,9 @@ What the options choose (`ConvertOptions`):
 | `seg2` | little-endian, keep format | SEG-2 output: `Seg2ConvertOptions(byteOrder, format, vendors)` |
 | `vendors` | none | SEG-D input: vendor maps; a trace whose trace edit code a map's `(deadTraceEdit)` names is written as dead (SEG-Y trace code 2, SEG-2 `TRACE_TYPE DEAD`). With maps here they are used in place of `seg2.vendors`. SEG-D output keeps the edit code |
 
+For sharing, select `revision: SegyRevision(major: 1)` after checking the
+[SEG-Y reader compatibility results](../support.md#which-seg-y-revision-opens-in-other-readers).
+
 Losses are reported, never silent: each kind of information the target cannot hold is one
 info diagnostic; a sample value that does not fit the target format (NaN and the infinities
 too, in every format but the IEEE floats) zeroes its trace with an error; a trace the
