@@ -118,8 +118,9 @@ proc endAfterLastFile*(dev: TapeDevice) =
   ## `TapeFullError`, and this call then refuses.
   ## It always refuses a device derived straight from `TapeDevice`, which has no write
   ## history, whatever is on its tape.
-  ## Do not close the interrupted writer first: its closing mark makes the cut file look
-  ## whole, and this call then refuses.
+  ## A SEG-Y or SEG-D writer that raised `TapeFullError` writes nothing more. Its next
+  ## `close` raises `IOError` and leaves the tape untouched. This call works before or
+  ## after that close. Open a fresh writer on the next tape.
   ## Keep the same tape loaded and hold exclusive access throughout.
   ## A positioning or drive failure propagates unchanged. Raises `TapeFullError` if the final
   ## mark is reported full and the position does not show it on the tape. On failure during

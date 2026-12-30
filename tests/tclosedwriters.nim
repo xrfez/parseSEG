@@ -5,6 +5,7 @@
 ## or sink failure transition reproduces its failure. Dropping a refusal from
 ## the log fails too.
 ## Removing either writer's copy or dup hook allows that operation again.
+## Removing either `writeTrace` state check allows a closed writer past it.
 
 import std/[assertions, options, os, strutils]
 
@@ -19,6 +20,7 @@ const
   closed = "the writer is closed"
   injected = "injected sink failure"
   incomplete = "an earlier write failed: fault tape is incomplete"
+  tapeIncomplete = "an earlier write failed: memory is incomplete"
 
 type FaultSink = ref object of RecordSink
   tape: MemoryTape
@@ -241,6 +243,39 @@ proc main*() =
   next.close()
   doAssert tape.len == 11 and tape[9].kind == tiMark and tape[10].kind == tiMark
   newDeviceSink(newMemoryTape()).closedSegd(d)
+
+  block recover_segy_after_failed_close:
+    let tape = newMemoryTape()
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    let sink = newDeviceSink(tape)
+    var w = openSegyWriter(sink, y.file, initSegyWriteOptions(y.file))
+    tape.capacity = 0
+    doAssertRaises TapeFullError:
+      w.writeTrace(y.traces[0])
+    let interrupted = tape.position()
+    expectError IOError, tapeIncomplete:
+      w.close()
+    doAssert tape.position() == interrupted and tape.len == interrupted
+    tape.endAfterLastFile()
+    doAssert tape.len == 3 and tape[2].kind == tiMark
+    newDeviceSink(newMemoryTape()).closedSegy(y.file, y.traces[0])
+
+  block recover_segd_before_failed_close:
+    let tape = newMemoryTape()
+    tape.writeBlock([1'u8])
+    tape.writeTapeMarks(1)
+    var w = openSegdWriter(newDeviceSink(tape))
+    w.writeRecordHeaders(d.record)
+    tape.capacity = 0
+    doAssertRaises TapeFullError:
+      w.writeTrace(d.traces[0])
+    tape.endAfterLastFile()
+    doAssert tape.len == 3 and tape[2].kind == tiMark
+    expectError IOError, tapeIncomplete:
+      w.close()
+    doAssert tape.position() == 3 and tape.len == 3
+    newDeviceSink(newMemoryTape()).closedSegd(d)
 
   let tmp = scratchDir("parseseg_tclosedwriters")
   for s in [

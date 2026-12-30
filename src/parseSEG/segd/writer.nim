@@ -74,11 +74,14 @@ proc misuse(msg: string) {.noinline, noreturn.} =
   # A call out of order: the caller's error.
   raise newException(ValueError, msg)
 
+proc refuseWrite(w: SegdWriter) {.noinline.} =
+  if w.state == ssClosed:
+    misuse("the writer is closed")
+  ssFailed.requireOpen(w.sink.name)
+
 proc requireOpen(w: SegdWriter) {.inline.} =
   if w.state != ssOpen:
-    if w.state == ssClosed:
-      misuse("the writer is closed")
-    w.state.requireOpen(w.sink.name)
+    w.refuseWrite()
 
 template writeToSink(w: SegdWriter, body: untyped) =
   try:
@@ -438,7 +441,8 @@ proc writeTrace*(w: var SegdWriter, t: SegdTrace) =
   ## Validates and writes one trace of the current record. Raises
   ## `ValueError` without a record in progress, and `SegFormatError` for a
   ## validation failure unless `lenient`.
-  w.requireOpen()
+  if w.state != ssOpen:
+    w.refuseWrite()
   if not w.inRecord:
     misuse("call writeRecordHeaders first")
   w.checkTrace(t)

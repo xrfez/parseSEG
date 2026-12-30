@@ -380,18 +380,18 @@ proc checkTrace(w: var SegyWriter, t: SegyTrace) =
       t.index,
     )
 
-proc requireOpen(w: SegyWriter) {.inline.} =
-  if w.state != ssOpen:
-    if w.state == ssClosed:
-      raise newException(ValueError, "the writer is closed")
-    w.state.requireOpen(w.sink.name)
+proc refuseWrite(w: SegyWriter) {.noinline.} =
+  if w.state == ssClosed:
+    raise newException(ValueError, "the writer is closed")
+  ssFailed.requireOpen(w.sink.name)
 
 proc writeTrace*(w: var SegyWriter, t: SegyTrace) =
   ## Validates and writes one trace record. Raises `SegFormatError` if the
   ## trace is inconsistent with the file headers (unless lenient) or cannot be
   ## expressed in the output byte order. Raises `ValueError` after close and
   ## `IOError` after a sink write failure.
-  w.requireOpen()
+  if w.state != ssOpen:
+    w.refuseWrite()
   w.checkTrace(t)
   if w.lastFlagged:
     w.problem(
