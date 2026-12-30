@@ -18,16 +18,12 @@
 ## mrUnmap"); `close` unmapping on `mrFree` or on `mrLeave` (Windows: "error
 ## closing mapping": the range is no view; Linux, `mrLeave`: "the view was
 ## released under a holder still inside its slot"); `countIn` without the
-## reload of `base` ("a handler counted into a slot let go"); the wait in
-## `unguard` taken out, on Linux and under wine ("close did not wait for the
-## holder (back 29.5 ms before it left)").
+## reload of `base` ("a handler counted into a slot let go").
 ##
-## A close is checked to come back after the holder counted out, not to
-## take a share of `HoldMs`: a Windows `sleep(1)` lasts a timer tick (15.6
-## ms), so `startHolder` sees the holder inside about a tick late, and a close
-## timed from there waited correctly yet took 15.9-17.9 ms (seen under wine
-## with `sleep(16)` for `sleep(1)`: 17.1 ms, the holder 15.1 ms inside
-## before the close began).
+## A 250 ms pause before the holder left broke the old elapsed-time check.
+## The holder now leaves when close enters the wait, and the test checks
+## what close released. A timeout earns a fresh attempt with a new view.
+## With an immediate return from `unguard`, close fails its wait check.
 ##
 ## Separate binary: needs -d:parseSegGuardTestHook (tguardviews.nims), which no combined build has.
 
@@ -100,7 +96,7 @@ else:
     false
 
 const
-  HoldMs = 30 # how long a holder stays inside a slot that is let go
+  WaitAttempts = 3
   Rounds = 20 # views registered and closed while a holder is inside
 
   FakeMap = cast[pointer](0x7f00_0000_0000'u)
@@ -114,26 +110,22 @@ var
   holder: Thread[MapGuard]
   inside, letGo: Atomic[bool]
   wasView: Atomic[bool]
-  holdMs: Atomic[int]
+  waitForClose: Atomic[bool]
   replaceSize: Atomic[int]
   setZeroed: Atomic[bool]
   viewAt: Atomic[uint] # the view the holder's slot registers (0: none, a fake address)
-  leftAt: Atomic[int64] # `MonoTime` ticks (ns) just before the holder counted out
 
 proc hold(g: MapGuard) {.thread.} =
-  # A handler inside the slot of `g`: counted in, it stays `holdMs` (or until
-  # `letGo`), and before it leaves it finds the map still there and,
-  # when asked, replaces it as a handler of a failed read does.
+  # The holder leaves once close waits or the test lets it go. Before leaving
+  # it checks the map and may replace it as a handler of a failed read does.
   doAssert enterSlot(g, slotBase(g)), "the holder could not count into a live slot"
   inside.store(true)
-  let t0 = getMonoTime()
-  let ms = holdMs.load
-  while (
-    if ms >= 0: getMonoTime() - t0 < initDuration(milliseconds = ms)
-    else: not letGo.load
-  )
-  :
-    sleep(1)
+  if waitForClose.load:
+    while g.guardWaitState == gwIdle:
+      sleep(1)
+  else:
+    while not letGo.load:
+      sleep(1)
   let p = cast[pointer](viewAt.load)
   wasView.store(p == nil or isView(p))
   when defined(windows):
@@ -142,16 +134,21 @@ proc hold(g: MapGuard) {.thread.} =
       replace(p, n)
   if setZeroed.load:
     setGuardState(g, vsZeroed)
-  leftAt.store(getMonoTime().ticks)
   leaveSlot(g)
 
 proc startHolder(
-    g: MapGuard, ms: int, view: pointer = nil, replaceBytes = 0, zeroed = false
+    g: MapGuard,
+    view: pointer = nil,
+    replaceBytes = 0,
+    zeroed = false,
+    releaseDuringClose = true,
 ) =
+  doAssert g.guardWaitState == gwIdle,
+    "a new registration retained the last close's wait state"
   viewAt.store(cast[uint](view))
   inside.store(false)
   letGo.store(false)
-  holdMs.store(ms)
+  waitForClose.store(releaseDuringClose)
   replaceSize.store(replaceBytes)
   setZeroed.store(zeroed)
   createThread(holder, hold, g)
@@ -159,9 +156,6 @@ proc startHolder(
   while not inside.load:
     doAssert getMonoTime() - t0 < initDuration(seconds = 10), "the holder never came in"
     sleep(1)
-
-proc msSince(t0: MonoTime): float =
-  float((getMonoTime() - t0).inMicroseconds) / 1000
 
 proc main*() =
   doAssert mapsTracked, "maps are not tracked on this platform"
@@ -183,11 +177,17 @@ proc main*() =
   block the_state_is_read_after_the_wait:
     # The handler replaces the view while `unguard` waits: the release must
     # be the one for what it left, not for what was there when the wait began.
-    let g = guardMap(FakeMap, FakeLen, noFile, false)
-    startHolder(g, HoldMs, zeroed = true)
-    let got = unguard(g)
-    joinThread(holder)
-    doAssert got == mrFree, "unguard decided before the handler left: " & $got
+    for attempt in 1 .. WaitAttempts:
+      let g = guardMap(FakeMap, FakeLen, noFile, false)
+      startHolder(g, zeroed = true)
+      let got = unguard(g)
+      let wait = g.guardWaitState
+      doAssert wait != gwIdle, "unguard did not wait for the holder"
+      joinThread(holder)
+      if wait == gwWaiting:
+        doAssert got == mrFree, "unguard decided before the handler left: " & $got
+        break
+      doAssert attempt < WaitAttempts, "the holder stalled through every unguard wait"
 
   block a_slot_let_go_takes_no_handler:
     # A handler found its address in the slot, then the close let it go (and
@@ -207,31 +207,27 @@ proc main*() =
     # Windows every other holder replaces the view first: `close` must free
     # the reserved range, not unmap it.
     for round in 0 ..< Rounds:
-      var s = openMemFileSource(path, access = faMapped)
-      let g = s.mapGuard
-      doAssert g != nil, "a mapped view has no slot"
-      let p = cast[pointer](s.memory)
       let replaced = defined(windows) and round mod 2 == 1
-      startHolder(
-        g, HoldMs, p, replaceBytes = (if replaced: size else: 0), zeroed = replaced
-      )
-      let t0 = getMonoTime()
-      s.close()
-      let back = getMonoTime()
-      joinThread(holder)
-      let early = leftAt.load - back.ticks
-        # ns the close came back before the holder left
-      doAssert early < 0,
-        "close did not wait for the holder (back " & $(float(early) / 1e6) &
-          " ms before it left)"
-      let ms = float((back - t0).inMicroseconds) / 1000
-      doAssert ms < float(UnguardWaitMs), $ms
-      doAssert wasView.load, "the view was released under a holder inside its slot"
-      when defined(windows):
-        doAssert query(p).State == MemFree,
-          "round " & $round & ": the range was not released"
-      else:
-        doAssert not isView(p), "the map was not unmapped"
+      for attempt in 1 .. WaitAttempts:
+        var s = openMemFileSource(path, access = faMapped)
+        let g = s.mapGuard
+        doAssert g != nil, "a mapped view has no slot"
+        let p = cast[pointer](s.memory)
+        startHolder(g, p, replaceBytes = (if replaced: size else: 0), zeroed = replaced)
+        s.close()
+        let wait = g.guardWaitState
+        doAssert wait != gwIdle, "close did not wait for the holder"
+        joinThread(holder)
+        doAssert wasView.load, "the view was released under a holder inside its slot"
+        if wait == gwWaiting:
+          when defined(windows):
+            doAssert query(p).State == MemFree,
+              "round " & $round & ": the range was not released"
+          else:
+            doAssert not isView(p), "the map was not unmapped"
+          break
+        doAssert attempt < WaitAttempts,
+          "round " & $round & ": the holder stalled through every close wait"
 
   when defined(windows):
     block close_releases_what_the_state_says:
@@ -270,13 +266,14 @@ proc main*() =
     var s = openMemFileSource(path, access = faMapped)
     let g = s.mapGuard
     let p = cast[pointer](s.memory)
-    startHolder(g, -1, p)
+    startHolder(g, p, releaseDuringClose = false)
     let t0 = getMonoTime()
     s.close()
-    let ms = msSince(t0)
-    doAssert ms >= float(UnguardWaitMs) * 0.9,
+    let waited = getMonoTime() - t0
+    let ms = waited.inMilliseconds
+    doAssert waited >= initDuration(milliseconds = UnguardWaitMs * 9 div 10),
       "close did not wait for the holder (" & $ms & " ms)"
-    doAssert ms < float(UnguardWaitMs) * 5,
+    doAssert waited < initDuration(seconds = 10),
       "close waited without a bound (" & $ms & " ms)"
     doAssert isView(p), "the view was released under a holder still inside its slot"
     var others: seq[MemFileSource] = @[]

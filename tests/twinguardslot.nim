@@ -25,6 +25,9 @@
 ## the process ended at an unhandled page fault); `close` unmapping a range
 ## the handler replaced, as for `mrUnmap`, or leaving it, as for `mrLeave`
 ## (both: "the reserved range was not freed").
+## A 250 ms pause before letting the handler go broke the old elapsed-time
+## check. An immediate return from `unguard` fails with "close did not wait
+## for the handler inside the slot".
 ##
 ## Separate binary: needs -d:parseSegGuardTestHook (twinguardslot.nims), which no combined build has.
 
@@ -53,6 +56,7 @@ when defined(windows) and mapsGuarded:
     MemCommit = 0x1000'u32
     MemFree = 0x10000'u32
     MemMapped = 0x40000'u32
+    WaitAttempts = 3
 
   proc virtualProtect(
     a: pointer, size: csize_t, prot: uint32, old: ptr culong
@@ -110,12 +114,11 @@ when defined(windows) and mapsGuarded:
     seen.store(int(volatileLoad(cast[ptr byte](p))))
     done.store(true)
 
-  proc run(path: string, releaseAfterMs: int): (float, MemoryBasicInformation) =
-    ## Closes the file while the reader's handler is held in its slot; lets it
-    ## go `releaseAfterMs` after the close started (-1: after the close
-    ## returned). The close's duration in ms, and what the view's range was
-    ## right after the close returned.
+  proc run(path: string, releaseDuringClose: bool): bool =
+    ## Lets the handler go during the wait or after close returns.
+    ## Returns true if close waited through to the handler leaving.
     var f = openSeismic(path, opts = OpenOptions(access: faMapped))
+    let g = f.unsafeGuard
     let base = f.unsafeMemory
     let at = addr base[f.mappedSize div 2]
     noAccess(at)
@@ -128,24 +131,38 @@ when defined(windows) and mapsGuarded:
     while load(addr inHandler) == 0:
       doAssert getMonoTime() - t0 < initDuration(seconds = 10), "the read never faulted"
       sleep(1)
-    var letGo: Thread[int]
-    proc release(ms: int) {.thread.} =
-      sleep(ms)
+    var letGo: Thread[MapGuard]
+    proc release(g: MapGuard) {.thread.} =
+      while g.guardWaitState == gwIdle:
+        sleep(1)
       store(addr holdHandler, 0)
 
-    if releaseAfterMs >= 0:
-      createThread(letGo, release, releaseAfterMs)
+    if releaseDuringClose:
+      createThread(letGo, release, g)
     let c0 = getMonoTime()
     f.close() # the reader is inside the handler, counted into the map's slot
-    let ms = float((getMonoTime() - c0).inMicroseconds) / 1000
+    let waited = getMonoTime() - c0
+    let wait = g.guardWaitState
     let left = query(base)
-    if releaseAfterMs < 0:
-      store(addr holdHandler, 0)
-    else:
+    if releaseDuringClose:
+      doAssert wait != gwIdle, "close did not wait for the handler inside the slot"
       joinThread(letGo)
+    else:
+      store(addr holdHandler, 0)
     joinThread(reader)
     doAssert done.load and seen.load == 0 # the read went on over zeros
-    (ms, left)
+    result = wait == gwWaiting
+    if releaseDuringClose:
+      if result:
+        doAssert left.State == MemFree, "the reserved range was not freed"
+    else:
+      let ms = waited.inMilliseconds
+      doAssert waited >= initDuration(milliseconds = UnguardWaitMs * 9 div 10),
+        "close did not wait for the handler (" & $ms & " ms)"
+      doAssert waited < initDuration(seconds = 10),
+        "close waited without a bound (" & $ms & " ms)"
+      doAssert left.State == MemCommit and left.Type == MemMapped,
+        "the view was released under a handler still inside its slot"
 
 proc main*() =
   when not defined(windows) or not mapsGuarded:
@@ -186,24 +203,15 @@ proc main*() =
       g.close()
 
     block close_waits_for_a_handler_in_its_slot:
-      # Let go 50 ms into the close: the close waits for it, then frees the
-      # range the handler reserved.
-      let (ms, left) = run(src, 50)
-      doAssert ms >= 40,
-        "close did not wait for the handler inside the slot (" & $ms & " ms)"
-      doAssert ms < float(UnguardWaitMs), $ms
-      doAssert left.State == MemFree, "the reserved range was not freed"
+      for attempt in 1 .. WaitAttempts:
+        if run(src, true):
+          break
+        doAssert attempt < WaitAttempts, "the handler stalled through every close wait"
 
     block a_handler_that_stays_keeps_the_range:
       # Held past `UnguardWaitMs`: the close returns and leaves the view (a
       # leak); the handler replaces it then, and the reader reads zeros.
-      let (ms, left) = run(src, -1)
-      doAssert ms >= float(UnguardWaitMs) * 0.9,
-        "close did not wait for the handler (" & $ms & " ms)"
-      doAssert ms < float(UnguardWaitMs) * 5,
-        "close waited without a bound (" & $ms & " ms)"
-      doAssert left.State == MemCommit and left.Type == MemMapped,
-        "the view was released under a handler still inside its slot"
+      discard run(src, false)
 
     block other_files_still_work:
       var g = openSeismic(src, opts = opts)

@@ -69,6 +69,13 @@ const
     ## a vectored exception handler for an in-page error), not with
     ## `-d:parseSegNoMapGuard`.
 
+when defined(parseSegGuardTestHook):
+  type GuardWaitState* = enum
+    ## The close's progress while a handler holds the slot.
+    gwIdle ## The close has yet to wait for the handler.
+    gwWaiting ## The close entered the wait.
+    gwTimedOut ## The close gave up and left the slot and range in place.
+
 type
   MapFile* = (when defined(windows): Handle else: cint)
     ## The mapped file as the OS knows it: a descriptor (POSIX), a handle (Windows).
@@ -108,6 +115,8 @@ type
       # while the slot is free: a slot reused for a map at the same address
       # has another value
     busy: Atomic[int32] # handlers inside the slot; `unguard` waits for none
+    when defined(parseSegGuardTestHook):
+      waitState: Atomic[GuardWaitState]
     gen: uint # the generation of the last map; under `guardLock`
 
   MapGuard* = ptr GuardSlot
@@ -567,6 +576,8 @@ proc guardMap*(
       result.stop = retainStop(previous)
       result.state.store(vsLive, moRelaxed)
       result.busy.store(0, moRelaxed)
+      when defined(parseSegGuardTestHook):
+        result.waitState.store(gwIdle, moRelaxed)
       result.gen = (result.gen + 1) and pageMask
       # Last: the handler may see it now. A map's address is page aligned, so
       # the generation goes in the bits below.
@@ -578,6 +589,11 @@ proc guardMap*(
 
 const UnguardWaitMs* = when defined(parseSegGuardTestHook): 200 else: 2000
   ## How long `unguard` waits for a handler inside the slot.
+
+when defined(parseSegGuardTestHook):
+  proc guardWaitState*(g: MapGuard): GuardWaitState =
+    ## Reads the close's progress for this registration, until the slot is reused.
+    g.waitState.load()
 
 func release(state: ViewState): MapRelease =
   case state
@@ -606,12 +622,18 @@ proc unguard*(g: MapGuard): MapRelease =
     else:
       var waited = 0
     while g.busy.load(moSequentiallyConsistent) != 0:
+      when defined(parseSegGuardTestHook):
+        g.waitState.store(gwWaiting)
       when defined(windows):
         if getMonoTime() >= deadline:
+          when defined(parseSegGuardTestHook):
+            g.waitState.store(gwTimedOut)
           return mrLeave # the slot stays `used`
         sleep(1)
       else:
         if waited >= UnguardWaitMs * 10:
+          when defined(parseSegGuardTestHook):
+            g.waitState.store(gwTimedOut)
           return mrLeave # the slot stays `used`
         var ts = Timespec(tv_sec: posix.Time(0), tv_nsec: 100_000)
         discard nanosleep(ts, ts)
