@@ -46,12 +46,14 @@
 ## Seen failing with either converter's empty-trace check omitted: it wrote
 ## the zero-sample trace as SEG-Y, where zero leaves the count unstated.
 ## With the SEG-D header opened on an empty first trace, its count stayed 0.
+## An all-empty SEG-D conversion ended "the SEG-D stream has no traces".
+## An all-empty SEG-2 conversion ended "no decodable traces".
 
 import std/[assertions, options, os, math, strutils]
 
 import parseSEG/common/[diagnostics, endians, outputfile]
 
-import parseSEG/io/diskio
+import parseSEG/io/[diskio, memsource]
 
 import parseSEG/segy/[reader as segyreader, fields]
 
@@ -522,6 +524,59 @@ proc main*() =
             for k, sample in got:
               doAssert sample == float64(want[0, k])
             inc j
+
+  block every_empty_trace_is_named:
+    let sgd = tmp / "allempty.sgd"
+    var d = readSegd(demoDir() / "shot.sgd")
+    for i in 0 ..< d.records[0].traces.len:
+      let cs = d.records[0].traces[i].header.channelSetNumber
+      d.records[0].record.scanTypes[0].descriptorsRev3[cs - 1].numSamples = 0
+      d.records[0].traces[i].ext1Rev3.get.numSamples = 0
+      d.records[0].traces[i].numSamples = 0
+      d.records[0].traces[i].samples.setLen 0
+    computeRev3Sizes(d.records[0].record, d.records[0].traces)
+    writeSegdFile(d, sgd)
+    let sgdLog = convertFile(sgd, tmp / "allempty.sgy")
+    doAssert sgdLog.isFatal, $sgdLog
+    doAssert "every trace was empty" in sgdLog.firstFatal.msg, sgdLog.firstFatal.msg
+    doAssert "has no traces" notin sgdLog.firstFatal.msg
+
+    let sg2 = tmp / "allempty.sg2"
+    var fdb = initSeg2File()
+    fdb.traceCount = 2
+    var w = openSeg2Writer(sg2, fdb)
+    var t = Seg2Trace(formatCode: 4)
+    t["SAMPLE_INTERVAL"] = "0.001"
+    w.writeTrace(t, newSeq[float32]())
+    w.writeTrace(t, newSeq[float32]())
+    w.close()
+    let sg2Log = convertFile(sg2, tmp / "allempty_sg2.sgy")
+    doAssert sg2Log.isFatal, $sg2Log
+    doAssert "every trace was empty" in sg2Log.firstFatal.msg, sg2Log.firstFatal.msg
+    doAssert "no decodable traces" notin sg2Log.firstFatal.msg
+
+    let none = tmp / "notraces.sg2"
+    var emptyFdb = initSeg2File()
+    emptyFdb.traceCount = 0
+    emptyFdb.pointerBytes = 4
+    var nw = openSeg2Writer(none, emptyFdb, Seg2WriteOptions(lenient: true))
+    nw.close()
+    var noneFile = openSeismic(none, keys = true, opts = OpenOptions(kind: skSeg2))
+    let noneSink = openDiskSink(tmp / "notraces.sgy")
+    let noneLog = convertSeg2ToSegy(noneFile, noneSink)
+    noneSink.close()
+    noneFile.close()
+    doAssert noneLog.isFatal, $noneLog
+    doAssert "no decodable traces" in noneLog.firstFatal.msg, noneLog.firstFatal.msg
+    doAssert "every trace was empty" notin noneLog.firstFatal.msg
+
+    let src = openMemorySource(newSeq[byte](), "empty.sgd")
+    let sink = openDiskSink(tmp / "empty.sgy")
+    let emptyLog = convertSegdToSegy(src, sink)
+    src.close()
+    sink.close()
+    doAssert emptyLog.noted("has no traces"), $emptyLog
+    doAssert not emptyLog.noted("every trace was empty"), $emptyLog
 
   sampleBlock segd_rev2_to_segy_rev21:
     let src = exampleDir / "63.sgd"

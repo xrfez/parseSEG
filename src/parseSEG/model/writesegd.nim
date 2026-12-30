@@ -1048,13 +1048,21 @@ proc writeSegd*[T: SampleType](
   if begun:
     s.beginSubset(src, trace)
   let sameRec = s.inRecord and s.recOpen == src.openId and s.recIndex == r
-  if s.inRecord and s.recIndex == r and s.recOpen != src.openId and s.recPath == src.path and
-      (if s.likeKept.len > 0: s.likePos < s.likeKept.len
-      else: s.nextTrace <= s.recLast):
-    refuse(
-      segdRec(r, s.recPath) &
-        " was started from another open of that file; abandonRecord drops it"
-    )
+  if s.inRecord and s.recIndex == r and s.recOpen != src.openId and s.recPath == src.path:
+    let unfinished =
+      if s.likeKept.len > 0:
+        s.likePos < s.likeKept.len
+      else:
+        s.nextTrace <= s.recLast
+    # A complete record is not abandoned: it was only not flushed.
+    let continued = trace > 0 and int(src.index.entries[trace - 1].record) == r
+    if unfinished:
+      refuse(
+        segdRec(r, s.recPath) &
+          " was started from another open of that file; abandonRecord drops it"
+      )
+    elif continued:
+      refuse(segdRec(r, s.recPath) & " was started from another open of that file")
   var flip = false
   var shot = none(KeptShot)
   try:

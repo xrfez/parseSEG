@@ -271,7 +271,8 @@ Options and rules:
   location and station strings). A value with no field in the trace is reported once by
   `close`, with a count; `GeometryFields` (`fields = ...`) selects the values.
   For joined SEG-D, the closing diagnostics count traces passed to `writeTrace` with
-  keys, including traces later refused or abandoned.
+  keys, including traces later refused or abandoned. A trace refused for its index,
+  or on a closed file or writer, is not counted.
 - **Sample format.** `openSeismicWriter(path, f, segyFormat = st5)` (or `segdFormat = tf8048`,
   `seg2Format = s2t4`, for the input's standard) writes another format; the format code is
   the only header change (SEG-D Rev 3 also updates General Header #3's sizes). A value the

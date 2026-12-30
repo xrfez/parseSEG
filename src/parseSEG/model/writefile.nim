@@ -1317,6 +1317,8 @@ proc abandonRecord*(w: var SeismicWriter) =
   ## number can be the dropped one or any number above the last one written.
   ## A joined SEG-D writer's closing diagnostics count traces passed to
   ## `writeTrace` with keys, including traces later refused or abandoned.
+  ## A trace refused for its index, or on a closed file or writer, is not
+  ## counted.
   ## Does nothing for an open SEG-Y or SEG-2 writer. Raises `ValueError`
   ## for a closed writer.
   if not w.s.open:

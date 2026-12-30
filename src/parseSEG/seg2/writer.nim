@@ -49,9 +49,10 @@ type
     lenient*: bool ## Log problems instead of refusing to write.
 
   Seg2Writer* = object
-    ## Move-only writer state created by `openSeg2Writer`. A file it wrote,
-    ## read and written back, is byte-identical; other writers' files may
-    ## differ in padding and pointer layout.
+    ## Move-only writer state created by `openSeg2Writer`. A live writer
+    ## must end in `close` or `abandon`. A file it wrote, read and written
+    ## back, is byte-identical; other writers' files may differ in padding
+    ## and pointer layout.
     file: File
     path: string
     opts: Seg2WriteOptions

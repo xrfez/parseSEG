@@ -56,7 +56,9 @@ too, in every format but the IEEE floats) zeroes its trace with an error; a trac
 target revision cannot hold at all (more than 65535 samples, or a sample interval that is
 not a whole number up to 65535, before SEG-Y Rev 2) is skipped with an error.
 When converting SEG-D or SEG-2 to SEG-Y, the converter logs an error for each
-trace with zero samples and continues with the remaining traces.
+trace with zero samples and continues with the remaining traces. When every
+trace was empty, the fatal line says so; a stream or file with no traces keeps
+its own line.
 
 The trace keys survive a conversion to SEG-Y: the converters write them as
 `writeTrace(w, keys, samples)` does, so `openSeismic` reads the same `TraceKeys` from the

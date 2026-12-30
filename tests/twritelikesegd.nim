@@ -12,6 +12,8 @@
 ## Clearing the list at an open mismatch let close or another trace call pass.
 ## Keeping it without allowing a relist blocked startSubset after a refusal.
 ## Using the reopen diagnostics for different paths hid the original messages.
+## A complete unflushed record continued from another open said "2 of the 2
+## traces of its subset were written", or "must start with its first trace".
 
 import std/[assertions, options, os, strutils]
 
@@ -2310,6 +2312,53 @@ proc checkDifferentSourcePaths(tmp: string) =
       var output = openSeismicBytes(w.finishBytes(), "two sources", keys = true)
       doAssert output.len == 4 and output.traceKeys(2).record == 2
 
+proc makeTwoRecords(path: string) =
+  var w = openSeismicWriter(
+    path,
+    SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: 1_709_273_228.0),
+  )
+  var k = initTraceKeys()
+  for rec in 1 .. 2:
+    k.record = float64(rec)
+    for i in 0 .. 1:
+      w.writeTrace(k, [1'f32, 2, 3, 4])
+  discard w.close()
+
+proc checkReopenedComplete(tmp: string) =
+  let path = tmp / "complete.sgd"
+  let row = [1'f32, 2, 3, 4]
+  let otherOpen =
+    "SEG-D record 0 of " & path & " was started from another open of that file"
+  for subset in [false, true]:
+    for joined in [false, true]:
+      for refuseFirst in [false, true]:
+        makeTwoRecords(path)
+        var f = openSeismic(path, keys = true)
+        var w = openSeismicWriterBytes(f)
+        template put(src: SeismicFile, trace: int) =
+          if joined:
+            w.writeTrace(src, trace, row, src.traceKeys(trace))
+          else:
+            w.writeTrace(src, trace, row)
+
+        if subset:
+          w.startSubset(f, [0, 1])
+        put(f, 0)
+        put(f, 1)
+        f.close()
+        var g = openSeismic(path, keys = true)
+        if refuseFirst:
+          expectWriteRefusal(otherOpen):
+            put(g, 1)
+          doAssert w.len == 2
+        put(g, 2)
+        put(g, 3)
+        var outFile = openSeismicBytes(w.finishBytes(), "next record", keys = true)
+        doAssert outFile.len == 4
+        doAssert outFile.traceKeys(0).record == 1.0
+        doAssert outFile.traceKeys(2).record == 2.0
+        g.close()
+
 proc checkReopenedRecord(tmp: string) =
   let path = tmp / "record.sgd"
   let replacement = tmp / "next.sgd"
@@ -2365,6 +2414,7 @@ proc main*() =
   checkPendingSubset(tmp)
   checkDifferentSourcePaths(tmp)
   checkReopenedRecord(tmp)
+  checkReopenedComplete(tmp)
   checkReopenedSubset(tmp)
   mainOne()
   mainTwo()

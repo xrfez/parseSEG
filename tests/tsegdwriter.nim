@@ -47,7 +47,6 @@
 ## - abandon_keys: the old drop kept the traces, so all four outputs differed
 ##   from their controls and warned about the abandoned elevations.
 ## - abandon_keys_order: skipping the record number reset said record 1 followed 5.
-##   Skipping the joined planner presence check raised `UnpackDefect` on a keys writer.
 ## - abandon_keys_written_number: comparing only with `segdRecNo` accepted record 1
 ##   after 1 was written and 2 dropped. Starting `segdLastRecNo` at 0 refused a first
 ##   record 0.
