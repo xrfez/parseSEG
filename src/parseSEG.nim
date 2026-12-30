@@ -34,7 +34,8 @@ import
     demux as segddemux,
   ]
 export segdsamples except decodeSamplesRaw
-export segdheaders, segdrev3, segdreader, segdwriter, segdmux, segddemux
+export segdreader except decodeRevisionWord
+export segdheaders, segdrev3, segdwriter, segdmux, segddemux
 
 import
   parseSEG/seg2/[

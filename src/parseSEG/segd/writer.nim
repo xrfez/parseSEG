@@ -162,15 +162,15 @@ func trailerGroupsWalk(b: openArray[byte]): bool =
   i == b.len
 
 func headerRevision(rec: SegdRecord): SegdRevision =
-  # The revision General Header #2 gives as written (0.0 without one).
+  # The revision General Header #2 declares (0.0 without one).
   case rec.layout
   of slRev2:
     if rec.gh2.isSome:
-      SegdRevision(major: rec.gh2.get.revisionMajor, minor: rec.gh2.get.revisionMinor)
+      decodeRevisionWord(rec.gh2.get.revisionMajor, rec.gh2.get.revisionMinor)
     else:
       SegdRevision()
   of slRev3:
-    SegdRevision(major: rec.gh2Rev3.revisionMajor, minor: rec.gh2Rev3.revisionMinor)
+    decodeRevisionWord(rec.gh2Rev3.revisionMajor, rec.gh2Rev3.revisionMinor)
 
 proc checkGeneralHeaders(w: var SegdWriter, rec: SegdRecord) =
   # The general header blocks GH#1 announces are present.
@@ -308,6 +308,7 @@ proc writeRecordHeaders*(w: var SegdWriter, rec: SegdRecord) =
   ## `endRecord`. Raises `ValueError` while a record is in progress, and
   ## `SegFormatError` for a validation failure unless `lenient` (also for a
   ## record read with parts too large to hold, always).
+  ## A format refusal names revision 1.0 for either Rev 1 header word, `00 01` or `01 00`.
   w.requireOpen()
   if w.inRecord:
     misuse("call endRecord before starting another record")

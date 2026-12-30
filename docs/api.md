@@ -9166,7 +9166,7 @@ Raises nothing.
 proc readTrace(r: var SegdReader; t: var SegdTrace): bool
 ```
 
-Reads the next trace of the current record into `t`. Returns false after the record's last trace (its general trailer is then in `record`), or when the read had to stop (see `log`).
+Reads the next trace of the current record into `t`. Returns false after the record's last trace (its general trailer is then in `record`), or when the read had to stop (see `log`). In Rev 0, a nonzero trace header extension count warns at byte 10 of the trace header. The stated count still determines where the samples start.
 
 Raises nothing.
 
@@ -10451,7 +10451,7 @@ Raises: ValueError, SegFormatError, CatchableError.
 proc writeRecordHeaders(w: var SegdWriter; rec: SegdRecord)
 ```
 
-Validates `rec` and writes its general headers, scan type headers, extended and external headers. Then write its traces and call `endRecord`. Raises `ValueError` while a record is in progress, and `SegFormatError` for a validation failure unless `lenient` (also for a record read with parts too large to hold, always).
+Validates `rec` and writes its general headers, scan type headers, extended and external headers. Then write its traces and call `endRecord`. Raises `ValueError` while a record is in progress, and `SegFormatError` for a validation failure unless `lenient` (also for a record read with parts too large to hold, always). A format refusal names revision 1.0 for either Rev 1 header word, `00 01` or `01 00`.
 
 Raises:  ValueError, IOError, SegFormatError, SegTruncatedError, CatchableError.
 

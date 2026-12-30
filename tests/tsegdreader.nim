@@ -11,12 +11,14 @@
 ## Rev 1 cases failed with General Header #2's `00 01` read as 0.1 (`rev1_revision_word`),
 ## and with the channel set extension count checked before Rev 2
 ## (`rev1_extension_count`).
+## `rev0_extension_count` failed when Rev 0's nonzero trace count byte went unreported.
+## The Rev 1 format refusal failed when the writer read `00 01` as 0.1.
 
 import std/[assertions, math, os, strutils, times]
 
 import parseSEG/common/errors
 
-import parseSEG/io/[records, diskio, tapeimage]
+import parseSEG/io/[records, diskio, memsink, tapeimage]
 
 import parseSEG/segd/[reader, writer]
 import parseSEG/model/[summary, traceindex, writefile]
@@ -1041,6 +1043,44 @@ proc main*() =
     ]:
       doAssert generalHeaderUtc(bad).isNaN and generalHeaderUtc(bad, 2000).isNaN
 
+  block rev0_extension_count:
+    let dir = scratchDir("parseseg_tsegdreader_rev0ext")
+    let traceAt = 2 * SegdBlockSize
+    let countAt = traceAt + 9
+    let samplesAt = traceAt + SegdTraceHeaderSize
+    let row = default(EarlySegdTrace)
+    for (format, codeByte, shortened) in [(sd8022, 0x22'u8, 8), (sd8048, 0x48'u8, 32)]:
+      var bytes = earlySegd(0, [row])
+      bytes[3] = codeByte
+      bytes.setLen(samplesAt + dataBytes(format, row.len))
+      for count in [0'u8, 1]:
+        bytes[countAt] = count
+        # The first 32 sample bytes look like an extension with exactly the remaining samples.
+        bytes[samplesAt + 9] =
+          if count == 0:
+            0'u8
+          else:
+            byte(shortened)
+        let expectedSamples = if count == 0: row.len else: shortened
+        let path = dir / ($format & "-" & $count & ".sgd")
+        writeBytes(path, bytes)
+
+        let data = readSegd(path)
+        var f = openSeismic(path)
+        defer:
+          f.close()
+        for log in [data.log, f.log]:
+          doAssert not log.hasErrors and log.count(sevWarning) == int(count),
+            $format & " expected " & $count & " Rev 0 extension warning, got " & $log
+          if count != 0:
+            doAssert log[0].msg ==
+              "Rev 0 has no trace header extensions, the trace header says 1"
+            doAssert log[0].offset == countAt and
+              log[0].loc.field == "trace.traceHeaderExtensions"
+
+        doAssert data.records[0].traces[0].numSamples == expectedSamples
+        doAssert f.index.entries[0].numSamples == expectedSamples.uint32
+
   block rev1_revision_word:
     # Rev 1 states the revision as one 16-bit number (`00 01`); some writers of
     # the time wrote `01 00`. Both are 1.0, and the header bytes stay as read.
@@ -1080,6 +1120,19 @@ proc main*() =
       doAssert not w.close().hasErrors
       doAssert readFile(dir / name & "-like.sgd") == readFile(path), name
       f.close()
+
+      # Write validation uses the header bytes, even in a caller-built record.
+      var rec = data.records[0].record
+      rec.revision = SegdRevision()
+      rec.gh1.formatCode = ord(sd9058)
+      rec.format = some(sd9058)
+      let sink = openMemSink(name)
+      var writer = openSegdWriter(sink)
+      doAssertRaises SegFormatError:
+        writer.writeRecordHeaders(rec)
+      doAssert writer.log[0].msg ==
+        "format 9058 (little-endian) needs Rev 3.1, the record says 1.0", $writer.log
+      doAssert sink.len == 0
 
       proc check(dst: string, options: ConvertOptions) =
         let log = convertFile(path, dst, options)

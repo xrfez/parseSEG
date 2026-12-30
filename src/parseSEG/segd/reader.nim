@@ -190,6 +190,13 @@ func `<=`*(a, b: SegdRevision): bool =
   ## Revision order (major, then minor).
   (a.major, a.minor) <= (b.major, b.minor)
 
+func decodeRevisionWord*(major, minor: uint8): SegdRevision =
+  ## **Internal.** Interprets General Header #2 bytes 11-12 in the reader and writer.
+  result = SegdRevision(major: major, minor: minor)
+  # Rev 1 stores a single 16-bit revision number, `00 01`.
+  if result == SegdRevision(major: 0, minor: 1):
+    result = SegdRevision(major: 1, minor: 0)
+
 func isRev3*(rec: SegdRecord): bool {.inline.} =
   ## True for the Rev 3 layout (`layout == slRev3`).
   rec.layout == slRev3
@@ -1237,10 +1244,7 @@ proc readRecordHeaders(r: var SegdReader, index: int) =
   else:
     var b: array[SegdBlockSize, byte]
     r.input.readExactly(b)
-    var revision = SegdRevision(major: b[10], minor: b[11]) # GH#2 bytes 11-12
-    # Rev 1 states one 16-bit number, so its `00 01` is 1.0, not Rev 2's 0.1.
-    if revision == SegdRevision(major: 0, minor: 1):
-      revision = SegdRevision(major: 1, minor: 0)
+    let revision = decodeRevisionWord(b[10], b[11])
     if revision.major >= 3:
       r.record = SegdRecord(
         layout: slRev3,
@@ -1292,6 +1296,14 @@ proc readRev2TraceRest(r: var SegdReader, t: var SegdTrace, the: int) =
   template rec(): untyped =
     r.record
 
+  if rec.gh2.isNone and the != 0:
+    r.note(
+      sevWarning,
+      dcInconsistent,
+      "Rev 0 has no trace header extensions, the trace header says " & $the,
+      t.offset + 9,
+      r.loc(t.index, t.channelSet, "trace.traceHeaderExtensions"),
+    )
   if the > 15:
     r.note(
       sevWarning,
@@ -1545,6 +1557,8 @@ proc readTrace*(r: var SegdReader, t: var SegdTrace): bool =
   ## Reads the next trace of the current record into `t`. Returns false after
   ## the record's last trace (its general trailer is then in `record`), or
   ## when the read had to stop (see `log`).
+  ## In Rev 0, a nonzero trace header extension count warns at byte 10 of the trace header.
+  ## The stated count still determines where the samples start.
   if not r.inRecord or r.done:
     return false
   if r.tracesRead >= r.record.traceCount:

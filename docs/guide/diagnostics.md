@@ -62,6 +62,14 @@ entry), `isFatal`, and `toNif` / `writeNif` (and `readDiagnostics` / `parseDiagn
 read them back). `writeNif` raises `IOError` on a write or final flush failure,
 which leaves the file incomplete.
 
+In SEG-D Rev 0, a nonzero trace header extension count warns at byte 10 of the trace
+header. The reader still uses the stated count to locate the samples. Rev 1 trace header
+extensions have no count in the channel set descriptor. Starting with Rev 2, a mismatch
+between the trace and descriptor counts warns.
+
+Demultiplexing a Rev 0 file can add an extension to store the measured sample count.
+The same warning appears when the copy is reopened, including the copy made by `openSeismic`.
+
 ## A damaged file, end to end
 
 Here the last trace of a copy of `survey.sgy` is cut short, as an interrupted copy

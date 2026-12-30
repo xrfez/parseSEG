@@ -12,6 +12,7 @@
 ## instant read each other's samples. Seen failing without `O_EXCL`: the same, and a planted link
 ## was followed. Without `tempPath` set before the copy is made, a failed open left it behind.
 ## Closing the disk sink before returning its log hid the first write error.
+## The Rev 0 copy's extension warnings were lost when the reader skipped its byte 10 check.
 
 import std/[assertions, atomics, os, options, strutils]
 when defined(posix):
@@ -356,7 +357,8 @@ proc main*() =
     let log = demultiplexSegd(tmp / "w.sgd", tmp / "w_demux.sgd")
     doAssert log.problems == 0 and log.has("Trace Header Extension #1", sevInfo), $log
     let c = readSegd(tmp / "w_demux.sgd")
-    doAssert c.log.problems == 0, $c.log
+    doAssert not c.log.hasErrors and c.log.count(sevWarning) == s.expectedTraces, $c.log
+    doAssert c.log.has("Rev 0 has no trace header extensions", sevWarning), $c.log
     let r = c.records[0].record
     doAssert not r.multiplexed and r.gh1.formatCode == 8015 and r.gh1.bytesPerScan == 0
     doAssert r.scanTypes[0].descriptors[0].traceHeaderExtensions == 1
@@ -551,6 +553,7 @@ proc main*() =
     block:
       let h = openSeismic(tmp / "w.sgd", opts = OpenOptions(demuxDir: dir))
       doAssert h.len == 4 and fileExists(h.demuxPath)
+      doAssert h.log.has("Rev 0 has no trace header extensions", sevWarning), $h.log
     for p in walkDir(dir):
       doAssert false, "left behind: " & p.path
     # An index of the multiplexed file itself refuses range reads.

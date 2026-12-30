@@ -4,10 +4,12 @@
 ## present), checking the output, the files written and the exit status (0
 ## ok, 1 errors, 2 usage).
 ## The stack count failed when sorting code 4 split the demo line by ensemble.
+## Rev 1 info failed with the channel set extension count checked before Rev 2.
 
 import std/[assertions, os, osproc, strutils]
 
 import parseSEG/version
+from parseSEG/segd/headers import SegdBlockSize
 
 from ./tvendormfr50segy import ToConvert, writeMfr50Segy
 
@@ -68,10 +70,14 @@ proc main*() =
 
   # Failed with `00 01` in General Header #2 read as 0.1.
   block segd_rev1_info:
-    let path = tmp / "rev1.sgd"
-    writeBytes(path, earlySegd(1, [default(EarlySegdTrace)]))
-    let o = ok("info", path)
-    doAssert "SEG-D rev 1.0" in o and "trace.traceHeaderExtensions" notin o, o
+    var bytes = earlySegd(1, [default(EarlySegdTrace)])
+    for (major, minor) in [(0'u8, 1'u8), (1'u8, 0'u8)]:
+      let path = tmp / ("rev1-" & $major & ".sgd")
+      bytes[SegdBlockSize + 10] = major
+      bytes[SegdBlockSize + 11] = minor
+      writeBytes(path, bytes)
+      let o = ok("info", path)
+      doAssert "SEG-D rev 1.0" in o and ", 0 warning," in o, o
 
   # The CLI loads parsed SPS with the file's domain: an X-lettered .o01 is receiver-domain.
   block receiver_domain_sps:
