@@ -119,13 +119,16 @@ proc demultiplexSegd*(
 proc demultiplexSegd*(srcPath, dstPath: string, twosComplement8015 = false): DiagLog =
   ## Writes a demultiplexed copy of the SEG-D disk file `srcPath` to
   ## `dstPath` (see above). Raises `IOError`/`OSError` if either file cannot
-  ## be opened.
+  ## be opened. A failure closing the output is logged after any write error.
   let src = openDiskSource(srcPath)
   try:
     let sink = openDiskSink(dstPath)
     try:
       result = demultiplexSegd(src, sink, twosComplement8015)
     finally:
-      sink.close()
+      try:
+        sink.close()
+      except CatchableError as e:
+        result.report(sevFatal, dcIo, e.msg, loc = Location(file: dstPath))
   finally:
     src.close()

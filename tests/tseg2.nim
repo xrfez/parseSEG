@@ -2,8 +2,9 @@
 ## writer, named fields, export and conversions (task 11.2).
 ## No SEG-2 sample file exists, so every file here is built by the test.
 ## Removing either ownership hook lets a live `Seg2Writer` be copied.
+## Closing the SEG-D disk sink in the write's finally hid the write error.
 
-import std/[assertions, os, math, strutils, options, times]
+import std/[assertions, os, math, strutils, options, times, sequtils]
 
 import parseSEG/common/[errors, years]
 
@@ -26,6 +27,9 @@ import parseSEG/convert
 import parseSEG/survey/writeback
 
 import ./utils/testutils
+when defined(posix):
+  from std/sequtils import repeat
+  import ./utils/filesizelimit
 
 var tmp: typeof(scratchDir("parseseg_tseg2"))
 
@@ -925,6 +929,31 @@ proc main*() =
     let ly =
       convertFile(tmp / "conv.sgy", tmp / "no.sgd", ConvertOptions(target: skSegd))
     doAssert ly.isFatal and not fileExists(tmp / "no.sgd")
+
+  when defined(posix):
+    block seg2_to_segd_full_disk:
+      let trace = TraceSpec(
+        format: 4, samples: newSeq[float64](1024), strings: @["SAMPLE_INTERVAL 0.001"]
+      )
+      let spec = FileSpec(order: boLittle, traces: trace.repeat(300))
+      let src = build(spec).save("full-disk.sg2")
+      let dst = tmp / "full-disk.sgd"
+      for major in [3'u8, 2'u8]:
+        var opts = ConvertOptions(target: skSegd)
+        opts.segd.revision = SegdRevision(major: major, minor: 0)
+        var log: DiagLog
+        withFileSizeLimit(4096):
+          if major == 3:
+            log = convertSeg2ToSegd(src, dst, opts.segd)
+          else:
+            log = convertFile(src, dst, opts)
+        doAssert log.isFatal, $log
+        for d in log:
+          if d.severity == sevFatal:
+            doAssert d.code == dcIo and "write failed:" in d.msg and
+              "is incomplete" notin d.msg, $log
+            break
+        doAssert not fileExists(dst)
 
   block to_seg2:
     # SEG-2 to SEG-2: big-endian, strings kept, samples exact

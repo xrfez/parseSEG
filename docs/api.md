@@ -1551,7 +1551,7 @@ proc convertSeg2ToSegd(srcPath, dstPath: string; opts = SegdConvertOptions();
                        progress: Progress = nil): DiagLog
 ```
 
-Converts the SEG-2 file `srcPath` to the SEG-D file `dstPath`, Rev 2.0, 2.1, 3.0 or 3.1 (`opts.revision`; see the module doc), as one record (Rev 2: converted from a temporary Rev 3 file). Never raises: problems, including I/O failures, are in the result. The output is written to a new temporary file next to `dstPath` and renamed when complete. `progress` spans every pass (see `convertFile`); when it cancels, the result holds a fatal `dcCancelled` diagnostic and nothing is written; so does an input cut short (`dcTruncated`) or one whose read failed (`dcIo`) while it is converted. A cut or failed read met while `srcPath` is opened fails the open instead: a fatal `dcIo` line with the open's words.
+Converts the SEG-2 file `srcPath` to the SEG-D file `dstPath`, Rev 2.0, 2.1, 3.0 or 3.1 (`opts.revision`; see the module doc), as one record (Rev 2: converted from a temporary Rev 3 file). Never raises: problems, including I/O failures, are in the result. The output is written to a new temporary file next to `dstPath` and renamed when complete. `progress` spans every pass (see `convertFile`); when it cancels, the result holds a fatal `dcCancelled` diagnostic and nothing is written; so does an input cut short (`dcTruncated`) or one whose read failed (`dcIo`) while it is converted. A cut or failed read met while `srcPath` is opened fails the open instead: a fatal `dcIo` line with the open's words. A failure closing the output is logged after any write error.
 
 Raises nothing.
 
@@ -7887,7 +7887,7 @@ Raises: ValueError, SegFormatError, CatchableError, IOError.
 proc demultiplexSegd(srcPath, dstPath: string; twosComplement8015 = false): DiagLog
 ```
 
-Writes a demultiplexed copy of the SEG-D disk file `srcPath` to `dstPath` (see above). Raises `IOError`/`OSError` if either file cannot be opened.
+Writes a demultiplexed copy of the SEG-D disk file `srcPath` to `dstPath` (see above). Raises `IOError`/`OSError` if either file cannot be opened. A failure closing the output is logged after any write error.
 
 Raises:  IOError, IOError, ValueError, SegFormatError, CatchableError, IOError.
 

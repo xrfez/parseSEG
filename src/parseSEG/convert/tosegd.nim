@@ -1965,6 +1965,7 @@ proc convertSeg2ToSegd*(
   ## read failed (`dcIo`) while it is converted. A cut or failed read met
   ## while `srcPath` is opened fails the open instead: a fatal `dcIo` line
   ## with the open's words.
+  ## A failure closing the output is logged after any write error.
   var c = Seg2Conv(loc: Location(file: dstPath))
   if sameAsInput(srcPath, dstPath, result) or isDirectory(dstPath, result):
     return
@@ -2014,18 +2015,20 @@ proc convertSeg2ToSegd*(
     return
   var sink: RecordSink
   try:
-    try:
-      sink = openDiskSink(rev3Path)
-      var o3 = opts
-      if not direct:
-        o3.revision = SegdRevision(major: 3, minor: 0)
-      c.tk = initProgressTicker(progressPhase(progress, 1, passes), f.mappedSize)
-      c.writeSeg2AsSegd(f, sink, o3, forRev2 = not direct)
-    finally:
-      if sink != nil:
-        sink.close()
+    sink = openDiskSink(rev3Path)
+    var o3 = opts
+    if not direct:
+      o3.revision = SegdRevision(major: 3, minor: 0)
+    c.tk = initProgressTicker(progressPhase(progress, 1, passes), f.mappedSize)
+    c.writeSeg2AsSegd(f, sink, o3, forRev2 = not direct)
   except CatchableError as e:
     c.reportFailure(f, e)
+  finally:
+    try:
+      if sink != nil:
+        sink.close()
+    except CatchableError as e:
+      c.log.report(sevFatal, dcIo, e.msg, loc = c.loc)
   c.log.reportCut(f, c.loc)
   f.closeQuietly()
   result.add c.log

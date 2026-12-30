@@ -15,6 +15,9 @@ when only the last flush fails; a `dst` that is a directory is refused before th
 read. A `progress` hook (the last parameter) reports and cancels
 long conversions ([processing.md](processing.md#batch-conversions-with-progress-and-cancel)).
 
+For SEG-2 to SEG-D conversion and disk demultiplexing, the log records a write error
+before any error closing the output.
+
 ```nim
 import parseSEG
 

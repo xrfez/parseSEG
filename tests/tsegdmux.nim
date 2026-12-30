@@ -11,10 +11,12 @@
 ## and the file then opened whether it existed or not: threads that opened two files at the same
 ## instant read each other's samples. Seen failing without `O_EXCL`: the same, and a planted link
 ## was followed. Without `tempPath` set before the copy is made, a failed open left it behind.
+## Closing the disk sink before returning its log hid the first write error.
 
 import std/[assertions, atomics, os, options, strutils]
 when defined(posix):
   import std/random
+  import ./utils/filesizelimit
   from parseSEG/private/sharedfile {.all.} as names import
     nil # its random state, to repeat names
 
@@ -157,6 +159,31 @@ proc filesIn(dir: string): seq[string] =
 
 proc main*() =
   let tmp = scratchDir("parseseg_tsegdmux")
+
+  when defined(posix):
+    block full_disk_keeps_the_write_error:
+      let src = tmp / "many-mux.sgd"
+      let dst = tmp / "many-demux.sgd"
+      let record = oneSet(58, channels = 1, scans = 1000).muxRecord()
+      var records = newSeqOfCap[byte](300 * record.len)
+      for _ in 0 ..< 300:
+        records.add record
+      writeBytes(src, records)
+      var copyLog: DiagLog
+      withFileSizeLimit(4096):
+        copyLog = demultiplexSegd(src, dst)
+      var file: SeismicFile
+      withFileSizeLimit(4096):
+        file = openSeismic(src, opts = OpenOptions(demuxDir: tmp))
+      let openLog = file.index.log
+      file.close()
+      for log in [copyLog, openLog]:
+        doAssert log.isFatal, $log
+        for d in log:
+          if d.severity == sevFatal:
+            doAssert d.code == dcIo and "write failed:" in d.msg and
+              "is incomplete" notin d.msg, $log
+            break
 
   block compact_fixrec_label_before_multiplexed_record:
     const blockBytes = 1000
