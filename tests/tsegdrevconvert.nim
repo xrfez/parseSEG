@@ -19,7 +19,7 @@ import parseSEG/model/[traceindex, keys]
 
 import parseSEG/seg2/writer as seg2writer
 
-import ./utils/testutils
+import ./utils/[earlysegd, testutils]
 
 proc rev(major, minor: int): SegdConvertOptions =
   SegdConvertOptions(revision: SegdRevision(major: uint8(major), minor: uint8(minor)))
@@ -895,50 +895,12 @@ proc main*() =
   block rev0_demux_task_4_6:
     # A demultiplexed Rev 0 record: one general header, no trace header
     # extensions, CSD bytes 27-32 zero, GH1 bytes 20-25 the multiplexed fields.
-    const ns = 40
-    var r = SegdRecord(layout: slRev2, format: some(sd8048))
-    r.gh1 = SegdGeneralHeader1(
-      fileNumber: 7,
-      formatCode: 8048,
-      year: 81,
-      julianDay: 100,
-      hour: 1,
-      manufacturerCode: 1,
-      baseScanInterval16: 32,
-      recordType: 8,
-      recordLength: 1,
-      scanTypesPerRecord: 1,
-      channelSetsPerScanType: 1,
-      unused20: [0x00'u8, 0x01, 0x20],
-      unused24L: 1,
-      unused25: 3,
-    )
-    doAssert r.gh1.bytesPerScan == 120 and r.gh1.scansPerBlock == 6
-    let cs = SegdChannelSetDescriptor(
-      scanTypeNumber: 1,
-      channelSetNumber: 1,
-      endTime: uint16(ns),
-      channelCount: 2,
-      channelType: 1,
-      gainControl: 3,
-    )
-    r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[cs])]
-    r.traceCount = 2
-    var d: SegdData
-    var rd = SegdRecordData(record: r)
-    for k in 0 .. 1:
-      var t = SegdTrace(index: k, numSamples: ns)
-      t.header = SegdTraceHeader(
-        fileNumber: 7, scanTypeNumber: 1, channelSetNumber: 1, traceNumber: k + 1
-      )
-      var vals = newSeq[float64](ns)
-      for i in 0 ..< ns:
-        vals[i] = float64(i - 20) * 0.5
-      t.samples = newSeq[byte](dataBytes(sd8048, ns))
-      encodeSamples(sd8048, vals, t.samples)
-      rd.traces.add t
-    d.records.add rd
-    toDisk(d, tmp / "rev0.sgd")
+    var rows: array[2, EarlySegdTrace]
+    for row in rows.mitems:
+      for i in 0 ..< row.len:
+        row[i] = float32(i - 20) * 0.5
+    writeBytes(tmp / "rev0.sgd", earlySegd(0, rows))
+    const ns = EarlySegdTrace.len
     let back = readSegd(tmp / "rev0.sgd")
     doAssert back.log.len == 0, $back.log # no "array forming 0" note
     let b = back.records[0]

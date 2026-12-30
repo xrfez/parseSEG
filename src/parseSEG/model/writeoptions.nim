@@ -69,7 +69,7 @@ type
     ## and an EBCDIC textual header.
     revision*: SegyRevision = SegyRevision(major: 2, minor: 1)
       ## Defaults to Rev 2.1. For sharing, set `SegyRevision(major: 1)`. See
-      ## [reader compatibility](https://github.com/xrfez/parseSEG/blob/devel/docs/support.md).
+      ## reader compatibility in docs/support.md.
     byteOrder*: ByteOrder = boBig ## Little-endian and pair-swapped need Rev 2.
     format*: SegyTargetFormat = st5
       ## The sample format; `stKeep` means 5 (IEEE float32).

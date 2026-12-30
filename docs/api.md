@@ -1630,7 +1630,7 @@ The SEG-Y sample format `convertFile` writes: "keep", or a format code (each val
 ```nim fragment
 ConvertOptions = object
   revision*: SegyRevision = (major: 2'u8, minor: 1'u8) ## Defaults to Rev 2.1. For sharing, set `SegyRevision(major: 1)`. See
-                                                       ## [reader compatibility](https://github.com/xrfez/parseSEG/blob/devel/docs/support.md).
+                                                       ## reader compatibility in docs/support.md.
   byteOrder*: ByteOrder = boBig ## Target byte order.
   format*: SegyTargetFormat = stKeep ## Target sample format ("keep": keep or choose).
   textEncoding*: TextEncoding = teEbcdic ## SEG-D → SEG-Y: the textual header's encoding.
@@ -6946,7 +6946,7 @@ What a subset record (`startSubset`) changes of its source record's identity; th
 ```nim fragment
 SegyOutputOptions = object
   revision*: SegyRevision = (major: 2'u8, minor: 1'u8) ## Defaults to Rev 2.1. For sharing, set `SegyRevision(major: 1)`. See
-                                                       ## [reader compatibility](https://github.com/xrfez/parseSEG/blob/devel/docs/support.md).
+                                                       ## reader compatibility in docs/support.md.
   byteOrder*: ByteOrder = boBig ## Little-endian and pair-swapped need Rev 2.
   format*: SegyTargetFormat = st5 ## The sample format; `stKeep` means 5 (IEEE float32).
   textEncoding*: TextEncoding = teEbcdic

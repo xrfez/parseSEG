@@ -151,7 +151,7 @@ type
     ## text, a lossless sample format and recorded (not descaled) values.
     revision*: SegyRevision = SegyRevision(major: 2, minor: 1)
       ## Defaults to Rev 2.1. For sharing, set `SegyRevision(major: 1)`. See
-      ## [reader compatibility](https://github.com/xrfez/parseSEG/blob/devel/docs/support.md).
+      ## reader compatibility in docs/support.md.
     byteOrder*: ByteOrder = boBig ## Target byte order.
     format*: SegyTargetFormat = stKeep ## Target sample format ("keep": keep or choose).
     textEncoding*: TextEncoding = teEbcdic
