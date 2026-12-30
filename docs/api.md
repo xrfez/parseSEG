@@ -10428,7 +10428,7 @@ Writer state; create with `openSegdWriter`. Writes raise `ValueError` after clos
 func log(w: SegdWriter): lent DiagLog
 ```
 
-The warnings logged so far.
+The problems logged so far (all of them warnings unless a write was refused).
 
 Raises nothing.
 
@@ -12658,7 +12658,7 @@ Writer state; create with `openSegyWriter`.
 func log(w: SegyWriter): lent DiagLog
 ```
 
-The warnings logged so far.
+Every diagnostic of the write so far.
 
 Raises nothing.
 

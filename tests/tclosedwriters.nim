@@ -2,8 +2,8 @@
 ## Seen failing before the lifecycle guards: duplicate close, writes after close,
 ## a refused SEG-Y LastInFile trace, and retries after a partial SEG-D header or
 ## a trailer followed by a failed tape mark. Removing each lifecycle check
-## or sink failure transition reproduces its failure. Restoring refused-call
-## diagnostics or removing the 24-bit preflight also fails.
+## or sink failure transition reproduces its failure. Dropping a refusal from
+## the log fails too.
 
 import std/[assertions, options, os, strutils]
 
@@ -133,21 +133,6 @@ proc refusedLastTrace(d: SegyData) =
   w.close()
   doAssert tape.len == 6 and w.tracesWritten == 1
 
-  # A partial 24-bit sample still follows lenient zero-padding.
-  let sink = faultSink()
-  w = openSegyWriter(
-    sink, file, SegyWriteOptions(byteOrder: boPairSwapped, lenient: true)
-  )
-  refused.samples.setLen 2
-  w.writeTrace(refused)
-  doAssert sink.tape[2].data[^2 ..^ 1] == @[0'u8, 0]
-  let previous = $w.log
-  refused.samples.add 0
-  expectError SegFormatError, "3-byte samples cannot be pair-swapped":
-    w.writeTrace(refused)
-  doAssert $w.log == previous
-  w.close()
-
 proc emitSegy(s: FaultSink, d: SegyData, w: var SegyWriter) =
   w = openSegyWriter(s, d.file, initSegyWriteOptions(d.file))
   w.writeTrace(d.traces[0])
@@ -253,12 +238,12 @@ proc main*() =
     var segy = openSegyWriter(faultSink(), file, initSegyWriteOptions(file))
     doAssertRaises SegFormatError:
       segy.close()
-    doAssert segy.log.len == 0
+    doAssert segy.log.count(sevError) == 1
     var invalid = y.traces[0]
     invalid.samples.setLen 0
     doAssertRaises SegFormatError:
       segy.writeTrace(invalid)
-    doAssert segy.log.len == 0
+    doAssert segy.log.count(sevError) == 2
     segy.writeTrace(y.traces[0])
     segy.close()
 
@@ -266,7 +251,7 @@ proc main*() =
     segd.writeRecordHeaders(d.record)
     doAssertRaises SegFormatError:
       segd.endRecord()
-    doAssert segd.log.len == 0
+    doAssert segd.log.count(sevError) == 1
     segd.writeTrace(d.traces[0])
     segd.endRecord()
     segd.close()

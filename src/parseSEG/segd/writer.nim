@@ -54,14 +54,15 @@ type
     log: DiagLog
 
 func log*(w: SegdWriter): lent DiagLog {.inline.} =
-  ## The warnings logged so far.
+  ## The problems logged so far (all of them warnings unless a write was refused).
   w.log
 
 proc problem(w: var SegdWriter, msg: string, field = "", trace = -1) =
+  let loc = Location(file: w.sink.name, record: w.records, trace: trace, field: field)
   if w.opts.lenient:
-    let loc = Location(file: w.sink.name, record: w.records, trace: trace, field: field)
     w.log.report(sevWarning, dcValidation, msg, loc = loc)
   else:
+    w.log.report(sevError, dcValidation, msg, loc = loc)
     raiseFormat("refusing to write SEG-D the reader would misread: " & msg)
 
 proc misuse(msg: string) {.noinline, noreturn.} =

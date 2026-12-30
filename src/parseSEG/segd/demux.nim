@@ -114,7 +114,7 @@ proc demultiplexSegd*(
   if not broken:
     w.close()
   result = r.log
-  result.add copyLog
+  result.add copyLog # the writer's refusals, which `w.log` holds too
 
 proc demultiplexSegd*(srcPath, dstPath: string, twosComplement8015 = false): DiagLog =
   ## Writes a demultiplexed copy of the SEG-D disk file `srcPath` to
