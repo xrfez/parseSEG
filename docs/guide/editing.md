@@ -136,6 +136,13 @@ both ends are known. On the open editor,
 the cached headers and keys too. A re-read that meets a stop is a fatal line; copies past
 the stop stay as they were.
 
+For a SEG-Y file without stored keys, an interval edit to a trace, including undo or redo,
+reads only the affected trace headers. When the shared interval was known, a single-trace
+file reports the edited interval, and for multiple traces the index and summary show NaN
+while any edited trace differs from the starting interval. When the starting interval was
+NaN, trace edits keep it NaN. Reopening the file or changing the binary interval recomputes
+the shared interval from the headers.
+
 ```nim
 import std/os
 import parseSEG

@@ -1095,11 +1095,15 @@ func mappedSegyHeaders(
   true
 
 proc segyIntervalOf*(
-    f: SeismicFile, trace: int, binaryFallback: static bool = true
+    f: SeismicFile,
+    trace: int,
+    binaryFallback: static bool = true,
+    readAhead: static bool = true,
 ): float64 =
   ## **Internal.** Resolves the effective interval from the mapped headers.
   ## SEG-2 conversion passes false to retain its original output values.
-  ## The caller checks the trace and the map.
+  ## The editor disables read-ahead for individual edits. The caller checks
+  ## the trace and the map.
   var interval = segyInterval(f.idx.segy)
   when not binaryFallback:
     interval.binaryUs =
@@ -1107,8 +1111,13 @@ proc segyIntervalOf*(
   if interval.fixed:
     return interval.binaryUs
   f.requireUncutFirst()
-  var cur: Cursor
-  f.coverHeaders(cur, trace)
+  when readAhead:
+    var cur: Cursor
+    f.coverHeaders(cur, trace)
+  else:
+    var held: Hold
+    let e = f.idx.entries[trace]
+    f.holdBytes(held, e.offset, e.offset + max(int64(e.headerBytes), TraceHeaderSize))
   var h: RawHeaders
   result =
     if not mappedSegyHeaders(f.unsafeMemory, f.mappedSize, f.idx.entries[trace], h):

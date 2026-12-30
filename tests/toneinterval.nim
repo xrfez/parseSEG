@@ -2,12 +2,16 @@
 ## On devel the count and interval fallbacks disagreed, and zero meant a
 ## measured interval on some paths. Reverting each precedence check also
 ## fails the corresponding fixed, extended, standard or binary case below.
+## The original editor refresh loaded unrelated headers after a trace edit
+## and recovered agreement by scanning even when the file opened mixed.
 
-import std/[assertions, math, options, os, strutils]
+import std/[assertions, importutils, math, options, os, sets, strutils]
 
 import parseSEG
 import parseSEG/io/memsink
 import parseSEG/model/indextypes
+from parseSEG/model/traceindex import unsafeCache
+from parseSEG/private/readcache import BlockBytes, dropUnpinned, holds
 
 import ./utils/testutils
 
@@ -152,6 +156,144 @@ proc main*() =
     check(ed.file.index.segyIntervalUs, NaN, "empty fixed edit", failures)
     ed.close()
 
+  block interval_edits_without_keys:
+    for access in [faMapped, faUnmapped]:
+      let path = tmp / ("edit-interval-" & $access & ".sgy")
+      fixture(path, 2, boLittle, [(2'u16, 0'u16, 0.0), (2'u16, 0'u16, 0.0)])
+      var ed = openEditor(path, access = access)
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 3000)
+      check(ed.file.index.segyIntervalUs, NaN, "one trace away", failures)
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 0)
+      check(ed.file.index.segyIntervalUs, 2000, "one trace back", failures)
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 3000)
+      doAssert ed.setTraceField(1, "trace.sampleInterval", 4000)
+      doAssert ed.setTraceField(1, "trace.sampleInterval", 0)
+      check(ed.file.index.segyIntervalUs, NaN, "one of two traces back", failures)
+      ed.beginBatch()
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 0)
+      doAssert ed.setTraceField(1, "trace.sampleInterval", 3000)
+      doAssert ed.setTraceField(1, "trace.sampleInterval", 0)
+      check(ed.file.index.segyIntervalUs, NaN, "batch before flush", failures)
+      doAssert ed.endBatch()
+      check(ed.file.index.segyIntervalUs, 2000, "batch restores agreement", failures)
+      let field =
+        if access == faMapped: "binary.sampleInterval" else: "binary.extSampleInterval"
+      doAssert ed.setFileField(field, 4000)
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 2000)
+      check(
+        ed.file.index.segyIntervalUs, NaN, "differs from the new baseline", failures
+      )
+      doAssert ed.setTraceField(0, "trace.sampleInterval", 0)
+      check(ed.file.index.segyIntervalUs, 4000, "new binary baseline", failures)
+      doAssert not ed.rollbackJournal().hasErrors
+      check(
+        ed.file.index.segyIntervalUs, 2000, "binary rollback resets baseline", failures
+      )
+      doAssert not ed.applyJournal().hasErrors
+      check(
+        ed.file.index.segyIntervalUs, 4000, "binary replay resets baseline", failures
+      )
+      ed.close()
+
+  block unknown_interval_editor:
+    privateAccess(HeaderEditor)
+    let path = tmp / "mixed-edit.sgy"
+    fixture(path, 1, boBig, [(2'u16, 0'u16, 0.0), (2'u16, 3000'u16, 0.0)])
+    var ed = openEditor(path)
+    doAssert ed.setTraceField(1, "trace.sampleInterval", 0)
+    check(
+      ed.file.index.segyIntervalUs, NaN, "initially mixed after trace edit", failures
+    )
+    doAssert ed.intervalDeviations.len == 0,
+      "an unknown baseline accumulated deviations"
+    doAssert not ed.rollbackJournal().hasErrors
+    doAssert not ed.applyJournal().hasErrors
+    check(
+      ed.file.index.segyIntervalUs, NaN, "initially mixed after trace redo", failures
+    )
+    ed.close()
+    ed = openEditor(path)
+    check(ed.file.index.segyIntervalUs, 2000, "agreement after reopen", failures)
+    ed.close()
+
+  block singleton_interval_editor:
+    let path = tmp / "single-edit.sgy"
+    fixture(path, 2, boLittle, [(2'u16, 0'u16, 0.0)], extensions = true)
+    var ed = openEditor(path)
+    doAssert ed.setTraceField(0, "ext1.extSampleInterval", 3000.5)
+    check(ed.file.index.segyIntervalUs, 3000.5, "singleton extension edit", failures)
+    doAssert ed.setFileField("binary.timeBasisCode", 1)
+    check(ed.file.index.segyIntervalUs, 3000.5, "unrelated binary edit", failures)
+    doAssert not ed.rollbackJournal().hasErrors
+    check(ed.file.index.segyIntervalUs, 2000, "singleton extension rollback", failures)
+    doAssert not ed.applyJournal().hasErrors
+    check(ed.file.index.segyIntervalUs, 3000.5, "singleton extension replay", failures)
+    ed.close()
+    let unknown = tmp / "single-unknown-edit.sgy"
+    fixture(unknown, 1, boBig, [(2'u16, 0'u16, 0.0)], binaryDt = 0)
+    ed = openEditor(unknown)
+    doAssert ed.setTraceField(0, "trace.sampleInterval", 2000)
+    check(
+      ed.file.index.segyIntervalUs, NaN, "singleton with unknown starting interval",
+      failures,
+    )
+    ed.close()
+
+  when not defined(parseSegReadCacheStress):
+    block trace_edits_load_only_local_headers:
+      let path = tmp / "distant-interval-edit.sgy"
+      const batchLimit = 4096 # The editor automatically flushes at this many writes.
+      var traces = newSeq[TraceSpec](batchLimit)
+      for spec in traces.mitems:
+        spec.ns = 2
+      fixture(path, 1, boBig, traces)
+      var ed = openEditor(openSeismic(path, opts = OpenOptions(access: faUnmapped)))
+      let cache = ed.file.unsafeCache
+      let last = ed.file.len - 1
+      let distant = ed.file.traceEntry(last div 2).offset
+      cache.dropUnpinned()
+      doAssert not cache.holds(distant, distant + TraceHeaderSize)
+      doAssert ed.setFileField("binary.timeBasisCode", 1)
+      doAssert not cache.holds(distant, distant + TraceHeaderSize),
+        "changing binary time basis loaded a distant trace header"
+      doAssert ed.setTraceField(last, "trace.sampleInterval", 3000)
+      check(ed.file.index.segyIntervalUs, NaN, "distant edit", failures)
+      doAssert not cache.holds(distant, distant + TraceHeaderSize),
+        "a single trace interval edit loaded a distant trace header"
+      ed.beginBatch()
+      doAssert ed.setTraceField(last, "trace.sampleInterval", 0)
+      doAssert ed.endBatch()
+      check(
+        ed.file.index.segyIntervalUs, 2000, "distant batch restores agreement", failures
+      )
+      doAssert not cache.holds(distant, distant + TraceHeaderSize),
+        "a batched trace interval edit loaded a distant trace header"
+      doAssert not ed.rollbackJournal().hasErrors
+      doAssert not ed.applyJournal().hasErrors
+      doAssert ed.setTraceField(last, "trace.sampleInterval", 3500)
+      doAssert not ed.rollbackJournal().hasErrors
+      check(ed.file.index.segyIntervalUs, 2000, "distant trace undo", failures)
+      doAssert not cache.holds(distant, distant + TraceHeaderSize),
+        "a trace-only journal rollback loaded a distant trace header"
+      doAssert not ed.applyJournal().hasErrors
+      check(ed.file.index.segyIntervalUs, NaN, "distant trace redo", failures)
+      doAssert not cache.holds(distant, distant + TraceHeaderSize),
+        "a trace-only journal replay loaded a distant trace header"
+      cache.dropUnpinned()
+      let local = last div 4
+      let nextBlock = (ed.file.traceEntry(local).offset div BlockBytes + 1) * BlockBytes
+      doAssert ed.setTraceField(local, "trace.sampleInterval", 3500)
+      doAssert not cache.holds(nextBlock, nextBlock + 1),
+        "a trace interval refresh read ahead into the next cache block"
+      doAssert not ed.rollbackJournal().hasErrors
+      ed.beginBatch()
+      for trace in 0 ..< last:
+        doAssert ed.setTraceField(trace, "trace.sourceX", 1)
+      doAssert ed.setTraceField(last, "trace.sampleInterval", 3500)
+      check(ed.file.index.segyIntervalUs, NaN, "interval at batch limit", failures)
+      doAssert ed.endBatch()
+      ed.close()
+
   block edit_and_copy:
     let path = tmp / "edit.sgy"
     fixture(path, 1, boBig, [(2'u16, 0'u16, 0.0), (2'u16, 3000'u16, 0.0)])
@@ -199,7 +341,10 @@ proc main*() =
       doAssert ed.setTraceField(1, "trace.sampleInterval", 0)
       doAssert ed.endBatch()
       check(
-        ed.file.summary.sampleIntervalUs, 4000, "batch trace edit summary", failures
+        ed.file.summary.sampleIntervalUs,
+        if keys: 4000.0 else: NaN,
+        "batch trace edit after a mixed binary refresh",
+        failures,
       )
       var edited = original
       edited[3216] = char(4000 shr 8)

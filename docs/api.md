@@ -3420,7 +3420,7 @@ HeaderEditor = object
 
 An open file with its journal. Call `close` to flush both.
 
-Edits are size-preserving and validated. Each is journaled, and synced to disk, before it is written: an edit whose journal entry cannot be synced is refused and the entry cut from the journal; when that fails too, the editor refuses every further edit. `beginBatch` shares one sync among many edits. The stored keys follow the edits, except values a survey join wrote, which are kept.
+Edits are size-preserving and validated. Each is journaled, and synced to disk, before it is written: an edit whose journal entry cannot be synced is refused and the entry cut from the journal; when that fails too, the editor refuses every further edit. `beginBatch` shares one sync among many edits. The stored keys follow the edits, except values a survey join wrote, which are kept. Without stored keys, a trace interval edit reads only the edited trace headers. A shared interval that is unknown at open or after a binary interval edit stays unknown through trace edits.
 
 ### `beginBatch`
 
@@ -3672,7 +3672,7 @@ Raises: ValueError, SegTruncatedError.
 proc rollbackJournal(ed: var HeaderEditor): DiagLog
 ```
 
-Undoes the editor's journal on its open file, as `rollbackJournal(path, journalPath)` does on disk, then re-reads the index's copies of the edited headers (SEG-Y textual and binary, SEG-D GH#1 and source headers) and refreshes the stored keys (bumping `keysRevision` when they change), so a viewer holding the editor sees the file as it was. A stop found while re-reading is a fatal diagnostic naming it: copies past the stop are left as they were. A batch is written first; when its journal entries cannot be synced, nothing is undone (a fatal diagnostic). The journal keeps its entries: `applyJournal(ed)` redoes them. The undo itself is not journaled.
+Undoes the editor's journal on its open file, as `rollbackJournal(path, journalPath)` does on disk, then re-reads the index's copies of the edited headers (SEG-Y textual and binary, SEG-D GH#1 and source headers). Refreshes the shared SEG-Y interval and the stored keys (bumping `keysRevision` when they change). A stop found while re-reading is a fatal diagnostic naming it: copies past the stop stay as they were. A batch is written first; when its journal entries cannot be synced, nothing is undone (a fatal diagnostic). The journal keeps its entries: `applyJournal(ed)` redoes them. The undo itself is not journaled.
 
 Raises: SegTruncatedError, Exception, ValueError.
 
@@ -3682,7 +3682,7 @@ Raises: SegTruncatedError, Exception, ValueError.
 proc applyJournal(ed: var HeaderEditor): DiagLog
 ```
 
-Replays the editor's journal on its open file (redo after `rollbackJournal(ed)`), refreshing headers and keys as that does.
+Replays the editor's journal on its open file (redo after `rollbackJournal(ed)`), refreshing headers, keys and the shared SEG-Y interval as that does.
 
 Raises: SegTruncatedError, Exception, ValueError.
 
