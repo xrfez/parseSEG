@@ -11,7 +11,7 @@ import parseSEG/version
 
 from ./tvendormfr50segy import ToConvert, writeMfr50Segy
 
-import ./utils/testutils
+import ./utils/[earlysegd, testutils]
 
 const
   root = currentSourcePath().parentDir.parentDir
@@ -65,6 +65,13 @@ proc main*() =
     doAssert code == 0, o
 
   # ------------------------------------- the demo files (always available) --
+
+  # Failed with `00 01` in General Header #2 read as 0.1.
+  block segd_rev1_info:
+    let path = tmp / "rev1.sgd"
+    writeBytes(path, earlySegd(1, [default(EarlySegdTrace)]))
+    let o = ok("info", path)
+    doAssert "SEG-D rev 1.0" in o and "trace.traceHeaderExtensions" notin o, o
 
   # The CLI loads parsed SPS with the file's domain: an X-lettered .o01 is receiver-domain.
   block receiver_domain_sps:

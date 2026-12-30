@@ -8,6 +8,10 @@
 ## A 130-byte label block failed when only the overlapping header at byte 128 was checked.
 ## A label-only RECORD stream failed when probed with a zero fixed block size.
 
+## Rev 1 cases failed with General Header #2's `00 01` read as 0.1 (`rev1_revision_word`),
+## and with the channel set extension count checked before Rev 2
+## (`rev1_extension_count`).
+
 import std/[assertions, math, os, strutils, times]
 
 import parseSEG/common/errors
@@ -15,9 +19,10 @@ import parseSEG/common/errors
 import parseSEG/io/[records, diskio, tapeimage]
 
 import parseSEG/segd/[reader, writer]
-import parseSEG/model/traceindex
+import parseSEG/model/[summary, traceindex, writefile]
+import parseSEG/[convert, vendor/apply]
 
-import ./utils/testutils
+import ./utils/[earlysegd, testutils]
 
 proc toDisk(d: SegdData, path: string, opts = SegdWriteOptions()): DiagLog =
   let sink = openDiskSink(path)
@@ -1035,6 +1040,80 @@ proc main*() =
       SegdGeneralHeader1(year: 26, julianDay: 1, minute: 60),
     ]:
       doAssert generalHeaderUtc(bad).isNaN and generalHeaderUtc(bad, 2000).isNaN
+
+  block rev1_revision_word:
+    # Rev 1 states the revision as one 16-bit number (`00 01`); some writers of
+    # the time wrote `01 00`. Both are 1.0, and the header bytes stay as read.
+    var rows: array[2, EarlySegdTrace]
+    for j, row in rows.mpairs:
+      for i in 0 ..< row.len:
+        row[i] = float32(i + 100 * j)
+    let dir = scratchDir("parseseg_tsegdreader_rev1")
+    createDir(dir)
+    let rev1 = SegdRevision(major: 1, minor: 0)
+    for (name, word) in [("u16", [0'u8, 1]), ("split", [1'u8, 0])]:
+      var bytes = earlySegd(1, rows)
+      bytes[SegdBlockSize + 10] = word[0]
+      bytes[SegdBlockSize + 11] = word[1]
+      let path = dir / name & ".sgd"
+      writeBytes(path, bytes)
+
+      let data = readSegd(path) # streamed
+      doAssert data.records[0].record.revision == rev1, name
+      doAssert data.log.count(sevWarning) == 0, $data.log # rev1_extension_count
+      doAssert vendorContext(data.records[0].record).revision ==
+        VendorRevision(major: 1, minor: 0)
+      doAssert not toDisk(data, dir / name & "-copy.sgd").hasErrors
+      doAssert readFile(dir / name & "-copy.sgd") == readFile(path), name
+
+      # The header's own fields are its bytes.
+      let gh2 = data.records[0].record.gh2.get
+      doAssert [gh2.revisionMajor, gh2.revisionMinor] == word, name
+
+      var f = openSeismic(path, keys = true) # indexed
+      doAssert f.index.segdRecords[0].revision == rev1, name
+      doAssert f.summary.revision == StandardRevision(major: 1, minor: 0), name
+      doAssert f.log.count(sevWarning) == 0, $f.log
+      var w = openSeismicWriter(dir / name & "-like.sgd", like = f)
+      for i in 0 ..< rows.len:
+        w.writeTrace(f, i, rows[i])
+      doAssert not w.close().hasErrors
+      doAssert readFile(dir / name & "-like.sgd") == readFile(path), name
+      f.close()
+
+      proc check(dst: string, options: ConvertOptions) =
+        let log = convertFile(path, dst, options)
+        doAssert not log.hasErrors and log.count(sevWarning) == 0, dst & " " & $log
+        var c = openSeismic(dst, keys = true)
+        doAssert c.summary.traceCount == rows.len, dst
+        let data = c.readTraces(0 ..< rows.len)
+        for i, row in rows:
+          for j, sample in row:
+            doAssert data[int(i), int(j)] == sample, dst
+          let k = c.traceKeys(i)
+          doAssert k.rcvLine == 7 and k.rcvPoint == float(201 + i), dst & " " & $k
+        c.close()
+
+      for (major, minor) in [(2'u8, 0'u8), (2'u8, 1'u8), (3'u8, 0'u8), (3'u8, 1'u8)]:
+        check(
+          dir / name & $major & $minor & ".sgd",
+          ConvertOptions(
+            target: skSegd,
+            segd: SegdConvertOptions(revision: SegdRevision(major: major, minor: minor)),
+          ),
+        )
+      check(dir / name & ".sgy", ConvertOptions())
+
+  block rev1_extension_count:
+    # The count in the channel set descriptor is a Rev 2 field: a Rev 2.0 record
+    # that states 0 for a trace with an extension still warns.
+    var bytes = earlySegd(1, [default(EarlySegdTrace)])
+    bytes[SegdBlockSize + 10] = 2
+    bytes[SegdBlockSize + 11] = 0
+    let path = scratchDir("parseseg_tsegdreader_rev2ext")
+    createDir(path)
+    writeBytes(path / "a.sgd", bytes)
+    doAssert readSegd(path / "a.sgd").log.count(sevWarning) == 1
 
 when isMainModule:
   main()

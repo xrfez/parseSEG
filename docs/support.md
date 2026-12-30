@@ -6,16 +6,16 @@ access depend on the format and revision.
 
 | Format | Rev ID | Write like | From arrays | Edit + undo | To SEG-D | Geometry back | Tape image | Memory read / write |
 |---|---|---|---|---|---|---|---|---|
-| SEG-Y Rev 0 | yes | yes | yes | yes | no | yes (D) | yes (F) | yes / yes |
-| SEG-Y Rev 1 | yes | yes | yes | yes | no | yes (D) | yes (F) | yes / yes |
-| SEG-Y Rev 2.0 | yes | yes | yes | yes | no | yes (D) | yes (F) | yes / yes |
-| SEG-Y Rev 2.1 | yes | yes | yes | yes | no | yes (D) | yes (F) | yes / yes |
-| SEG-D Rev 0 | yes | yes (A) | no | yes | yes | no | yes (F) | yes / yes |
-| SEG-D Rev 1 | not yet (E) | yes (A) | no | yes | yes | yes (D) | yes (F) | yes / yes |
-| SEG-D Rev 2.0 | yes | yes (A) | no | yes | yes | yes (D) | yes (F) | yes / yes |
-| SEG-D Rev 2.1 | yes | yes (A) | no | yes | yes | yes (D) | yes (F) | yes / yes |
-| SEG-D Rev 3.0 | yes | yes (A) | yes | yes | yes | yes (D) | yes (F) | yes / yes |
-| SEG-D Rev 3.1 | yes | yes (A) | yes | yes | yes | yes (D) | yes (F) | yes / yes |
+| SEG-Y Rev 0 | yes | yes | yes | yes | no | yes (D) | yes (E) | yes / yes |
+| SEG-Y Rev 1 | yes | yes | yes | yes | no | yes (D) | yes (E) | yes / yes |
+| SEG-Y Rev 2.0 | yes | yes | yes | yes | no | yes (D) | yes (E) | yes / yes |
+| SEG-Y Rev 2.1 | yes | yes | yes | yes | no | yes (D) | yes (E) | yes / yes |
+| SEG-D Rev 0 | yes | yes (A) | no | yes | yes | no | yes (E) | yes / yes |
+| SEG-D Rev 1 | yes | yes (A) | no | yes | yes | yes (D) | yes (E) | yes / yes |
+| SEG-D Rev 2.0 | yes | yes (A) | no | yes | yes | yes (D) | yes (E) | yes / yes |
+| SEG-D Rev 2.1 | yes | yes (A) | no | yes | yes | yes (D) | yes (E) | yes / yes |
+| SEG-D Rev 3.0 | yes | yes (A) | yes | yes | yes | yes (D) | yes (E) | yes / yes |
+| SEG-D Rev 3.1 | yes | yes (A) | yes | yes | yes | yes (D) | yes (E) | yes / yes |
 | Multiplexed SEG-D | yes | no (B) | no | no (B) | yes | no (B) | yes (B) | no / no |
 | SEG-2 | yes | yes | yes (C) | no | yes | no (C) | no | yes / no |
 
@@ -28,9 +28,9 @@ joined to seismic traces. They contain survey records and have no seismic editin
 
 | Survey | Convert revision |
 |---|---|
-| SPS 1993 | yes (G) |
-| SPS 2.1 | yes (G) |
-| SEG P1 | no (H) |
+| SPS 1993 | yes (F) |
+| SPS 2.1 | yes (F) |
+| SEG P1 | no (G) |
 
 - **A. SEG-D templates.** Write whole records with traces in source order.
 - **B. Multiplexed SEG-D.** Disk opens index a temporary demultiplexed copy. Tape-image streams
@@ -40,12 +40,10 @@ joined to seismic traces. They contain survey records and have no seismic editin
 - **D. Geometry write-back.** Uses existing slots. SEG-Y Rev 0 and 1 use scaled integers.
   SEG-D Rev 1 and 2 write receiver line, point and index in extension 1. Rev 3 uses existing
   position blocks.
-- **E. Rev 1 ID.** The reader reports the standard Rev 1 revision word as 0.1. It reads the
-  trace data and receiver stations.
-- **F. Tape.** Record sources and sinks work with SIMH images. Open existing tape images for
+- **E. Tape.** Record sources and sinks work with SIMH images. Open existing tape images for
   reading and create new images for writing. Drives use the Linux or Windows adapter.
-- **G. SPS conversion.** Write the same survey using the other revision's column layout.
-- **H. SEG P1.** The 1983 format joins sources by default or receivers on request. P1/90 and
+- **F. SPS conversion.** Write the same survey using the other revision's column layout.
+- **G. SEG P1.** The 1983 format joins sources by default or receivers on request. P1/90 and
   P1/11 are outside this support.
 
 [tsupport.nim](../tests/tsupport.nim) exercises each cell on generated files on every push to

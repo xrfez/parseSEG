@@ -1237,7 +1237,10 @@ proc readRecordHeaders(r: var SegdReader, index: int) =
   else:
     var b: array[SegdBlockSize, byte]
     r.input.readExactly(b)
-    let revision = SegdRevision(major: b[10], minor: b[11]) # GH#2 bytes 11-12
+    var revision = SegdRevision(major: b[10], minor: b[11]) # GH#2 bytes 11-12
+    # Rev 1 states one 16-bit number, so its `00 01` is 1.0, not Rev 2's 0.1.
+    if revision == SegdRevision(major: 0, minor: 1):
+      revision = SegdRevision(major: 1, minor: 0)
     if revision.major >= 3:
       r.record = SegdRecord(
         layout: slRev3,
@@ -1451,7 +1454,8 @@ proc readTraceBody(r: var SegdReader, t: var SegdTrace) =
         int(s.descriptors[t.channelSet].traceHeaderExtensions)
       of slRev3:
         int(s.descriptorsRev3[t.channelSet].traceHeaderExtensions)
-    if declared != the:
+    # Before Rev 2 a channel set descriptor has no extension count.
+    if declared != the and rec.revision.major >= 2:
       r.note(
         sevWarning,
         dcInconsistent,

@@ -7954,7 +7954,9 @@ SegdGeneralHeader2 = object
   extExtendedHeaderBlocks* {.at: 6.}: uint16 ## Used when GH#1's count is `FF`.
   extExternalHeaderBlocks* {.at: 8.}: uint16 ## Used when GH#1's count is `FF`.
   undef10* {.at: 10.}: uint8 ## Undefined; kept as read.
-  revisionMajor* {.at: 11.}: uint8 ## SEG-D major revision.
+  revisionMajor* {.at: 11.}: uint8 ## SEG-D major revision. Rev 1 states one 16-bit number in bytes 11-12, so
+                                   ## its `00 01` reads as 0 here and 1 in `revisionMinor`; `SegdRecord.revision`
+                                   ## is 1.0 for it.
   revisionMinor* {.at: 12.}: uint8 ## Rev 2.0: binary fraction; 2.1: minor number.
   generalTrailerBlocks* {.at: 13.}: uint16 ## General trailer blocks after the last trace.
   extRecordLength* {.at24(15).}: uint32 ## ms; used when GH#1 recordLength is `FFF`.

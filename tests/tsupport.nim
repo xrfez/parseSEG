@@ -117,14 +117,6 @@ proc checkSamples(f: SeismicFile, rows: Rows, context: string) =
     doAssert int(f.traceEntry(i).numSamples) == row.len, context & " sample count"
   checkValues(f.readTraces(0 ..< f.len), rows, context)
 
-proc segdRevisionOutcome(fmt: Format, revision: SegdRevision): Outcome =
-  if fmt == d1 and revision == SegdRevision(minor: 1):
-    # The Rev 1 word 00 01 is currently reported as the later two-byte layout.
-    result = notYet
-  else:
-    doAssert revision == DRevs[ord(fmt) - ord(d0)], $fmt & " reported as " & $revision
-    result = yes
-
 proc checkRevision(f: SeismicFile, fmt: Format): Outcome =
   doAssert f.kind == fmt.kindFor, $fmt & " opened as " & $f.kind
   result = yes
@@ -132,7 +124,7 @@ proc checkRevision(f: SeismicFile, fmt: Format): Outcome =
   of y0 .. y21:
     doAssert f.index.segy.revision == YRevs[ord(fmt)], $fmt
   of d0 .. d31:
-    result = segdRevisionOutcome(fmt, f.index.segdRecords[0].revision)
+    doAssert f.index.segdRecords[0].revision == DRevs[ord(fmt) - ord(d0)], $fmt
   of mux:
     doAssert f.demuxPath.len > 0 and f.index.segdRecords[0].revision == DRevs[0], $fmt
   of seg2:
@@ -484,7 +476,7 @@ proc onTape(fmt: Format, path, image: string, rows: Rows, spec: MuxSpec): Outcom
     else:
       let d = readSegd(stream)
       doAssert not d.log.hasErrors and d.records.len == 1, $d.log
-      discard segdRevisionOutcome(fmt, d.records[0].record.revision)
+      doAssert d.records[0].record.revision == DRevs[ord(fmt) - ord(d0)], $fmt
       checkValues(d.records[0].samples, rows, $fmt & " tape")
     result = yes
 
@@ -604,7 +596,7 @@ proc seismicRow(tmp: string, fmt: Format): string =
   result = tableRow(
     [
       $fmt,
-      revision.cell(if fmt == d1 and revision == notYet: "E" else: ""),
+      revision.cell(),
       likeFile.cell(
         if fmt == mux:
           "B"
@@ -627,7 +619,7 @@ proc seismicRow(tmp: string, fmt: Format): string =
         if fmt == mux:
           "B"
         elif fmt != seg2:
-          "F"
+          "E"
         else:
           ""
       ),
@@ -684,7 +676,7 @@ proc surveyRow(tmp, path: string, revision: SpsRevision): string =
   doAssert back.revision == otherRevision, label
   checkSurveyRecords(back, expected, label & " conversion")
   f.checkSurvey(back, label)
-  tableRow([label, "yes (G)"])
+  tableRow([label, "yes (F)"])
 
 proc p1Row(tmp, path: string): string =
   var p = initP1Record()
@@ -727,7 +719,7 @@ proc p1Row(tmp, path: string): string =
   let converted = tmp / "p1-convert.sgy"
   let refusal = convertFile(name, converted)
   doAssert refusal.isFatal and not fileExists(converted), $refusal
-  tableRow(["SEG P1", "no (H)"])
+  tableRow(["SEG P1", "no (G)"])
 
 proc checkRevisionCoverage() =
   # Enumerate byte-sized revision fields independently of the fixture lists.
