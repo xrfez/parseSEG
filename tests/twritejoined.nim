@@ -7,6 +7,7 @@
 ## traces after an abandon and two after a refused first trace.
 ## With a path-based planner, the second open at the same path wrote source X
 ## as 140140544000 instead of 500000 after a byte-order change.
+## Without `writeSegy`'s empty-samples check, a joined trace accepted zero samples.
 
 import std/[assertions, math, os, strutils]
 
@@ -152,6 +153,9 @@ proc main*() =
     doAssert seismic >= 0 and f.index.keys[seismic].rcvX.isNaN
     doAssert f.applyGeometry(g) >= 1 and f.index.keys[seismic].rcvX == 500100
     var w = openSeismicWriter(tmp / "record_joined.sgy", like = f)
+    doAssertRaises ValueError:
+      w.writeTrace(f, seismic, newSeq[float32](), f.index.keys[seismic])
+    doAssert w.len == 0
     for i in 0 ..< f.len:
       w.writeTrace(f, i, f.doubled(i), f.index.keys[i])
     w.abandonRecord()

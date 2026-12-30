@@ -1,6 +1,8 @@
 ## Writing SEG-Y traces built from `TraceKeys`, with no template trace:
 ## SEG-D and SEG-2 traces, and stacked traces, round-trip
 ## through `openSeismic` with their keys and samples.
+## Seen failing with the empty-samples check in `writeSegyKeys` omitted:
+## the second write accepted an empty trace.
 
 import std/[assertions, math, os, strutils]
 
@@ -102,6 +104,32 @@ proc roundTrip(src: string, opts: SegyOutputOptions, dst: string) =
 
 proc main*() =
   let tmp = scratchDir("parseseg_twritekeys")
+
+  block empty_samples_from_keys:
+    let path = tmp / "nonempty.sgy"
+    var k = initTraceKeys()
+    k.intervalUs = 1000
+    let samples = [1'f32, 2, 3, 4]
+    for memory in [false, true]:
+      var w =
+        if memory:
+          openSeismicWriterBytes(SegyOutputOptions())
+        else:
+          openSeismicWriter(path, SegyOutputOptions())
+      w.writeTrace(k, samples)
+      doAssertRaises ValueError:
+        w.writeTrace(k, newSeq[float32]())
+      doAssert w.len == 1
+      let f =
+        if memory:
+          openSeismicBytes(w.finishBytes(), path)
+        else:
+          discard w.close()
+          openSeismic(path)
+      doAssert f.len == 1 and f.traceEntry(0).numSamples == 4
+      let got = f.readTraces(0 .. 0)
+      for i, sample in samples:
+        doAssert got[0, int(i)] == sample
 
   block segd_and_seg2_to_segy:
     for name in ["record.sgd", "shot.sgd", "line.sg2"]:

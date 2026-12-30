@@ -213,6 +213,11 @@ hold, or a fixed-length count or interval that does not fit, is a `ValueError` b
 file exists; what is dropped is listed by `revisionNotes`. A non-SEG-Y file does not take
 `segyRevision`.
 
+A SEG-Y trace needs at least one sample. Empty `samples` raise `ValueError`
+whether the trace comes from a template or from keys. The writer stays usable
+and its `len` stays the same. A count of 0 in a SEG-Y trace header means
+“not stated”, so readers, including parseSEG, take the binary header's count.
+
 `binaryOverrides = [headerOverride("binary.jobId", 7)]` sets named fields of the SEG-Y
 binary file header (after any revision change), written exactly; `SegyOutputOptions` has the
 same field for a file made from keys. A field that sizes the file or names the revision

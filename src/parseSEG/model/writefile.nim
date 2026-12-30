@@ -914,6 +914,8 @@ proc writeSegy[T: SampleType](
         "(writeTrace(w, keys, samples)), not template traces"
     )
   let n = samples.len
+  if n == 0:
+    refuse("a SEG-Y trace needs at least one sample")
   template t(): untyped =
     s.segyTrace
 
@@ -991,6 +993,8 @@ proc writeSegyKeys[T: SampleType](
     overrides: openArray[HeaderOverride],
 ) =
   let n = samples.len
+  if n == 0:
+    refuse("a SEG-Y trace needs at least one sample")
   let dt = wholeInterval(k.intervalUs) # 1000.9999999999999 is 1001 (ms × 1000)
   if dt.isNaN or dt <= 0 or dt > 4.0e9:
     refuse("the keys give no usable sample interval (intervalUs " & $dt & ")")
@@ -1329,6 +1333,8 @@ proc writeTrace*[T: SampleType](
   ## or a SEG-D 8015 count that is not a multiple of 4, is refused. `src`
   ## is a file of the output's standard, normally
   ## `like`, and must be open.
+  ## A SEG-Y trace needs at least one sample. Empty `samples` raise
+  ## `ValueError` and leave the writer usable with the same `len`.
   ## A record is written from one open of its file: the same path opened again is another source.
   ## Raises `ValueError` for a closed writer or
   ## file, another standard, a trace out of range, a sample count the
@@ -1500,8 +1506,9 @@ proc writeTrace*[T: SampleType](
   ##
   ## For SEG-Y, raises `ValueError` for a closed writer, keys without a positive
   ## interval, a fractional interval or one over 65535 µs before Rev 2, a
-  ## `t0Ms` beyond ±32767 ms in Rev 0, a count the output cannot take, or a
-  ## bad override (nothing is written then).
+  ## `t0Ms` beyond ±32767 ms in Rev 0, empty `samples`, a count the output
+  ## cannot take, or a bad override (nothing is written then). Empty samples
+  ## leave the writer usable with the same `len`.
   ##
   ## SEG-D Rev 3 (a writer from `SegdOutputOptions`) groups traces into
   ## records by `keys.record` (the file number), in the order written, and

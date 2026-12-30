@@ -4,6 +4,8 @@
 ## Seen failing before the card-39 warning: `revisionNotes` was empty.
 ## Seen failing when that warning quoted the card raw: `\n` and `\x01` stayed
 ## in the message (the checked quote replaced with spaces, then trimmed).
+## Seen failing with the empty-samples check in `writeSegy` omitted:
+## the first template write accepted an empty trace.
 
 import std/[assertions, options, os, strutils]
 
@@ -202,6 +204,46 @@ proc main*() =
   var sources: array[4, string]
   for i, r in revisions:
     sources[i] = keysFile("src_" & $r.major & "_" & $r.minor & ".sgy", r, baseKeys())
+
+  block empty_samples_with_a_template:
+    let empty = newSeq[float32]()
+    let row = newTensor[float32](1, 0)
+    let samples = [1'f32, 2, 3, 4]
+    let path = tmp / "nonempty.sgy"
+    for src in [sources[3], fixedRev2("fixed_empty_input.sgy", samples.len)]:
+      let f = openSeismic(src, keys = true)
+      var k = f.traceKeys(0)
+      (k.srcX, k.srcY) = (20.0, 30.0)
+      for target in [none(SegyRevision), some(rev(1))]:
+        for memory in [false, true]:
+          var w =
+            if memory:
+              openSeismicWriterBytes(like = f, segyRevision = target)
+            else:
+              openSeismicWriter(path, like = f, segyRevision = target)
+          doAssertRaises ValueError:
+            w.writeTrace(f, 0, empty)
+          doAssertRaises ValueError:
+            w.writeTrace(f, 0, empty, k)
+          doAssertRaises ValueError:
+            w.writeTrace(f, 0, row, 0, count = 0)
+          doAssertRaises ValueError:
+            w.writeTrace(f, 0, row, 0, k, count = 0)
+          doAssertRaises ValueError:
+            w.writeTrace(k, empty)
+          doAssert w.len == 0
+          w.writeTrace(f, 0, samples, k)
+          doAssert w.len == 1
+          let g =
+            if memory:
+              openSeismicBytes(w.finishBytes(), path, keys = true)
+            else:
+              discard w.close()
+              openSeismic(path, keys = true)
+          doAssert g.len == 1 and g.traceKeys(0).srcX == k.srcX
+          let got = g.readTraces(0 .. 0)
+          for i, sample in samples:
+            doAssert got[0, int(i)] == sample
 
   block rewritten_headers_match_convertSegy:
     let samples = newSamples(100)
