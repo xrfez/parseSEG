@@ -76,9 +76,9 @@ const
   StampSpan* = 64 shl 10 ## Bytes hashed at each end of the file.
   HeaderLimit = 64 shl 10 ## Longest cache header read.
 
-proc stampOf*(path: string): FileStamp =
-  ## The size and modification time of `path` now.
-  let info = getFileInfo(path)
+proc stampOf*(src: MemFileSource): FileStamp =
+  ## The current size and modification time of the open disk source.
+  let info = src.openFileInfo()
   FileStamp(
     size: info.size,
     mtime: info.lastWriteTime.toUnix,

@@ -1,4 +1,5 @@
 ## In-place header edits with an undo journal (task 6.6).
+## The same-size replacement regression fails without the identity check in `remapWritable`.
 
 import std/[assertions, options, os, strutils]
 
@@ -11,6 +12,11 @@ import parseSEG/segy/[reader as segyreader, writer as segywriter]
 import parseSEG/segd/[reader as segdreader]
 
 import parseSEG/model/[traceindex, headerfields, edit, prefetch]
+
+when defined(posix):
+  from parseSEG/survey/join import SurveyGeometry
+  from parseSEG/survey/sps import GridUnit
+  from parseSEG/survey/writeback import copyWithGeometry, convertWithGeometry
 
 import ./utils/testutils
 
@@ -224,6 +230,73 @@ proc main*() =
       doAssert freshEditor.setTraceField(0, "trace.sourceX", 99)
       freshEditor.close()
       doAssert rollbackJournal(path, journal).len == 0 and readFile(path) == original
+
+    block editor_checks_the_open_file:
+      for access in [faMapped, faUnmapped]:
+        let path = tmp / ("editor-" & $access & ".sgy")
+        let journal = path & ".edits.nif"
+        let original = path & ".original"
+        let replacement = path & ".replacement"
+        let opts = OpenOptions(access: access)
+        writeTinySegy(path, teAscii)
+        var unchanged = openEditor(openSeismic(path, opts = opts))
+        unchanged.close()
+        for symbolic in [false, true]:
+          var f = openSeismic(path, opts = opts)
+          moveFile(path, original)
+          if symbolic:
+            createSymlink(original, path)
+          else:
+            createHardlink(original, path)
+          var ed = openEditor(move f)
+          doAssert ed.file.isOpen
+          ed.close()
+          removeFile(path)
+          moveFile(original, path)
+        removeFile(journal)
+
+        writeTinySegy(replacement, teEbcdic)
+        let bytes = readFile(replacement)
+        doAssert bytes.len == getFileSize(path) and bytes != readFile(path)
+        var f = openSeismic(path, opts = opts)
+        moveFile(replacement, path)
+        doAssertRaises(ValueError):
+          discard openEditor(move f)
+        doAssert not f.isOpen and not fileExists(journal)
+        doAssert readFile(path) == bytes
+
+    block geometry_checks_the_open_output:
+      let src = tmp / "geometry-input.sgy"
+      let dst = tmp / "geometry-output.sgy"
+      let kept = tmp / "geometry-replacement.sgy"
+      let g = SurveyGeometry(gridUnit: GridUnit(name: "feet", metres: 0.3048))
+      writeTinySegy(src, teAscii)
+      proc replaceOutput(dst, kept: string, bytes: ref string): Progress =
+        proc(done, total: int64): bool =
+          if done == total and total > 0 and bytes[].len == 0:
+            try:
+              for path in walkFiles(dst & ".*.tmp"):
+                bytes[] = readFile(path)
+                writeFile(kept, bytes[])
+                createHardlink(kept, kept & ".link")
+                moveFile(kept & ".link", path)
+            except IOError, OSError:
+              doAssert false, getCurrentExceptionMsg()
+          true
+
+      for convert in [false, true]:
+        writeFile(dst, "previous output")
+        let bytes = new string
+        let progress = replaceOutput(dst, kept, bytes)
+        let log =
+          if convert:
+            convertWithGeometry(src, dst, g, progress = progress)
+          else:
+            copyWithGeometry(src, dst, g, progress = progress).log
+        doAssert log.isFatal and
+          "was replaced by another file since it was opened" in $log, $log
+        doAssert bytes[].len > 0 and readFile(kept) == bytes[]
+        doAssert readFile(dst) == "previous output"
 
   sampleBlock segy_trace_and_binary_edits_and_rollback:
     let (path, journal) = fresh("BO_3D-Inglewood_rev21_v7.sgy")

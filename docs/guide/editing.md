@@ -93,8 +93,12 @@ A viewer has the file open already (`openSeismic`, maybe with joined keys). `ope
 takes it over: it maps the same path read-write in place of the read-only map and keeps the
 index, so nothing is walked twice; journal and refusals are those of `openEditor(path)`. It
 refuses (`ValueError`) a closed file, a demultiplexed copy of multiplexed SEG-D, and a file
-whose size changed since it was opened. `release(ed)` ends the session like `close` but hands
-the file back, still mapped and showing the edits. A prefetcher running on the file keeps
+whose size changed or that another one was renamed over since it was opened. A file rewritten
+in place with the same size is not noticed: its new bytes are edited under the old index.
+Open it again after any other program wrote to it.
+
+`release(ed)` ends the session like `close` but hands the file back, still mapped and
+showing the edits. A prefetcher running on the file keeps
 its own map and sees the edits too.
 
 Use only one editor per file at a time across all programs, since a second editor goes undetected.

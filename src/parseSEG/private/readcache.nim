@@ -460,6 +460,10 @@ proc region*(c: ptr ReadCache): ptr UncheckedArray[byte] {.inline, raises: [].} 
   ## The region: byte `i` of the file at `memory[i]`, valid under a hold.
   c.base
 
+proc fileHandle*(c: ptr ReadCache): auto {.inline, raises: [].} =
+  ## Borrows the cache's open file handle for metadata queries.
+  when defined(windows): c.handle else: c.fd
+
 proc openedSize*(c: ptr ReadCache): int64 {.inline, raises: [].} =
   ## The file's size when it was opened.
   c.size

@@ -976,10 +976,13 @@ proc openEditor*(f: sink SeismicFile, journalPath = ""): HeaderEditor =
   ## opens no journal and its `close` raises `IOError`. A prefetcher still
   ## running on `f` keeps reading the old map, and sees the edits. Raises
   ## `ValueError` for a closed file, a demultiplexed copy of multiplexed
-  ## SEG-D, a file whose size changed since it was opened, or a journal that
-  ## is the file itself; `IOError`/`OSError` if the file or the journal
-  ## cannot be opened. A file in memory (`openSeismicBytes`) is refused with
-  ## `ValueError` before the disk is touched. On a raise, `f` is closed with it.
+  ## SEG-D, or a journal that is the file itself. It refuses a file whose
+  ## size changed, and a file that another one was renamed over since it was
+  ## opened, with `ValueError`. A file rewritten in place with the same size
+  ## is not noticed: its new bytes are edited under the old index. Open it
+  ## again after any other program wrote to it. Raises `IOError`/`OSError` if
+  ## the file or the journal cannot be opened. A file in memory (`openSeismicBytes`)
+  ## is refused with `ValueError` before the disk is touched. On a raise, `f` is closed with it.
   var file = f
   file.requireEditable() # before any disk access: the journal's name is not looked at
   let jp = journalFor(file.path, journalPath)

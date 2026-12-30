@@ -37,6 +37,9 @@
 ## mapped file, from any number of threads.
 
 import std/os
+when defined(windows):
+  from std/times import fromWinTime
+  import std/winlean
 import records
 import ../private/[filemap, mapguard, netfs, readcache]
 export StopCause
@@ -170,6 +173,45 @@ proc remapSource*(s: MemFileSource): MemFileSource =
   ## both (`cutShort`, `readFailed`), for as long as either is open. Call it
   ## while `s` is still open. Raises as `openMemFileSource` does.
   openDiskSource(s.name, true, s.chunk, s.access, s.guard)
+
+type FileMatch* {.pure.} = enum
+  ## **Internal.** The outcome of comparing two open disk sources.
+  Unknown ## A handle could not supply an identity.
+  Same ## The handles identify the same file.
+  Different ## The handles identify different files.
+
+proc openFileInfo*(s: MemFileSource): FileInfo =
+  ## **Internal.** Reads `id`, `size` and `lastWriteTime` from the held disk handle.
+  ## Call on an open disk source with a handle. Raises `OSError` if the query fails.
+  let h = if s.cache != nil: s.cache.fileHandle else: s.mf.handle
+  when defined(windows):
+    template joinDwords(hi, lo: DWORD): int64 =
+      (int64(cast[uint32](hi)) shl 32) or int64(cast[uint32](lo))
+
+    var info: BY_HANDLE_FILE_INFORMATION
+    if getFileInformationByHandle(h, addr info) == 0:
+      raiseOSError(osLastError(), s.name)
+    result = FileInfo(
+      id:
+        (info.dwVolumeSerialNumber, joinDwords(info.nFileIndexHigh, info.nFileIndexLow)),
+      size: joinDwords(info.nFileSizeHigh, info.nFileSizeLow),
+      lastWriteTime: fromWinTime(rdFileTime(info.ftLastWriteTime)),
+    )
+  else:
+    result = getFileInfo(FileHandle(h))
+
+proc compareFiles*(a, b: MemFileSource): FileMatch {.raises: [].} =
+  ## **Internal.** Compares device and file number on two open disk sources.
+  ## Returns `Unknown` when either identity is unavailable.
+  result = FileMatch.Unknown
+  if a.mapped and b.mapped:
+    try:
+      let first = a.openFileInfo.id
+      let second = b.openFileInfo.id
+      if first != default(typeof(first)) and second != default(typeof(second)):
+        result = if first == second: FileMatch.Same else: FileMatch.Different
+    except OSError:
+      discard
 
 proc openMemorySource*(
     bytes: sink seq[byte], name: string, chunk = DefaultMapChunk

@@ -10,6 +10,7 @@
 ## The cache version assertion fails when FIXREC walks keep the previous version.
 ## Seen failing with the comparison of the records' `deadTraceEdits` removed: a cache made
 ## without a vendor map's `(deadTraceEdit)` gave its live traces to an open with the map.
+## The replacement regression fails when `saveIndex` reads the stamp from the path again.
 
 import std/[assertions, os, strutils, times]
 
@@ -145,6 +146,31 @@ proc main*() =
   inova = sampleOr("inova_rev30_5traces.sgd")
 
   bo = sampleOr("BO_3D-Inglewood_rev21_v7.sgy")
+
+  when defined(posix):
+    block cache_stamps_the_open_file:
+      for access in [faMapped, faUnmapped]:
+        let path = tmp / ("held-" & $access & ".sgd")
+        let original = path & ".original"
+        let replacement = path & ".replacement"
+        let cache = path & ".pidx"
+        writeBytes(path, deadEditFile())
+        setLastModificationTime(path, fromUnix(1_700_000_000))
+        copyFile(path, replacement)
+        setLastModificationTime(replacement, fromUnix(1_700_000_005))
+        createHardlink(path, original)
+        var f = openSeismic(path, opts = OpenOptions(access: access))
+        moveFile(replacement, path)
+        f.saveIndex(cache)
+        f.close()
+
+        var other = reopen(path, cache)
+        doAssert not other.fromCache, "the replacement has a different stamp"
+        other.close()
+        moveFile(original, path)
+        var held = reopen(path, cache)
+        doAssert held.fromCache, "the cache holds the original file's stamp"
+        held.close()
 
   # ---------------------------------------------------------------- round trip --
 

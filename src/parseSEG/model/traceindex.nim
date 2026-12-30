@@ -511,8 +511,8 @@ proc openSource(
     inc memoryOpens
     f.memId = memoryOpens
   release(mapLock)
-  if not memory:
-    f.stamp = stampOf(path)
+  if not memory and src.size > 0:
+    f.stamp = stampOf(src)
   var why = ""
   if memory and cache.len > 0:
     why = "a file in memory has no index cache"
@@ -778,9 +778,12 @@ proc requireEditable*(f: SeismicFile) =
 proc remapWritable*(f: var SeismicFile) =
   ## **Internal** (`openEditor(f)`; not exported by `parseSEG`). Maps `f.path`
   ## read-write in place of the file's read-only map and keeps its index.
-  ## Raises `ValueError` for a closed file, a demultiplexed copy, or a file
-  ## whose size changed since it was opened (its index would be stale);
-  ## `f` is unchanged then. The new map shares the old one's stop state
+  ## Raises `ValueError` for a closed file or a demultiplexed copy. It refuses
+  ## a file whose size changed, and a file that another one was renamed over
+  ## since it was opened. `f` is unchanged on a refusal. A file rewritten in
+  ## place with the same size is not noticed: its new bytes are edited under
+  ## the old index. Open it again after any other program wrote to it.
+  ## The new map shares the old one's stop state
   ## (`remapSource`): a cut or failed read seen before, or later through
   ## the old map, stays seen. A prefetcher on `f` keeps the old map through its
   ## pin, and the index tables it reads (entries, codecs and keys) stay
@@ -797,6 +800,11 @@ proc remapWritable*(f: var SeismicFile) =
   # As in `openMapped`, open the source before the ref and keep the file's access mode.
   let src = f.map.src.remapSource()
   let m = MapRef(src: src) # unmapped on a raise
+  if compareFiles(f.map.src, m.src) == FileMatch.Different:
+    raise newException(
+      ValueError,
+      f.path & " was replaced by another file since it was opened; open it again",
+    )
   if m.src.size != f.map.src.size:
     raise newException(
       ValueError,
@@ -2474,15 +2482,16 @@ proc saveIndex*(f: SeismicFile, path: string) =
   ## the cache. The cache holds everything the walk found (entries, codecs,
   ## file and record headers, the walk's diagnostics, keys when the file
   ## was opened with them), about 24 bytes per trace (plus 184 with keys),
-  ## and stamps of the file (see `openSeismic`). Written through a new
+  ## and stamps of the held file (see `openSeismic`). Written through a new
   ## temporary file next to `path`, synced to disk (POSIX) and renamed when
   ## complete, so a crash leaves the previous cache or a whole new one.
   ##
   ## Raises `ValueError` for a closed or unrecognized file, a demultiplexed
   ## copy (`demuxPath`), a file whose keys were read through a vendor map's
-  ## layout (`OpenOptions.vendors`: a cache is read without the map), keys changed by `applyGeometry`/`applySurvey` (the
-  ## cache holds the file's own index), a file that changed since it was
-  ## opened, a file found cut short or with a failed read (`stopCause`), a file
+  ## layout (`OpenOptions.vendors`: a cache is read without the map), keys changed
+  ## by `applyGeometry`/`applySurvey` (the cache holds the file's own index), a
+  ## held file whose size or modification time changed since it was opened,
+  ## a file found cut short or with a failed read (`stopCause`), a file
   ## in memory (`openSeismicBytes`), or `path` naming the file itself;
   ## `IOError`/`OSError` if the cache cannot be written, flushed or read back: then
   ## nothing is published.
@@ -2516,7 +2525,7 @@ proc saveIndex*(f: SeismicFile, path: string) =
     raise newException(
       ValueError, "the index cache " & path & " is the seismic file itself"
     )
-  if stampOf(f.path) != f.stamp:
+  if stampOf(f.map.src) != f.stamp:
     raise
       newException(ValueError, f.path & " changed since it was opened; open it again")
   var head, tail: Hold

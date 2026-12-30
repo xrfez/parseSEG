@@ -138,7 +138,8 @@ proc main*() =
         "io/memsource.nim",
         @[
           "mapGuard", "readCache", "endWalk", "resolveAccess", "walkError",
-          "openMemorySource", "isMemory", "remapSource", "stopCause",
+          "openMemorySource", "isMemory", "remapSource", "stopCause", "FileMatch",
+          "openFileInfo", "compareFiles",
         ],
       ),
       ("headerfields", "model/headerfields.nim", newSeq[string]()),
