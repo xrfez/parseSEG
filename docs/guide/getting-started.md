@@ -210,7 +210,9 @@ doAssert kept.shape == [10, 2001]
   all readers finish. See the [parallel read example](processing.md#read-in-parallel).
 - Serialize other read calls, header edits and index changes such as `ensureKeys`,
   `applySurvey` and `applyGeometry`. Use one thread at a time per
-  `HeaderEditor`, `SeismicWriter` and `SurveyGeometry`.
+  `HeaderEditor` and `SurveyGeometry`.
+- Use one thread at a time per writer, file (except for the concurrent reads above) or
+  tape device, and declare custom record and tape backend methods `{.gcsafe.}`.
 - Each thread can make and use its own prefetcher on the shared file. A `Prefetcher`
   decodes on its worker thread and has one consumer thread. Call `next`, `tryNext`,
   `nextInto`, `tryNextInto`, `recycle`, `seek` and `close` on that consumer thread.

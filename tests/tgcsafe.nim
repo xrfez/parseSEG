@@ -6,10 +6,6 @@
 ## is not GC-safe as it calls 'newPrefetcher'" (which calls
 ## `reapPrefetchers`, which "performs an indirect call": the given-up
 ## prefetchers' list called procs of a type that did not say `gcsafe`).
-##
-## `openSeismic` is not GC-safe (the record sources dispatch by method), in
-## 0.11 neither: the file is opened under a cast, which is not what this
-## checks.
 
 import std/[assertions, atomics, os, times]
 
@@ -17,13 +13,9 @@ import parseSEG
 
 import ./utils/testutils
 
-proc openFile(path: string): SeismicFile =
-  {.cast(gcsafe).}:
-    result = openSeismic(path)
-
 proc readAll(path: string): int {.gcsafe.} =
   ## Every trace of `path` through prefetchers; the traces taken.
-  var f = openFile(path)
+  var f = openSeismic(path)
   var p = newPrefetcher[float32](f, 0 ..< f.len, chunkTraces = 16)
   var c: PrefetchChunk[float32]
   while p.nextInto(c):
@@ -42,7 +34,7 @@ proc readAll(path: string): int {.gcsafe.} =
 proc closeLastInBlock(path: string) {.gcsafe.} =
   # As the last statement of a pragma block that ends a proc, the result is
   # not discarded for the caller (as the docs say): `discard` it.
-  var f = openFile(path)
+  var f = openSeismic(path)
   var p = newPrefetcher[float32](f, 0 ..< f.len)
   {.cast(gcsafe).}:
     discard p.close()

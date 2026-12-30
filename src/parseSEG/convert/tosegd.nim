@@ -100,8 +100,9 @@
 ## with them), 8080 for doubles or 32-bit integers mixed with floats (8058
 ## before Rev 3).
 
-import std/[math, os, sequtils, strutils, times, tables]
-import ../common/[errors, diagnostics, endians, outputfile, progress, fieldlayout]
+import std/[math, os, sequtils, strutils, tables]
+import
+  ../common/[errors, diagnostics, endians, outputfile, progress, fieldlayout, years]
 import ../io/[records, diskio]
 import ../segd/[headers, samples, reader, writer, rev3, blocks]
 import ../seg2/[reader as seg2reader]
@@ -1814,7 +1815,7 @@ proc writeSeg2AsSegd(
   )
   let acq = fdb.acquisitionTime
   if acq.isSome:
-    let dt = fromUnix(int64(floor(acq.get))).utc
+    let dt = utcFields(int64(floor(acq.get)))
     rec.gh1.year = dt.year mod 100
     rec.gh1.julianDay = dt.yearday + 1
     rec.gh1.hour = dt.hour

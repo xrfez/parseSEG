@@ -107,7 +107,7 @@ proc linuxStatus(t: LinuxTape): TapeStatus =
     online: (s and GmtOnline) != 0,
   )
 
-method position*(t: LinuxTape): int64 {.raises: [CatchableError].} =
+method position*(t: LinuxTape): int64 {.gcsafe, raises: [CatchableError].} =
   ## Asks the drive for its position with `MTIOCPOS`. Raises `OSError` on ioctl failure
   ## or `IOError` if the reported address is negative.
   var pos: MtPos
@@ -117,13 +117,13 @@ method position*(t: LinuxTape): int64 {.raises: [CatchableError].} =
     raise newException(IOError, t.name & ": the drive cannot report its position")
   result = pos.mt_blkno
 
-method status*(t: LinuxTape): TapeStatus {.raises: [CatchableError].} =
+method status*(t: LinuxTape): TapeStatus {.gcsafe, raises: [CatchableError].} =
   ## The drive's state from the `st` driver.
   t.linuxStatus()
 
 method readBlock*(
     t: LinuxTape, buf: var openArray[byte], n: var int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   ## Reads one block. Raises `IOError` for a block larger than `buf` and `OSError` for a
   ## drive failure.
   t.writeRun = TapeWriteRun()
@@ -173,7 +173,9 @@ proc failWrite(t: LinuxTape, err: cint, what: string, marks = 0) {.noreturn.} =
     raise newException(TapeProtectedError, t.name & ": tape is write protected")
   raiseOSError(OSErrorCode(err), t.name & ": " & what)
 
-method writeBlock*(t: LinuxTape, data: openArray[byte]) {.raises: [CatchableError].} =
+method writeBlock*(
+    t: LinuxTape, data: openArray[byte]
+) {.gcsafe, raises: [CatchableError].} =
   ## Reports the early warning on `ENOSPC`. A short write only reports a full tape
   ## when the driver also reports end of medium. Other errors keep their I/O type.
   let n = tapeWrite(
@@ -195,7 +197,9 @@ method writeBlock*(t: LinuxTape, data: openArray[byte]) {.raises: [CatchableErro
     )
   t.writeRun.acceptBlock()
 
-method writeTapeMarks*(t: LinuxTape, count: Positive) {.raises: [CatchableError].} =
+method writeTapeMarks*(
+    t: LinuxTape, count: Positive
+) {.gcsafe, raises: [CatchableError].} =
   ## Writes `count` marks. Linux st can report a mark that does not fit as `EIO`
   ## with its end-of-medium flag set. Some of the marks can be on the tape after the error.
   var m = MtOp(mt_op: MTWEOF, mt_count: cint(count))
@@ -209,17 +213,17 @@ method writeTapeMarks*(t: LinuxTape, count: Positive) {.raises: [CatchableError]
       -1'i64 # The marks are written all the same.
   t.writeRun.acceptMark(at)
 
-method rewind*(t: LinuxTape) {.raises: [CatchableError].} =
+method rewind*(t: LinuxTape) {.gcsafe, raises: [CatchableError].} =
   ## Rewinds to BOT. Raises `OSError` on failure.
   t.writeRun = TapeWriteRun()
   t.op(MTREW, 1, "MTREW")
 
-method spaceToEndOfData*(t: LinuxTape) {.raises: [CatchableError].} =
+method spaceToEndOfData*(t: LinuxTape) {.gcsafe, raises: [CatchableError].} =
   ## Positions at recorded end of data with the Linux `st(4)` `MTEOM` command.
   t.writeRun = TapeWriteRun()
   t.op(MTEOM, 1, "MTEOM")
 
-method spaceFiles*(t: LinuxTape, count: int) {.raises: [CatchableError].} =
+method spaceFiles*(t: LinuxTape, count: int) {.gcsafe, raises: [CatchableError].} =
   ## Spaces over tape marks. Raises `TapeEndError` where the recorded data or the tape ends
   ## first, and `OSError` on another failure or where the driver does not know its file number.
   t.writeRun = TapeWriteRun()
@@ -243,7 +247,7 @@ method spaceFiles*(t: LinuxTape, count: int) {.raises: [CatchableError].} =
         )
     raise
 
-method close*(t: LinuxTape) {.raises: [CatchableError].} =
+method close*(t: LinuxTape) {.gcsafe, raises: [CatchableError].} =
   ## Closes the device without rewinding.
   t.writeRun = TapeWriteRun()
   if t.fd >= 0:

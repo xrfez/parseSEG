@@ -34,10 +34,14 @@ proc tapeOpen(path: cstring, flags: cint): cint =
   errno = openError
   if openError == 0: 7 else: -1
 
-proc tapeWrite(fd: cint, buf: pointer, len: int): int {.raises: [CatchableError].}
+proc tapeWrite(
+  fd: cint, buf: pointer, len: int
+): int {.gcsafe, raises: [CatchableError].}
 
-proc motion(op: cshort, count: int): cint {.raises: [CatchableError].}
-proc tapeRead(fd: cint, buf: pointer, len: int): int {.raises: [CatchableError].}
+proc motion(op: cshort, count: int): cint {.gcsafe, raises: [CatchableError].}
+proc tapeRead(
+  fd: cint, buf: pointer, len: int
+): int {.gcsafe, raises: [CatchableError].}
 
 proc fakeIoctl[T](fd: cint, request: culong, arg: ptr T): cint =
   when compiles(arg.mt_op):

@@ -2120,7 +2120,7 @@ Record I/O: the medium-independent layer between storage and the SEG format code
 
 A `RecordSource` yields a sequence of physical records (tape blocks), tape marks and finally end-of-data. A `RecordSink` accepts the same. Disk files have no physical records: their sources return byte chunks (`hasRecordBoundaries` is false) and their sinks ignore tape marks.
 
-Backends subclass `RecordSource`/`RecordSink` and override the `*Impl` methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs do the shared bookkeeping (counters, end-of-data detection).
+Backends subclass `RecordSource`/`RecordSink` and override the `*Impl` methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs do the shared bookkeeping (counters, end-of-data detection). Override methods must be `{.gcsafe.}`. Use each backend instance from one thread at a time.
 
 Base methods declare `raises: [CatchableError]`: call sites take their exception handling from the base method, so a base that cannot raise makes callers skip cleanup when an override does raise (leaks under ORC).
 
@@ -2788,7 +2788,7 @@ TapeDevice = ref object of RootObj
   name*: string              ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
 ```
 
-Base type of tape drives. A custom drive derives from it and overrides `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a device derived straight from this type: only the built-in devices keep the write history it needs.
+Base type of tape drives. Use each device from one thread at a time. A custom drive derives from it and supplies `{.gcsafe.}` overrides for `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a device derived straight from this type: only the built-in devices keep the write history it needs.
 
 ### `readBlock`
 

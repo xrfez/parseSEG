@@ -222,7 +222,7 @@ import parseSEG
 type SectionSink = ref object of RecordSink
   disk: DiskSink
 
-method writeRecordImpl(s: SectionSink; data: openArray[byte]) =
+method writeRecordImpl(s: SectionSink; data: openArray[byte]) {.gcsafe.} =
   if s.disk == nil:
     s.disk = openDiskSink(s.name)
   s.disk.writeRecord(data)

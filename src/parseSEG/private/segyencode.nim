@@ -4,8 +4,8 @@
 ## (`convert/tosegy`), so both write a key the same way and `openSeismic`
 ## reads it back; with the scalars and scaled values it is made of.
 
-import std/[math, times]
-import ../common/endians
+import std/math
+import ../common/[endians, years]
 import ../segy/[binheader, traceheader, reader]
 import ../model/keytypes
 import ./segykeys
@@ -305,7 +305,7 @@ proc keysToHeaders*(
     if k.timeOrigin == toFirstSample and frac > 0.9999995:
       whole += 1
       frac = 0
-    let d = fromUnix(int64(whole)).utc
+    let d = utcFields(int64(whole))
     h.year = int16(d.year)
     h.dayOfYear = int16(d.yearday + 1)
     h.hour = int16(d.hour)

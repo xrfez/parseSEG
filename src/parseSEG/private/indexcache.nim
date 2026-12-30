@@ -34,18 +34,20 @@ import ../version
 when defined(parseSegCacheZeroHook):
   import ./mapguard
   var
-    onCacheKeysLen*:
-      proc(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises: [].}
+    onCacheKeysLen* {.threadvar.}: proc(
+      mem: ptr UncheckedArray[byte], size: int64, g: MapGuard
+    ) {.gcsafe, raises: [].}
       ## Tests: called after the keys' length is read and before their bytes,
       ## with the cache's bytes and its guard. Nil does nothing.
-    onCacheReadBack*:
-      proc(mem: ptr UncheckedArray[byte], size: int64, g: MapGuard) {.raises: [].}
+    onCacheReadBack* {.threadvar.}: proc(
+      mem: ptr UncheckedArray[byte], size: int64, g: MapGuard
+    ) {.gcsafe, raises: [].}
       ## Tests: called by `writeIndexCache` after the new file is held for
       ## its read-back and before its checksum, with its bytes and its
       ## guard. Nil does nothing.
-    hookMem: ptr UncheckedArray[byte]
-    hookSize: int64
-    hookGuard: MapGuard
+    hookMem {.threadvar.}: ptr UncheckedArray[byte]
+    hookSize {.threadvar.}: int64
+    hookGuard {.threadvar.}: MapGuard
 
   proc fireKeysLen() {.raises: [].} =
     if onCacheKeysLen != nil:

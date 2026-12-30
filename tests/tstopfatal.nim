@@ -24,7 +24,7 @@ type FailingSource = ref object of RecordSource
 
 method readRecordImpl(
     s: FailingSource, buf: var seq[byte], maxLen: int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   if s.pos >= s.failAt:
     raise s.err
   let n = min(maxLen, min(s.failAt, s.data.len) - s.pos)
@@ -38,7 +38,7 @@ method readRecordImpl(
   s.offset = s.pos
   rkData
 
-method hasRecordBoundaries(s: FailingSource): bool {.raises: [].} =
+method hasRecordBoundaries(s: FailingSource): bool {.gcsafe, raises: [].} =
   false
 
 proc failing(path: string, failAt: int, err: ref CatchableError): FailingSource =

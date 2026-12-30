@@ -183,7 +183,7 @@ func atEnd*(r: BinReader): bool {.inline.} =
   r.pos == r.len
 
 when defined(parseSegCacheZeroHook):
-  var afterSeqLen*: proc() {.raises: [].}
+  var afterSeqLen* {.threadvar.}: proc() {.gcsafe, raises: [].}
     ## Tests: called once, after the next seq's length is read and before its
     ## body, then cleared. Nil does nothing.
 

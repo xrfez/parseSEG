@@ -70,7 +70,7 @@ proc refreshSize(s: DiskSource) =
 
 method readRecordImpl*(
     s: DiskSource, buf: var seq[byte], maxLen: int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   ## Returns up to `maxLen` bytes; `rkEndOfData` at the end of the file.
   ## Raises `IOError` after close.
   s.requireOpen()
@@ -94,10 +94,13 @@ method readRecordImpl*(
   s.offset += n
   if n > 0: rkData else: rkEndOfData
 
-method hasRecordBoundaries*(s: DiskSource): bool {.raises: [].} = ## A byte stream.
+method hasRecordBoundaries*(s: DiskSource): bool {.gcsafe, raises: [].} =
+  ## A byte stream.
   false
 
-method seekForward*(s: DiskSource, n: int64): int64 {.raises: [CatchableError].} =
+method seekForward*(
+    s: DiskSource, n: int64
+): int64 {.gcsafe, raises: [CatchableError].} =
   ## Seeks ahead; -1 for a pipe or device. Raises `IOError` after close.
   s.requireOpen()
   if s.size < 0:
@@ -108,7 +111,7 @@ method seekForward*(s: DiskSource, n: int64): int64 {.raises: [CatchableError].}
   setFilePos(s.f, s.offset + result)
   s.offset += result
 
-method close*(s: DiskSource) {.raises: [CatchableError].} =
+method close*(s: DiskSource) {.gcsafe, raises: [CatchableError].} =
   ## Closes the file; harmless when already closed.
   if s.f != nil:
     close(s.f)
@@ -141,7 +144,7 @@ proc flushBuffer(s: DiskSink) {.raises: [IOError].} =
 
 method writeRecordImpl*(
     s: DiskSink, data: openArray[byte]
-) {.raises: [CatchableError].} =
+) {.gcsafe, raises: [CatchableError].} =
   ## Appends the bytes. Raises `IOError` on a write failure, after failure or after close.
   s.requireOpen()
   if data.len > 0:
@@ -156,7 +159,7 @@ method writeRecordImpl*(
       s.used += data.len
   s.offset += data.len
 
-method writeTapeMarkImpl*(s: DiskSink) {.raises: [CatchableError].} =
+method writeTapeMarkImpl*(s: DiskSink) {.gcsafe, raises: [CatchableError].} =
   ## Discards a tape mark. Raises `IOError` after a write failure or close.
   s.requireOpen()
 
@@ -220,7 +223,7 @@ proc patch*(s: DiskSink, at: int, data: openArray[byte]) =
     if n > 0:
       copyMem(addr s.buf[bufAt], addr data[dataAt], n)
 
-method close*(s: DiskSink) {.raises: [CatchableError].} =
+method close*(s: DiskSink) {.gcsafe, raises: [CatchableError].} =
   ## Writes the buffered records and closes the file. Raises `IOError` when
   ## bytes did not reach it, now or in an earlier write (the file is closed
   ## all the same). Repeated close calls are harmless.

@@ -14,12 +14,12 @@ type FailingSink = ref object of RecordSink
   failure: ref CatchableError
   failOnMark: bool
 
-method writeRecordImpl(s: FailingSink, data: openArray[byte]) =
+method writeRecordImpl(s: FailingSink, data: openArray[byte]) {.gcsafe.} =
   if not s.failOnMark:
     raise s.failure
   s.offset += data.len
 
-method writeTapeMarkImpl(s: FailingSink) =
+method writeTapeMarkImpl(s: FailingSink) {.gcsafe.} =
   raise s.failure
 
 func codeCount(log: DiagLog, code: DiagCode): int =

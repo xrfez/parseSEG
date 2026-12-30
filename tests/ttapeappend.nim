@@ -45,7 +45,7 @@ proc step(d: Script): Fault =
   else:
     discard
 
-method spaceToEndOfData(d: Script) {.raises: [CatchableError].} =
+method spaceToEndOfData(d: Script) {.gcsafe, raises: [CatchableError].} =
   inc d.jumps
   case d.step()
   of noMove:
@@ -57,7 +57,7 @@ method spaceToEndOfData(d: Script) {.raises: [CatchableError].} =
   else:
     d.tape.spaceToEndOfData()
 
-method spaceFiles(d: Script, count: int) {.raises: [CatchableError].} =
+method spaceFiles(d: Script, count: int) {.gcsafe, raises: [CatchableError].} =
   if count < 0 and d.tape.pos == 0 and d.calls + 1 == d.faultAt:
     d.startFailed = true
   case d.step()
@@ -70,13 +70,13 @@ method spaceFiles(d: Script, count: int) {.raises: [CatchableError].} =
   else:
     d.tape.spaceFiles(count)
 
-method position(d: Script): int64 {.raises: [CatchableError].} =
+method position(d: Script): int64 {.gcsafe, raises: [CatchableError].} =
   discard d.step()
   result = d.tape.position()
   if d.ignoreMarks:
     result -= d.tape.status().fileNumber
 
-method status(d: Script): TapeStatus {.raises: [CatchableError].} =
+method status(d: Script): TapeStatus {.gcsafe, raises: [CatchableError].} =
   discard d.step()
   result = d.tape.status()
   if d.blank:
@@ -86,7 +86,7 @@ method status(d: Script): TapeStatus {.raises: [CatchableError].} =
 
 method readBlock(
     d: Script, buf: var openArray[byte], n: var int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   doAssert d.tape.pos < d.tape.len, "read at recorded end"
   inc d.reads
   case d.step()

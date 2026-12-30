@@ -3,8 +3,8 @@
 ## records built from keys (`writeSegdKeys`). `model/writefile` opens the writer,
 ## checks its callers' arguments and holds the public documentation.
 
-import std/[math, options, sets, strutils, times]
-import ../common/[diagnostics, endians]
+import std/[math, options, sets, strutils]
+import ../common/[diagnostics, endians, years]
 import ../io/[records, memsink]
 import ../segy/samples as segysamples
 import ../segd/[reader as segdreader, writer as segdwriter]
@@ -616,7 +616,7 @@ proc patchBlocks(bytes: var seq[byte], fileNo: int64, gps: int64) =
         bytes[a + q] = e[q]
     a += SegdBlockSize
 
-proc checkRecordingTime*(t: float64, what: string)
+proc checkRecordingTime*(t: float64, what: string) {.gcsafe.}
 
 proc applyRecordPatch*(rec: var SegdRecord, p: SubsetPatch) =
   ## **Internal.** The record's headers with the patch; ValueError for a name or a value
@@ -688,7 +688,7 @@ proc applyRecordPatch*(rec: var SegdRecord, p: SubsetPatch) =
       rec.gh2Rev3.extFileNumber = uint32(n)
       patchBlocks(rec.generalBlocks, n, low(int64))
   if not p.time.isNaN:
-    let civil = fromUnix(int64(floor(p.time))).utc
+    let civil = utcFields(int64(floor(p.time)))
     rec.gh1.year = civil.year mod 100
     rec.gh1.julianDay = civil.yearday + 1
     rec.gh1.hour = civil.hour
@@ -1254,7 +1254,7 @@ proc orientationBlock(o: TraceOrientation, shotGpsUs: int64): SegdOrientation =
     blockType: BlockTypeOrientation,
   )
 
-proc checkRecordingTime*(t: float64, what: string) =
+proc checkRecordingTime*(t: float64, what: string) {.gcsafe.} =
   ## **Internal.** General Header #1 holds a two-digit year read as 1950-2049. A time outside
   ## that, or one that is not finite, cannot be written.
   if t.isNaN or t == Inf or t == -Inf:
@@ -1685,7 +1685,7 @@ proc flushSegdKeys(s: var WriterState) =
     rec.generalBlocks.add @(positionBlock(src.x, src.y, src.z, true, stanza).encoded)
   let nOpt = rec.generalBlocks.len div SegdBlockSize
   let additional = 2 + nOpt
-  let civil = fromUnix(floorDiv(s.segdZeroUtcUs, 1_000_000'i64)).utc
+  let civil = utcFields(floorDiv(s.segdZeroUtcUs, 1_000_000'i64))
   var gh1 = SegdGeneralHeader1(
     formatCode: ord(fmt),
     recordType: 8,

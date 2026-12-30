@@ -34,7 +34,7 @@ var openError, lastError: DWORD
 var mediaError, positionQueryError, positionType, blockLow, blockHigh: DWORD
 var medium {.threadvar.}: MemoryTape
 var resetAfterBack: bool
-var recoveryMotion: string
+var recoveryMotion {.threadvar.}: string
 var partialMarks: int
 var marksBeforeFull = -1
   ## Good marks before the scripted `markError`. -1: `markError` holds.

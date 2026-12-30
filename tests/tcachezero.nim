@@ -57,7 +57,7 @@ else:
     mapFixed = 0x10
     mapAnonymous = 0x20
 
-var hooked = 0
+var hooked {.threadvar.}: int
 
 proc pageSpan(mem: pointer, size: int64): (pointer, int) =
   const page = 4096

@@ -35,8 +35,8 @@
 ## single and SEG-D exponent formats 4; IBM, IEEE double and 64-bit
 ## integers 5); traces not written exactly are counted in one warning.
 ##
-import std/[math, os, strutils, times, tables]
-import ../common/[endians, errors, diagnostics, outputfile, progress]
+import std/[math, os, strutils, tables]
+import ../common/[endians, errors, diagnostics, outputfile, progress, years]
 import ../segy/[reader as segyreader, samples as segysamples]
 import
   ../segd/[reader as segdreader, headers as segdheaders, samples as segdsamples, blocks]
@@ -98,7 +98,7 @@ proc dateText(unix: float64, roundToUs: bool): (string, string) =
     let us = int(round(frac * UsPerSecond))
     whole += float64(us div UsPerSecond)
     frac = float64(us mod UsPerSecond) / UsPerSecond
-  let dt = fromUnix(int64(whole)).utc
+  let dt = utcFields(int64(whole))
   var clock =
     intToStr(dt.hour, 2) & ":" & intToStr(dt.minute, 2) & ":" & intToStr(dt.second, 2)
   if frac > 0:
@@ -106,8 +106,7 @@ proc dateText(unix: float64, roundToUs: bool): (string, string) =
     s.trimZeros()
     clock.add s[1 .. ^1]
   (
-    intToStr(dt.monthday, 2) & "/" & intToStr(ord(dt.month), 2) & "/" &
-      intToStr(dt.year, 4),
+    intToStr(dt.monthday, 2) & "/" & intToStr(dt.month, 2) & "/" & intToStr(dt.year, 4),
     clock,
   )
 

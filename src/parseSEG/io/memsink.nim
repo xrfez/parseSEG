@@ -23,12 +23,12 @@ func len*(s: MemSink): int {.inline.} =
 
 method writeRecordImpl*(
     s: MemSink, data: openArray[byte]
-) {.raises: [CatchableError].} =
+) {.gcsafe, raises: [CatchableError].} =
   if data.len > 0:
     s.buf.add data
   s.offset += data.len
 
-method writeTapeMarkImpl*(s: MemSink) {.raises: [CatchableError].} =
+method writeTapeMarkImpl*(s: MemSink) {.gcsafe, raises: [CatchableError].} =
   discard
 
 proc patch*(s: MemSink, at: int, data: openArray[byte]) =

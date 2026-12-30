@@ -9,6 +9,8 @@
 ## Backends subclass `RecordSource`/`RecordSink` and override the `*Impl`
 ## methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs
 ## do the shared bookkeeping (counters, end-of-data detection).
+## Override methods must be `{.gcsafe.}`. Use each backend instance from one
+## thread at a time.
 ##
 ## Base methods declare `raises: [CatchableError]`: call sites take their
 ## exception handling from the base method, so a base that cannot raise
@@ -70,24 +72,24 @@ func fileIndex*(s: RecordSink): int {.inline.} =
 
 method readRecordImpl*(
     s: RecordSource, buf: var seq[byte], maxLen: int
-): RecordKind {.base, raises: [CatchableError].} =
+): RecordKind {.base, gcsafe, raises: [CatchableError].} =
   ## Backend hook: reads the next item into `buf` (resized to the data length).
   ## Record-based media return one whole record regardless of `maxLen`;
   ## byte streams return up to `maxLen` bytes. Must set `s.dataOffset` to the
   ## data start and advance `s.offset` past the item.
   raiseAssert "readRecordImpl not implemented for this source"
 
-method hasRecordBoundaries*(s: RecordSource): bool {.base, raises: [].} =
+method hasRecordBoundaries*(s: RecordSource): bool {.base, gcsafe, raises: [].} =
   ## True if records are physical tape blocks; false for byte streams.
   true
 
-method close*(s: RecordSource) {.base, raises: [CatchableError].} =
+method close*(s: RecordSource) {.base, gcsafe, raises: [CatchableError].} =
   ## Releases the underlying file or device.
   discard
 
 method seekForward*(
     s: RecordSource, n: int64
-): int64 {.base, raises: [CatchableError].} =
+): int64 {.base, gcsafe, raises: [CatchableError].} =
   ## Backend hook for byte streams: advances `n` bytes without reading them
   ## (fewer at the end of the data) and returns how many were passed, or -1
   ## if the backend cannot seek, so callers read and discard instead. Must
@@ -96,15 +98,15 @@ method seekForward*(
 
 method writeRecordImpl*(
     s: RecordSink, data: openArray[byte]
-) {.base, raises: [CatchableError].} =
+) {.base, gcsafe, raises: [CatchableError].} =
   ## Backend hook: writes one record. Must update `s.offset`.
   raiseAssert "writeRecordImpl not implemented for this sink"
 
-method writeTapeMarkImpl*(s: RecordSink) {.base, raises: [CatchableError].} =
+method writeTapeMarkImpl*(s: RecordSink) {.base, gcsafe, raises: [CatchableError].} =
   ## Backend hook: writes one tape mark. Must update `s.offset`.
   raiseAssert "writeTapeMarkImpl not implemented for this sink"
 
-method close*(s: RecordSink) {.base, raises: [CatchableError].} =
+method close*(s: RecordSink) {.base, gcsafe, raises: [CatchableError].} =
   ## Flushes and releases the underlying file or device.
   discard
 

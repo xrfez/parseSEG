@@ -131,7 +131,7 @@ proc readTrailer(f: File, offset: var int64, word: uint32, padOdd: bool) =
 
 method readRecordImpl*(
     s: TapeImageSource, buf: var seq[byte], maxLen: int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   ## Returns one whole record, whatever `maxLen`. Raises `SegTruncatedError` for an image
   ## that ends inside a record and `SegUnlocatableError` for a bad record class or trailer
   ## word. Raises `IOError` after close.
@@ -145,7 +145,7 @@ method readRecordImpl*(
     readPayload(s.f, s.offset, addr buf[0], n)
     readTrailer(s.f, s.offset, word, s.padOdd)
 
-method close*(s: TapeImageSource) {.raises: [CatchableError].} =
+method close*(s: TapeImageSource) {.gcsafe, raises: [CatchableError].} =
   ## Closes the file; harmless when already closed.
   if s.f != nil:
     close(s.f)
@@ -216,29 +216,33 @@ proc advance(
 
 method readBlock*(
     t: ImageTape, buf: var openArray[byte], n: var int
-): RecordKind {.raises: [CatchableError].} =
+): RecordKind {.gcsafe, raises: [CatchableError].} =
   ## Reads a block or mark. A cut payload raises `IOError` before checking the buffer size.
   ## A block larger than `buf` raises `IOError` at the same position.
   n = 0
   t.requireOpen()
   result = t.advance(buf, n, reading = true)
 
-method writeBlock*(t: ImageTape, data: openArray[byte]) {.raises: [CatchableError].} =
+method writeBlock*(
+    t: ImageTape, data: openArray[byte]
+) {.gcsafe, raises: [CatchableError].} =
   ## Raises `TapeProtectedError`: an image is read-only.
   raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
-method writeTapeMarks*(t: ImageTape, count: Positive) {.raises: [CatchableError].} =
+method writeTapeMarks*(
+    t: ImageTape, count: Positive
+) {.gcsafe, raises: [CatchableError].} =
   ## Raises `TapeProtectedError`: an image is read-only.
   raise newException(TapeProtectedError, t.name & ": tape image is write protected")
 
-method rewind*(t: ImageTape) {.raises: [CatchableError].} =
+method rewind*(t: ImageTape) {.gcsafe, raises: [CatchableError].} =
   ## Moves to the beginning of tape.
   t.requireOpen()
   t.offset = 0
   t.marks.setLen(0)
   t.blocks = 0
 
-method spaceFiles*(t: ImageTape, count: int) {.raises: [CatchableError].} =
+method spaceFiles*(t: ImageTape, count: int) {.gcsafe, raises: [CatchableError].} =
   ## Skips forward past marks or backward to their BOT side.
   ## Raises `TapeEndError` if the image ends or begins before all marks are found.
   t.requireOpen()
@@ -265,7 +269,7 @@ method spaceFiles*(t: ImageTape, count: int) {.raises: [CatchableError].} =
     t.marks.setLen(target)
     t.blocks = -1
 
-method spaceToEndOfData*(t: ImageTape) {.raises: [CatchableError].} =
+method spaceToEndOfData*(t: ImageTape) {.gcsafe, raises: [CatchableError].} =
   ## Positions the head after the last block or tape mark.
   t.requireOpen()
   var unused: array[0, byte]
@@ -273,7 +277,7 @@ method spaceToEndOfData*(t: ImageTape) {.raises: [CatchableError].} =
   while t.advance(unused, n, reading = false) != rkEndOfData:
     discard
 
-method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
+method status*(t: ImageTape): TapeStatus {.gcsafe, raises: [CatchableError].} =
   ## Reports position and write protection. After a backward skip leaves the block number
   ## unknown, reads the length words from the start of the section to recover it.
   ## A damaged next length word leaves `atEndOfData` false. The next read reports the damage.
@@ -317,7 +321,7 @@ method status*(t: ImageTape): TapeStatus {.raises: [CatchableError].} =
   except IOError as e:
     raise t.imageError(offset, e.msg)
 
-method close*(t: ImageTape) {.raises: [CatchableError].} =
+method close*(t: ImageTape) {.gcsafe, raises: [CatchableError].} =
   ## Closes the image. Repeated calls are harmless.
   close(t.f)
   t.f = nil
@@ -351,7 +355,7 @@ proc writeWord(s: TapeImageSink, w: uint32) =
 
 method writeRecordImpl*(
     s: TapeImageSink, data: openArray[byte]
-) {.raises: [CatchableError].} =
+) {.gcsafe, raises: [CatchableError].} =
   ## Writes one record. Raises `SegFormatError` for an empty one or one over 268435455
   ## bytes, `IOError` on a write failure, after failure or after close.
   s.requireOpen()
@@ -366,12 +370,12 @@ method writeRecordImpl*(
     s.writeBytes(addr pad, 1)
   s.writeWord uint32(data.len)
 
-method writeTapeMarkImpl*(s: TapeImageSink) {.raises: [CatchableError].} =
+method writeTapeMarkImpl*(s: TapeImageSink) {.gcsafe, raises: [CatchableError].} =
   ## Writes a zero length word. Raises `IOError` on a write failure, after failure or after close.
   s.requireOpen()
   s.writeWord TapMark
 
-method close*(s: TapeImageSink) {.raises: [CatchableError].} =
+method close*(s: TapeImageSink) {.gcsafe, raises: [CatchableError].} =
   ## Flushes and closes the image. Raises `IOError` if the last bytes could
   ## not be written. The handle is released even on failure. Repeated close
   ## calls and cleanup after a reported write failure do not raise.

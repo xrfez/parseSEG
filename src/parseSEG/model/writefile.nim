@@ -199,10 +199,10 @@ proc withBinaryOverrides(
           field[1 .. ^1] & " is set and overrides it; set that one instead"
       )
 
-method writeRecordImpl(s: NullSink, data: openArray[byte]) {.raises: [].} =
+method writeRecordImpl(s: NullSink, data: openArray[byte]) {.gcsafe, raises: [].} =
   s.offset += data.len
 
-method writeTapeMarkImpl(s: NullSink) {.raises: [].} =
+method writeTapeMarkImpl(s: NullSink) {.gcsafe, raises: [].} =
   discard
 
 proc makeSink(s: var WriterState) =

@@ -439,7 +439,7 @@ proc openDemultiplexed(
 
 proc loadIndex(
   f: var SeismicFile, cache: string, keys: bool, verify: VerifyMode
-): string {.raises: [].}
+): string {.gcsafe, raises: [].}
 
 proc resolveLayout(f: var SeismicFile) =
   # The SEG-Y layout plan of the index just made (see `gr`).
@@ -2457,7 +2457,7 @@ proc holdEnds(f: SeismicFile, head, tail: var Hold) =
 
 proc loadIndex(
     f: var SeismicFile, cache: string, keys: bool, verify: VerifyMode
-): string {.raises: [].} =
+): string {.gcsafe, raises: [].} =
   # Reads `f.index` from the cache `cache`: "" when done, else why not
   # (then `f.index` is unchanged).
   var head, tail: Hold
