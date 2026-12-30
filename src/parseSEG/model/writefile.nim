@@ -236,6 +236,15 @@ func path*(w: SeismicWriter): lent string {.inline.} =
   ## (`openSeismicWriterBytes`) its display name.
   w.s.path
 
+func segyRevision*(w: SeismicWriter): Option[SegyRevision] {.inline.} =
+  ## Returns the SEG-Y revision of the output, or `none` for SEG-D and SEG-2.
+  ## The value remains available after `close`, `finishBytes`, or a failure
+  ## that discards the output.
+  if w.s.kind == skSegy:
+    some(w.s.segyFile.revision)
+  else:
+    none(SegyRevision)
+
 func revisionNotes*(w: SeismicWriter): lent DiagLog {.inline.} =
   ## What a `segyRevision` change dropped or could not write, in
   ## `convertSegy`'s words. File-level notes are there after open, including a

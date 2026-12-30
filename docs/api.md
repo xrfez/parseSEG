@@ -6620,6 +6620,16 @@ The output path (written by `close`); for a writer of bytes
 
 Raises nothing.
 
+### `segyRevision`
+
+```nim fragment
+func segyRevision(w: SeismicWriter): Option[SegyRevision]
+```
+
+Returns the SEG-Y revision of the output, or `none` for SEG-D and SEG-2. The value remains available after `close`, `finishBytes`, or a failure that discards the output.
+
+Raises nothing.
+
 ### `revisionNotes`
 
 ```nim fragment

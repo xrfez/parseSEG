@@ -14,7 +14,7 @@
 ## Removing the backend open checks crashes the readers or lets writers finish
 ## on a closed sink. Removing the failed-disk check accepts another tape mark.
 
-import std/[assertions, os, strutils]
+import std/[assertions, options, os, strutils]
 
 import parseSEG
 
@@ -177,6 +177,7 @@ proc main*() =
       doAssert "cannot move the output into place" in e.msg, e.msg
     doAssertRaises(ValueError):
       discard w.close() # closed
+    doAssert w.segyRevision == some(SegyOutputOptions().revision)
     doAssert isEmptyDir(dst)
     noTempFiles()
     removeDir(dst)
@@ -349,6 +350,7 @@ proc main*() =
         finally:
           limitFileSize(-1)
         doAssert failedAt > 0, "4 MB were written under a limit of 1.5 MiB"
+        doAssert w.segyRevision == some(SegyOutputOptions().revision)
         doAssertRaises(ValueError):
           w.writeTrace(liveKeys(), x)
         doAssertRaises(ValueError):

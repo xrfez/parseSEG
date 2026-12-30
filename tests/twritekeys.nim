@@ -4,7 +4,7 @@
 ## Seen failing with the empty-samples check in `writeSegyKeys` omitted:
 ## the second write accepted an empty trace.
 
-import std/[assertions, math, os, strutils]
+import std/[assertions, math, options, os, strutils]
 
 import parseSEG
 
@@ -110,12 +110,14 @@ proc main*() =
     var k = initTraceKeys()
     k.intervalUs = 1000
     let samples = [1'f32, 2, 3, 4]
+    let opts = SegyOutputOptions(revision: SegyRevision(major: 2, minor: 0))
     for memory in [false, true]:
       var w =
         if memory:
-          openSeismicWriterBytes(SegyOutputOptions())
+          openSeismicWriterBytes(opts)
         else:
-          openSeismicWriter(path, SegyOutputOptions())
+          openSeismicWriter(path, opts)
+      doAssert w.segyRevision == some(opts.revision)
       w.writeTrace(k, samples)
       doAssertRaises ValueError:
         w.writeTrace(k, newSeq[float32]())
@@ -126,6 +128,8 @@ proc main*() =
         else:
           discard w.close()
           openSeismic(path)
+      doAssert w.segyRevision == some(opts.revision)
+      doAssert f.index.segy.revision == opts.revision
       doAssert f.len == 1 and f.traceEntry(0).numSamples == 4
       let got = f.readTraces(0 .. 0)
       for i, sample in samples:

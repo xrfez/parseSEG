@@ -6,6 +6,8 @@
 ## in the message (the checked quote replaced with spaces, then trimmed).
 ## Seen failing with the empty-samples check in `writeSegy` omitted:
 ## the first template write accepted an empty trace.
+## Seen failing before `segyRevision` was added. With the SEG-Y check
+## omitted, the SEG-D writer reported a SEG-Y revision.
 
 import std/[assertions, options, os, strutils]
 
@@ -215,12 +217,14 @@ proc main*() =
       var k = f.traceKeys(0)
       (k.srcX, k.srcY) = (20.0, 30.0)
       for target in [none(SegyRevision), some(rev(1))]:
+        let outputRev = target.get(f.index.segy.revision)
         for memory in [false, true]:
           var w =
             if memory:
               openSeismicWriterBytes(like = f, segyRevision = target)
             else:
               openSeismicWriter(path, like = f, segyRevision = target)
+          doAssert w.segyRevision == some(outputRev)
           doAssertRaises ValueError:
             w.writeTrace(f, 0, empty)
           doAssertRaises ValueError:
@@ -240,10 +244,37 @@ proc main*() =
             else:
               discard w.close()
               openSeismic(path, keys = true)
+          doAssert w.segyRevision == some(outputRev)
+          doAssert g.index.segy.revision == outputRev
           doAssert g.len == 1 and g.traceKeys(0).srcX == k.srcX
           let got = g.readTraces(0 .. 0)
           for i, sample in samples:
             doAssert got[0, int(i)] == sample
+
+  block non_segy_writers_have_no_segy_revision:
+    let samples = [1'f32, 2, 3, 4]
+    var k = baseKeys()
+    k.srcLine = 1
+    k.time = 1_760_000_000.0
+    var d = openSeismicWriterBytes(
+      SegdOutputOptions(sampleIntervalUs: 2000, numSamples: samples.len)
+    )
+    doAssert d.segyRevision.isNone
+    doAssertRaises ValueError:
+      d.writeTrace(k, newSeq[float32]())
+    d.writeTrace(k, samples)
+    discard d.finishBytes()
+    doAssert d.segyRevision.isNone
+
+    let f = openSeismic(demoDir() / "line.sg2")
+    let path = tmp / "no_segy_revision.sg2"
+    var s = openSeismicWriter(path, like = f)
+    doAssert s.segyRevision.isNone
+    s.writeTrace(f, 0, newSeq[float32]())
+    discard s.close()
+    doAssert s.segyRevision.isNone
+    let g = openSeismic(path)
+    doAssert g.len == 1 and g.traceEntry(0).numSamples == 0
 
   block rewritten_headers_match_convertSegy:
     let samples = newSamples(100)

@@ -213,6 +213,10 @@ hold, or a fixed-length count or interval that does not fit, is a `ValueError` b
 file exists; what is dropped is listed by `revisionNotes`. A non-SEG-Y file does not take
 `segyRevision`.
 
+`segyRevision(w)` reports the output revision of a SEG-Y writer and returns
+`none` for SEG-D and SEG-2. The value is available after `close`, `finishBytes`,
+or a failure that discards the output.
+
 A SEG-Y trace needs at least one sample. Empty `samples` raise `ValueError`
 whether the trace comes from a template or from keys. The writer stays usable
 and its `len` stays the same. A count of 0 in a SEG-Y trace header means
