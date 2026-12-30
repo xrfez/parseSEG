@@ -135,7 +135,7 @@ type
   WorkerState = enum
     # A worker's state (`Shared.states`), changed by compare-and-swap.
     wsRunning # waiting for work, or decoding a chunk (a read may wait there)
-    wsTransform # inside the caller's `transform`: close waits for it
+    wsTransform # in the caller's `transform` or finishing its chunk: close waits
     wsAbandoned # given up on by `close` (stopped in a read): it must not transform again
     wsExited # its last touch of the shared block was this store
 
@@ -270,6 +270,12 @@ proc freeState[T](sh: ptr Shared[T]) =
   freeShared(sh.slots)
   freeShared(sh)
 
+when defined(parseSegTransformCloseTestHook):
+  # Defined by tests/tboundedclose.nim: after each try to give up on a worker
+  # (`abandoned`: it was), and before a worker stores `wsExited`.
+  proc closeDeadlinePoll(abandoned: bool) {.importc, cdecl, gcsafe, raises: [].}
+  proc beforeWorkerExit() {.importc, cdecl, gcsafe, raises: [].}
+
 proc stopWorkers[T](sh: ptr Shared[T], timeout: Duration): bool =
   # Stops the workers and joins those that leave within `timeout`; past it a
   # worker still running (stopped in a read: a hung share) is given up on, a
@@ -302,6 +308,8 @@ proc stopWorkers[T](sh: ptr Shared[T], timeout: Duration): bool =
           discard sh.states[i].compareExchange(
             running, int32(ord(wsAbandoned)), moAcquireRelease, moAcquire
           ) # fails for one transforming (waited for) or gone (joined next round)
+          when defined(parseSegTransformCloseTestHook):
+            closeDeadlinePoll(running == int32(ord(wsRunning)))
     # Workers leave within microseconds of the broadcast: yield first, then sleep.
     inc spins
     pause(
@@ -602,12 +610,13 @@ proc decodeChunk[T](
       s.failRows.toOpenArray(0, s.failed - 1),
       sh.user,
     )
-    sh.states[worker].store(int32(ord(wsRunning)), moRelease)
   true
 
 proc worker[T](arg: (ptr Shared[T], int)) {.thread.} =
   let (sh, index) = arg
   defer:
+    when defined(parseSegTransformCloseTestHook):
+      beforeWorkerExit()
     # The last touch of `sh`: a closing thread (or the reaper) may free it now.
     sh.states[index].store(int32(ord(wsExited)), moRelease)
   acquire(sh.lock)
@@ -642,6 +651,11 @@ proc worker[T](arg: (ptr Shared[T], int)) {.thread.} =
       {.cast(gcsafe).}:
         done = decodeChunk(sh, s, index)
       acquire(sh.lock)
+      # Back from `wsTransform` only for a worker that goes on to read: with
+      # `quit` set it leaves now, and a `close` past its deadline, which would
+      # give up on a running worker, waits for the few steps to `wsExited`.
+      if sh.transform != nil and not sh.quit:
+        sh.states[index].store(int32(ord(wsRunning)), moRelease)
       if done and s.gen == sh.gen:
         s.state = ssReady
         broadcast(sh.ready)

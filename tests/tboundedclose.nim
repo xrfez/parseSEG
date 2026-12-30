@@ -7,6 +7,15 @@
 ## returned and `reapPrefetchers` frees it. A worker inside the caller's
 ## `transform` is waited for instead. Seen failing with `close` waiting for
 ## the worker without a bound: "close waited without a bound" (the watchdog).
+## A worker that has left the `transform` is held 50 ms before it exits
+## (`-d:parseSegTransformCloseTestHook`, tboundedclose.nims). Seen failing with
+## the worker set back to `wsRunning` as the transform returned, and with that
+## done without a look at `quit`: "a worker leaving the transform was given up
+## on". A worker in a read is given up on beside one in the transform (seen
+## failing with no worker given up on while one transforms: "the read deadline
+## waited for the transform"), and in the read after its own transform (seen
+## failing with the worker never set back, and not after a `seek`: "close
+## waited without a bound").
 ## A prefetcher whose worker thread the OS refuses (`pthread_create`
 ## interposed to fail) raises at once and leaves nothing behind (seen
 ## failing: it waited the whole `closeTimeout` for the thread that never ran,
@@ -43,10 +52,12 @@ else:
   static ssize_t (*tbcRealPread)(int, void *, size_t, off_t) = 0;
   static unsigned long long tbcIno = 0;
   static int tbcHang = 0, tbcInRead = 0;
+  static off_t tbcHangFrom = 0;
   ssize_t pread(int fd, void *buf, size_t n, off_t at) {
     /* A read of the marked file waits while `tbcHang` is set: a hung share. */
     if (!tbcRealPread) tbcRealPread = (ssize_t (*)(int, void *, size_t, off_t)) dlsym(((void *) -1l), "pread");
-    if (__atomic_load_n(&tbcHang, __ATOMIC_SEQ_CST)) {
+    if (__atomic_load_n(&tbcHang, __ATOMIC_SEQ_CST) &&
+        at >= __atomic_load_n(&tbcHangFrom, __ATOMIC_SEQ_CST)) {
       struct stat st;
       if (fstat(fd, &st) == 0 && (unsigned long long) st.st_ino == __atomic_load_n(&tbcIno, __ATOMIC_SEQ_CST)) {
         __atomic_add_fetch(&tbcInRead, 1, __ATOMIC_SEQ_CST);
@@ -56,7 +67,11 @@ else:
     }
     return tbcRealPread(fd, buf, n, at);
   }
-  static void tbcHangReadsOf(unsigned long long ino) { __atomic_store_n(&tbcIno, ino, __ATOMIC_SEQ_CST); __atomic_store_n(&tbcHang, 1, __ATOMIC_SEQ_CST); }
+  static void tbcHangReadsOf(unsigned long long ino, off_t from) {
+    __atomic_store_n(&tbcIno, ino, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&tbcHangFrom, from, __ATOMIC_SEQ_CST);
+    __atomic_store_n(&tbcHang, 1, __ATOMIC_SEQ_CST);
+  }
   static void tbcLetGo(void) { __atomic_store_n(&tbcHang, 0, __ATOMIC_SEQ_CST); }
   static int tbcStuck(void) { return __atomic_load_n(&tbcInRead, __ATOMIC_SEQ_CST); }
   static int (*tbcRealCreate)(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *) = 0;
@@ -73,7 +88,10 @@ else:
   static void tbcThreadLimit(int n) { __atomic_store_n(&tbcThreadsLeft, n, __ATOMIC_SEQ_CST); }
   """
   .}
-  proc hangReadsOf(ino: culonglong) {.importc: "tbcHangReadsOf", nodecl.}
+  proc hangReadsOf(
+    ino: culonglong, first = Off(0)
+  ) {.importc: "tbcHangReadsOf", nodecl.}
+
   proc letGo() {.importc: "tbcLetGo", nodecl.}
   proc stuck(): cint {.importc: "tbcStuck", nodecl.}
   proc threadLimit(n: cint) {.importc: "tbcThreadLimit", nodecl.}
@@ -193,7 +211,24 @@ else:
     )
     f.close()
 
-  var entered: Atomic[int]
+  var closeReturned, exitReached, readAbandoned, abandonedDuringTransform: Atomic[bool]
+  var entered, deadlinePolls: Atomic[int]
+  var transformed {.threadvar.}: bool
+
+  proc closeDeadlinePoll(abandoned: bool) {.exportc, cdecl.} =
+    if abandoned:
+      readAbandoned.store(true)
+    deadlinePolls.atomicInc
+
+  proc beforeWorkerExit() {.exportc, cdecl.} =
+    if transformed:
+      # Ensure the closer polls with the worker stalled, even under load.
+      let polls = deadlinePolls.load
+      sleep(50)
+      while deadlinePolls.load == polls and not closeReturned.load:
+        sleep(1)
+      exitReached.store(true)
+
   proc slowTransform(
       worker: int,
       samples: ptr UncheckedArray[float32],
@@ -203,27 +238,141 @@ else:
       user: pointer,
   ) {.nimcall, gcsafe, raises: [].} =
     entered.atomicInc
-    if entered.load == 1:
-      sleep(400) # the caller's code: close waits for it
+    # With two workers, both have been checked by the time the callback returns.
+    while deadlinePolls.load < 2:
+      sleep(1)
+    sleep(220) # Keep the transform active for the minimum close wait below.
+    abandonedDuringTransform.store(readAbandoned.load)
+    transformed = true
 
-  block a_transform_is_waited_for:
-    var f = openSeismic(demoDir() / "survey.sgy", opts = OpenOptions(access: faMapped))
-    var p = newPrefetcher[float32](
-      f,
-      0 ..< f.len,
-      chunkTraces = 8,
-      transform = slowTransform,
-      closeTimeout = initDuration(milliseconds = 50),
-    )
+  proc resetTransformTest() =
+    entered.store(0)
+    closeReturned.store(false)
+    exitReached.store(false)
+    readAbandoned.store(false)
+    abandonedDuringTransform.store(false)
+    deadlinePolls.store(0)
+
+  proc waitForTransform(workers = 1) =
     doAssert waitFor(
       proc(): bool =
-        entered.load >= 1,
+        entered.load == workers,
       10,
+    ), "a worker never transformed"
+
+  proc testTransformClose() =
+    let shortTimeout = initDuration(milliseconds = 10)
+    let survey = demoDir() / "survey.sgy"
+    var f = openSeismic(survey, opts = OpenOptions(access: faMapped))
+    for explicitTimeout in [false, true]:
+      resetTransformTest()
+      var p = newPrefetcher[float32](
+        f, 0 .. 0, transform = slowTransform, closeTimeout = shortTimeout
+      )
+      waitForTransform()
+      let t0 = getMonoTime()
+      let joined =
+        if explicitTimeout:
+          p.close(initDuration())
+        else:
+          p.close()
+      closeReturned.store(true)
+      doAssert joined, "a worker leaving the transform was given up on"
+      doAssert ms(getMonoTime() - t0) >= 200
+      doAssert reapPrefetchers() == 0
+
+    resetTransformTest()
+    var p = newPrefetcher[float32](
+      f, 0 .. 3, chunkTraces = 1, workers = 4, transform = slowTransform
     )
+    waitForTransform(4)
     let t0 = getMonoTime()
-    doAssert p.close(), "a worker inside the transform was given up on"
+    let joined = p.close()
+    closeReturned.store(true)
+    doAssert joined,
+      "a worker leaving the transform was given up on with the default timeout"
     doAssert ms(getMonoTime() - t0) >= 200
     doAssert reapPrefetchers() == 0
+
+    resetTransformTest()
+    let dropStart = block:
+      var p = newPrefetcher[float32](
+        f, 0 .. 0, transform = slowTransform, closeTimeout = shortTimeout
+      )
+      waitForTransform()
+      discard p.depth
+      getMonoTime()
+    let reached = exitReached.load
+    closeReturned.store(true)
+    doAssert reached, "the destructor gave up on a worker leaving its transform"
+    doAssert ms(getMonoTime() - dropStart) >= 200
+    doAssert reapPrefetchers() == 0
+
+    f.close()
+
+  proc testTransformBesideRead() =
+    resetTransformTest()
+    let a = tmp / "mixed.sgy"
+    copyFile(demoDir() / "survey.sgy", a)
+    var f = openSeismic(a, opts = unmapped)
+    f.unsafeCache.dropUnpinned()
+    # The two one-trace chunks read from opposite ends of the file.
+    hangReadsOf(inode(a), Off(getFileSize(a) div 2))
+    var p = newPrefetcher[float32](
+      f, @[0, f.len - 1], chunkTraces = 1, workers = 2, transform = slowTransform
+    )
+    waitForTransform()
+    doAssert waitFor(
+      proc(): bool =
+        stuck() > 0,
+      10,
+    ), "the other worker never read"
+    let t0 = getMonoTime()
+    let joined = p.close(initDuration(milliseconds = 10))
+    let reached = exitReached.load
+    closeReturned.store(true)
+    doAssert not joined, "a worker stopped in a read was joined beside a transform"
+    doAssert abandonedDuringTransform.load, "the read deadline waited for the transform"
+    doAssert reached, "the transforming worker was also given up on"
+    doAssert ms(getMonoTime() - t0) >= 200
+    doAssert reapPrefetchers() == 1
+    letGo()
+    doAssert waitFor(
+      proc(): bool =
+        reapPrefetchers() == 0,
+      10,
+    ), "read worker never reaped"
+    f.close()
+
+  proc testReadAfterTransform() =
+    ## A worker back from a transform reads again, and is given up on in that
+    ## read. The transform's chunk is one that a `seek` dropped meanwhile.
+    resetTransformTest()
+    let a = tmp / "again.sgy"
+    copyFile(demoDir() / "survey.sgy", a)
+    var f = openSeismic(a, opts = unmapped)
+    f.unsafeCache.dropUnpinned()
+    hangReadsOf(inode(a), Off(getFileSize(a) div 2))
+    var p =
+      newPrefetcher[float32](f, 0 .. 0, chunkTraces = 1, transform = slowTransform)
+    waitForTransform()
+    p.seek(f.len - 1 .. f.len - 1)
+    deadlinePolls.store(2) # No close polls yet: let the transform return.
+    doAssert waitFor(
+      proc(): bool =
+        stuck() > 0,
+      10,
+    ), "the worker never read again"
+    let joined = p.close(initDuration(milliseconds = 10))
+    closeReturned.store(true)
+    doAssert not joined, "a worker stopped in a read after a transform was joined"
+    doAssert reapPrefetchers() == 1
+    letGo()
+    doAssert waitFor(
+      proc(): bool =
+        reapPrefetchers() == 0,
+      10,
+    ), "read worker never reaped"
     f.close()
 
   block a_close_with_no_stuck_worker_is_quick:
@@ -266,15 +415,18 @@ else:
       "a prefetcher with a thread that never ran was given up on"
     f.close()
 
-  finished.store(true)
-  joinThread(watchdog)
-  echo "tboundedclose: ok"
-
 proc main*() =
   when not defined(linux):
     echo "tboundedclose: skipped: pread is interposed the ELF way (Linux)"
 
     quit 0
+  else:
+    testTransformClose()
+    testTransformBesideRead()
+    testReadAfterTransform()
+    finished.store(true)
+    joinThread(watchdog)
+    echo "tboundedclose: ok"
 
 when isMainModule:
   main()
