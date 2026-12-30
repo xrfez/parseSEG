@@ -10420,7 +10420,7 @@ Options of `openSegdWriter`.
 SegdWriter = object
 ```
 
-Writer state; create with `openSegdWriter`. Writes raise `ValueError` after close and `IOError` after a sink write failure.
+Move-only writer state; create with `openSegdWriter`. Writes raise `ValueError` after close and `IOError` after a sink write failure.
 
 ### `log`
 
@@ -12650,7 +12650,7 @@ Output settings of `openSegyWriter`; `initSegyWriteOptions` keeps the file's byt
 SegyWriter = object
 ```
 
-Writer state; create with `openSegyWriter`.
+Move-only writer state; create with `openSegyWriter`.
 
 ### `log`
 

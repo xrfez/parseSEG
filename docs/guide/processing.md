@@ -341,7 +341,8 @@ doAssert g.maxSamples == 1000 and g.fileField("binary.samplesPerTrace").intVal =
 The streaming SEG-Y reader and writer pass every header through unchanged. Decode a trace's
 samples, process them, encode them back in the file's format, and write the trace. The
 output is a valid SEG-Y file with the input's headers (the writer validates before it
-writes and refuses spec-invalid output unless `lenient`).
+writes and refuses spec-invalid output unless `lenient`). Both `SegyWriter` and `SegdWriter`
+are move-only. Pass them by `var` to write through them from another procedure.
 
 ```nim
 import std/options

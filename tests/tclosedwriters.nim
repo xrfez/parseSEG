@@ -4,11 +4,14 @@
 ## a trailer followed by a failed tape mark. Removing each lifecycle check
 ## or sink failure transition reproduces its failure. Dropping a refusal from
 ## the log fails too.
+## Removing either writer's copy or dup hook allows that operation again.
 
 import std/[assertions, options, os, strutils]
 
 import parseSEG
 import parseSEG/io/memsink
+import parseSEG/segd/writer as segdWriter {.all.}
+import parseSEG/segy/writer as segyWriter {.all.}
 
 import ./utils/testutils
 
@@ -82,7 +85,15 @@ proc segdFixture(): SegdRecordData =
   result.record.trailer = @[SegdTrailerBlock(trailerNumber: 1, channelType: 0xC)]
 
 proc closedSegy(sink: RecordSink, file: SegyFile, t: SegyTrace) =
-  var w = openSegyWriter(sink, file, initSegyWriteOptions(file))
+  var opened = openSegyWriter(sink, file, initSegyWriteOptions(file))
+  var w: SegyWriter
+  doAssert not compiles(`=copy`(w, opened)), "a live SEG-Y writer can be copied"
+  doAssert not compiles(`=dup`(opened)), "a live SEG-Y writer can be duplicated"
+  doAssert compiles(
+    block:
+      w = move(opened)
+  ), "a live SEG-Y writer cannot be moved"
+  w = move(opened)
   w.writeTrace(t)
   w.close(endOfData = false)
   let count = (sink.recordIndex, sink.fileIndex)
@@ -93,7 +104,15 @@ proc closedSegy(sink: RecordSink, file: SegyFile, t: SegyTrace) =
   doAssert (sink.recordIndex, sink.fileIndex) == count, "closed SEG-Y wrote a trace"
 
 proc closedSegd(sink: RecordSink, d: SegdRecordData) =
-  var w = openSegdWriter(sink)
+  var opened = openSegdWriter(sink)
+  var w: SegdWriter
+  doAssert not compiles(`=copy`(w, opened)), "a live SEG-D writer can be copied"
+  doAssert not compiles(`=dup`(opened)), "a live SEG-D writer can be duplicated"
+  doAssert compiles(
+    block:
+      w = move(opened)
+  ), "a live SEG-D writer cannot be moved"
+  w = move(opened)
   w.writeRecordHeaders(d.record)
   w.writeTrace(d.traces[0])
   w.endRecord()

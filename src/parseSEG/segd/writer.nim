@@ -37,7 +37,7 @@ type
     tapeMarkPerRecord*: bool ## Write a tape mark after each record (tape only).
 
   SegdWriter* = object
-    ## Writer state; create with `openSegdWriter`. Writes raise `ValueError`
+    ## Move-only writer state; create with `openSegdWriter`. Writes raise `ValueError`
     ## after close and `IOError` after a sink write failure.
     sink: RecordSink
     state: SinkState
@@ -52,6 +52,11 @@ type
     lastWasMark: bool
     bytesInRecord: int64 ## Bytes of the record written so far (no padding).
     log: DiagLog
+
+proc `=copy`(dst: var SegdWriter, src: SegdWriter) {.error.}
+  # A copy would share the sink while keeping separate write state.
+
+proc `=dup`(src: SegdWriter): SegdWriter {.error.}
 
 func log*(w: SegdWriter): lent DiagLog {.inline.} =
   ## The problems logged so far (all of them warnings unless a write was refused).

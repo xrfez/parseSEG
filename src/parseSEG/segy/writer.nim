@@ -33,7 +33,7 @@ type
       ## Output byte order; set it from the file to keep the input order.
     lenient*: bool ## Log validation problems instead of refusing to write.
 
-  SegyWriter* = object ## Writer state; create with `openSegyWriter`.
+  SegyWriter* = object ## Move-only writer state; create with `openSegyWriter`.
     sink: RecordSink
     state: SinkState
     file: SegyFile
@@ -46,6 +46,11 @@ type
     log: DiagLog
     tracesWritten: int
     rec: seq[byte] ## Reused trace record buffer.
+
+proc `=copy`(dst: var SegyWriter, src: SegyWriter) {.error.}
+  # A copy would share the sink while keeping separate write state.
+
+proc `=dup`(src: SegyWriter): SegyWriter {.error.}
 
 func log*(w: SegyWriter): lent DiagLog {.inline.} =
   ## Every diagnostic of the write so far.
