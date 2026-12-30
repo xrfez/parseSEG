@@ -9,9 +9,10 @@
 ## A label-only RECORD stream failed when probed with a zero fixed block size.
 
 ## Rev 1 cases failed with General Header #2's `00 01` read as 0.1 (`rev1_revision_word`),
-## and with the channel set extension count checked before Rev 2
+## and with the channel set extension count checked for Rev 1
 ## (`rev1_extension_count`).
-## `rev0_extension_count` failed when Rev 0's nonzero trace count byte went unreported.
+## `rev0_extension_count` failed with a separate Rev 0 warning and when the
+## descriptor comparison skipped Rev 0.
 ## The Rev 1 format refusal failed when the writer read `00 01` as 0.1.
 
 import std/[assertions, math, os, strutils, times]
@@ -1074,7 +1075,7 @@ proc main*() =
             $format & " expected " & $count & " Rev 0 extension warning, got " & $log
           if count != 0:
             doAssert log[0].msg ==
-              "Rev 0 has no trace header extensions, the trace header says 1"
+              "trace has 1 header extensions, its channel set descriptor says 0", $log
             doAssert log[0].offset == countAt and
               log[0].loc.field == "trace.traceHeaderExtensions"
 

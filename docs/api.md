@@ -9166,7 +9166,7 @@ Raises nothing.
 proc readTrace(r: var SegdReader; t: var SegdTrace): bool
 ```
 
-Reads the next trace of the current record into `t`. Returns false after the record's last trace (its general trailer is then in `record`), or when the read had to stop (see `log`). In Rev 0, a nonzero trace header extension count warns at byte 10 of the trace header. The stated count still determines where the samples start.
+Reads the next trace of the current record into `t`. Returns false after the record's last trace (its general trailer is then in `record`), or when the read had to stop (see `log`).
 
 Raises nothing.
 

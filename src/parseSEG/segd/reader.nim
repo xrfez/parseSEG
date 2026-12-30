@@ -1296,14 +1296,6 @@ proc readRev2TraceRest(r: var SegdReader, t: var SegdTrace, the: int) =
   template rec(): untyped =
     r.record
 
-  if rec.gh2.isNone and the != 0:
-    r.note(
-      sevWarning,
-      dcInconsistent,
-      "Rev 0 has no trace header extensions, the trace header says " & $the,
-      t.offset + 9,
-      r.loc(t.index, t.channelSet, "trace.traceHeaderExtensions"),
-    )
   if the > 15:
     r.note(
       sevWarning,
@@ -1466,8 +1458,8 @@ proc readTraceBody(r: var SegdReader, t: var SegdTrace) =
         int(s.descriptors[t.channelSet].traceHeaderExtensions)
       of slRev3:
         int(s.descriptorsRev3[t.channelSet].traceHeaderExtensions)
-    # Before Rev 2 a channel set descriptor has no extension count.
-    if declared != the and rec.revision.major >= 2:
+    # Rev 1 has no extension count in its channel set descriptor.
+    if rec.revision.major != 1 and declared != the:
       r.note(
         sevWarning,
         dcInconsistent,
@@ -1557,8 +1549,6 @@ proc readTrace*(r: var SegdReader, t: var SegdTrace): bool =
   ## Reads the next trace of the current record into `t`. Returns false after
   ## the record's last trace (its general trailer is then in `record`), or
   ## when the read had to stop (see `log`).
-  ## In Rev 0, a nonzero trace header extension count warns at byte 10 of the trace header.
-  ## The stated count still determines where the samples start.
   if not r.inRecord or r.done:
     return false
   if r.tracesRead >= r.record.traceCount:
