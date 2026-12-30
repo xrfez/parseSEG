@@ -1190,6 +1190,7 @@ proc startSubset*(
   ## trace that starts a record of a whole-record write, or `close` comes
   ## (`ValueError` when traces of the list are missing). The same source trace
   ## may start any number of output records.
+  ## A record is written from one open of its file: the same path opened again is another source.
   ##
   ## The record keeps the source record's headers (the extended header too)
   ## and each kept trace its own header and extension bytes, except what the
@@ -1266,7 +1267,7 @@ proc startSubset*(
   w.s.subPatch = patch
   w.s.subset = @traces
   w.s.subPath = src.path
-  w.s.subMem = src.memoryId
+  w.s.subOpen = src.openId
 
 proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
   ## Sets the vendor header maps that `vendor.<field>` overrides of a SEG-D
@@ -1323,7 +1324,9 @@ proc writeTrace*[T: SampleType](
   ## set end times and trace header extension counts follow. A count of 0,
   ## or a SEG-D 8015 count that is not a multiple of 4, is refused. `src`
   ## is a file of the output's standard, normally
-  ## `like`, and must be open. Raises `ValueError` for a closed writer or
+  ## `like`, and must be open.
+  ## A record is written from one open of its file: the same path opened again is another source.
+  ## Raises `ValueError` for a closed writer or
   ## file, another standard, a trace out of range, a sample count the
   ## output cannot take, a broken SEG-D rule, or a SEG-Y writer opened from
   ## `SegyOutputOptions` (it takes traces from keys) (nothing is written then);

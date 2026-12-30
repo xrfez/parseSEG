@@ -1088,11 +1088,10 @@ proc planTrace(
 # header bytes. The umbrella module does not export these.
 
 type KeysPlan* = object
-  ## **Internal.** A planner kept by a writer for one template file.
+  ## **Internal.** A planner kept by a writer for one open of a template file.
   p: Planner
   ready: bool
-  path: string
-  memId: int
+  sourceOpen: int
   fields: GeometryFields
 
 proc planKeys*(
@@ -1107,16 +1106,14 @@ proc planKeys*(
   ## trace `trace` of `src` (SEG-Y or SEG-D), as write-back writes it;
   ## values without a slot or too large for theirs are counted for
   ## `finishKeys`.
-  if not kp.ready or kp.path != src.path or kp.memId != src.memoryId or
-      kp.fields != fields:
+  if not kp.ready or kp.sourceOpen != src.openId or kp.fields != fields:
     if kp.ready:
       kp.p.summarize()
     let log = move kp.p.log
     kp = KeysPlan(
       p: initPlanner(src.index, src.path, fields),
       ready: true,
-      path: src.path,
-      memId: src.memoryId,
+      sourceOpen: src.openId,
       fields: fields,
     )
     kp.p.log = log

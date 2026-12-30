@@ -5,6 +5,8 @@
 ## silently. Runs on the demo files (`tools/demofiles`).
 ## Seen failing with planner checkpoints: close counted three joined
 ## traces after an abandon and two after a refused first trace.
+## With a path-based planner, the second open at the same path wrote source X
+## as 140140544000 instead of 500000 after a byte-order change.
 
 import std/[assertions, math, os, strutils]
 
@@ -42,6 +44,36 @@ proc shotSegy(path: string) =
 
 proc main*() =
   let tmp = scratchDir("parseseg_twritejoined")
+
+  block segy_reopened_in_the_other_byte_order:
+    let path = tmp / "reopen.sgy"
+    let replacement = tmp / "little.sgy"
+    let row = [1'f32, 2, 3, 4]
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs, k.t0Ms) = (1.0, 1.0, 1000.0, 0.0)
+    for order in [boBig, boLittle]:
+      let dst = if order == boBig: path else: replacement
+      var w = openSeismicWriter(dst, SegyOutputOptions(byteOrder: order))
+      w.writeTrace(k, row)
+      discard w.close()
+    var f = openSeismic(path)
+    var w = openSeismicWriterBytes(f)
+    (k.srcX, k.srcY) = (500_000.0, 6_000_000.0)
+    w.writeTrace(f, 0, row, k)
+    when defined(windows):
+      f.close()
+    moveFile(replacement, path)
+    var g = openSeismic(path)
+    w.writeTrace(g, 0, row, k)
+    var log: DiagLog
+    var outFile = openSeismicBytes(w.finishBytes(log), "joined", keys = true)
+    doAssert log.len == 0, $log
+    doAssert outFile.len == 2
+    for i in 0 .. 1:
+      let x = outFile.traceKeys(i).srcX
+      doAssert x == 500_000, "trace " & $i & " source X: " & $x
+    g.close()
+    f.close()
 
   block segy_like_input_with_edited_keys:
     # Every trace gets new source and receiver coordinates; they read back
@@ -269,6 +301,7 @@ proc main*() =
     let src = tmp / "line.sg2"
     writeLineSeg2(src)
     var f = openSeismic(src, keys = true)
+    var other = openSeismic(src)
     let dst = tmp / "line_keys.sg2"
     var w = openSeismicWriter(dst, like = f)
     for i in 0 ..< f.len:
@@ -277,12 +310,16 @@ proc main*() =
       (k.rcvX, k.rcvY) = (2.5 * float64(i), 1.0)
       (k.rcvPoint, k.srcPoint) = (float64(200 + i), 199.0)
       (k.rcvLine, k.srcLine) = (7.0, if i == 3: 8.0 else: 7.0)
-      w.writeTrace(f, i, f.doubled(i), k)
+      if i == 1:
+        w.writeTrace(other, i, other.doubled(i))
+      else:
+        w.writeTrace(f, i, f.doubled(i), k)
     w.abandonRecord()
     doAssert w.len == f.len
     let log = w.close()
     doAssert log.warned("SEG-2 has one LINE_ID"), $log
     var o = openSeismic(dst, keys = true)
+    doAssert o.readTraces(1 .. 1)[0, 10] == 2'f32 * other.readTraces(1 .. 1)[0, 10]
     for i in [0, 3, 23]:
       let k = o.traceKeys(i)
       doAssert k.srcX == -5 and k.srcY == 0 and k.srcZ == 101.5, $k
@@ -296,6 +333,7 @@ proc main*() =
       doAssert k.offset == hypot(2.5 * float64(i) + 5, 1)
       doAssert o.readTraces(i .. i)[0, 10] == 2'f32 * f.readTraces(i .. i)[0, 10]
     o.close()
+    other.close()
     f.close()
 
 when isMainModule:

@@ -157,7 +157,7 @@ type SeismicFile* = object
   demuxPath: string ## See `demuxPath`.
   map: MapRef ## nil once closed.
   stamp: FileStamp ## The file as opened, for `saveIndex`.
-  memId: int ## See `inMemory`: 0 for a disk file, else unique to the open.
+  memory: bool ## See `inMemory`.
   openNo: int ## See `openId`: unique to the open, disk or memory.
   walkLog: int ## Entries of `index.log` the walk (or the cache) made.
   twos: bool ## Opened with `twosComplement8015`.
@@ -482,7 +482,6 @@ proc requireWholeOpen(f: SeismicFile) =
   of scNone:
     discard
 
-var memoryOpens: int # opens of files in memory, for `SeismicFile.memId`; under `mapLock`
 var totalOpens: int # every open, for `SeismicFile.openNo`; under `mapLock`
 
 proc openSource(
@@ -503,13 +502,12 @@ proc openSource(
   # under construction is not freed when an argument of its constructor
   # raises (96 bytes per failed open).
   let memory = src.isMemory
-  var f = SeismicFile(path: path, map: MapRef(src: src), twos: twosComplement8015)
+  var f = SeismicFile(
+    path: path, map: MapRef(src: src), twos: twosComplement8015, memory: memory
+  )
   acquire(mapLock)
   inc totalOpens
   f.openNo = totalOpens
-  if memory:
-    inc memoryOpens
-    f.memId = memoryOpens
   release(mapLock)
   if not memory and src.size > 0:
     f.stamp = stampOf(src)
@@ -718,13 +716,7 @@ func inMemory*(f: SeismicFile): bool {.inline.} =
   ## The file was opened from bytes (`openSeismicBytes`), not from a disk
   ## file: `path` is only a display name. `cutShort` and `readFailed` are
   ## false for it.
-  f.memId != 0
-
-func memoryId*(f: SeismicFile): int {.inline.} =
-  ## **Internal.** 0 for a disk file, else a number unique to each open of a
-  ## file in memory, so that two such files with one name are told apart. Not
-  ## exported by `parseSEG`.
-  f.memId
+  f.memory
 
 func openId*(f: SeismicFile): int {.inline.} =
   ## **Internal.** A number unique to each open of a file, on disk or in memory:

@@ -129,8 +129,8 @@ proc main*() =
           "segyIntervalOf", "refreshKeys", "refreshSegyInterval", "mindex",
           "requireUncut", "requireUncutFirst", "cutSeen", "unsafeGuard", "unsafeCache",
           "holdBytes", "coverBytes", "coverSeg2Block", "coverHeaders",
-          "seg2FileBlockEnd", "writeFileBytes", "withHeld", "memoryId", "openId",
-          "requireEditable", "stopCause", "stopSeen",
+          "seg2FileBlockEnd", "writeFileBytes", "withHeld", "openId", "requireEditable",
+          "stopCause", "stopSeen",
         ],
       ),
       (

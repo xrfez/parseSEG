@@ -584,7 +584,7 @@ proc startRecord(s: var WriterState, src: SeismicFile, trace, n: int, t: SegdTra
   s.likeTraces.setLen 0
   s.inRecord = true
   s.recPath = src.path
-  s.recMem = src.memoryId
+  s.recOpen = src.openId
   s.recIndex = r
   s.recFirst = trace
   s.recLast = last
@@ -714,8 +714,12 @@ proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64) =
 
 proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
   # Starts the record of the traces `startSubset` listed, at its first.
-  if src.path != s.subPath or src.memoryId != s.subMem:
-    refuse("the subset was listed for " & s.subPath & ", not " & src.path)
+  if src.openId != s.subOpen:
+    s.subset.setLen 0
+    refuse(
+      "the subset was listed for another open of " & s.subPath &
+        "; list it again (startSubset) or abandonRecord"
+    )
   if trace != s.subset[0]:
     refuse("the subset starts with trace " & $s.subset[0] & ", not trace " & $trace)
   template entries(): untyped =
@@ -804,7 +808,7 @@ proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
   s.likeTraces.setLen 0
   s.inRecord = true
   s.recPath = src.path
-  s.recMem = src.memoryId
+  s.recOpen = src.openId
   s.recIndex = r
   s.recFirst = s.likeKept[0]
   s.recLast = s.likeKept[^1]
@@ -1041,8 +1045,14 @@ proc writeSegd*[T: SampleType](
   let begun = s.subset.len > 0
   if begun:
     s.beginSubset(src, trace)
-  let sameRec =
-    s.inRecord and s.recPath == src.path and s.recMem == src.memoryId and s.recIndex == r
+  let sameRec = s.inRecord and s.recOpen == src.openId and s.recIndex == r
+  if s.inRecord and s.recIndex == r and s.recOpen != src.openId and
+      (if s.likeKept.len > 0: s.likePos < s.likeKept.len
+      else: s.nextTrace <= s.recLast):
+    refuse(
+      segdRec(r, s.recPath) &
+        " was started from another open of that file; abandonRecord drops it"
+    )
   var flip = false
   var shot = none(KeptShot)
   try:

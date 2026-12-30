@@ -8,6 +8,8 @@
 ##   template's size differed from the disk template's)
 ## - refusals: `saveIndex` without its memory guard (an OSError for the
 ##   missing file, not the plain-word `ValueError`)
+## - same_name_sources: without comparing the record's open, the next file's
+##   first trace was refused as out of order.
 
 import std/[assertions, math, os, sequtils, strutils, typedthreads, random]
 
@@ -318,6 +320,28 @@ proc main*() =
     discard likeBoth(tmp, demoDir() / "record.sgd")
     discard likeBoth(tmp, demoDir() / "shot.sgd")
     discard likeBoth(tmp, demoDir() / "shot.sgd", segd = tf8036)
+
+  block same_name_sources:
+    var ss = shots(2)
+    var a = openSeismicWriterBytes(segdOptions(0, sd8058))
+    a.writeAll(ss)
+    var f = openSeismicBytes(a.finishBytes(), "shot.sgd")
+    for s in ss.mitems:
+      s.keys.record = 2
+    var b = openSeismicWriterBytes(segdOptions(0, sd8058))
+    b.writeAll(ss)
+    var g = openSeismicBytes(b.finishBytes(), "shot.sgd", keys = true)
+    var w = openSeismicWriterBytes(f)
+    w.writeTrace(f, 0, ss[0].row)
+    expect("started from another open"):
+      w.writeTrace(g, 1, ss[1].row, g.traceKeys(1))
+    w.writeTrace(f, 1, ss[1].row)
+    for i, s in ss:
+      w.writeTrace(g, i, s.row, g.traceKeys(i))
+    var outFile = openSeismicBytes(w.finishBytes(), "two records", keys = true)
+    doAssert outFile.len == 4
+    for i, record in [1.0, 1.0, 2.0, 2.0]:
+      doAssert outFile.traceKeys(i).record == record
 
   block round_trips_in_memory:
     # Written to memory, read from memory: no file is made.

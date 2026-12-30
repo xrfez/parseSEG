@@ -290,6 +290,8 @@ Options and rules:
   short-form record length of 000 is indeterminate, not 0), and nothing of that record
   is written. A channel set with no channels is left unchanged. A trace written with its
   own count leaves those headers unchanged.
+- **SEG-D source.** A record is written from one open of its file: the same path opened
+  again is another source.
 - **A subset's time.** `SubsetPatch.time` sets one time in General Header #1 and, in
   Rev 3, General Header #3. Each kept Timestamp becomes the new time plus its
   channel set's start. For a Rev 3 set starting at zero, `writeTrace` checks the

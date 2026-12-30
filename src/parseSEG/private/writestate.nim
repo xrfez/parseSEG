@@ -123,8 +123,8 @@ type
     segdNoZ*: int ## Written traces whose elevation has no X/Y.
     segdPendingNoZ*: int ## Such traces in the buffered record.
     inRecord*: bool
-    recPath*: string ## The record in progress: its file, index and traces.
-    recMem*: int ## `recPath`'s `memoryId` (0 for a disk file).
+    recPath*: string ## The path of the record in progress, for messages.
+    recOpen*: int ## The record's source `openId`.
     recIndex*, recFirst*, recLast*, nextTrace*: int
     recFormat*: SegdSampleFormat
     likeStamped*: StampedSets
@@ -143,8 +143,8 @@ type
     vctx*: VendorContext ## The vendor context of the record being written,
     vctxKey*: string ## made when an override needs it, for the record `vctxKey` names.
     subset*: seq[int] ## From `startSubset`: the source traces of the next record.
-    subPath*: string ## That subset's file and `memoryId`.
-    subMem*: int
+    subPath*: string ## The subset's source path, for messages.
+    subOpen*: int ## The subset's source `openId`.
     subPatch*: SubsetPatch ## The patch of the subset listed, and of its record.
     likeKept*: seq[int] ## The record in progress is these source traces; empty: whole.
     likeSets*: seq[SubsetSet] ## Its channel sets with a kept trace.

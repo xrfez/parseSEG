@@ -7,6 +7,8 @@
 ## middle trace with keys raised "trace 1 states its own shot".
 ## Seen failing with the zero set start check removed: the 2.5 ms subset raised
 ## "trace 1 states its own shot".
+## With path-based source identity, a reopened subset raised IndexDefect and a reopened
+## record accepted its second trace from the new open.
 
 import std/[assertions, options, os, strutils]
 
@@ -2141,7 +2143,107 @@ proc mainTwelve*() =
     )
     doAssert fnv(named) == 1_406_744_722'u32, "file number and headers: " & $fnv(named)
 
+proc makeReopenRecord(path: string, record, traces: int) =
+  var w = openSeismicWriter(
+    path,
+    SegdOutputOptions(sampleIntervalUs: 1000, numSamples: 4, time: 1_709_273_228.0),
+  )
+  var k = initTraceKeys()
+  k.record = float64(record)
+  for i in 0 ..< traces:
+    w.writeTrace(k, [1'f32, 2, 3, 4])
+  discard w.close()
+
+proc checkReopenedSubset(tmp: string) =
+  let path = tmp / "subset.sgd"
+  let replacement = tmp / "shorter.sgd"
+  let row = [1'f32, 2, 3, 4]
+  for joined in [false, true]:
+    makeReopenRecord(path, 1, 2)
+    makeReopenRecord(replacement, 2, 1)
+    var f = openSeismic(path)
+    var w = openSeismicWriterBytes(f)
+    w.startSubset(f, [0, 1])
+    when defined(windows):
+      f.close()
+    moveFile(replacement, path)
+    var g = openSeismic(path, keys = true)
+    template put(trace: int) =
+      if joined:
+        w.writeTrace(g, trace, row, g.traceKeys(trace))
+      else:
+        w.writeTrace(g, trace, row)
+
+    var msg = ""
+    try:
+      put(0)
+    except ValueError as e:
+      msg = e.msg
+    doAssert msg ==
+      "the subset was listed for another open of " & path &
+      "; list it again (startSubset) or abandonRecord", msg
+    doAssert w.len == 0
+    w.startSubset(g, [0])
+    put(0)
+    var outFile = openSeismicBytes(w.finishBytes(), "relisted", keys = true)
+    doAssert outFile.len == 1 and outFile.traceKeys(0).record == 2
+    g.close()
+    f.close()
+
+proc checkReopenedRecord(tmp: string) =
+  let path = tmp / "record.sgd"
+  let replacement = tmp / "next.sgd"
+  let row = [1'f32, 2, 3, 4]
+  for replace in [true, false]:
+    for subset in [false, true]:
+      for joined in [false, true]:
+        makeReopenRecord(path, 1, 2)
+        var f = openSeismic(path, keys = true)
+        var w = openSeismicWriterBytes(f)
+        template put(src: SeismicFile, trace: int) =
+          if joined:
+            w.writeTrace(src, trace, row, src.traceKeys(trace))
+          else:
+            w.writeTrace(src, trace, row)
+
+        if subset:
+          w.startSubset(f, [0, 1])
+        put(f, 0)
+        if replace:
+          makeReopenRecord(replacement, 2, 2)
+          when defined(windows):
+            f.close()
+          moveFile(replacement, path)
+        else:
+          f.close()
+        var g = openSeismic(path, keys = true)
+        var msg = ""
+        try:
+          put(g, 1)
+        except ValueError as e:
+          msg = e.msg
+        doAssert msg ==
+          "SEG-D record 0 of " & path &
+          " was started from another open of that file; abandonRecord drops it",
+          "reopened record accepted " & $w.len & " traces; " & msg
+        doAssert w.len == 1
+        w.abandonRecord()
+        doAssert w.len == 0
+        if subset:
+          w.startSubset(g, [0, 1])
+        for trace in 0 .. 1:
+          put(g, trace)
+        var outFile = openSeismicBytes(w.finishBytes(), "rewritten", keys = true)
+        doAssert outFile.len == 2
+        for trace in 0 .. 1:
+          doAssert outFile.traceKeys(trace).record == (if replace: 2.0 else: 1.0)
+        g.close()
+        f.close()
+
 proc main*() =
+  let tmp = scratchDir("parseseg_twritelikesegd_reopen")
+  checkReopenedRecord(tmp)
+  checkReopenedSubset(tmp)
   mainOne()
   mainTwo()
   mainThree()
