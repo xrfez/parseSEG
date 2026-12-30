@@ -317,8 +317,8 @@ proc resolveLine*(g: SurveyGeometry, name: string, numeric: float64): Option[flo
   if not numeric.isNaN:
     return some(numeric)
   let key = name.strip
-  if key in g.lineNames:
-    return some(g.lineNames[key])
+  g.lineNames.withValue(key, line):
+    return some(line)
   if g.trailingDigits:
     var i = key.len
     while i > 0 and key[i - 1] in Digits:
@@ -1255,8 +1255,7 @@ iterator relations*(
   template s(): untyped =
     g.runs[domain]
 
-  if record in s.records:
-    let rr = s.records[record]
+  s.records.withValue(record, rr):
     let multi = g.multiComponent
     for j in 0 ..< rr.count:
       let run = s.runs[rr.first + j]
@@ -1273,7 +1272,7 @@ func relationsDisjoint*(g: SurveyGeometry, record: int64, domain = rdSource): bo
   ## overlap or are out of order, and only `relations` and `relation` say
   ## which run a shared channel belongs to (the earlier one; `relations`
   ## also yields it for later runs of that run's fixed station).
-  record notin g.runs[domain].records or not g.runs[domain].records[record].scattered
+  not g.runs[domain].records.getOrDefault(record).scattered
 
 func station*(run: RelationRun, i: int): StationKey =
   ## Station `i` (0-based, below `run.stations`) of the run: exactly the
@@ -1301,8 +1300,7 @@ iterator relationRuns*(
   template s(): untyped =
     g.runs[domain]
 
-  if record in s.records:
-    let rr = s.records[record]
+  s.records.withValue(record, rr):
     let multi = g.multiComponent
     for j in 0 ..< rr.count:
       let run = s.runs[rr.first + j]
@@ -1355,34 +1353,31 @@ proc channelOf*(
   template s(): untyped =
     g.runs[domain]
 
-  if record notin s.records:
-    return none(int64)
-  let st = stationKey(station.line, station.point, station.index)
-  for run in s.runsOf(s.records[record]):
-    if run.line == st.line and (
-      st.index == 0 or run.index == 0 or st.index == run.index
-    ):
-      let n = (run.toChannel - run.fromChannel) div run.step
-      let i =
-        if n == 0:
-          0'i64
-        elif run.last == run.first:
-          -1'i64
-        else:
-          int64(round((st.point - run.first) / (run.last - run.first) * float64(n)))
-      if i in 0'i64 .. n:
-        let p =
+  s.records.withValue(record, rr):
+    let st = stationKey(station.line, station.point, station.index)
+    for run in s.runsOf(rr):
+      if run.line == st.line and
+          (st.index == 0 or run.index == 0 or st.index == run.index):
+        let n = (run.toChannel - run.fromChannel) div run.step
+        let i =
           if n == 0:
-            run.first
+            0'i64
+          elif run.last == run.first:
+            -1'i64
           else:
-            run.first + float64(i) * (run.last - run.first) / float64(n)
-        if stationKey(run.line, p, run.index).point == st.point:
-          let c = run.fromChannel + i * run.step
-          let won = g.relation(record, c, domain) # an earlier run may cover `c`
-          if won.isSome and sameRelation(
-            won.get, s.at(run, c, g.multiComponent, domain)
-          ):
-            return some(c)
+            int64(round((st.point - run.first) / (run.last - run.first) * float64(n)))
+        if i in 0'i64 .. n:
+          let p =
+            if n == 0:
+              run.first
+            else:
+              run.first + float64(i) * (run.last - run.first) / float64(n)
+          if stationKey(run.line, p, run.index).point == st.point:
+            let c = run.fromChannel + i * run.step
+            let won = g.relation(record, c, domain) # an earlier run may cover `c`
+            if won.isSome and
+                sameRelation(won.get, s.at(run, c, g.multiComponent, domain)):
+              return some(c)
   none(int64)
 
 type ViaStation = enum
@@ -1435,13 +1430,15 @@ func contradicts(line, point: float64, index: int16, st: StationKey): bool =
     (index == 0 or st.index == 0 or index == st.index)
   )
 
-proc joinStations*(k: var TraceKeys, g: SurveyGeometry): JoinMatch =
+proc joinStations*(
+    k: var TraceKeys, g: SurveyGeometry
+): JoinMatch {.gcsafe, raises: [].} =
   ## Fills the source and receiver stations (line, point, index) and the
   ## component a trace's header lacks, from the relations, by the rules in
   ## the module documentation. Stations the header has are never changed; a
   ## relation that contradicts the line or the point a header has of a
   ## station is a conflict and fills nothing. Auxiliary traces are left
-  ## alone.
+  ## alone. Workers may share `g` read-only.
   if k.status == tsAuxiliary:
     return jmAuxiliary
   let hasSrc = not (k.srcLine.isNaN or k.srcPoint.isNaN)
@@ -1636,7 +1633,9 @@ proc join(
     stations.applyReceiverChoice(k, overwrite, before)
   writtenGroups(before, k, overwrite)
 
-proc applySurvey*(k: var TraceKeys, g: SurveyGeometry, overwrite = false): bool =
+proc applySurvey*(
+    k: var TraceKeys, g: SurveyGeometry, overwrite = false
+): bool {.gcsafe, raises: [].} =
   ## Fills `k` from the survey: the stations its header lacks
   ## (`joinStations`), then coordinates by station, offset and midpoint.
   ## `overwrite` replaces known coordinates, offset and midpoint; header
@@ -1644,20 +1643,20 @@ proc applySurvey*(k: var TraceKeys, g: SurveyGeometry, overwrite = false): bool 
   ## that already holds the survey's values). A receiver station with several
   ## point codes is matched by `sensorClass` (see `receiverPointCode`); one
   ## row is taken whatever its code. No unique class match uses the later
-  ## candidate (`pointCodeWarnings` lists those stations). This does not log
-  ## and does not mutate `g`.
+  ## candidate (`pointCodeWarnings` lists those stations). Workers may share
+  ## `g` read-only.
   var match: JoinMatch
   k.join(g, g, overwrite, match) != {}
 
 proc applySurvey*(
     k: var TraceKeys, stations, relations: SurveyGeometry, overwrite = false
-): bool =
+): bool {.gcsafe, raises: [].} =
   ## `applySurvey` with the stations' coordinates of one geometry and the
   ## relations (and `multiComponent`) of another: a survey whose relation
   ## file is held already (a viewer's map keeps it) is joined without reading
   ## that file again. The same as one geometry holding both. The receiver
-  ## point codes are those of `stations` (`pointCodeWarnings(stations)`);
-  ## this does not log.
+  ## point codes are those of `stations` (`pointCodeWarnings(stations)`).
+  ## Workers may share both geometries read-only.
   var match: JoinMatch
   k.join(stations, relations, overwrite, match) != {}
 

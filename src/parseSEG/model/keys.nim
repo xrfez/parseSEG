@@ -522,7 +522,7 @@ proc lookup(
     line, point: float64,
     index: int16,
     c: var Coordinates,
-): bool =
+): bool {.raises: [].} =
   ## Tries the exact station, then an entry for any index (0). A trace with
   ## no index (0) also matches index 1: survey files number the original
   ## position 1 and never write 0.
@@ -534,12 +534,13 @@ proc lookup(
     stationKey(line, point, 1),
   ]
   for i in 0 .. (if index == 0: 2 else: 1):
-    let key = keys[i]
-    if key in t:
-      c = t[key]
+    t.withValue(keys[i], held):
+      c = held
       return true
 
-proc applyGeometry*(k: var TraceKeys, g: GeometryTable, overwrite = false): bool =
+proc applyGeometry*(
+    k: var TraceKeys, g: GeometryTable, overwrite = false
+): bool {.gcsafe, raises: [].} =
   ## Fills the trace's source and receiver coordinates from `g` (only where
   ## unknown, unless `overwrite`), then its offset and midpoint. True if a
   ## value changed: a trace that already holds the table's values is not
@@ -549,6 +550,7 @@ proc applyGeometry*(k: var TraceKeys, g: GeometryTable, overwrite = false): bool
   ## A table z of NaN keeps a known elevation. With `overwrite`, the offset
   ## and midpoint are recomputed from the new coordinates; otherwise only
   ## unknown ones are filled (a signed SEG-Y header offset stays).
+  ## Workers may share `g` read-only.
   func values(k: TraceKeys): array[9, float64] {.inline.} =
     [k.srcX, k.srcY, k.srcZ, k.rcvX, k.rcvY, k.rcvZ, k.offset, k.cmpX, k.cmpY]
   let before = values(k)

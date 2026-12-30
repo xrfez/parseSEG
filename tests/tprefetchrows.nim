@@ -4,6 +4,8 @@
 ## chunk on a worker and reads keys there with `keysAt`.
 ## `readTracesInto` fills a failed-row list as the prefetcher does, and a
 ## chunk records its window origin, `firstSample`.
+## Break the survey join by using `key in t` plus `t[key]` in `keys.lookup`.
+## The non-raising join used by the transform then fails to compile.
 
 import std/[assertions, math, os, atomics]
 
@@ -93,6 +95,38 @@ proc sumCmpX(
   while not t.sum.compareExchange(old, old + s):
     discard
   discard t.rows.fetchAdd(traces.len)
+
+type SurveyJoin = object
+  geometry: SurveyGeometry
+  joined: array[4, TraceKeys]
+
+proc joinOne(k: var TraceKeys, g: SurveyGeometry) {.gcsafe, raises: [].} =
+  discard k.applySurvey(g)
+
+proc joinChunk(
+    worker: int,
+    samples: ptr UncheckedArray[float32],
+    rows, cols: int,
+    traces: TraceRows,
+    failed: openArray[int],
+    user: pointer,
+) {.nimcall, gcsafe, raises: [].} =
+  let survey = cast[ptr SurveyJoin](user)
+  for row in 0 ..< rows:
+    var k = traces.keysAt(row)
+    k.joinOne(survey.geometry)
+    survey.joined[traces.traceOf(row)] = k
+
+proc checkJoinForms(header, want: TraceKeys, g: SurveyGeometry) {.gcsafe, raises: [].} =
+  var k = header
+  doAssert k.applySurvey(g, g) and sameKeys(k, want)
+  k = header
+  doAssert k.joinStations(g) == jmRecord
+  doAssert g.receiverPointCode(k) == "G1"
+  doAssert k.applyGeometry(g.table) and k.rcvX == 3000 # table alone takes H1
+  k = header
+  doAssert k.applySurvey(g, GeometryFields(sourceXy: false))
+  doAssert k.rcvX == want.rcvX and k.srcX.isNaN
 
 # Review: a file closed, then destroyed, while its prefetcher still runs.
 proc startOnTemporary(): Prefetcher[float32] =
@@ -302,6 +336,66 @@ proc main*() =
     p.close()
     doAssert acc.rows.load == f.len
     doAssert abs(acc.sum.load - want) <= 1e-9 * want
+    f.close()
+
+  block survey_join_in_chunks:
+    let path = tmp / "join.sgy"
+    var w = openSeismicWriter(
+      path, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+    )
+    var k = initTraceKeys()
+    (k.record, k.intervalUs, k.status, k.traceCode) = (63.0, 2000.0, tsLive, 12'i16)
+    for ch in 1 .. 4:
+      k.channel = float64(ch)
+      w.writeTrace(k, [1'f32, 2])
+    doAssert not w.close().isFatal
+
+    var survey: SurveyJoin
+    survey.geometry.addSource(20, 99, 1, 500, 600)
+    var sps = SpsFile()
+    var point = initSpsPoint(pkReceiver)
+    (point.line, point.point, point.index) = (10.0, 104.0, 1)
+    (point.code, point.easting, point.northing) = ("G1", 1000.0, 2000.0)
+    sps.points.add point
+    (point.code, point.easting, point.northing) = ("H1", 3000.0, 4000.0)
+    sps.points.add point
+    var relation = initSpsRelation()
+    (relation.fieldRecord, relation.fromChannel, relation.toChannel) =
+      (63'i64, 1'i64, 4'i64)
+    (relation.srcLine, relation.srcPoint, relation.srcIndex) = (20.0, 99.0, 1)
+    (relation.rcvLine, relation.fromReceiver, relation.toReceiver, relation.rcvIndex) =
+      (10.0, 104.0, 104.0, 1)
+    sps.relations.add relation
+    survey.geometry.addSps(sps)
+
+    var f = openSeismic(path, keys = true)
+    var p = newPrefetcher[float32](
+      f,
+      0 ..< f.len,
+      chunkTraces = 2,
+      cols = 2,
+      workers = 2,
+      transform = joinChunk,
+      user = addr survey,
+    )
+    for c in p.chunks:
+      doAssert c.count == 2
+    p.close()
+    var stats: JoinStats
+    doAssert f.applySurvey(survey.geometry, stats) == 4 and stats.matches[jmRecord] == 4
+    var raw = openSeismic(path)
+    doAssert not raw.hasKeys
+    var keys: array[2, TraceKeys]
+    for first in countup(0, f.len - 1, keys.len):
+      raw.traceKeysInto(first ..< first + keys.len, keys)
+      for i, key in keys.mpairs:
+        let want = f.traceKeys(first + i)
+        checkJoinForms(key, want, survey.geometry)
+        key.joinOne(survey.geometry)
+        doAssert want.rcvX == 1000 and want.srcX == 500
+        doAssert want.cmpX == 750 and want.cmpY == 1300
+        doAssert sameKeys(key, want) and sameKeys(survey.joined[first + i], want)
+    raw.close()
     f.close()
 
   echo "tprefetchrows: ok"

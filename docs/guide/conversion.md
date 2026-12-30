@@ -397,6 +397,12 @@ return. `receiverPointCode(g, keys, overwrite = false)` is that code when `apply
 would apply the row, and "" for an auxiliary trace or when the header receiver position is
 kept (`overwrite` false, the default). Source rows are unchanged.
 
+To join a chunk from a file opened without stored keys, decode it with `traceKeysInto`
+into a reused buffer, then call `applySurvey` on each key. The per-trace join can run in
+a `ChunkTransform` or any `{.gcsafe, raises: [].}` proc. Workers can share one filled
+`SurveyGeometry` read-only. The whole-file join applies the same rules, counts matches in
+`JoinStats` and marks the joined values for writing back.
+
 ```nim
 import std/math
 import parseSEG
@@ -414,6 +420,16 @@ g.addSps("line.sps")
 for d in g.log: echo d                    # problems met in the survey file
 echo g.sourceCount, " source(s), ", g.receiverCount, " receiver(s), ",
   g.relationCount, " relation run(s)"
+
+var raw = openSeismic("record.sgd", keys = false)
+var chunkKeys: array[128, TraceKeys]
+for first in countup(0, raw.len - 1, chunkKeys.len):
+  let count = min(chunkKeys.len, raw.len - first)
+  raw.traceKeysInto(first ..< first + count, chunkKeys.toOpenArray(0, count - 1))
+  for i in 0 ..< count:
+    discard chunkKeys[i].applySurvey(g)
+    doAssert chunkKeys[i].rcvX == 500100
+raw.close()
 
 var f = openSeismic("record.sgd", keys = true)
 doAssert f.traceKeys(0).rcvX.isNaN        # the SEG-D 2.0 headers have no coordinates

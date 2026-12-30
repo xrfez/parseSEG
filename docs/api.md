@@ -1684,7 +1684,7 @@ proc convertSegdToSegy(src: RecordSource; sink: RecordSink;
 
 Converts the SEG-D stream at `src` to one SEG-Y file (see the module doc for the mapping). Rev 2 targets also carry float64 coordinates, offsets and midpoints in Trace Header Extension 1, and line and point in a `PSEGD001` header (`stationHeader`). A first-sample Timestamp gives the clock after subtracting its known delay. An unknown delay is written as zero and noted once per file. `recordFormats`, the formats of all records (from a header scan; `convertFile` does one), lets the default format choice hold every record exactly. Without it, the first nonempty trace's record decides. Traces with zero samples are skipped with an error. Either way every written trace is checked after encoding, and traces not written exactly are counted in a warning. The reader's, the writer's and the conversion's diagnostics are all in the result; a fatal one means the output is incomplete. `progress` as for `convertSegy`.
 
-Raises: SegTruncatedError, KeyError, ValueError.
+Raises: SegTruncatedError, ValueError.
 
 ### `convertSeg2ToSegy`
 
@@ -4822,9 +4822,9 @@ Raises nothing.
 proc applyGeometry(k: var TraceKeys; g: GeometryTable; overwrite = false): bool
 ```
 
-Fills the trace's source and receiver coordinates from `g` (only where unknown, unless `overwrite`), then its offset and midpoint. True if a value changed: a trace that already holds the table's values is not changed, with or without `overwrite`. Line and point are matched rounded to 1/100, and a trace without a point index (0) also matches index 1. A table z of NaN keeps a known elevation. With `overwrite`, the offset and midpoint are recomputed from the new coordinates; otherwise only unknown ones are filled (a signed SEG-Y header offset stays).
+Fills the trace's source and receiver coordinates from `g` (only where unknown, unless `overwrite`), then its offset and midpoint. True if a value changed: a trace that already holds the table's values is not changed, with or without `overwrite`. Line and point are matched rounded to 1/100, and a trace without a point index (0) also matches index 1. A table z of NaN keeps a known elevation. With `overwrite`, the offset and midpoint are recomputed from the new coordinates; otherwise only unknown ones are filled (a signed SEG-Y header offset stays). Workers may share `g` read-only.
 
-Raises: KeyError.
+Raises nothing.
 
 ## parseSEG/model/keytypes
 
@@ -6370,7 +6370,7 @@ proc applyGeometry(ix: var TraceIndex; g: GeometryTable; overwrite = false): int
 
 Joins external geometry (survey files, a host's database) to every trace's keys on (line, point, index); see `keys.applyGeometry`. Returns the number of traces changed. Raises `ValueError` for an index built without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applyGeometry`
 
@@ -6380,7 +6380,7 @@ proc applyGeometry(f: var SeismicFile; g: GeometryTable; overwrite = false): int
 
 `applyGeometry` on the file's index (its stored keys): the number of traces changed. Line and point are matched rounded to 1/100; a trace without a point index also matches index 1. Raises `ValueError` for a file opened without keys.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `saveIndex`
 
@@ -12969,7 +12969,7 @@ proc resolveLine(g: SurveyGeometry; name: string; numeric: float64): Option[
 
 The numeric line of a line field: its value when numeric, else the `lineNames` map, else (with `trailingDigits`) the trailing digits; none when none applies.
 
-Raises: KeyError, ValueError.
+Raises: ValueError.
 
 ### `sameStation`
 
@@ -12999,7 +12999,7 @@ proc addSps(g: var SurveyGeometry; f: SpsFile; xDomain = rdSource)
 
 Adds the stations (R and S records) and relations of `f`. `O` records are receiver-domain relations; `X` records are of `xDomain` (pass `rdReceiver` for O relations written as `X`, as in `.o`, `.o01` or `.ops` files). Grid coordinates are taken as they are (units of H20); z is the surface elevation. Records whose line or point cannot be made numeric are skipped, with one warning per line name. A source given before is replaced and reported. A receiver with the same point code is too; a different code is kept beside it, and decides which row each sensor class gets (`pointCodeWarnings` names the stations where that is not clear; nothing about point codes goes to `g.log`). `KL` and `PM` still replace the station. A warning when the later coordinates differ, an info when they are the same. Once `addP1` has added receivers, an index-1 receiver at another position than the index-0 one of its line and point gives a warning too (see `addP1`). A relation that shares the first channel of a station with an earlier one of its field record or gather gets a warning (component channels are not compared). It is compared with the first 1,024 of them; where a record has more and their channels overlap or interleave, one warning per file and record says that the check is not complete there. `g.log` gets the first few reports of each kind per file, then a count (the count names how many were not logged); line names and incomplete overlap checks are reported once each, however many there are.
 
-Raises: KeyError, ValueError.
+Raises: ValueError.
 
 ### `addP1`
 
@@ -13009,7 +13009,7 @@ proc addP1(g: var SurveyGeometry; f: P1File; elevation = false; kind = pkSource)
 
 Adds the points of the P1 logical files in `f` as stations of `kind`. SEG P1 does not say whether its points are sources or receivers, so the caller does; neither the header's words nor the file's name are read for it. One call adds one kind: a file that holds both is added by a caller who splits it (`P1File.files`, or their records). The reshoot code is the point index (blank 0 = any, `A` 2, `B` 3, ...). Columns 62-66 are z only with `elevation` (the header says whether they hold elevation or water depth); otherwise z is unknown. A repeated source replaces the earlier row. A repeated receiver without a point code replaces the earlier uncoded row and is reported in `g.log`. A row with an SPS point code stays beside the P1 row at the same station, subject to the `addSps` rules for KL and PM. A blank reshoot code adds an index-0 station alongside the SPS station of index 1; a trace takes the one of its own index. If their positions differ (z counts only where both have one), `g.log` warns, with the same cap as for repeated receivers. Record numbers in the receiver reports count from zero across logical files.
 
-Raises: KeyError, ValueError.
+Raises: ValueError.
 
 ### `addSps`
 
@@ -13020,7 +13020,7 @@ proc addSps(g: var SurveyGeometry; path: string; opts = SpsOptions();
 
 Reads the SPS file (Rev 1.0 or 2.1) at `path` and adds it; its diagnostics go to `g.log`. By default, `relationDomainOf` assigns `X` records in `.o`, `.o01` and `.ops` files to the receiver domain. Uses the same overlap checks as the `SpsFile` overload. Raises `IOError` if the file cannot be read, and `ValueError` for column ranges in `opts` that fail `check` (`SpsOptions.pointColumns`, `relationColumns`: the fields where the caller says, as `readSps`). The records are read without their text (`SpsOptions.keepRaw` and `keepNames` are not used: nothing is written back from here).
 
-Raises: ValueError, IOError, OSError, KeyError.
+Raises: ValueError, IOError, OSError.
 
 ### `addP1`
 
@@ -13031,7 +13031,7 @@ proc addP1(g: var SurveyGeometry; path: string; opts = P1Options();
 
 Reads the SEG P1 file at `path` (`readP1` with `opts`: the implicit decimals of the grid and depth/elevation fields, which the file's header gives, and the angle unit) and adds its points as stations of `kind` (the file does not say which they are; see the `P1File` overload); with `elevation`, columns 62-66 are z. Raises `IOError` if the file cannot be read, `ValueError` for decimals outside 0..8.
 
-Raises: ValueError, IOError, OSError, KeyError.
+Raises: ValueError, IOError, OSError.
 
 ### `relation`
 
@@ -13063,7 +13063,7 @@ iterator relations(g: SurveyGeometry; record: int64; domain = rdSource): tuple[
 
 Every channel of `record` with its stations, run by run in file order. A channel several runs cover belongs to the fixed station (the source in X) of the earliest of them, as in `relation`: another station's runs never yield it, and each run of that station does (a station listed twice under the record, as after a counter reset, keeps both spreads). `relationRuns` gives the same run by run, without the per-channel work.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `relationsDisjoint`
 
@@ -13073,7 +13073,7 @@ func relationsDisjoint(g: SurveyGeometry; record: int64; domain = rdSource): boo
 
 Whether the runs of `record` ascend by channel and no two share one (also true for a record without relations). Then `relationRuns` gives every channel of the record exactly once; otherwise some of its runs overlap or are out of order, and only `relations` and `relation` say which run a shared channel belongs to (the earlier one; `relations` also yields it for later runs of that run's fixed station).
 
-Raises: KeyError.
+Raises nothing.
 
 ### `station`
 
@@ -13095,7 +13095,7 @@ The relation runs of field record `record` (X, `rdSource`) or gather `record` (O
 
 Runs are yielded as the file gives them. When `relationsDisjoint` is false for the record, two runs may cover the same channel; use `relations` for such a record if that matters.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `expectedChannels`
 
@@ -13105,7 +13105,7 @@ proc expectedChannels(g: SurveyGeometry; record: int64; domain = rdSource): int
 
 The number of channels (X) or traces (O) `record` has relations for, as `relations` yields them: a channel of a fixed station listed twice under the record counts once for each listing.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `recordsAt`
 
@@ -13127,7 +13127,7 @@ proc channelOf(g: SurveyGeometry; record: int64; station: StationKey;
 
 The channel of field record `record` recorded at receiver `station` (X), or the trace of gather `record` from source `station` (O); the first component's channel for multi-component runs. None if the record does not list the station.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `joinStations`
 
@@ -13135,7 +13135,7 @@ Raises: KeyError.
 proc joinStations(k: var TraceKeys; g: SurveyGeometry): JoinMatch
 ```
 
-Fills the source and receiver stations (line, point, index) and the component a trace's header lacks, from the relations, by the rules in the module documentation. Stations the header has are never changed; a relation that contradicts the line or the point a header has of a station is a conflict and fills nothing. Auxiliary traces are left alone.
+Fills the source and receiver stations (line, point, index) and the component a trace's header lacks, from the relations, by the rules in the module documentation. Stations the header has are never changed; a relation that contradicts the line or the point a header has of a station is a conflict and fills nothing. Auxiliary traces are left alone. Workers may share `g` read-only.
 
 Raises nothing.
 
@@ -13165,9 +13165,9 @@ Raises nothing.
 proc applySurvey(k: var TraceKeys; g: SurveyGeometry; overwrite = false): bool
 ```
 
-Fills `k` from the survey: the stations its header lacks (`joinStations`), then coordinates by station, offset and midpoint. `overwrite` replaces known coordinates, offset and midpoint; header stations are never replaced. True if a value changed (false for a trace that already holds the survey's values). A receiver station with several point codes is matched by `sensorClass` (see `receiverPointCode`); one row is taken whatever its code. No unique class match uses the later candidate (`pointCodeWarnings` lists those stations). This does not log and does not mutate `g`.
+Fills `k` from the survey: the stations its header lacks (`joinStations`), then coordinates by station, offset and midpoint. `overwrite` replaces known coordinates, offset and midpoint; header stations are never replaced. True if a value changed (false for a trace that already holds the survey's values). A receiver station with several point codes is matched by `sensorClass` (see `receiverPointCode`); one row is taken whatever its code. No unique class match uses the later candidate (`pointCodeWarnings` lists those stations). Workers may share `g` read-only.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `applySurvey`
 
@@ -13176,9 +13176,9 @@ proc applySurvey(k: var TraceKeys; stations, relations: SurveyGeometry;
                  overwrite = false): bool
 ```
 
-`applySurvey` with the stations' coordinates of one geometry and the relations (and `multiComponent`) of another: a survey whose relation file is held already (a viewer's map keeps it) is joined without reading that file again. The same as one geometry holding both. The receiver point codes are those of `stations` (`pointCodeWarnings(stations)`); this does not log.
+`applySurvey` with the stations' coordinates of one geometry and the relations (and `multiComponent`) of another: a survey whose relation file is held already (a viewer's map keeps it) is joined without reading that file again. The same as one geometry holding both. The receiver point codes are those of `stations` (`pointCodeWarnings(stations)`). Workers may share both geometries read-only.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `applySurvey`
 
@@ -13189,7 +13189,7 @@ proc applySurvey(ix: var TraceIndex; stations, relations: SurveyGeometry;
 
 `applySurvey` on every trace, with the stations of `stations` and the relations of `relations` (see `applySurvey` of trace keys); returns the traces changed, and how they matched in `stats`. A join that changes no trace leaves the index as it was (`keysRevision`, `joined`). Raises `ValueError` for an index built without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13200,7 +13200,7 @@ proc applySurvey(ix: var TraceIndex; g: SurveyGeometry; stats: var JoinStats;
 
 `applySurvey` on every trace; returns the traces changed, and how they matched in `stats`. A join that changes no trace leaves the index as it was (`keysRevision`, `joined`). Raises `ValueError` for an index built without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13210,7 +13210,7 @@ proc applySurvey(ix: var TraceIndex; g: SurveyGeometry; overwrite = false): int
 
 `applySurvey` on every trace; returns the traces changed. Raises `ValueError` for an index built without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13221,7 +13221,7 @@ proc applySurvey(ix: var TraceIndex; stations, relations: SurveyGeometry;
 
 `applySurvey` on every trace with the stations of `stations` and the relations of `relations`; returns the traces changed. Raises `ValueError` for an index built without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13232,7 +13232,7 @@ proc applySurvey(f: var SeismicFile; g: SurveyGeometry; stats: var JoinStats;
 
 Fills the trace keys from the survey, in memory only: the file does not change. Returns the traces changed, and how they matched in `stats`. Raises `ValueError` for a file opened without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13242,7 +13242,7 @@ proc applySurvey(f: var SeismicFile; g: SurveyGeometry; overwrite = false): int
 
 Fills the trace keys from the survey, in memory only: the file does not change. Returns the traces changed. Raises `ValueError` for a file opened without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13253,7 +13253,7 @@ proc applySurvey(f: var SeismicFile; stations, relations: SurveyGeometry;
 
 `applySurvey` with the stations' coordinates of `stations` and the relations (and `multiComponent`) of `relations`: a survey whose relation file is held already is joined without reading it again. The same as one geometry holding both. In memory only.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `applySurvey`
 
@@ -13264,7 +13264,7 @@ proc applySurvey(f: var SeismicFile; stations, relations: SurveyGeometry;
 
 `applySurvey` with the stations' coordinates of `stations` and the relations of `relations`, in memory only; returns the traces changed. Raises `ValueError` for a file opened without `keys = true`.
 
-Raises: ValueError, KeyError.
+Raises: ValueError.
 
 ### `$`
 
@@ -13285,7 +13285,7 @@ proc applySurvey(k: var TraceKeys; g: SurveyGeometry; fields: GeometryFields;
 
 `applySurvey`, keeping only the joined values `fields` selects (the others stay as they were). True if anything changed.
 
-Raises: KeyError.
+Raises nothing.
 
 ### `receiverRelations`
 
