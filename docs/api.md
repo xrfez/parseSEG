@@ -6100,6 +6100,16 @@ The SEG-D Rev 3 Orientation header (0x60) of trace `trace`; none when the trace 
 
 Raises: ValueError, SegTruncatedError, IOError.
 
+### `traceTimeDrift`
+
+```nim fragment
+proc traceTimeDrift(f: SeismicFile; trace: int): Option[SegdTimeDrift]
+```
+
+The first SEG-D Rev 3 Time Drift header (0x44) in the trace header extensions of trace `trace`, with the values as stored in the file. Returns none if the trace has no such block, including SEG-Y, SEG-2 and SEG-D before Rev 3. Scans only this trace's extensions and needs no stored keys. Raises `ValueError` for a trace out of range, a closed file, or headers that lie outside the file, and `SegTruncatedError` for a file cut short while open (`cutShort`).
+
+Raises: ValueError, SegTruncatedError, IOError.
+
 ### `deadByVendorMap`
 
 ```nim fragment

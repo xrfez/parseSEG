@@ -91,13 +91,14 @@ export
   traceindex.traceEntry, traceindex.hasKeys, traceindex.traceKeys,
   traceindex.traceKeysInto, traceindex.headerKeysInto, traceindex.startTimeMs,
   traceindex.startTimeMsInto, traceindex.recordTimeZeroUs, traceindex.traceOrientation,
-  traceindex.deadByVendorMap, traceindex.readUnderOtherDeadCodes,
-  traceindex.recordOrientation, traceindex.unitSerial, traceindex.recordSensorSerial,
-  traceindex.ensureKeys, traceindex.keysRevision, traceindex.seg2Trace,
-  traceindex.textHeader, traceindex.extendedTextHeaders, traceindex.copyBytes,
-  traceindex.readTracesInto, traceindex.readTraces, traceindex.applyGeometry,
-  traceindex.saveIndex, traceindex.index, traceindex.cutShort, traceindex.readFailed,
-  traceindex.access, traceindex.openSeismicBytes, traceindex.inMemory
+  traceindex.traceTimeDrift, traceindex.deadByVendorMap,
+  traceindex.readUnderOtherDeadCodes, traceindex.recordOrientation,
+  traceindex.unitSerial, traceindex.recordSensorSerial, traceindex.ensureKeys,
+  traceindex.keysRevision, traceindex.seg2Trace, traceindex.textHeader,
+  traceindex.extendedTextHeaders, traceindex.copyBytes, traceindex.readTracesInto,
+  traceindex.readTraces, traceindex.applyGeometry, traceindex.saveIndex,
+  traceindex.index, traceindex.cutShort, traceindex.readFailed, traceindex.access,
+  traceindex.openSeismicBytes, traceindex.inMemory
 {.pop.}
 export
   headerfields.fieldNames, headerfields.fieldByName, headerfields.traceField,

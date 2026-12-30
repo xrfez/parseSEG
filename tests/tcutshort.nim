@@ -1763,6 +1763,8 @@ proc main*() =
         else:
           doAssertRaises(SegTruncatedError):
             discard f.traceKeys(0 ..< f.len)
+          doAssertRaises(SegTruncatedError):
+            discard f.traceTimeDrift(f.len - 1)
         f.close()
 
   when guarded: # a read past an unknown cut ends the program without the guard

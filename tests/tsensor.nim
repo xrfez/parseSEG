@@ -1,3 +1,8 @@
+## SEG-D Rev 3 Time Drift lookup and Sensor Info serial.
+##
+## Seen to fail first for drift with 0x60 selected, with the last 0x44 selected,
+## and with the revision, header bounds or missing-block check removed.
+##
 ## SEG-D Rev 3 Sensor Info serial: `unitSerial` (trace header extensions) and
 ## `recordSensorSerial` (general header blocks).
 ##
@@ -19,6 +24,7 @@ import std/[assertions, options, os, strutils]
 import parseSEG
 
 import parseSEG/io/diskio
+from parseSEG/model/traceindex import mindex
 
 import parseSEG/segd/writer
 
@@ -47,11 +53,15 @@ proc text(s: string): seq[byte] =
 proc padded(s: string): seq[byte] =
   text(s & ' '.repeat(18 - s.len))
 
-proc sensorFile(path: string, general, trace: seq[byte], manufacturerSerial = 0) =
+proc sensorFile(
+    path: string, general, trace: seq[byte], manufacturerSerial = 0, minor = 0
+) =
   # One Rev 3 trace; `general` is appended to the general header blocks and
   # `trace` to the trace header extensions (either may be empty).
   var r = SegdRecord(
-    layout: slRev3, format: some(sd8058), revision: SegdRevision(major: 3, minor: 0)
+    layout: slRev3,
+    format: some(sd8058),
+    revision: SegdRevision(major: 3, minor: uint8(minor)),
   )
   r.generalBlocks.add general
   r.gh1 = SegdGeneralHeader1(
@@ -73,7 +83,7 @@ proc sensorFile(path: string, general, trace: seq[byte], manufacturerSerial = 0)
   r.gh2Rev3 = SegdGeneralHeader2Rev3(
     extFileNumber: 1,
     revisionMajor: 3,
-    revisionMinor: 0,
+    revisionMinor: uint8(minor),
     extRecordLength: 1000,
     blockType: BlockTypeGeneralHeader2,
   )
@@ -199,6 +209,57 @@ proc main*() =
   let tmp = scratchDir("parseseg_tsensor")
   let none32: seq[byte] = @[]
 
+  block time_drift:
+    let drift = SegdTimeDrift(
+      timeOfDeployment: 1_401_234_567_890_123'i64,
+      timeOfRetrieval: 1_401_234_678_901_234'i64,
+      timeOffsetDeployment: -12,
+      timeOffsetRetrieval: 43,
+      timeDriftCorrected: 1,
+      correctionMethod: 0xFF,
+      undef27: [1'u8, 2, 3, 4, 5],
+      blockType: 0x44,
+    )
+    var later = drift
+    later.timeOffsetDeployment = 99
+    let other = SegdOrientation(rotationX: 2, blockType: BlockTypeOrientation)
+    for minor in [0, 1]:
+      let path = tmp / ("drift" & $minor & ".sgd")
+      sensorFile(
+        path,
+        none32,
+        @(other.encoded) & @(drift.encoded) & @(later.encoded),
+        minor = minor,
+      )
+      for access in [faMapped, faUnmapped]:
+        var f = openSeismic(path, opts = OpenOptions(access: access))
+        let n = f.log.len
+        let d = f.traceTimeDrift(0)
+        doAssert d.isSome, "expected a trace Time Drift block"
+        doAssert d.get.encoded == drift.encoded,
+          "expected the first Time Drift block as stored"
+        doAssert d.get.raw == drift.encoded
+        doAssert f.traceOrientation(0).get.rotationX == 2
+        doAssert f.log.len == n
+        expect("no trace"):
+          discard f.traceTimeDrift(-1)
+        f.mindex.entries[0].headerBytes = uint32(SegdTraceHeaderSize - 1)
+        expect("outside the file"):
+          discard f.traceTimeDrift(0)
+        f.close()
+        expect("closed"):
+          discard f.traceTimeDrift(0)
+    let general = tmp / "general44.sgd"
+    sensorFile(general, @(drift.encoded), @(other.encoded))
+    var g = openSeismic(general)
+    doAssert g.traceTimeDrift(0).isNone
+    g.close()
+    let rev2 = tmp / "rev2-with-44.sgd"
+    rev2File(rev2, @(drift.encoded))
+    var r = openSeismic(rev2)
+    doAssert r.traceTimeDrift(0).isNone
+    r.close()
+
   block trace_round_trip:
     # The serial is trimmed of its blank padding; the block sits after another.
     let path = tmp / "unit.sgd"
@@ -297,12 +358,14 @@ proc main*() =
     discard y.close()
     var b = openSeismic(sgy)
     doAssert b.traceSerial(0).isNone and b.recordSerial(0).isNone
+    doAssert b.traceTimeDrift(0).isNone
     b.close()
     let sg2 = tmp / "one.sg2"
     doAssert not convertFile(sgy, sg2, ConvertOptions(target: skSeg2)).isFatal
     var c = openSeismic(sg2)
     doAssert c.kind == skSeg2
     doAssert c.traceSerial(0).isNone and c.recordSerial(0).isNone
+    doAssert c.traceTimeDrift(0).isNone
     c.close()
 
   block out_of_range:

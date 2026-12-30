@@ -1282,6 +1282,10 @@ applies to every trace without its own ("A block (e.g. Position 50-52, Additiona
 Info 20, Aux Channel Ref 21) applies to the preceding Source Description block"). Read
 the record's block with `recordOrientation(record)`.
 
+`traceTimeDrift(i)` returns the first SEG-D Rev 3 Time Drift block (0x44) from the trace
+header extensions as an `Option[SegdTimeDrift]`. The lookup reads the values as stored and
+leaves sample timing unchanged. It returns none when the trace has no Time Drift block.
+
 `unitSerial(i)` and `recordSensorSerial(record)` are deprecated: read the `serialNumber` field
 of the Sensor Info block in the header rows (`traceHeaders`, the record's header rows) and
 choose the serial in the application. For reference, `unitSerial(i)` gave an `Option[string]`

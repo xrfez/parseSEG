@@ -1588,28 +1588,16 @@ proc recordTimeZeroUs*(
   of skSeg2, skUnknown:
     none(int64)
 
-proc firstOrientation(area: openArray[byte]): Option[SegdOrientation] =
-  # The first Orientation block. Indexing reads extension bytes but does not
-  # walk their block types, so a later block is not compared or reported.
-  let at = findBlock(area, BlockTypeOrientation)
-  if at < 0 or at + SegdBlockSize > area.len:
-    return
-  some(decodeBlock[SegdOrientation](area.toOpenArray(at, at + SegdBlockSize - 1)))
+proc firstBlock[T: SegdOrientation | SegdTimeDrift](
+    area: openArray[byte], blockType: uint8
+): Option[T] =
+  let at = findBlock(area, blockType)
+  if at >= 0:
+    result = some(decodeBlock[T](area.toOpenArray(at, at + SegdBlockSize - 1)))
 
-proc traceOrientation*(f: SeismicFile, trace: int): Option[SegdOrientation] =
-  ## The SEG-D Rev 3 Orientation header (0x60) of trace `trace`; none when
-  ## the trace has no such block, including SEG-Y, SEG-2 and SEG-D before
-  ## Rev 3. Taken from the trace header extensions, wherever in them another
-  ## writer placed it: a scan of those 32-byte blocks, cheap enough to call
-  ## for every trace of a record. The first block wins. A second block is
-  ## not reported: indexing does not walk a trace's header extensions, and
-  ## a query does not write the log. A 0x60 in the general header is not
-  ## used here: the spec does not say that block applies to traces without
-  ## their own ("A block (e.g. Position 50-52, Additional Source Info 20,
-  ## Aux Channel Ref 21) applies to the preceding Source Description
-  ## block"), so it is `recordOrientation`. Raises `ValueError` for a trace
-  ## out of range, a closed file, or headers that lie outside the file, and
-  ## `SegTruncatedError` for a file cut short while open (`cutShort`).
+proc traceBlock[T: SegdOrientation | SegdTimeDrift](
+    f: SeismicFile, trace: int, blockType: uint8
+): Option[T] =
   f.requireTrace(trace)
   f.requireOpen()
   if f.idx.kind != skSegd:
@@ -1628,8 +1616,35 @@ proc traceOrientation*(f: SeismicFile, trace: int): Option[SegdOrientation] =
   f.withHeld(start, e.offset + hb):
     let mem = f.unsafeMemory
     let a = int(start)
-    result = firstOrientation(mem.toOpenArray(a, a + int(ext) - 1))
+    result = firstBlock[T](mem.toOpenArray(a, a + int(ext) - 1), blockType)
   f.requireUncut()
+
+proc traceOrientation*(f: SeismicFile, trace: int): Option[SegdOrientation] =
+  ## The SEG-D Rev 3 Orientation header (0x60) of trace `trace`; none when
+  ## the trace has no such block, including SEG-Y, SEG-2 and SEG-D before
+  ## Rev 3. Taken from the trace header extensions, wherever in them another
+  ## writer placed it: a scan of those 32-byte blocks, cheap enough to call
+  ## for every trace of a record. The first block wins. A second block is
+  ## not reported: indexing does not walk a trace's header extensions, and
+  ## a query does not write the log. A 0x60 in the general header is not
+  ## used here: the spec does not say that block applies to traces without
+  ## their own ("A block (e.g. Position 50-52, Additional Source Info 20,
+  ## Aux Channel Ref 21) applies to the preceding Source Description
+  ## block"), so it is `recordOrientation`. Raises `ValueError` for a trace
+  ## out of range, a closed file, or headers that lie outside the file, and
+  ## `SegTruncatedError` for a file cut short while open (`cutShort`).
+  traceBlock[SegdOrientation](f, trace, BlockTypeOrientation)
+
+proc traceTimeDrift*(f: SeismicFile, trace: int): Option[SegdTimeDrift] =
+  ## The first SEG-D Rev 3 Time Drift header (0x44) in the trace header
+  ## extensions of trace `trace`, with the values as stored in the file.
+  ## Returns none if the trace has no such block, including SEG-Y, SEG-2 and
+  ## SEG-D before Rev 3. Scans only this trace's extensions and needs no stored
+  ## keys. Raises `ValueError` for a trace out of range, a closed file, or
+  ## headers that lie outside the file, and `SegTruncatedError` for a file cut
+  ## short while open (`cutShort`).
+  const BlockTypeTimeDrift = 0x44'u8
+  traceBlock[SegdTimeDrift](f, trace, BlockTypeTimeDrift)
 
 proc deadByVendorMap*(f: SeismicFile, trace: int): bool =
   ## Whether trace `trace` is dead only because a vendor map says so: its trace
@@ -1680,7 +1695,7 @@ proc recordOrientation*(f: SeismicFile, record: int): Option[SegdOrientation] =
   let rec = f.idx.segdRecords[record]
   if not rec.isRev3:
     return
-  firstOrientation(rec.generalBlocks)
+  firstBlock[SegdOrientation](rec.generalBlocks, BlockTypeOrientation)
 
 const
   BlockTypeSensorInfo = 0x41'u8
