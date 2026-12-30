@@ -1,5 +1,33 @@
 # Changes
 
+## 0.33.1
+
+Fixes only. Two programs stop compiling, both on purpose: one that copies a `Seg2Writer`
+(see below), and one that reads `data/leapseconds.nif` from a clone: the file is
+`src/parseSEG/common/leapseconds.nif` now.
+
+### Fixed
+
+- Installed with Nimble, `import parseSEG` compiles again. The leap-second table lay outside
+  the files Nimble installs, in every release since 2026-11-24. `PackageVersion` is
+  parseSEG's version there, not that of the program being built.
+- `abandonRecord` drops a SEG-D record written from keys too. Before, it stayed in the file.
+  Its number can be used again; a number already written is refused. The closing notes of a
+  writer that joins geometry count every trace handed over, dropped ones too.
+- SEG-D from keys: a trace that is refused leaves the writer as it was. Before, its source
+  could reach the next record, and a lower record number could follow a higher one.
+- SEG-2: after a failed write, such as a full disk, `writeTrace` refuses further traces and
+  `close` raises `IOError`. Before, the file listed a trace whose bytes were missing, and
+  `close` succeeded. A `Seg2Writer` can be moved, not copied: a copy shared the file but not
+  the writer's state.
+- Unmapped files, such as those on network drives: after an edit whose write failed
+  part-way, reads and undo see the bytes the file has. Before, undo could skip a place
+  without a word. An edit cut off inside its own bytes is still reported as a conflict and
+  left alone.
+- Disk files and tape images: a call on a closed source or sink raises `IOError` instead of
+  crashing or losing data. After a failed write a tape image sink takes no more records.
+- `exportHeaders` of a closed file without traces raises `ValueError` instead of crashing.
+
 ## 0.33.0
 
 ### Added
