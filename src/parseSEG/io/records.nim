@@ -9,8 +9,14 @@
 ## Backends subclass `RecordSource`/`RecordSink` and override the `*Impl`
 ## methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs
 ## do the shared bookkeeping (counters, end-of-data detection).
-## Override methods must be `{.gcsafe.}`. Use each backend instance from one
-## thread at a time.
+## Use each backend instance from one thread at a time.
+##
+## An override must be GC-safe: keep its state in the object's fields, not in
+## a global that uses GC'ed memory (a string, seq, `ref` or `Table`), and
+## declare a callback type it calls `{.gcsafe.}`. One that touches no such
+## global compiles without the pragma. Write `{.gcsafe.}` on it all the same:
+## the compiler then names the global or call it cannot accept, and otherwise
+## says only that the "base method is GC-safe", but the override is not.
 ##
 ## Base methods declare `raises: [CatchableError]`: call sites take their
 ## exception handling from the base method, so a base that cannot raise

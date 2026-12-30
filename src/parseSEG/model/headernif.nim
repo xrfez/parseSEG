@@ -64,8 +64,9 @@ type
     journal*: string ## Journal path; default `<target>.edits.nif`.
     dryRun*: bool ## Only list the changes.
     force*: bool ## Apply a document made from another file.
-    onChange*: proc(c: HeaderChange) {.closure, raises: [CatchableError].}
+    onChange*: proc(c: HeaderChange) {.closure, gcsafe, raises: [CatchableError].}
       ## Called for each change the editor accepts (in a dry run: finds).
+      ## It must be gcsafe: capture a parameter or a local `ref`, not a global.
       ## An exception it raises stops the import as a fatal diagnostic.
       ## Accepted edits reach the file after their journal entries are
       ## synced; an edit a failed sync or a stop drops, or whose write does

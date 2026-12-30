@@ -2120,7 +2120,9 @@ Record I/O: the medium-independent layer between storage and the SEG format code
 
 A `RecordSource` yields a sequence of physical records (tape blocks), tape marks and finally end-of-data. A `RecordSink` accepts the same. Disk files have no physical records: their sources return byte chunks (`hasRecordBoundaries` is false) and their sinks ignore tape marks.
 
-Backends subclass `RecordSource`/`RecordSink` and override the `*Impl` methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs do the shared bookkeeping (counters, end-of-data detection). Override methods must be `{.gcsafe.}`. Use each backend instance from one thread at a time.
+Backends subclass `RecordSource`/`RecordSink` and override the `*Impl` methods; the non-virtual `readRecord`/`writeRecord`/`writeTapeMark` procs do the shared bookkeeping (counters, end-of-data detection). Use each backend instance from one thread at a time.
+
+An override must be GC-safe: keep its state in the object's fields, not in a global that uses GC'ed memory (a string, seq, `ref` or `Table`), and declare a callback type it calls `{.gcsafe.}`. One that touches no such global compiles without the pragma. Write `{.gcsafe.}` on it all the same: the compiler then names the global or call it cannot accept, and otherwise says only that the "base method is GC-safe", but the override is not.
 
 Base methods declare `raises: [CatchableError]`: call sites take their exception handling from the base method, so a base that cannot raise makes callers skip cleanup when an override does raise (leaks under ORC).
 
@@ -2788,7 +2790,7 @@ TapeDevice = ref object of RootObj
   name*: string              ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
 ```
 
-Base type of tape drives. Use each device from one thread at a time. A custom drive derives from it and supplies `{.gcsafe.}` overrides for `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a device derived straight from this type: only the built-in devices keep the write history it needs.
+Base type of tape drives. Use each device from one thread at a time. A custom drive derives from it and supplies GC-safe overrides (see `io/records`) for `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a device derived straight from this type: only the built-in devices keep the write history it needs.
 
 ### `readBlock`
 
@@ -4256,12 +4258,13 @@ ImportOptions = object
   journal*: string           ## Journal path; default `<target>.edits.nif`.
   dryRun*: bool              ## Only list the changes.
   force*: bool               ## Apply a document made from another file.
-  onChange*: proc (c: HeaderChange) {.closure, raises: [CatchableError].} ## Called for each change the editor accepts (in a dry run: finds).
-                                                                          ## An exception it raises stops the import as a fatal diagnostic.
-                                                                          ## Accepted edits reach the file after their journal entries are
-                                                                          ## synced; an edit a failed sync or a stop drops, or whose write does
-                                                                          ## not reach the file, is reported in the log and counted in
-                                                                          ## `ImportResult.refused`, not `applied`.
+  onChange*: proc (c: HeaderChange) {.closure, gcsafe, raises: [CatchableError].} ## Called for each change the editor accepts (in a dry run: finds).
+                                                                                  ## It must be gcsafe: capture a parameter or a local `ref`, not a global.
+                                                                                  ## An exception it raises stops the import as a fatal diagnostic.
+                                                                                  ## Accepted edits reach the file after their journal entries are
+                                                                                  ## synced; an edit a failed sync or a stop drops, or whose write does
+                                                                                  ## not reach the file, is reported in the log and counted in
+                                                                                  ## `ImportResult.refused`, not `applied`.
 ```
 
 Options for applying or previewing a header patch with `importHeaders`.
@@ -14660,14 +14663,14 @@ Raises: ValueError, KeyError.
 
 ```nim fragment
 proc vendorColumn(f: SeismicFile; reg: VendorRegistry; name: string;
-                  stop: proc (): bool = nil): VendorColumn
+                  stop: proc (): bool {.gcsafe.} = nil): VendorColumn
 ```
 
 The value of the vendor field `name` (see the module documentation) for every trace of `f`: `numbers` for an integer or float field (NaN where absent), `texts` for a text field or bytes (as lowercase hex; "" where absent), with the field's `kind`, `unit`, `level` and the count of traces with no value (`absent`).
 
 Only the target that holds the field is decoded, from that trace's mapped header bytes; the map is chosen per block as `decodeAll` chooses it. The name is resolved among the maps that apply to the file's first record (SEG-D) or the file (SEG-Y); other records use the maps that apply to them, so a record no map applies to gives absent values. A record-level field gives its record's value for each of the record's traces. A trace (for a record-level field, a record) reads the first block its target is for, in the order `decodeVendorAreas` decodes them (as `decodeAll` does for "the first block of that name"): when the field is off there (its `(when)`, its sentinel) a later block that has it is not looked at. The value is that target's own field, also when targets without `(match)` share the block and another of them has a field of the same name. `absent` counts the traces with no value; a field that holds NaN (a float with that value) is present and reads NaN in `numbers` as an absent one does.
 
-`kind`, `unit` and `level` are those of the first record's map. When a later record's map defines the same name with another kind or level, that record's values are absent (never converted); with another unit they are kept; either way `mixed` is set and `mixedWhy` says what differs. An integer beyond 2^53 loses its low bits as a float64: use `vendorColumnInt`. `stop` is asked every 4096 traces (a record-level field: once per record); when it returns true the column is empty and `stopped` is set. Raises `ValueError` for an unknown or ambiguous name, a repeat field named without `[i]`, a closed file, SEG-2, and headers that lie outside the file, and `SegTruncatedError` for a file cut short.
+`kind`, `unit` and `level` are those of the first record's map. When a later record's map defines the same name with another kind or level, that record's values are absent (never converted); with another unit they are kept; either way `mixed` is set and `mixedWhy` says what differs. An integer beyond 2^53 loses its low bits as a float64: use `vendorColumnInt`. `stop` is asked every 4096 traces (a record-level field: once per record); when it returns true the column is empty and `stopped` is set. It must be gcsafe: capture a parameter or a local `ref`, not a global. Raises `ValueError` for an unknown or ambiguous name, a repeat field named without `[i]`, a closed file, SEG-2, and headers that lie outside the file, and `SegTruncatedError` for a file cut short.
 
 Raises: ValueError, KeyError, Exception, IOError, SegTruncatedError.
 
@@ -14675,7 +14678,7 @@ Raises: ValueError, KeyError, Exception, IOError, SegTruncatedError.
 
 ```nim fragment
 proc vendorColumnInt(f: SeismicFile; reg: VendorRegistry; name: string;
-                     stop: proc (): bool = nil): VendorColumnInt
+                     stop: proc (): bool {.gcsafe.} = nil): VendorColumnInt
 ```
 
 `vendorColumn` for an unscaled integer field, exactly: `values` holds the raw integer (an unsigned 64-bit field as the int64 `decode` gives) and `present` says which traces have one (`values` is 0 elsewhere), so a microsecond time keeps every digit. Raises `ValueError` as `vendorColumn` does, and for a field that is not an integer or has a `scale` or `offset` (its shown value is a float).
@@ -15028,10 +15031,10 @@ Decoded vendor data, beside the raw bytes the readers keep.
 ```nim fragment
 VendorDecoder = proc (bytes: openArray[byte]; area: VendorArea;
                       ctx: VendorContext): Option[VendorBlock] {.nimcall,
-    raises: [CatchableError].}
+    gcsafe, raises: [CatchableError].}
 ```
 
-A code decoder: the decoded block (its `mapName` is set to the name the decoder was registered under), or none if it does not handle these bytes.
+A code decoder: the decoded block (its `mapName` is set to the name the decoder was registered under), or none if it does not handle these bytes. It must be gcsafe: it cannot use a global that holds GC'ed memory (a string, seq, `ref` or `Table`).
 
 ### `VendorFieldAbsentError`
 

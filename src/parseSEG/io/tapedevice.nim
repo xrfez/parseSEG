@@ -36,11 +36,11 @@ type
 
   TapeDevice* = ref object of RootObj
     ## Base type of tape drives. Use each device from one thread at a time.
-    ## A custom drive derives from it and supplies `{.gcsafe.}` overrides for
-    ## `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`, `spaceToEndOfData`,
-    ## `spaceFiles`, `position`, `status` and `close`. `endAfterLastFile` always refuses a
-    ## device derived straight from this type: only the built-in devices keep the write
-    ## history it needs.
+    ## A custom drive derives from it and supplies GC-safe overrides (see
+    ## `io/records`) for `readBlock`, `writeBlock`, `writeTapeMarks`, `rewind`,
+    ## `spaceToEndOfData`, `spaceFiles`, `position`, `status` and `close`.
+    ## `endAfterLastFile` always refuses a device derived straight from this type:
+    ## only the built-in devices keep the write history it needs.
     name*: string ## Device path (e.g. `/dev/nst0`, `\\.\TAPE0`), for diagnostics.
     writeRun: TapeWriteRun
     positionLost: bool

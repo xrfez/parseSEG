@@ -282,10 +282,11 @@ type
 
   VendorDecoder* = proc(
     bytes: openArray[byte], area: VendorArea, ctx: VendorContext
-  ): Option[VendorBlock] {.nimcall, raises: [CatchableError].}
+  ): Option[VendorBlock] {.nimcall, gcsafe, raises: [CatchableError].}
     ## A code decoder: the decoded block (its `mapName` is set to the name
     ## the decoder was registered under), or none if it does not handle these
-    ## bytes.
+    ## bytes. It must be gcsafe: it cannot use a global that holds GC'ed
+    ## memory (a string, seq, `ref` or `Table`).
 
   CodeDecoder = object
     manufacturer: int ## -1 = any.

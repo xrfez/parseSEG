@@ -1329,7 +1329,7 @@ proc convertStream(
   scan: seq[SegdRecordScan],
   srcSize: int64,
   progress: Progress,
-): DiagLog
+): DiagLog {.gcsafe.}
 
 proc convertSegdRevision*(
     src: RecordSource,

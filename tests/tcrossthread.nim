@@ -11,11 +11,17 @@
 ## source that raised (1000 failed opens: 96 000 bytes left). `nim asan`
 ## runs this file under ASan/LSan; it also passes under TSan.
 ## With `gcsafe` absent from the record and tape base methods, Nim reports
-## "'writeFiles' is not GC-safe as it calls 'readSegy'".
+## "'writeFiles' is not GC-safe as it calls 'readSegy'". Absent from
+## `convertStream`'s forward declaration, `admitRefusal`'s, `ReadSpan`,
+## `WriteSpan`, `VendorDecoder`, a `stop` parameter of the vendor columns,
+## `ImportOptions.onChange` or `writeStreamOutput`'s `write`, it says the same
+## of 'editFiles', or a type mismatch in `vendor/columns`. Absent from any one
+## base method, `unsafe_overrides_are_refused` fails: "an unsafe override
+## compiles: " and that method.
 ## Using `std/times.utc` to encode trace or acquisition timestamps left
 ## a timezone allocation behind on each writer thread under LSan.
 
-import std/[assertions, atomics, os]
+import std/[assertions, atomics, options, os, osproc, strutils]
 
 import parseSEG
 
@@ -203,19 +209,200 @@ proc writeFiles(dir: string) {.thread.} =
       source.close()
   GC_runOrc()
 
+proc firstByte(
+    b: openArray[byte], area: VendorArea, ctx: VendorContext
+): Option[VendorBlock] {.nimcall, gcsafe.} =
+  let value = VendorValue(kind: vvInt, intVal: int64(b[0]))
+  some VendorBlock(name: "first", fields: @[VendorField(name: "byte", value: value)])
+
+proc editFiles(dir: string) {.thread.} =
+  block editsAndCallbacks:
+    const Field = "trace.sourceX"
+    let row = [1'f32, 2]
+    var k = initTraceKeys()
+    k.record = 1
+    k.intervalUs = 1000
+    k.time = 1_709_186_828.0
+    (k.rcvLine, k.rcvPoint, k.rcvIndex) = (10.0, 20.0, 1'i16)
+    (k.rcvX, k.rcvY) = (500_000.0, 6_000_000.0)
+
+    let segd = dir / "keys.sgd"
+    let opts =
+      SegdOutputOptions(sampleIntervalUs: 1000, numSamples: row.len, time: k.time)
+    var dw = openSeismicWriter(segd, opts)
+    dw.writeTrace(k, row)
+    doAssert not dw.close().hasErrors
+    let tape = newMemoryTape()
+    let converted = convertSegdRevision(openDiskSource(segd), newDeviceSink(tape))
+    doAssert not converted.hasErrors, $converted
+    tape.rewind()
+    doAssert readSegd(newDeviceSource(tape)).records.len == 1
+
+    let joined = dir / "joined.nif"
+    var survey = initSurveyGeometry()
+    survey.addReceiver(k.rcvLine, k.rcvPoint, k.rcvIndex, 500_100, 6_000_000)
+    var f = openSeismic(segd, keys = true)
+    doAssert f.applySurvey(survey, overwrite = true) == 1
+    var ed = openEditor(move f, joined)
+    doAssert ed.writeGeometry().traces == 1, $ed.log
+    ed.close()
+    f = openSeismic(segd, keys = true)
+    doAssert f.traceKeys(0).rcvX == 500_100
+    f.close()
+
+    let segy = dir / "edit.sgy"
+    var yw = openSeismicWriter(segy, SegyOutputOptions())
+    yw.writeTrace(k, row)
+    doAssert not yw.close().hasErrors
+    let original = readFile(segy)
+    let journal = dir / "edit.nif"
+    ed = openEditor(segy, journal)
+    ed.beginBatch()
+    doAssert ed.setTraceField(0, Field, 7) and ed.setFileField("binary.jobId", 42)
+    doAssert ed.endBatch(), $ed.log
+    ed.close()
+    let edited = readFile(segy)
+    doAssert edited != original
+    doAssert not rollbackJournal(segy, journal).hasErrors
+    doAssert readFile(segy) == original
+    doAssert not applyJournal(segy, journal).hasErrors
+    doAssert readFile(segy) == edited
+    ed = openEditor(segy, journal)
+    doAssert not ed.rollbackJournal().hasErrors
+    ed.close()
+    doAssert readFile(segy) == original
+
+    let patch = dir / "edited.nif"
+    writeFile(segy, edited)
+    var e = openSeismic(segy)
+    e.exportHeaders(patch, raw = false)
+    e.close()
+    writeFile(segy, original)
+    let seen = new int
+    let imported = importHeaders(
+      segy,
+      patch,
+      ImportOptions(
+        onChange: proc(c: HeaderChange) =
+          inc seen[]
+      ),
+    )
+    doAssert not imported.log.hasErrors, $imported.log
+    doAssert imported.applied == seen[] and seen[] > 0
+    doAssert readFile(segy) == edited
+
+    var reg: VendorRegistry
+    reg.registerVendorDecoder(-1, vtBinaryHeaderBytes, "first byte", firstByte)
+    reg.addMap loadVendorMap(
+      """(.nif27)
+(vendormap "source" (version 1) (match (format segy))
+  (target (kind traceHeaderBytes) (field sourceX (at 73) (enc i32))))"""
+    )
+    var y = openSeismic(segy)
+    var log: DiagLog
+    let blocks = reg.decodeVendorAreas(y.index.segy, log)
+    doAssert blocks.len == 1 and blocks[0].mapName == "first byte", $log
+    let asked = new int
+    let goOn = proc(): bool =
+      inc asked[]
+      false
+    doAssert y.vendorColumn(reg, "sourceX", goOn).numbers == @[7.0]
+    doAssert y.vendorColumnInt(reg, "sourceX", goOn).values == @[7'i64]
+    doAssert asked[] == 2
+    y.close()
+
+    let sps = dir / "points.sps"
+    var point = initSpsPoint(pkReceiver)
+    (point.line, point.point) = (10.0, 20.0)
+    (point.easting, point.northing) = (500_100.0, 6_000_000.0)
+    let written = writeSps(SpsFile(points: @[point]), sps)
+    doAssert not written.hasErrors, $written
+    doAssert readSps(sps).points.len == 1
+  GC_runOrc()
+
+proc checkUnsafeOverrides(dir: string) =
+  ## The compiler refuses an override that writes a global `Table`, for each base
+  ## method, and accepts one that touches no global; neither has the pragma.
+  const Overrides = [
+    ("Source", "readRecordImpl", ", buf: var seq[byte], maxLen: int): RecordKind"),
+    ("Source", "hasRecordBoundaries", "): bool"),
+    ("Source", "close", ")"),
+    ("Source", "seekForward", ", n: int64): int64"),
+    ("Sink", "writeRecordImpl", ", data: openArray[byte])"),
+    ("Sink", "writeTapeMarkImpl", ")"),
+    ("Sink", "close", ")"),
+    ("Device", "readBlock", ", buf: var openArray[byte], n: var int): RecordKind"),
+    ("Device", "writeBlock", ", data: openArray[byte])"),
+    ("Device", "writeTapeMarks", ", count: Positive)"),
+    ("Device", "rewind", ")"),
+    ("Device", "spaceToEndOfData", ")"),
+    ("Device", "spaceFiles", ", count: int)"),
+    ("Device", "position", "): int64"),
+    ("Device", "status", "): TapeStatus"),
+    ("Device", "close", ")"),
+  ]
+  var code = """
+import std/tables
+import parseSEG/io/[records, tapedevice]
+var calls: Table[string, int]
+type
+  SafeSource = ref object of RecordSource
+  SafeSink = ref object of RecordSink
+  SafeDevice = ref object of TapeDevice
+  UnsafeSource = ref object of RecordSource
+  UnsafeSink = ref object of RecordSink
+  UnsafeDevice = ref object of TapeDevice
+"""
+  for (base, name, rest) in Overrides:
+    code.add "method " & name & "(b: Safe" & base & rest & " = discard\n"
+  let before = code.countLines - 1
+  for (base, name, rest) in Overrides:
+    code.add "method " & name & "(b: Unsafe" & base & rest & " = calls[\"n\"] = 1\n"
+  let path = dir / "overrides.nim"
+  writeFile(path, code)
+  let (output, _) = execCmdEx(
+    quoteShellCommand(
+      [
+        getCurrentCompilerExe(),
+        "check",
+        "--hints:off",
+        "--errorMax:0",
+        "--path:" & currentSourcePath().parentDir.parentDir / "src",
+        path,
+      ]
+    )
+  )
+  for i, (base, name, _) in Overrides:
+    doAssert "overrides.nim(" & $(before + i + 1) &
+      ", 8) Error: base method is GC-safe, but '" & name & "' is not" in output,
+      "an unsafe override compiles: " & base & "." & name & "\n" & output
+  doAssert output.count("Error:") == Overrides.len, output
+
+proc runInThreads(dirName: string, work: proc(dir: string) {.thread, nimcall.}) =
+  ## Runs `work` on several threads at once, each with a directory of its own.
+  let dir = scratchDir(dirName)
+  defer:
+    removeDir(dir)
+  var workers: array[3, Thread[string]]
+  for i in 0 .. workers.high:
+    let workerDir = dir / $i
+    createDir(workerDir)
+    createThread(workers[i], work, workerDir)
+  joinThreads(workers)
+
 proc main*() =
   let survey = demoDir() / "survey.sgy"
 
   block independent_thread_writers:
-    let dir = scratchDir("parseseg_thread_writers")
-    defer:
-      removeDir(dir)
-    var workers: array[3, Thread[string]]
-    for i in 0 .. workers.high:
-      let workerDir = dir / $i
-      createDir(workerDir)
-      createThread(workers[i], writeFiles, workerDir)
-    joinThreads(workers)
+    runInThreads("parseseg_thread_writers", writeFiles)
+
+  block independent_thread_editors:
+    runInThreads("parseseg_thread_editors", editFiles)
+
+  block unsafe_overrides_are_refused:
+    let dir = scratchDir("parseseg_unsafe_overrides")
+    checkUnsafeOverrides(dir)
+    removeDir(dir)
 
   block open_on_a_thread_close_on_another:
     for (prefetch, keys) in [(false, false), (true, false), (false, true), (true, true)]:

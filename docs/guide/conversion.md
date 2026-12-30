@@ -212,6 +212,10 @@ the head is inside the section. Discard the output. To copy section `n` again, c
 one, call `tape.rewind()`, then `tape.spaceFiles(n - 1)` and copy into a new file. Use a
 larger `maxBlockSize` if a block exceeded the read buffer.
 
+The sink below keeps its state (the open file) in its own field, and `{.gcsafe.}` on its method
+makes the compiler name any global it cannot accept (see the
+[thread rules](getting-started.md#thread-rules)).
+
 This loop creates a new folder and opens each file on the first block. Empty sections keep
 their numbers and produce no file. A final section without a mark still gets its file.
 

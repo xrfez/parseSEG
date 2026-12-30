@@ -432,7 +432,11 @@ proc raiseOutside(trace: int) {.noinline, noreturn.} =
     newException(ValueError, "the headers of trace " & $trace & " lie outside the file")
 
 proc recordValues(
-    f: SeismicFile, reg: VendorRegistry, a: Address, stop: proc(): bool, s: var Sink
+    f: SeismicFile,
+    reg: VendorRegistry,
+    a: Address,
+    stop: proc(): bool {.gcsafe.},
+    s: var Sink,
 ): bool =
   # A record-level field: one value per record, repeated for its traces. Each record area is
   # offered in decode order; the first whose map (chosen as `decodeAll` chooses it) has a
@@ -488,7 +492,11 @@ proc recordValues(
   true
 
 proc scanTraces(
-    f: SeismicFile, reg: VendorRegistry, a: Address, stop: proc(): bool, s: var Sink
+    f: SeismicFile,
+    reg: VendorRegistry,
+    a: Address,
+    stop: proc(): bool {.gcsafe.},
+    s: var Sink,
 ): bool =
   # Reads the field of every trace into `s`; false when `stop` ended it.
   let n = f.len
@@ -597,7 +605,11 @@ proc scanTraces(
   true
 
 proc fill(
-    f: SeismicFile, reg: VendorRegistry, a: Address, stop: proc(): bool, s: var Sink
+    f: SeismicFile,
+    reg: VendorRegistry,
+    a: Address,
+    stop: proc(): bool {.gcsafe.},
+    s: var Sink,
 ): bool =
   # Fills `s` with the field of every trace; false when `stop` ended it.
   f.requireUncutFirst()
@@ -608,7 +620,10 @@ proc fill(
   f.requireUncut()
 
 proc vendorColumn*(
-    f: SeismicFile, reg: VendorRegistry, name: string, stop: proc(): bool = nil
+    f: SeismicFile,
+    reg: VendorRegistry,
+    name: string,
+    stop: proc(): bool {.gcsafe.} = nil,
 ): VendorColumn =
   ## The value of the vendor field `name` (see the module documentation) for every
   ## trace of `f`: `numbers` for an integer or float field (NaN where absent), `texts` for
@@ -634,7 +649,8 @@ proc vendorColumn*(
   ## (never converted); with another unit they are kept; either way `mixed` is set and
   ## `mixedWhy` says what differs. An integer beyond 2^53 loses its low bits as a float64: use
   ## `vendorColumnInt`. `stop` is asked every 4096 traces (a record-level field: once per
-  ## record); when it returns true the column is empty and `stopped` is set. Raises
+  ## record); when it returns true the column is empty and `stopped` is set. It
+  ## must be gcsafe: capture a parameter or a local `ref`, not a global. Raises
   ## `ValueError` for an unknown or ambiguous name, a repeat field named without `[i]`, a
   ## closed file, SEG-2, and headers that lie outside the file, and `SegTruncatedError` for
   ## a file cut short.
@@ -653,7 +669,10 @@ proc vendorColumn*(
     result.stopped = true
 
 proc vendorColumnInt*(
-    f: SeismicFile, reg: VendorRegistry, name: string, stop: proc(): bool = nil
+    f: SeismicFile,
+    reg: VendorRegistry,
+    name: string,
+    stop: proc(): bool {.gcsafe.} = nil,
 ): VendorColumnInt =
   ## `vendorColumn` for an unscaled integer field, exactly: `values` holds the raw
   ## integer (an unsigned 64-bit field as the int64 `decode` gives) and `present` says

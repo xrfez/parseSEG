@@ -297,9 +297,11 @@ when defined(linux):
     armReadFailC(-1, -1, 0)
     failReadsC(-1, 0)
 
-  var cutAtSync: tuple[path: string, size: int64, cache: ptr ReadCache]
+  var cutAtSync {.threadvar.}: tuple[path: string, size: int64, cache: ptr ReadCache]
     ## What the armed journal sync does: cut `path` to `size`, and drop what
-    ## `cache` holds (so the next write's hold reads the file: cold).
+    ## `cache` holds (so the next write's hold reads the file: cold). A
+    ## threadvar, as an `onChange` hook that arms it must be gcsafe; the sync
+    ## runs on the thread that armed it.
 
   proc onSync() {.exportc: "parsesegOnSync", cdecl.} =
     cut(cutAtSync.path, cutAtSync.size)

@@ -195,7 +195,8 @@ doAssert kept.shape == [10, 2001]
 | `Prefetcher` | It pins the file's map: closing (or dropping) the file while it runs is safe, and the unmap waits for the prefetcher's `close`. The file's index must not change while it runs (`applySurvey`, `applyGeometry`). |
 | `openEditor(f)`, `release(ed)` | Both take ownership (`sink`): the editor takes over the open file, and `release` gives it back. A variable at module top level is a global, so write `openEditor(move f)` and `f = release(move ed)` there ([editing.md](editing.md#editing-a-file-that-is-already-open)). |
 | `nextInto`, `tryNextInto`, `recycle` | You hand a chunk's buffer back to the prefetcher, which decodes later chunks into it. In a loop write `p.recycle(move c)`. Keep no raw pointer into a buffer you handed back; a copy or view you kept stays valid (that buffer is just not reused). |
-| `Progress` hook | It must be `gcsafe`: capture a parameter or a `ref`, not a global (see [viewer.md](viewer.md#open-a-file-progress-cancel-and-an-index-cache)). It runs on the thread that called the operation. |
+| `Progress`, `ImportOptions.onChange`, `stop` of `vendorColumn` | Each must be `gcsafe`: capture a parameter or a `ref`, not a global (see [viewer.md](viewer.md#open-a-file-progress-cancel-and-an-index-cache)). Each runs on the thread that called the operation. |
+| `VendorDecoder` | It must be `gcsafe` too. It is a plain proc and captures nothing: it works from its arguments, not from a global that holds a string, seq, `ref` or `Table`. |
 
 ## Thread rules
 
@@ -212,7 +213,12 @@ doAssert kept.shape == [10, 2001]
   `applySurvey` and `applyGeometry`. Use one thread at a time per
   `HeaderEditor` and `SurveyGeometry`.
 - Use one thread at a time per writer, file (except for the concurrent reads above) or
-  tape device, and declare custom record and tape backend methods `{.gcsafe.}`.
+  tape device.
+- A record or tape backend of your own must have GC-safe methods. Keep its state in the
+  object's fields, not in a global that holds a string, seq, `ref` or `Table`, and declare the
+  type of a callback it calls `{.gcsafe.}`. An override that touches no such global compiles
+  without the pragma. Write `{.gcsafe.}` on it all the same: the compiler then names the global
+  or call it cannot accept, instead of saying only that the base method is GC-safe and yours is not.
 - Each thread can make and use its own prefetcher on the shared file. A `Prefetcher`
   decodes on its worker thread and has one consumer thread. Call `next`, `tryNext`,
   `nextInto`, `tryNextInto`, `recycle`, `seek` and `close` on that consumer thread.

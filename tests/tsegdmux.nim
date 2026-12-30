@@ -337,8 +337,7 @@ proc racer(r: Racer) {.thread.} =
     repeatNames(round + 1)
     r.race.meet(3 * round + 1)
     try:
-      {.cast(gcsafe).}: # the record layer's methods are not known to be GC-safe
-        f = openSeismic(r.race.paths[which], opts = OpenOptions(demuxDir: r.race.dir))
+      f = openSeismic(r.race.paths[which], opts = OpenOptions(demuxDir: r.race.dir))
     except CatchableError:
       discard r.race.raised.fetchAdd(1)
     r.race.meet(3 * round + 2) # every copy is written, and none is deleted yet

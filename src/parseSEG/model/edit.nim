@@ -375,7 +375,7 @@ proc refreshRecords(ed: var HeaderEditor) =
     last = s.record
   ed.staleRecords.setLen 0
 
-proc admitRefusal(ed: var HeaderEditor): bool {.raises: [].}
+proc admitRefusal(ed: var HeaderEditor): bool {.gcsafe, raises: [].}
 
 proc unjournal(ed: var HeaderEditor, mark: int64) =
   # Cuts the journal back to `mark`, its size before entries that were synced
@@ -770,8 +770,8 @@ proc readJournal*(journalPath: string, log: var DiagLog): seq[JournalEdit] =
   )
 
 type
-  ReadSpan = proc(at: int64, buf: var seq[byte]): bool {.closure.}
-  WriteSpan = proc(at: int64, buf: seq[byte]): bool {.closure.}
+  ReadSpan = proc(at: int64, buf: var seq[byte]): bool {.closure, gcsafe.}
+  WriteSpan = proc(at: int64, buf: seq[byte]): bool {.closure, gcsafe.}
 
 const MaxShownBytes = 32 ## Bytes of a conflicting span quoted in its diagnostic.
 

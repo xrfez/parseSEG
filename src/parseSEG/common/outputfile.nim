@@ -81,7 +81,9 @@ proc finishOutput*(tmp, path: string, keep: bool, log: var DiagLog) {.raises: []
     if keep:
       discard tryRemoveFile(tmp) # nobody else knows its random name
 
-proc writeStreamOutput*(path: string, write: proc(s: Stream): DiagLog): DiagLog =
+proc writeStreamOutput*(
+    path: string, write: proc(s: Stream): DiagLog {.gcsafe.}
+): DiagLog =
   ## Writes via a FileStream and installs the output only after validation
   ## and checked close. An I/O failure is a fatal diagnostic at `path`.
   let tmp = createTempFor(path, result)
