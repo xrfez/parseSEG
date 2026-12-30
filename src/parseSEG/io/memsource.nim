@@ -176,7 +176,7 @@ proc remapSource*(s: MemFileSource): MemFileSource =
 
 type FileMatch* {.pure.} = enum
   ## **Internal.** The outcome of comparing two open disk sources.
-  Unknown ## A handle could not supply an identity.
+  Unknown ## No usable identity: the query failed, or a device or file number is 0.
   Same ## The handles identify the same file.
   Different ## The handles identify different files.
 
@@ -200,16 +200,24 @@ proc openFileInfo*(s: MemFileSource): FileInfo =
   else:
     result = getFileInfo(FileHandle(h))
 
+proc compareFiles*(
+    a, b: tuple[device: DeviceId, file: FileId]
+): FileMatch {.raises: [].} =
+  ## **Internal.** Same, different, or unknown from two device and file numbers.
+  ## A zero device or file number, on either, is unknown.
+  result = FileMatch.Unknown
+  if a.device != 0 and a.file != 0 and b.device != 0 and b.file != 0:
+    result = if a == b: FileMatch.Same else: FileMatch.Different
+
 proc compareFiles*(a, b: MemFileSource): FileMatch {.raises: [].} =
   ## **Internal.** Compares device and file number on two open disk sources.
-  ## Returns `Unknown` when either identity is unavailable.
+  ## Returns `Unknown` when either identity is unavailable, or a device or file
+  ## number is 0. A mapped empty file holds no handle, so one empty file
+  ## renamed over another is not noticed.
   result = FileMatch.Unknown
   if a.mapped and b.mapped:
     try:
-      let first = a.openFileInfo.id
-      let second = b.openFileInfo.id
-      if first != default(typeof(first)) and second != default(typeof(second)):
-        result = if first == second: FileMatch.Same else: FileMatch.Different
+      result = compareFiles(a.openFileInfo.id, b.openFileInfo.id)
     except OSError:
       discard
 

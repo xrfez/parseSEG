@@ -1,5 +1,6 @@
 ## In-place header edits with an undo journal (task 6.6).
 ## The same-size replacement regression fails without the identity check in `remapWritable`.
+## A zero device or file number is still called different without the field check in `compareFiles`.
 
 import std/[assertions, options, os, strutils]
 
@@ -197,6 +198,18 @@ proc chainStates(path, journal: string, original: seq[byte]): seq[seq[byte]] =
 
 proc main*() =
   tmp = scratchDir("parseseg_tedit")
+
+  block file_identity_metadata:
+    proc ident(device, file: int): tuple[device: DeviceId, file: FileId] =
+      (DeviceId(device), FileId(file))
+
+    let known = ident(1, 2)
+    doAssert compareFiles(ident(0, 9), known) == FileMatch.Unknown,
+      "a zero device is unknown"
+    doAssert compareFiles(known, ident(3, 0)) == FileMatch.Unknown,
+      "a zero file number is unknown"
+    doAssert compareFiles(known, known) == FileMatch.Same
+    doAssert compareFiles(known, ident(4, 5)) == FileMatch.Different
 
   when defined(posix):
     # Seen fail first with a fresh stop state for the takeover's map: after a
