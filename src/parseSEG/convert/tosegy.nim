@@ -880,8 +880,6 @@ proc convertSegdToSegyJoined*(
   var r = openSegd(src, headersOnly = false)
   var w: SegyWriter
   var opened = false
-  var seen = 0
-  var empty = 0
   template stop() =
     result = ensureMove c.log
     result.add r.log
@@ -898,7 +896,6 @@ proc convertSegdToSegyJoined*(
         c.log.reportCancelled(sink.name)
         stop()
       inc inRecord
-      inc seen
       if not opened and t.numSamples != 0:
         # The file headers come from the first nonempty trace.
         c.outFmt = segyFormatFor(opts, r.record, recordFormats)
@@ -917,7 +914,6 @@ proc convertSegdToSegyJoined*(
       if r.record.format.isNone:
         discard # reported by `noteRecord`
       elif t.numSamples == 0:
-        inc empty
         c.log.report(
           sevError,
           dcValidation,
@@ -960,12 +956,12 @@ proc convertSegdToSegyJoined*(
   result.report(c.losses, c.outFmt, c.loc)
   result.reportStarts(c.clampedStarts, c.loc)
   if not opened:
-    let msg =
-      if seen > 0 and empty == seen:
-        "every trace was empty (skipped); nothing written"
-      else:
-        "the SEG-D stream has no traces; nothing written"
-    result.report(sevFatal, dcValidation, msg, loc = c.loc)
+    result.report(
+      sevFatal,
+      dcValidation,
+      "no trace could be converted; nothing written",
+      loc = c.loc,
+    )
     return
   if not tk.finish():
     result.reportCancelled(sink.name)
@@ -1049,8 +1045,8 @@ proc convertSegdToSegy*(
   ## records (from a header scan; `convertFile` does one), lets the default
   ## format choice hold every record exactly. Without it, the first nonempty
   ## trace's record decides. Traces with zero samples are skipped with an error.
-  ## When every trace was empty, the fatal line says so. A stream with no
-  ## traces keeps "the SEG-D stream has no traces; nothing written".
+  ## When no trace could be converted, the fatal line says so, after the
+  ## lines that say why.
   ## Either way every written trace is checked after encoding, and traces
   ## not written exactly are counted in a warning. The reader's, the writer's
   ## and the conversion's diagnostics are all in the result; a fatal one
@@ -1263,8 +1259,6 @@ proc seg2ToSegy(
   c.outFmt = seg2SegyFormat(f.index, opts)
   var w: SegyWriter
   var opened = false
-  var seen = 0
-  var empty = 0
   var unmapped: seq[string]
   var polarity = none(int64)
   template stop() =
@@ -1284,7 +1278,6 @@ proc seg2ToSegy(
       let e = f.index.entries[i]
       let codec = f.index.codecs[e.record]
       let tl = Location(file: sink.name, trace: c.nOut)
-      inc seen
       if not codec.known or e.headerBytes == 0:
         c.log.report(
           sevError,
@@ -1294,7 +1287,6 @@ proc seg2ToSegy(
           tl,
         )
       elif e.numSamples == 0:
-        inc empty
         c.log.report(
           sevError,
           dcValidation,
@@ -1426,12 +1418,12 @@ proc seg2ToSegy(
   result.report(c.losses, c.outFmt, c.loc)
   result.reportStarts(c.clampedStarts, c.loc)
   if not opened:
-    let msg =
-      if seen > 0 and empty == seen:
-        "every trace was empty (skipped); nothing written"
-      else:
-        "the SEG-2 file has no decodable traces; nothing " & "written"
-    result.report(sevFatal, dcValidation, msg, loc = c.loc)
+    result.report(
+      sevFatal,
+      dcValidation,
+      "no trace could be converted; nothing written",
+      loc = c.loc,
+    )
     return
   if not tk.finish():
     result.reportCancelled(sink.name)
@@ -1447,11 +1439,11 @@ proc convertSeg2ToSegy*(
 ): DiagLog =
   ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
   ## file (see the module doc for the mapping). Undecodable traces and traces
-  ## with zero samples are skipped with an error. When every trace was empty,
-  ## the fatal line says so. A file with no decodable traces keeps its line.
-  ## The index's, the writer's
-  ## and the conversion's diagnostics are all in the result; a fatal one means the output is
-  ## incomplete, and the caller removes the sink. However the conversion
+  ## with zero samples are skipped with an error. When no trace could be
+  ## converted, the fatal line says so, after the lines that say why. The
+  ## index's, the writer's and the conversion's diagnostics are all in the
+  ## result; a fatal one means the output is incomplete, and the caller
+  ## removes the sink. However the conversion
   ## ended, the source's live stop is asked once after it: a cut or a failed
   ## read (`cutShort`, `readFailed`), including one the reads did not meet
   ## because the cache still held the bytes, is the one fatal line

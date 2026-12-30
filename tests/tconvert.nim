@@ -24,8 +24,9 @@
 ##
 ## `another_cause_on_a_cut_source` (Linux): no trace of the source decodes
 ## and the source is cut after the open. No read of it ended the conversion,
-## so "no decodable traces" stays the one fatal line and the cut is not a
-## second one, from `convertSeg2ToSegy` and from `convertFile`, which
+## so the sentence "no trace could be converted; nothing written" stays the
+## one fatal line and the cut is not a second one, from `convertSeg2ToSegy`
+## and from `convertFile`, which
 ## removes its output. Seen failing with `reportCut` reporting on a log that
 ## is already fatal (its `not log.isFatal` removed): two fatal lines.
 ##
@@ -46,8 +47,8 @@
 ## Seen failing with either converter's empty-trace check omitted: it wrote
 ## the zero-sample trace as SEG-Y, where zero leaves the count unstated.
 ## With the SEG-D header opened on an empty first trace, its count stayed 0.
-## An all-empty SEG-D conversion ended "the SEG-D stream has no traces".
-## An all-empty SEG-2 conversion ended "no decodable traces".
+## An all-empty SEG-D or SEG-2 conversion, and one with no traces, ends with
+## "no trace could be converted; nothing written" (`every_empty_trace_is_named`).
 
 import std/[assertions, options, os, math, strutils]
 
@@ -107,6 +108,16 @@ proc recordAs(f: SegdSampleFormat, vals: seq[float64], fileNo: int): SegdRecordD
   result.traces[0].samples = newSeq[byte](dataBytes(f, vals.len))
   encodeSamples(f, vals, result.traces[0].samples)
 
+proc emptyTraces(r: var SegdRecordData) =
+  ## Gives every trace of `r` zero samples, in its descriptors and headers.
+  for i in 0 ..< r.traces.len:
+    let cs = r.traces[i].header.channelSetNumber
+    r.record.scanTypes[0].descriptorsRev3[cs - 1].numSamples = 0
+    r.traces[i].ext1Rev3.get.numSamples = 0
+    r.traces[i].numSamples = 0
+    r.traces[i].samples.setLen 0
+  computeRev3Sizes(r.record, r.traces)
+
 proc decoded(y: SegyData, i: int): seq[float64] =
   result = newSeq[float64](y.traces[i].numSamples)
   decodeSamples(y.file.format.get, y.traces[i].samples, result, y.file.byteOrder)
@@ -117,6 +128,20 @@ proc tmpFiles(dir: string): seq[string] =
   for p in walkDir(dir):
     if p.path.endsWith(".tmp"):
       result.add p.path
+
+const NoTraceConverted = "no trace could be converted; nothing written"
+
+proc firstFatal(log: DiagLog): Diagnostic =
+  result = Diagnostic()
+  for d in log.items:
+    if d.severity == sevFatal:
+      return d
+
+proc lastFatal(log: DiagLog): Diagnostic =
+  result = Diagnostic()
+  for d in log.items:
+    if d.severity == sevFatal:
+      result = d
 
 when defined(linux):
   import std/posix
@@ -337,12 +362,6 @@ when defined(linux):
     for p in [small, largeSgy, large]:
       removeFile(p)
 
-  proc firstFatal(log: DiagLog): Diagnostic =
-    result = Diagnostic()
-    for d in log.items:
-      if d.severity == sevFatal:
-        return d
-
   proc oneFatalCut(log: DiagLog, what: string) =
     var first = Diagnostic()
     for d in log.items:
@@ -431,7 +450,7 @@ when defined(linux):
   proc anotherCauseOnACutSource(tmp: string) =
     proc keptCause(log: DiagLog, what: string) =
       let first = log.firstFatal
-      doAssert first.code == dcValidation and "no decodable traces" in first.msg,
+      doAssert first.code == dcValidation and first.msg == NoTraceConverted,
         what & ": " & $log
       doAssert log.count(sevFatal) == 1, what & ": " & $log
       doAssert not log.noted("cut short"), what & ": " & $log
@@ -528,18 +547,13 @@ proc main*() =
   block every_empty_trace_is_named:
     let sgd = tmp / "allempty.sgd"
     var d = readSegd(demoDir() / "shot.sgd")
-    for i in 0 ..< d.records[0].traces.len:
-      let cs = d.records[0].traces[i].header.channelSetNumber
-      d.records[0].record.scanTypes[0].descriptorsRev3[cs - 1].numSamples = 0
-      d.records[0].traces[i].ext1Rev3.get.numSamples = 0
-      d.records[0].traces[i].numSamples = 0
-      d.records[0].traces[i].samples.setLen 0
-    computeRev3Sizes(d.records[0].record, d.records[0].traces)
+    let unknown = d.records[0]
+    d.records[0].emptyTraces()
     writeSegdFile(d, sgd)
     let sgdLog = convertFile(sgd, tmp / "allempty.sgy")
     doAssert sgdLog.isFatal, $sgdLog
-    doAssert "every trace was empty" in sgdLog.firstFatal.msg, sgdLog.firstFatal.msg
-    doAssert "has no traces" notin sgdLog.firstFatal.msg
+    doAssert sgdLog.firstFatal.msg == NoTraceConverted, $sgdLog
+    doAssert sgdLog.count(sevFatal) == 1, $sgdLog
 
     let sg2 = tmp / "allempty.sg2"
     var fdb = initSeg2File()
@@ -552,8 +566,8 @@ proc main*() =
     w.close()
     let sg2Log = convertFile(sg2, tmp / "allempty_sg2.sgy")
     doAssert sg2Log.isFatal, $sg2Log
-    doAssert "every trace was empty" in sg2Log.firstFatal.msg, sg2Log.firstFatal.msg
-    doAssert "no decodable traces" notin sg2Log.firstFatal.msg
+    doAssert sg2Log.firstFatal.msg == NoTraceConverted, $sg2Log
+    doAssert sg2Log.count(sevFatal) == 1, $sg2Log
 
     let none = tmp / "notraces.sg2"
     var emptyFdb = initSeg2File()
@@ -567,16 +581,49 @@ proc main*() =
     noneSink.close()
     noneFile.close()
     doAssert noneLog.isFatal, $noneLog
-    doAssert "no decodable traces" in noneLog.firstFatal.msg, noneLog.firstFatal.msg
-    doAssert "every trace was empty" notin noneLog.firstFatal.msg
+    doAssert noneLog.firstFatal.msg == NoTraceConverted, $noneLog
+    doAssert noneLog.count(sevFatal) == 1, $noneLog
 
     let src = openMemorySource(newSeq[byte](), "empty.sgd")
     let sink = openDiskSink(tmp / "empty.sgy")
     let emptyLog = convertSegdToSegy(src, sink)
     src.close()
     sink.close()
-    doAssert emptyLog.noted("has no traces"), $emptyLog
-    doAssert not emptyLog.noted("every trace was empty"), $emptyLog
+    doAssert emptyLog.firstFatal.msg == NoTraceConverted, $emptyLog
+    doAssert emptyLog.count(sevFatal) == 1, $emptyLog
+
+    # An empty record, then one of an unknown format: the same one sentence.
+    # The writer refuses an undefined format code, so its bytes 3-4 (BCD)
+    # are patched on disk: 9999 in the second record.
+    let firstLen = getFileSize(sgd)
+    d.records.add unknown
+    let mixed = tmp / "emptythenunknown.sgd"
+    writeSegdFile(d, mixed)
+    var sb = readFile(mixed)
+    sb[int(firstLen) + 2] = char(0x99)
+    sb[int(firstLen) + 3] = char(0x99)
+    writeFile(mixed, sb)
+    let mixedLog = convertFile(mixed, tmp / "emptythenunknown.sgy")
+    doAssert mixedLog.isFatal, $mixedLog
+    doAssert mixedLog.noted("sample format code 9999 is undefined"), $mixedLog
+    doAssert mixedLog.lastFatal.msg == NoTraceConverted, $mixedLog
+    doAssert mixedLog.count(sevFatal) == 2, $mixedLog
+
+    # An empty trace, then one whose eight data bytes are missing: the cut
+    # is named before the sentence, which ends the log.
+    let cut = tmp / "emptythencut.sg2"
+    var cdb = initSeg2File()
+    cdb.traceCount = 2
+    var cw = openSeg2Writer(cut, cdb)
+    cw.writeTrace(t, newSeq[float32]())
+    cw.writeTrace(t, @[1.0'f32, 2.0'f32])
+    cw.close()
+    var bytes = readFile(cut)
+    writeFile(cut, bytes[0 ..< bytes.len - 8])
+    let cutLog = convertFile(cut, tmp / "emptythencut.sgy")
+    doAssert cutLog.noted("the Data Block runs past the end of the file"), $cutLog
+    doAssert cutLog.firstFatal.msg == NoTraceConverted, $cutLog
+    doAssert cutLog.count(sevFatal) == 1, $cutLog
 
   sampleBlock segd_rev2_to_segy_rev21:
     let src = exampleDir / "63.sgd"
