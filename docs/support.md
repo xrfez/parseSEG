@@ -79,7 +79,7 @@ On 2026-12-29, files written by parseSEG were checked with ObsPy 1.5.2 and segyi
 | Hand-built Rev 2.1 with neither extended text nor Extension 1 | Opened with correct samples | Opened with correct samples |
 
 For a file you send to someone else, set `revision: SegyRevision(major: 1)` in
-`SegyOutputOptions` or `ConvertOptions`. Use one trace length for segyio. With Rev 1,
-you give up centimetre precision at UTM-sized coordinates, the fractional part of the
-start timestamp's second, and traces longer than 65,535 samples. Use Rev 2 when you
+`SegyOutputOptions` or `ConvertOptions`. Use one trace length for segyio. Rev 1
+rounds UTM-sized coordinates to the centimetre, drops the fraction of the start time's second,
+and holds at most 65,535 samples a trace. Use Rev 2 when you
 need those fields or the optional station header from `SegyOutputOptions.stationHeader`.
