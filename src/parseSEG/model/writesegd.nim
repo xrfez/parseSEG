@@ -715,7 +715,9 @@ proc applyTracePatch(t: var SegdTrace, p: SubsetPatch, startUs: int64) =
 proc beginSubset(s: var WriterState, src: SeismicFile, trace: int) =
   # Starts the record of the traces `startSubset` listed, at its first.
   if src.openId != s.subOpen:
-    s.subset.setLen 0
+    if src.path != s.subPath:
+      refuse("the subset was listed for " & s.subPath & ", not " & src.path)
+    s.subRelist = true
     refuse(
       "the subset was listed for another open of " & s.subPath &
         "; list it again (startSubset) or abandonRecord"
@@ -1046,7 +1048,7 @@ proc writeSegd*[T: SampleType](
   if begun:
     s.beginSubset(src, trace)
   let sameRec = s.inRecord and s.recOpen == src.openId and s.recIndex == r
-  if s.inRecord and s.recIndex == r and s.recOpen != src.openId and
+  if s.inRecord and s.recIndex == r and s.recOpen != src.openId and s.recPath == src.path and
       (if s.likeKept.len > 0: s.likePos < s.likeKept.len
       else: s.nextTrace <= s.recLast):
     refuse(

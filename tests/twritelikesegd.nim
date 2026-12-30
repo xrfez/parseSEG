@@ -9,6 +9,9 @@
 ## "trace 1 states its own shot".
 ## With path-based source identity, a reopened subset raised IndexDefect and a reopened
 ## record accepted its second trace from the new open.
+## Clearing the list at an open mismatch let close or another trace call pass.
+## Keeping it without allowing a relist blocked startSubset after a refusal.
+## Using the reopen diagnostics for different paths hid the original messages.
 
 import std/[assertions, options, os, strutils]
 
@@ -2154,6 +2157,15 @@ proc makeReopenRecord(path: string, record, traces: int) =
     w.writeTrace(k, [1'f32, 2, 3, 4])
   discard w.close()
 
+template expectWriteRefusal(expected: string, body: untyped) =
+  block:
+    var msg = "call succeeded"
+    try:
+      body
+    except ValueError as e:
+      msg = e.msg
+    doAssert msg == expected, "expected " & expected & "; got " & msg
+
 proc checkReopenedSubset(tmp: string) =
   let path = tmp / "subset.sgd"
   let replacement = tmp / "shorter.sgd"
@@ -2184,11 +2196,119 @@ proc checkReopenedSubset(tmp: string) =
       "; list it again (startSubset) or abandonRecord", msg
     doAssert w.len == 0
     w.startSubset(g, [0])
+    let pending =
+      "the subset listed for " & path &
+      " has no trace written yet (write its traces, or abandonRecord)"
+    expectWriteRefusal(pending):
+      w.startSubset(g, [0])
     put(0)
     var outFile = openSeismicBytes(w.finishBytes(), "relisted", keys = true)
     doAssert outFile.len == 1 and outFile.traceKeys(0).record == 2
     g.close()
     f.close()
+
+proc checkPendingSubset(tmp: string) =
+  let path = tmp / "pending.sgd"
+  let dst = tmp / "output.sgd"
+  makeReopenRecord(path, 1, 2)
+  var f = openSeismic(path, keys = true)
+  var g = openSeismic(path, keys = true)
+  let x = f.readTraces(0 ..< f.len, float32)
+  let mismatch =
+    "the subset was listed for another open of " & path &
+    "; list it again (startSubset) or abandonRecord"
+  for joined in [false, true]:
+    template put(w: var SeismicWriter, src: SeismicFile, trace: int) =
+      if joined:
+        w.writeTrace(src, trace, x, trace, src.traceKeys(trace))
+      else:
+        w.writeTrace(src, trace, x, trace)
+
+    block closing:
+      writeFile(dst, "previous output")
+      var w = openSeismicWriter(dst, f)
+      w.startSubset(f, [1])
+      expectWriteRefusal(mismatch):
+        put(w, g, 0)
+      let pending =
+        "the subset listed for " & path &
+        " has no trace written (write its traces, or abandonRecord)"
+      expectWriteRefusal(pending):
+        discard w.close()
+      doAssert readFile(dst) == "previous output"
+
+    block resume:
+      let patch = SubsetPatch(fileNumber: 7)
+      var control = openSeismicWriterBytes(f)
+      control.startSubset(f, [1], patch)
+      put(control, f, 1)
+      var w = openSeismicWriterBytes(f)
+      w.startSubset(f, [1], patch)
+      expectWriteRefusal(mismatch):
+        put(w, g, 0)
+      expectWriteRefusal("a subset needs at least one trace"):
+        w.startSubset(g, [])
+      put(w, f, 1)
+      doAssert w.finishBytes() == control.finishBytes()
+
+    block abandon:
+      var w = openSeismicWriterBytes(f)
+      w.startSubset(f, [1])
+      for i in 0 .. 1:
+        expectWriteRefusal(mismatch):
+          put(w, g, 0)
+      w.abandonRecord()
+      var control = openSeismicWriterBytes(f)
+      for trace in 0 ..< g.len:
+        put(w, g, trace)
+        put(control, g, trace)
+      doAssert w.finishBytes() == control.finishBytes()
+
+proc checkDifferentSourcePaths(tmp: string) =
+  let path = tmp / "source.sgd"
+  let other = tmp / "other.sgd"
+  makeReopenRecord(path, 1, 2)
+  makeReopenRecord(other, 2, 2)
+  var f = openSeismic(path, keys = true)
+  var g = openSeismic(other, keys = true)
+  let row = [1'f32, 2, 3, 4]
+  for joined in [false, true]:
+    template put(w: var SeismicWriter, src: SeismicFile, trace: int) =
+      if joined:
+        w.writeTrace(src, trace, row, src.traceKeys(trace))
+      else:
+        w.writeTrace(src, trace, row)
+
+    block listed:
+      var w = openSeismicWriterBytes(f)
+      w.startSubset(f, [1])
+      expectWriteRefusal("the subset was listed for " & path & ", not " & other):
+        put(w, g, 0)
+      let pending =
+        "the subset listed for " & path &
+        " has no trace written yet (write its traces, or abandonRecord)"
+      expectWriteRefusal(pending):
+        w.startSubset(g, [0])
+      put(w, f, 1)
+      doAssert w.finishBytes().len > 0
+
+    for subset in [false, true]:
+      var w = openSeismicWriterBytes(f)
+      if subset:
+        w.startSubset(f, [0, 1])
+      put(w, f, 0)
+      let detail =
+        if subset:
+          "1 of the 2 traces of its subset were written"
+        else:
+          "traces 0..0 of 0..1 were written (records are written whole)"
+      expectWriteRefusal("SEG-D record 0 of " & path & " is incomplete: " & detail):
+        put(w, g, 0)
+      put(w, f, 1)
+      for trace in 0 ..< g.len:
+        put(w, g, trace)
+      var output = openSeismicBytes(w.finishBytes(), "two sources", keys = true)
+      doAssert output.len == 4 and output.traceKeys(2).record == 2
 
 proc checkReopenedRecord(tmp: string) =
   let path = tmp / "record.sgd"
@@ -2242,6 +2362,8 @@ proc checkReopenedRecord(tmp: string) =
 
 proc main*() =
   let tmp = scratchDir("parseseg_twritelikesegd_reopen")
+  checkPendingSubset(tmp)
+  checkDifferentSourcePaths(tmp)
   checkReopenedRecord(tmp)
   checkReopenedSubset(tmp)
   mainOne()

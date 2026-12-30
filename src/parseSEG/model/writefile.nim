@@ -1218,19 +1218,22 @@ proc startSubset*(
   ## leaves its source time. A missing Timestamp or a zero override raises
   ## `ValueError`, as does a value that does not fit or an unknown field name.
   ##
-  ## Nothing of a record is written before it ends. A first trace that
-  ## `writeTrace` refuses leaves no record: the caller starts another with
-  ## `startSubset`. A later trace that is refused leaves the record as it
-  ## was, to be written again; `abandonRecord` drops the record instead.
+  ## Nothing of a record is written before it ends. If the first `writeTrace`
+  ## uses a different open of the listed path, it raises `ValueError` and
+  ## keeps the list pending. Write the listed traces from the original open,
+  ## replace the list with `startSubset`, or clear it with `abandonRecord`.
+  ## If the first trace starts the record and then fails validation, the
+  ## writer drops the record. Retry a refused later trace or drop the
+  ## record with `abandonRecord`.
   ##
   ## Raises `ValueError` for a closed writer, a writer or file of another
   ## standard, a SEG-D file from keys, an empty list, an index outside `src`
   ## or in different records, indexes that do not ascend strictly, a record in
-  ## Rev 3 extended recording mode (it keeps the record length at 0), a subset
-  ## listed before whose first trace was not written, or the record in
-  ## progress being incomplete. A count one channel set's traces do not
-  ## share, or one the revision cannot hold (Rev 2 end times are multiples of
-  ## 2 ms), is `ValueError` from `writeTrace`.
+  ## Rev 3 extended recording mode (it keeps the record length at 0), an
+  ## incomplete record in progress, or a pending list without the same-path
+  ## refusal above. `writeTrace` raises `ValueError` for a sample count the
+  ## channel set's traces do not share or the revision cannot hold (Rev 2
+  ## end times are multiples of 2 ms).
   if not w.s.open:
     refuse("the writer is closed")
   if src.kind != w.s.kind or w.s.kind != skSegd:
@@ -1239,7 +1242,7 @@ proc startSubset*(
     refuse("a writer opened from SegdOutputOptions takes traces from keys, not subsets")
   if not src.isOpen:
     refuse("the file " & src.path & " is closed")
-  if w.s.subset.len > 0:
+  if w.s.subset.len > 0 and not w.s.subRelist:
     refuse(
       "the subset listed for " & w.s.subPath & " has no trace written yet (write " &
         "its traces, or abandonRecord)"
@@ -1268,6 +1271,7 @@ proc startSubset*(
   w.s.subset = @traces
   w.s.subPath = src.path
   w.s.subOpen = src.openId
+  w.s.subRelist = false
 
 proc useVendorMaps*(w: var SeismicWriter, reg: VendorRegistry) =
   ## Sets the vendor header maps that `vendor.<field>` overrides of a SEG-D

@@ -145,6 +145,7 @@ type
     subset*: seq[int] ## From `startSubset`: the source traces of the next record.
     subPath*: string ## The subset's source path, for messages.
     subOpen*: int ## The subset's source `openId`.
+    subRelist*: bool ## A same-path refusal lets `startSubset` replace this pending list.
     subPatch*: SubsetPatch ## The patch of the subset listed, and of its record.
     likeKept*: seq[int] ## The record in progress is these source traces; empty: whole.
     likeSets*: seq[SubsetSet] ## Its channel sets with a kept trace.

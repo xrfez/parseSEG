@@ -291,7 +291,10 @@ Options and rules:
   is written. A channel set with no channels is left unchanged. A trace written with its
   own count leaves those headers unchanged.
 - **SEG-D source.** A record is written from one open of its file: the same path opened
-  again is another source.
+  again is another source. If the first `writeTrace` uses a different open of the listed
+  path, it raises `ValueError` and keeps the subset list. Write the listed traces from the
+  original open, replace the list with `startSubset`, or clear it with `abandonRecord`.
+  Closing with a pending list raises `ValueError`.
 - **A subset's time.** `SubsetPatch.time` sets one time in General Header #1 and, in
   Rev 3, General Header #3. Each kept Timestamp becomes the new time plus its
   channel set's start. For a Rev 3 set starting at zero, `writeTrace` checks the
