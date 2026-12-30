@@ -30,7 +30,7 @@
 ## - Rev 2 additional trace headers (count from Ext1 bytes 157-158, else
 ##   binary 3507), Ext1 sample count and interval overrides;
 ## - a trace with no interval uses the binary header's, independently of
-##   how its sample count is determined.
+##   how its sample count is determined;
 ## - traces end at the declared trace count, at an Ext1 "last trace in file"
 ##   flag, at a trailer record, at a tape mark or at the end of data.
 

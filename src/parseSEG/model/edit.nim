@@ -109,8 +109,9 @@ type
     ## sync among many edits. The stored keys follow the edits, except values
     ## a survey join wrote, which are kept.
     ## Without stored keys, a trace interval edit reads only the edited trace
-    ## headers. A shared interval that is unknown at open or after a binary
-    ## interval edit stays unknown through trace edits.
+    ## headers. A single-trace file reports that trace's interval. In a file
+    ## with multiple traces, an unknown interval stays unknown through
+    ## trace-only edits.
     file: SeismicFile ## See `file`.
     log: DiagLog ## See `log`.
     journalPath: string ## See `journalPath`.
@@ -295,7 +296,7 @@ proc refreshEditedIntervals(ed: var HeaderEditor) =
   if ed.intervalStale.len > 0:
     if ed.file.hasKeys:
       ed.file.refreshSegyInterval()
-    elif not ed.file.stopSeen and not ed.intervalBase.isNaN:
+    elif not ed.file.stopSeen and (ed.file.len == 1 or not ed.intervalBase.isNaN):
       try:
         var shared = ed.intervalBase
         for trace in ed.intervalStale:
@@ -1402,7 +1403,7 @@ proc refreshAllKeys(ed: var HeaderEditor) =
 
 proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool =
   ## Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of
-  ## the binary header is refreshed. An interval edit also updates the
+  ## the binary header is refreshed. A change to its effective interval also updates the
   ## shared interval and any stored keys that take their interval from
   ## the binary header. False, with a diagnostic in `log`, if
   ## the edit is refused.
@@ -1411,6 +1412,7 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
     ed.setLocated(hsFile, 0, name, value, Location(file: ed.file.path), b) and
     ed.flushBatch() # the index copy is refreshed from the map
   if result:
+    let before = ed.file.index.segy.binary.effectiveSampleInterval
     var held: Hold
     try:
       ed.file.holdBytes(held, b.offset, b.offset + b.size)
@@ -1425,12 +1427,13 @@ proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool 
       # stays. A failed read is the stop: said as one.
       if not ed.refreshStopped():
         ed.log.report(sevWarning, dcIo, e.msg, b.offset, Location(file: ed.file.path))
-    if name in binaryIntervalFields or name == "binary.timeBasisCode":
-      # Every trace's keys: these reads can meet a cut no one saw yet, and
-      # then store nothing more.
-      ed.refreshAllKeys()
-      if ed.file.hasKeys or name in binaryIntervalFields:
-        ed.resetSharedInterval()
+    let timeBasis = name == "binary.timeBasisCode"
+    if timeBasis or name in binaryIntervalFields:
+      if timeBasis or before != ed.file.index.segy.binary.effectiveSampleInterval:
+        # These reads can meet a cut no one saw yet, and then store nothing more.
+        ed.refreshAllKeys()
+        if ed.file.hasKeys or not timeBasis:
+          ed.resetSharedInterval()
       discard ed.refreshStopped()
 
 proc setRecordField*(
@@ -1637,19 +1640,21 @@ func fieldBytes(T: typedesc, name: string): Slice[int] =
       return field.specByte - 1 ..< field.specByte - 1 + field.size
   doAssert false, name
 
-proc replayIntervalSpan(ix: TraceIndex, a, b: int64, traces: var HashSet[int]): bool =
-  # Journal labels are descriptive. Use the actual write span to find affected fields.
+func overlapsField(field: Slice[int], base, a, b: int64): bool {.inline.} =
+  a <= base + field.b and base + field.a < b
+
+func replayBinaryIntervalSpan(ix: TraceIndex, a, b: int64): bool =
   const
     binary = fieldBytes(SegyBinaryHeader, "sampleInterval")
     binaryExt = fieldBytes(SegyBinaryHeader, "extSampleInterval")
+  let tape = int64(ix.segy.tapeLabel.len)
+  binary.overlapsField(tape, a, b) or binaryExt.overlapsField(tape, a, b)
+
+proc replayTraceIntervalSpan(ix: TraceIndex, a, b: int64, traces: var HashSet[int]) =
+  const
     standard = fieldBytes(SegyTraceHeader, "sampleInterval")
     extended = fieldBytes(SegyTraceHeaderExt1, "extSampleInterval")
-  template overlaps(field: Slice[int], base: int64): bool =
-    a <= base + field.b and base + field.a < b
 
-  let tape = int64(ix.segy.tapeLabel.len)
-  if overlaps(binary, tape) or overlaps(binaryExt, tape):
-    return true
   let after = ix.entries.upperBound(
     a,
     proc(entry: TraceEntry, at: int64): int =
@@ -1658,9 +1663,9 @@ proc replayIntervalSpan(ix: TraceIndex, a, b: int64, traces: var HashSet[int]): 
   var trace = max(0, after - 1)
   while trace < ix.entries.len and ix.entries[trace].offset < b:
     let e = ix.entries[trace]
-    if overlaps(standard, e.offset) or (
+    if standard.overlapsField(e.offset, a, b) or (
       e.headerBytes >= 2 * TraceHeaderSize and
-      overlaps(extended, e.offset + TraceHeaderSize)
+      extended.overlapsField(e.offset + TraceHeaderSize, a, b)
     ):
       traces.incl trace
     inc trace
@@ -1693,7 +1698,7 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
   let mem = ed.file.unsafeMemory
   let file = addr ed.file
   let trackIntervals = ed.file.kind == skSegy and not ed.file.hasKeys
-  var binaryIntervalChanged = false
+  var binaryIntervalSeen = false
   var intervalTraces: HashSet[int]
   let readAt = proc(at: int64, buf: var seq[byte]): bool =
     var held: Hold
@@ -1703,11 +1708,13 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
       return false
     if buf.len > 0:
       copyMem(addr buf[0], addr mem[at], buf.len)
+    # Detect binary interval entries before replay skips spans already at their target.
+    if trackIntervals and not binaryIntervalSeen:
+      binaryIntervalSeen = file[].index.replayBinaryIntervalSpan(at, at + buf.len)
     not file[].stopSeen # zeros past the stop are not the file's bytes
   let writeAt = proc(at: int64, buf: seq[byte]): bool =
-    if trackIntervals and not binaryIntervalChanged:
-      binaryIntervalChanged =
-        file[].index.replayIntervalSpan(at, at + buf.len, intervalTraces)
+    if trackIntervals and not binaryIntervalSeen:
+      file[].index.replayTraceIntervalSpan(at, at + buf.len, intervalTraces)
     buf.len == 0 or file[].writeFileBytes(at, addr buf[0], buf.len).len == 0
   replayOn(
     ed.file.path, ed.journalPath, ed.file.mappedSize, undo, readAt, writeAt, result
@@ -1726,7 +1733,7 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
   else:
     try:
       ed.reloadHeaders()
-      if ed.file.hasKeys or binaryIntervalChanged:
+      if ed.file.hasKeys or binaryIntervalSeen:
         ed.resetSharedInterval()
       else:
         ed.intervalStale = move intervalTraces

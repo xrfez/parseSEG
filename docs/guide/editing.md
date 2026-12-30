@@ -138,11 +138,11 @@ the cached headers and keys too. A re-read that meets a stop is a fatal line; co
 the stop stay as they were.
 
 For a SEG-Y file without stored keys, an interval edit to a trace, including undo or redo,
-reads only the affected trace headers. When the shared interval was known, a single-trace
-file reports the edited interval, and for multiple traces the index and summary show NaN
-while any edited trace differs from the starting interval. When the starting interval was
-NaN, trace edits keep it NaN. Reopening the file or changing the binary interval recomputes
-the shared interval from the headers.
+reads only the affected trace headers. A single-trace file reports that trace's interval.
+In a file with multiple traces, the index and summary show NaN while any edited trace
+differs from the starting interval. If the starting interval was NaN, trace edits keep it
+NaN. Reopening the file, changing the effective binary interval or replaying a journal
+with a binary interval entry recomputes the shared interval from the headers.
 
 ```nim
 import std/os

@@ -3420,7 +3420,7 @@ HeaderEditor = object
 
 An open file with its journal. Call `close` to flush both.
 
-Edits are size-preserving and validated. Each is journaled, and synced to disk, before it is written: an edit whose journal entry cannot be synced is refused and the entry cut from the journal; when that fails too, the editor refuses every further edit. `beginBatch` shares one sync among many edits. The stored keys follow the edits, except values a survey join wrote, which are kept. Without stored keys, a trace interval edit reads only the edited trace headers. A shared interval that is unknown at open or after a binary interval edit stays unknown through trace edits.
+Edits are size-preserving and validated. Each is journaled, and synced to disk, before it is written: an edit whose journal entry cannot be synced is refused and the entry cut from the journal; when that fails too, the editor refuses every further edit. `beginBatch` shares one sync among many edits. The stored keys follow the edits, except values a survey join wrote, which are kept. Without stored keys, a trace interval edit reads only the edited trace headers. A single-trace file reports that trace's interval. In a file with multiple traces, an unknown interval stays unknown through trace-only edits.
 
 ### `beginBatch`
 
@@ -3614,7 +3614,7 @@ Raises: ValueError, SegTruncatedError.
 proc setFileField(ed: var HeaderEditor; name: string; value: FieldValue): bool
 ```
 
-Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of the binary header is refreshed. An interval edit also updates the shared interval and any stored keys that take their interval from the binary header. False, with a diagnostic in `log`, if the edit is refused.
+Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of the binary header is refreshed. A change to its effective interval also updates the shared interval and any stored keys that take their interval from the binary header. False, with a diagnostic in `log`, if the edit is refused.
 
 Raises: ValueError, SegTruncatedError, SegTruncatedError.
 
@@ -11536,7 +11536,7 @@ Spec rules applied (notes `segy_rev1.md` §6, `segy_rev2_1.md` §6):
 
 - Rev 2 additional trace headers (count from Ext1 bytes 157-158, else binary 3507), Ext1 sample count and interval overrides;
 
-- a trace with no interval uses the binary header's, independently of how its sample count is determined.
+- a trace with no interval uses the binary header's, independently of how its sample count is determined;
 
 - traces end at the declared trace count, at an Ext1 "last trace in file" flag, at a trailer record, at a tape mark or at the end of data.
 

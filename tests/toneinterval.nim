@@ -6,6 +6,9 @@
 ## and recovered agreement by scanning even when the file opened mixed.
 ## With interval refresh deferred for the filling edit, the stored keys and
 ## shared interval still report the original interval on return.
+## With an unknown baseline excluded, a singleton stayed unknown after editing.
+## Tracking only replay writes missed the net-zero binary entries on undo.
+## Refreshing on the field name alone made unchanged intervals load distant headers.
 
 import std/[assertions, importutils, math, options, os, sets, strutils]
 
@@ -236,9 +239,28 @@ proc main*() =
     ed = openEditor(unknown)
     doAssert ed.setTraceField(0, "trace.sampleInterval", 2000)
     check(
-      ed.file.index.segyIntervalUs, NaN, "singleton with unknown starting interval",
+      ed.file.index.segyIntervalUs, 2000, "singleton with unknown starting interval",
       failures,
     )
+    doAssert not ed.rollbackJournal().hasErrors
+    check(ed.file.index.segyIntervalUs, NaN, "unknown singleton undo", failures)
+    doAssert not ed.applyJournal().hasErrors
+    check(ed.file.index.segyIntervalUs, 2000, "unknown singleton redo", failures)
+    ed.close()
+
+  block binary_interval_replay_with_a_net_zero_change:
+    let path = tmp / "net-zero-binary-interval.sgy"
+    fixture(path, 1, boBig, [(2'u16, 0'u16, 0.0), (2'u16, 0'u16, 0.0)])
+    let original = readFile(path)
+    var ed = openEditor(path)
+    doAssert ed.setTraceField(0, "trace.sampleInterval", 3000)
+    doAssert ed.setFileField("binary.sampleInterval", 4000)
+    doAssert ed.setFileField("binary.sampleInterval", 2000)
+    doAssert not ed.rollbackJournal().hasErrors
+    doAssert readFile(path) == original
+    check(ed.file.index.segyIntervalUs, 2000, "net-zero binary interval undo", failures)
+    doAssert not ed.applyJournal().hasErrors
+    check(ed.file.index.segyIntervalUs, NaN, "net-zero binary interval redo", failures)
     ed.close()
 
   block interval_at_the_batch_limit:
@@ -273,13 +295,18 @@ proc main*() =
       var traces = newSeq[TraceSpec](batchLimit)
       for spec in traces.mitems:
         spec.ns = 2
-      fixture(path, 1, boBig, traces)
+      fixture(path, 2, boBig, traces, binaryExtDt = 2000)
       var ed = openEditor(openSeismic(path, opts = OpenOptions(access: faUnmapped)))
       let cache = ed.file.unsafeCache
       let last = ed.file.len - 1
       let distant = ed.file.traceEntry(last div 2).offset
       cache.dropUnpinned()
       doAssert not cache.holds(distant, distant + TraceHeaderSize)
+      doAssert ed.setFileField("binary.sampleInterval", 2000)
+      check(ed.file.index.segyIntervalUs, 2000, "unchanged binary interval", failures)
+      if cache.holds(distant, distant + TraceHeaderSize):
+        failures.add "unchanged binary interval loaded a distant trace header"
+        cache.dropUnpinned()
       doAssert ed.setFileField("binary.timeBasisCode", 1)
       doAssert not cache.holds(distant, distant + TraceHeaderSize),
         "changing binary time basis loaded a distant trace header"
@@ -319,6 +346,15 @@ proc main*() =
       doAssert ed.setTraceField(last, "trace.sampleInterval", 3500)
       check(ed.file.index.segyIntervalUs, NaN, "interval at batch limit", failures)
       doAssert ed.endBatch()
+      cache.dropUnpinned()
+      doAssert ed.setFileField("binary.sampleInterval", 4000)
+      doAssert ed.file.index.segy.binary.sampleInterval == 4000
+      check(
+        ed.file.index.segyIntervalUs, NaN, "unchanged effective binary interval",
+        failures,
+      )
+      if cache.holds(distant, distant + TraceHeaderSize):
+        failures.add "overridden binary interval loaded a distant trace header"
       ed.close()
 
   block edit_and_copy:
