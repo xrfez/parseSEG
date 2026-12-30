@@ -384,7 +384,8 @@ trace identification code with bit 14 (the interpolated flag) cleared only for S
 rev 0, rev 1 and a caller-supplied code are used as stored, and a negative code is left
 alone. A coded row at another index does not replace an exact table key (`addReceiver` at
 index 0 stands against SPS at index 1). Two rows of one letter (`G1`, `G2`) use the later
-one.
+one. When source coordinates are unknown, the class choice keeps the header offset and
+midpoint.
 
 `pointCodeWarnings(g)` says where that choice is not clear: one warning per station whose
 letter repeats or whose identified class has none of its rows, naming the codes and what

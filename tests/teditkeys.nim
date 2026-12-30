@@ -13,6 +13,8 @@
 ## and the offset stays 0 when either join is followed by a 7-unit receiver edit.
 ## Removing the end check marks derived values with only one end known.
 ## Removing either write condition marks values that deriveGeometry kept.
+## Removing the source X/Y check in applyReceiverChoice clears the header's
+## offset and midpoint and keeps later edits from reaching the keys.
 
 import std/[assertions, math, os]
 
@@ -338,6 +340,44 @@ proc main*() =
       doAssert ed.file.traceKeys(3).cmpX == wantX, "table overwrite = " & $overwrite
       doAssert ed.file.traceKeys(3).offset == joined[1].offset
       ed.close()
+
+  block receiver_class_choice_keeps_header_offset_and_midpoint:
+    let p = tmp / "receiver_class.sgy"
+    var w = openSeismicWriter(
+      p, SegyOutputOptions(revision: SegyRevision(major: 1, minor: 0))
+    )
+    var k = initTraceKeys()
+    (k.record, k.channel, k.intervalUs, k.status, k.traceCode) =
+      (1.0, 1.0, 2000.0, tsLive, 12'i16)
+    (k.rcvX, k.rcvY, k.offset, k.cmpX, k.cmpY) = (1000.0, 2000.0, 333.0, 750.0, 1250.0)
+    w.writeTrace(k, [1'f32, 2, 3, 4])
+    doAssert not w.close().isFatal
+
+    let relations = sourceSurvey()
+    var sps = SpsFile()
+    var r = initSpsPoint(pkReceiver)
+    (r.line, r.point, r.index, r.northing) = (20.0, 201.0, 1, 2000.0)
+    for (code, x) in [("G1", 1500.0), ("H1", 3000.0)]:
+      (r.code, r.easting) = (code, x)
+      sps.points.add r
+    var stations: SurveyGeometry
+    stations.addSps(sps)
+    var f = openSeismic(p, keys = true)
+    let before = f.traceKeys(0)
+    doAssert not before.hasSourceXY and before.offset == 333 and before.cmpX == 750
+    doAssert f.applySurvey(stations, relations, overwrite = true) == 1
+    let joined = f.traceKeys(0)
+    let groups = f.index.joinedGroups(0)
+    doAssert joined.rcvX == 1500 and not joined.hasSourceXY
+    var ed = openEditor(move f)
+    doAssert ed.setTraceField(0, "trace.offset", 444)
+    doAssert ed.setTraceField(0, "trace.cdpX", 777_000)
+    let edited = ed.file.traceKeys(0)
+    ed.close()
+    doAssert edited.offset == 444 and edited.cmpX == 777 and edited.cmpY == 1250,
+      "the offset and midpoint must follow header edits after the receiver class choice"
+    doAssert joined.offset == before.offset and joined.cmpX == before.cmpX
+    doAssert joined.cmpY == before.cmpY and groups * {jgOffset, jgMidpoint} == {}
 
   block a_join_marks_a_derived_zero_offset:
     var g = sourceSurvey()

@@ -1539,7 +1539,8 @@ proc applyReceiverChoice(
     (k.rcvX, k.rcvY) = (c.x, c.y)
     if not c.z.isNaN:
       k.rcvZ = c.z
-    if not (xySame and zSame):
+    # Keep the header values when there is no source to derive them from.
+    if not (xySame and zSame) and k.hasSourceXY:
       if overwrite or before.offset.isNaN or before.offset == 0:
         k.offset = NaN
       if overwrite or before.cmpX.isNaN or before.cmpY.isNaN:
@@ -1638,11 +1639,12 @@ proc applySurvey*(
 ): bool {.gcsafe, raises: [].} =
   ## Fills `k` from the survey: the stations its header lacks
   ## (`joinStations`), then coordinates by station, offset and midpoint.
-  ## `overwrite` replaces known coordinates, offset and midpoint; header
-  ## stations are never replaced. True if a value changed (false for a trace
-  ## that already holds the survey's values). A receiver station with several
-  ## point codes is matched by `sensorClass` (see `receiverPointCode`); one
-  ## row is taken whatever its code. No unique class match uses the later
+  ## `overwrite` replaces known coordinates and recomputes offset and midpoint
+  ## when both ends are known. Header stations take precedence. True if a value
+  ## changed (false for a trace that already holds the survey's values).
+  ## A receiver station with several point codes is matched by `sensorClass`
+  ## (see `receiverPointCode`); one row is taken whatever its code.
+  ## No unique class match uses the later
   ## candidate (`pointCodeWarnings` lists those stations). Workers may share
   ## `g` read-only.
   var match: JoinMatch

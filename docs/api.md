@@ -13165,7 +13165,7 @@ Raises nothing.
 proc applySurvey(k: var TraceKeys; g: SurveyGeometry; overwrite = false): bool
 ```
 
-Fills `k` from the survey: the stations its header lacks (`joinStations`), then coordinates by station, offset and midpoint. `overwrite` replaces known coordinates, offset and midpoint; header stations are never replaced. True if a value changed (false for a trace that already holds the survey's values). A receiver station with several point codes is matched by `sensorClass` (see `receiverPointCode`); one row is taken whatever its code. No unique class match uses the later candidate (`pointCodeWarnings` lists those stations). Workers may share `g` read-only.
+Fills `k` from the survey: the stations its header lacks (`joinStations`), then coordinates by station, offset and midpoint. `overwrite` replaces known coordinates and recomputes offset and midpoint when both ends are known. Header stations take precedence. True if a value changed (false for a trace that already holds the survey's values). A receiver station with several point codes is matched by `sensorClass` (see `receiverPointCode`); one row is taken whatever its code. No unique class match uses the later candidate (`pointCodeWarnings` lists those stations). Workers may share `g` read-only.
 
 Raises nothing.
 
