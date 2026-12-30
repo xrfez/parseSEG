@@ -4,6 +4,8 @@
 ## fails the corresponding fixed, extended, standard or binary case below.
 ## The original editor refresh loaded unrelated headers after a trace edit
 ## and recovered agreement by scanning even when the file opened mixed.
+## With interval refresh deferred for the filling edit, the stored keys and
+## shared interval still report the original interval on return.
 
 import std/[assertions, importutils, math, options, os, sets, strutils]
 
@@ -237,6 +239,31 @@ proc main*() =
       ed.file.index.segyIntervalUs, NaN, "singleton with unknown starting interval",
       failures,
     )
+    ed.close()
+
+  block interval_at_the_batch_limit:
+    let path = tmp / "interval-batch-limit.sgy"
+    var traces = newSeq[TraceSpec](4096)
+    for spec in traces.mitems:
+      (spec.ns, spec.dt) = (2'u16, 3000'u16)
+    traces[^1].dt = 0
+    fixture(path, 1, boBig, traces)
+    var ed = openEditor(openSeismic(path, keys = true))
+    let last = ed.file.len - 1
+    ed.beginBatch()
+    for i in 0 ..< last:
+      doAssert ed.setTraceField(i, "trace.sourceX", 1)
+    doAssert ed.setTraceField(last, "trace.sampleInterval", 3000)
+    check(
+      ed.file.traceKeys(last).intervalUs,
+      3000,
+      "stored key at the batch limit",
+      failures,
+    )
+    check(
+      ed.file.index.segyIntervalUs, 3000, "shared interval at the batch limit", failures
+    )
+    doAssert ed.endBatch()
     ed.close()
 
   when not defined(parseSegReadCacheStress):

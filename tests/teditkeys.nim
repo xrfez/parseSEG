@@ -15,11 +15,14 @@
 ## Removing either write condition marks values that deriveGeometry kept.
 ## Removing the source X/Y check in applyReceiverChoice clears the header's
 ## offset and midpoint and keeps later edits from reaching the keys.
+## With refresh deferred for the filling edit, the trace keys or record
+## header still held the old value after the automatic flush.
 
-import std/[assertions, math, os]
+import std/[assertions, math, os, strutils]
 
 import parseSEG
 from parseSEG/model/traceindex import mindex
+from parseSEG/model/edit import writeBytes
 
 import ./utils/testutils
 
@@ -678,21 +681,40 @@ proc main*() =
     ed.close()
 
   block the_edit_that_fills_a_batch_refreshes_its_keys:
-    # A batch is written whenever it holds 4096 edits. The keys of the trace
-    # whose edit filled it were left as they were when no later edit followed
-    # (trace 95 here: its key stayed 0 with 21 in the file).
-    let p = copyOf("survey.sgy", "full.sgy")
-    var ed = openEditor(openSeismic(p, keys = true))
-    ed.beginBatch()
-    for i in 0 ..< 4095:
-      doAssert ed.setTraceField(0, "trace.delayRecordingTime", 1 + i mod 2)
-    doAssert ed.setTraceField(95, "trace.delayRecordingTime", 21)
-      # the 4096th: written at once
-    doAssert ed.setFileField("binary.jobId", 4096) # no trace edit follows
-    doAssert ed.endBatch()
-    doAssert ed.edits == 4097 and ed.file.traceKeys(95).t0Ms == 21
-    doAssert ed.matchesFresh(p)
-    ed.close()
+    for raw in [false, true]:
+      let p = copyOf("survey.sgy", "full-" & $raw & ".sgy")
+      var ed = openEditor(openSeismic(p, keys = true))
+      ed.beginBatch()
+      for i in 0 ..< 4095:
+        doAssert ed.setTraceField(i mod 95, "trace.delayRecordingTime", 1 + i div 95)
+      if raw:
+        let at = ed.file.traceEntry(95).offset + 109 # low byte of the delay
+        doAssert ed.writeBytes(at, [21'u8], "delay", Location(file: p, trace: 95))
+      else:
+        doAssert ed.setTraceField(95, "trace.delayRecordingTime", 21)
+      doAssert ed.file.traceField(95, "trace.delayRecordingTime").intVal == 21
+      doAssert ed.file.traceKeys(95).t0Ms == 21, "full trace batch left a stale key"
+      doAssert ed.setFileField("binary.jobId", 4096)
+      doAssert ed.endBatch()
+      doAssert ed.edits == 4097 and ed.matchesFresh(p)
+      ed.close()
+
+  block the_record_edit_that_fills_a_batch_refreshes_the_record:
+    for keys in [false, true]:
+      let p = tmp / ("full-" & $keys & ".sgd")
+      writeFile(p, readFile(demoDir() / "record.sgd").repeat(96))
+      var ed = openEditor(openSeismic(p, keys = keys))
+      let second = (ed.file.index.segdRecords[95].gh1.second + 1) mod 60
+      ed.beginBatch()
+      for i in 0 ..< 4095:
+        doAssert ed.setTraceField(i mod 95, "ext1.receiverLineNumber", 1 + i div 95)
+      doAssert ed.setRecordField(95, "gh1.second", second)
+      doAssert ed.file.index.segdRecords[95].gh1.second == second,
+        "full record batch left a stale header"
+      if keys:
+        doAssert ed.matchesFresh(p), "full record batch left stale keys"
+      doAssert ed.endBatch()
+      ed.close()
 
   echo "teditkeys: ok"
 

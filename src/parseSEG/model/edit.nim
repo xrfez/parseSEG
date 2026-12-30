@@ -65,9 +65,9 @@
 ##
 ## Stored keys (`openSeismic(keys = true)`) follow the edits: a trace,
 ## record or keyed binary field edit refreshes the keys of the traces it
-## touches once its bytes are on the map (a batch's at `endBatch`, trace and
-## record edits alike: one sync and one refresh for the batch) and bumps
-## `keysRevision` when they changed. Keys a join wrote (`applyGeometry`,
+## touches once its bytes are on the map, including when a full batch writes
+## automatically. The refresh bumps `keysRevision` when the keys change.
+## Keys a join wrote (`applyGeometry`,
 ## `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined
 ## values. When a header edit moves an unjoined end, a joined offset or
 ## midpoint is derived again if both ends are known. All unmarked keys
@@ -331,13 +331,16 @@ proc refreshStale(ed: var HeaderEditor) =
   discard ed.file.refreshKeys(u)
   discard ed.refreshStopped()
 
+func readyToRefresh(ed: HeaderEditor): bool {.inline.} =
+  not ed.batch or ed.pending.len == 0
+
 proc keysChanged(ed: var HeaderEditor, trace: int) =
   # Trace `trace`'s headers changed: refresh its keys now, or when the batch
   # reaches the map.
   if trace < 0 or not ed.file.hasKeys:
     return
   ed.stale.add trace
-  if not ed.batch:
+  if ed.readyToRefresh:
     ed.refreshStale()
 
 func recordTraces(ix: TraceIndex, record: int): Slice[int] =
@@ -529,8 +532,7 @@ proc flushBatch(ed: var HeaderEditor): bool =
     if stop:
       ed.stopLogged = true
       return false # nothing is read back after the stop
-  # Also with nothing pending: the edit that fills a batch is written from
-  # inside its own call, before its trace is listed as stale.
+  # The setter that fills the batch tracks and refreshes its edit on return.
   ed.refreshRecords()
   ed.refreshStale()
   ed.refreshEditedIntervals()
@@ -602,10 +604,9 @@ proc countRefusals(ed: var HeaderEditor) =
 proc beginBatch*(ed: var HeaderEditor) =
   ## Starts a batch: edits are journaled at once but synced and written to the
   ## map together, up to 4096 at a time (one fsync instead of one per edit).
-  ## Reads through `file` may not see an edit until `endBatch`: the mapped
-  ## bytes, the stored keys and the index's copies of SEG-D record headers
-  ## follow when the batch is written (the `current...Field` readers see it
-  ## at once). `setFileField` writes the batch so far.
+  ## The mapped bytes, stored keys and index copies of SEG-D record headers
+  ## follow when the batch fills, at `endBatch` or during `setFileField`.
+  ## The `current...Field` readers see pending edits at once.
   ed.batch = true
 
 proc endBatch*(ed: var HeaderEditor): bool =
@@ -1385,7 +1386,7 @@ proc setTraceField*(
     if name in ["trace.sampleInterval", "ext1.extSampleInterval"]:
       ed.intervalStale.incl trace
       # A full batch may have landed inside `setLocated`, before it returned.
-      if not ed.batch or (not ed.file.hasKeys and ed.pending.len == 0):
+      if ed.readyToRefresh:
         ed.refreshEditedIntervals()
         discard ed.refreshStopped()
 
@@ -1439,7 +1440,7 @@ proc setRecordField*(
   ## for Rev 1/2 `gh<N>.<field>` (N ≥ 3: the source headers). The index's
   ## copy of the record's headers and the stored keys of its traces are
   ## refreshed once the edit is on the map: at once, or in a batch when the
-  ## batch is written (`endBatch`), like a trace edit. False, with a
+  ## batch is written, like a trace edit. False, with a
   ## diagnostic in `log`, if the edit is refused.
   var b: BlockRef
   result = ed.setLocated(
@@ -1447,7 +1448,7 @@ proc setRecordField*(
   )
   if result:
     ed.staleRecords.add StaleRecord(record: record, blk: b)
-    if not ed.batch:
+    if ed.readyToRefresh:
       ed.refreshRecords()
       ed.refreshStale()
 
@@ -1672,6 +1673,14 @@ proc replayHere(ed: var HeaderEditor, undo: bool): DiagLog =
   if not ed.file.isOpen:
     result.report(sevFatal, dcValidation, "the file is closed", loc = loc)
     return
+  if ed.journalDead and not undo:
+    result.report(
+      sevFatal,
+      dcIo,
+      "the journal could not be cut back after a failed write; nothing was replayed",
+      loc = loc,
+    )
+    return
   if not ed.flushBatch():
     let cause = ed.file.stopCause
     let why =
@@ -1763,11 +1772,13 @@ proc rollbackJournal*(ed: var HeaderEditor): DiagLog =
   ## re-reading is a fatal diagnostic naming it: copies past the stop stay as they were. A batch
   ## is written first; when its
   ## journal entries cannot be synced, nothing is undone (a fatal
-  ## diagnostic). The journal keeps its entries: `applyJournal(ed)` redoes
-  ## them. The undo itself is not journaled.
+  ## diagnostic). The journal keeps its entries for redo with `applyJournal(ed)`.
+  ## Undo remains available when a failed write could not be cut from the journal.
+  ## The undo itself is not journaled.
   ed.replayHere(undo = true)
 
 proc applyJournal*(ed: var HeaderEditor): DiagLog =
   ## Replays the editor's journal on its open file (redo after
   ## `rollbackJournal(ed)`), refreshing headers, keys and the shared SEG-Y interval as that does.
+  ## Returns a fatal diagnostic if a failed write could not be cut from the journal.
   ed.replayHere(undo = false)

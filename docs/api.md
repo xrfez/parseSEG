@@ -3408,7 +3408,7 @@ The journal is NIF, one entry per line, so it can be read back even when the las
 (edit 3816 "0007d000" "0007d0f0" "trace 0 trace.sourceX")
 ```
 
-Stored keys (`openSeismic(keys = true)`) follow the edits: a trace, record or keyed binary field edit refreshes the keys of the traces it touches once its bytes are on the map (a batch's at `endBatch`, trace and record edits alike: one sync and one refresh for the batch) and bumps `keysRevision` when they changed. Keys a join wrote (`applyGeometry`, `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined values. When a header edit moves an unjoined end, a joined offset or midpoint is derived again if both ends are known. All unmarked keys follow the headers.
+Stored keys (`openSeismic(keys = true)`) follow the edits: a trace, record or keyed binary field edit refreshes the keys of the traces it touches once its bytes are on the map, including when a full batch writes automatically. The refresh bumps `keysRevision` when the keys change. Keys a join wrote (`applyGeometry`, `applySurvey`: `TraceIndex.joinedTraces`, by `JoinGroup`) keep their joined values. When a header edit moves an unjoined end, a joined offset or midpoint is derived again if both ends are known. All unmarked keys follow the headers.
 
 `rollbackJournal` undoes a journal (newest first), `applyJournal` replays it (oldest first); their editor forms do it on the open file and refresh its cached headers and keys. Both check each location first: bytes that already hold the target are skipped, and so are the bytes of an edit that was journaled but never written (an interrupted session), also where that edit overlaps or abuts an earlier one. Bytes that hold none of the values the journal's edits gave them are a conflict, logged and left alone.
 
@@ -3428,7 +3428,7 @@ Edits are size-preserving and validated. Each is journaled, and synced to disk, 
 proc beginBatch(ed: var HeaderEditor)
 ```
 
-Starts a batch: edits are journaled at once but synced and written to the map together, up to 4096 at a time (one fsync instead of one per edit). Reads through `file` may not see an edit until `endBatch`: the mapped bytes, the stored keys and the index's copies of SEG-D record headers follow when the batch is written (the `current...Field` readers see it at once). `setFileField` writes the batch so far.
+Starts a batch: edits are journaled at once but synced and written to the map together, up to 4096 at a time (one fsync instead of one per edit). The mapped bytes, stored keys and index copies of SEG-D record headers follow when the batch fills, at `endBatch` or during `setFileField`. The `current...Field` readers see pending edits at once.
 
 Raises nothing.
 
@@ -3625,7 +3625,7 @@ proc setRecordField(ed: var HeaderEditor; record: int; name: string;
                     value: FieldValue): bool
 ```
 
-Sets a SEG-D general header field of record `record`: `gh1.<field>`, or for Rev 1/2 `gh<N>.<field>` (N ≥ 3: the source headers). The index's copy of the record's headers and the stored keys of its traces are refreshed once the edit is on the map: at once, or in a batch when the batch is written (`endBatch`), like a trace edit. False, with a diagnostic in `log`, if the edit is refused.
+Sets a SEG-D general header field of record `record`: `gh1.<field>`, or for Rev 1/2 `gh<N>.<field>` (N ≥ 3: the source headers). The index's copy of the record's headers and the stored keys of its traces are refreshed once the edit is on the map: at once, or in a batch when the batch is written, like a trace edit. False, with a diagnostic in `log`, if the edit is refused.
 
 Raises: ValueError, SegTruncatedError.
 
@@ -3672,7 +3672,7 @@ Raises: ValueError, SegTruncatedError.
 proc rollbackJournal(ed: var HeaderEditor): DiagLog
 ```
 
-Undoes the editor's journal on its open file, as `rollbackJournal(path, journalPath)` does on disk, then re-reads the index's copies of the edited headers (SEG-Y textual and binary, SEG-D GH#1 and source headers). Refreshes the shared SEG-Y interval and the stored keys (bumping `keysRevision` when they change). A stop found while re-reading is a fatal diagnostic naming it: copies past the stop stay as they were. A batch is written first; when its journal entries cannot be synced, nothing is undone (a fatal diagnostic). The journal keeps its entries: `applyJournal(ed)` redoes them. The undo itself is not journaled.
+Undoes the editor's journal on its open file, as `rollbackJournal(path, journalPath)` does on disk, then re-reads the index's copies of the edited headers (SEG-Y textual and binary, SEG-D GH#1 and source headers). Refreshes the shared SEG-Y interval and the stored keys (bumping `keysRevision` when they change). A stop found while re-reading is a fatal diagnostic naming it: copies past the stop stay as they were. A batch is written first; when its journal entries cannot be synced, nothing is undone (a fatal diagnostic). The journal keeps its entries for redo with `applyJournal(ed)`. Undo remains available when a failed write could not be cut from the journal. The undo itself is not journaled.
 
 Raises: SegTruncatedError, Exception, ValueError.
 
@@ -3682,7 +3682,7 @@ Raises: SegTruncatedError, Exception, ValueError.
 proc applyJournal(ed: var HeaderEditor): DiagLog
 ```
 
-Replays the editor's journal on its open file (redo after `rollbackJournal(ed)`), refreshing headers, keys and the shared SEG-Y interval as that does.
+Replays the editor's journal on its open file (redo after `rollbackJournal(ed)`), refreshing headers, keys and the shared SEG-Y interval as that does. Returns a fatal diagnostic if a failed write could not be cut from the journal.
 
 Raises: SegTruncatedError, Exception, ValueError.
 

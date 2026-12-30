@@ -11,6 +11,7 @@
 ## Seen failing with the comparison of the records' `deadTraceEdits` removed: a cache made
 ## without a vendor map's `(deadTraceEdit)` gave its live traces to an open with the map.
 ## The replacement regression fails when `saveIndex` reads the stamp from the path again.
+## Without resetting the cached revision, materialized keys reopen at revision 1.
 
 import std/[assertions, os, strutils, times]
 
@@ -146,6 +147,22 @@ proc main*() =
   inova = sampleOr("inova_rev30_5traces.sgd")
 
   bo = sampleOr("BO_3D-Inglewood_rev21_v7.sgy")
+
+  block cached_keys_start_at_revision_zero:
+    let path = tmp / "revision.sgd"
+    let cache = path & ".pidx"
+    writeBytes(path, deadEditFile())
+    for keys in [false, true]:
+      var f = openSeismic(path)
+      if keys:
+        f.ensureKeys()
+        doAssert f.keysRevision == 1
+      f.saveIndex(cache)
+      f.close()
+      f = reopen(path, cache, keys)
+      doAssert f.fromCache and f.hasKeys == keys
+      doAssert f.keysRevision == 0, "a cached open inherited the saved keys revision"
+      f.close()
 
   when defined(posix):
     block cache_stamps_the_open_file:

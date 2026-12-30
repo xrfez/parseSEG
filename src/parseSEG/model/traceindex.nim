@@ -533,6 +533,7 @@ proc openSource(
       f.idx = TraceIndex()
     if why.len == 0:
       f.cached = true
+      f.idx.keysRevision = 0
       f.walkLog = f.idx.log.len
       f.resolveLayout()
       var tk = initProgressTicker(progress, f.map.src.size)

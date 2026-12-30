@@ -1,6 +1,8 @@
 ## In-place header edits with an undo journal (task 6.6).
 ## The same-size replacement regression fails without the identity check in `remapWritable`.
 ## A zero device or file number is still called different without the field check in `compareFiles`.
+## With refresh deferred for the filling edit, a failed sync lost its key update.
+## Without the dead-journal replay check, redo wrote the refused entry.
 
 import std/[assertions, options, os, strutils]
 
@@ -507,6 +509,39 @@ proc main*() =
     ed.close()
 
   when defined(linux):
+    block failed_sync_after_a_full_batch:
+      let path = tmp / "full-then-failed.sgy"
+      let journal = path & ".edits.nif"
+      copyFile(demoDir() / "survey.sgy", path)
+      let original = readFile(path)
+      var ed = openEditor(openSeismic(path, keys = true))
+      ed.beginBatch()
+      for i in 0 ..< 4095:
+        doAssert ed.setTraceField(i mod 95, "trace.delayRecordingTime", 1 + i div 95)
+      doAssert ed.setTraceField(95, "trace.delayRecordingTime", 42)
+      failJournal(journal)
+      doAssert ed.setTraceField(95, "trace.delayRecordingTime", 43)
+      doAssert not ed.endBatch()
+      doAssert ed.file.traceField(95, "trace.delayRecordingTime").intVal == 42
+      let landedKey = ed.file.traceKeys(95).t0Ms
+      doAssert not ed.setTraceField(95, "trace.delayRecordingTime", 44)
+      # /dev/full fails even the first byte. Model a complete entry left in
+      # the journal when the failed sync could not cut it back.
+      let at = ed.file.traceEntry(95).offset + 109 # low byte of the delay (big endian)
+      doAssert readFile(path)[int(at)] == char(42)
+      var j = open(journal, fmAppend)
+      j.writeLine("(edit " & $at & " \"2a\" \"2b\" \"refused delay\")")
+      j.close()
+      doAssert ed.rollbackJournal().len == 0, "a dead journal still permits undo"
+      doAssert readFile(path) == original and ed.file.traceKeys(95).t0Ms == 0
+      let redo = ed.applyJournal()
+      doAssert redo.isFatal and "could not be cut back" in $redo,
+        "redo of a dead journal must report a fatal error"
+      doAssert readFile(path) == original, "redo wrote bytes with a dead journal"
+      doAssert landedKey == 42,
+        "a failed sync lost the full batch's stored delay: " & $landedKey
+      ed.close()
+
     sampleBlock journal_sync_failure_refuses_the_edit:
       # The map is written only after its journal entry is on disk: when the
       # journal cannot be written or synced, the edit is refused (false and an

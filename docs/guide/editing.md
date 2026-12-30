@@ -121,8 +121,9 @@ doAssert rollbackJournal("view.sgy", "view.sgy.edits.nif").len == 0
 ### Keys follow the edits
 
 When the file has stored keys, they follow the edits: a trace, record or keyed binary field
-edit refreshes the affected traces' keys once the bytes are on the map (a batch's at
-`endBatch`), and `keysRevision` goes up when the keys change. Values that a survey or table
+edit refreshes the affected traces' keys once the bytes are on the map, including when a
+batch fills and writes automatically. The `keysRevision` starts at 0 on every open and
+goes up when the stored keys change. Values that a survey or table
 join wrote stay as joined, group by group (`JoinGroup` includes source X/Y, receiver X/Y,
 each elevation, the offset, the midpoint, each station and the component). The trace's
 other keys follow its headers.
@@ -160,8 +161,9 @@ ed.close()
 
 Each edit is journaled and synced to disk before the file changes. For thousands of edits,
 put them in a batch to share one sync. Trace and SEG-D record edits wait for the batch
-alike: the file, the stored keys and the index's copies of the record headers follow at
-`endBatch` (`currentTraceField` and `currentRecordField` show an edit at once). If the
+alike. The file, stored keys and index copies of the record headers update when the batch
+writes at 4096 edits, at `endBatch` or during `setFileField`.
+`currentTraceField` and `currentRecordField` show an edit at once. If the
 journal cannot be synced, the batch's edits are not written (`endBatch` returns `false`,
 and `ed.log` says how many were dropped).
 
@@ -220,6 +222,9 @@ If an unmapped write fails part-way, some of its bytes may already be on disk.
 Undo and redo check the resulting bytes against the journal. A partial write that matches
 a recorded state can be replayed from that state. Other byte combinations are reported as
 conflicts.
+
+If a failed sync leaves entries the editor could not cut back, `applyJournal(ed)` returns a
+fatal diagnostic before replaying anything. `rollbackJournal(ed)` can still undo landed edits.
 
 ```nim
 import std/os
