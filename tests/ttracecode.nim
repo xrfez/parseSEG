@@ -3,6 +3,7 @@
 ## is known and says otherwise.
 ##
 ## Seen to fail first, by breaking the code and restoring it:
+## - the public segyStatus export omitted (undefined identifier)
 ## - the status test put back to `segyStatus(code, major) == status` alone
 ##   (explicit code with `tsUnknown` written as 0; auxiliary with an
 ##   optional-use code written as 0)
@@ -126,6 +127,25 @@ proc segdCodes() =
   doAssert failures.len == 0, $failures
 
 proc main*() =
+  for (major, code, expected) in [
+    (0, 8'i16, tsAuxiliary),
+    (0, 9'i16, tsUnknown),
+    (0, 12'i16, tsUnknown),
+    (1, 12'i16, tsLive),
+    (1, 22'i16, tsAuxiliary),
+    (1, 23'i16, tsUnknown),
+    (1, 16385'i16, tsUnknown),
+    (2, 16385'i16, tsLive),
+    (2, 16386'i16, tsDead),
+    (2, 16389'i16, tsAuxiliary),
+    (2, 41'i16, tsLive),
+    (2, 42'i16, tsUnknown),
+    (2, -1'i16, tsUnknown),
+    (2, 0'i16, tsUnknown),
+  ]:
+    doAssert segyStatus(code, major) == expected
+    doAssert codeOf(writtenKeys(major, 0, callerKeys(code, tsUnknown))).status ==
+      expected
   segdCodes()
   for (major, minor) in [(0, 0), (1, 0), (2, 0), (2, 1)]:
     let what = "Rev " & $major & "." & $minor

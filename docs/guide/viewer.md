@@ -1269,6 +1269,9 @@ echo "sample interval ", f.sampleIntervalUs(3), " us"
 doAssert abs(k.offset - 10000) < 0.01 and f.sampleIntervalUs(3) == 1000
 ```
 
+For a SEG-Y trace identification code, `segyStatus(code, major)` gives the same status as
+`TraceKeys.status` for that revision. Rev 2 interprets an interpolated trace by its base code.
+
 A node's attitude, when the file carries a SEG-D Rev 3 Orientation header (0x60), is
 `traceOrientation(i)`: an `Option[SegdOrientation]`, none when that trace has no block. It
 does not need stored keys, and it finds the block wherever another writer put it in the

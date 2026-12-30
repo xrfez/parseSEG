@@ -4957,6 +4957,16 @@ All values unknown.
 
 Raises nothing.
 
+### `segyStatus`
+
+```nim fragment
+func segyStatus(code: int16; major: int): TraceStatus
+```
+
+The status a SEG-Y trace identification code gives (`TraceStatus`). This is the rule used by `TraceKeys.status`. Rev 0 admits codes 1-8, Rev 1 admits 1-22, and Rev 2 admits 1-41 after clearing the interpolation bit (16384) on nonnegative codes. Within those ranges, 2 and 3 are `tsDead`, 1, 11-17, 25 and 27-41 are `tsLive`, and the other codes are `tsAuxiliary`. Codes outside the revision's range are `tsUnknown`.
+
+Raises nothing.
+
 ### `timeOrigin`
 
 ```nim fragment

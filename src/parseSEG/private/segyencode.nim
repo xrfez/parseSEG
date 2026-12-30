@@ -8,7 +8,6 @@ import std/math
 import ../common/[endians, years]
 import ../segy/[binheader, traceheader, reader]
 import ../model/keytypes
-import ./segykeys
 
 const
   StationHeaderName* = "PSEGD001" ## Name in the last eight bytes of the station header.

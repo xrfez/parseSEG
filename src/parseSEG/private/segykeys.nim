@@ -689,33 +689,6 @@ proc segyStartTimeMs*(p: GeometryPlan, h: RawHeaders): float64 =
   eachOrder(p.order, o):
     result = startTimeIn(p, h, o, cache)
 
-func segyStatus*(code: int16, major: int): TraceStatus =
-  ## The status a SEG-Y trace identification code gives (`TraceStatus`).
-  ## Rev 0 defines codes 1-8, Rev 1 codes 1-22 (23 and up are optional
-  ## use), Rev 2 codes 1-41 and adds 16384 to interpolated traces.
-  let base =
-    if code >= 0 and major >= 2:
-      int(code) and 0x3FFF
-    else:
-      int(code)
-  let last =
-    if major == 0:
-      8
-    elif major == 1:
-      22
-    else:
-      41
-  if base < 1 or base > last:
-    return tsUnknown
-  case base
-  of 1, 11 .. 17, 25, 27 .. 41:
-    # seismic, sensors, depth-domain seismic, EM, rotational
-    tsLive
-  of 2, 3:
-    tsDead
-  else:
-    tsAuxiliary # time break ... water break, gun signatures, vibrator, pairs, gravity
-
 func sourcePoint(espnum, sp: float64): float64 {.inline.} =
   # The energy source point (bytes 17-20, an integer) or the scaled
   # shotpoint (197-202): the shotpoint when there is no energy source
