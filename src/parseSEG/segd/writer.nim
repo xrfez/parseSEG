@@ -26,6 +26,7 @@
 import std/math
 import ../common/[errors, diagnostics, endians]
 import ../io/records
+import ../private/recordstate
 import ./[samples, reader]
 
 const MaxFixedBlock* = 256 shl 20 ## Largest FIXREC block size the writer accepts.
@@ -35,8 +36,11 @@ type
     lenient*: bool ## Log problems instead of refusing to write.
     tapeMarkPerRecord*: bool ## Write a tape mark after each record (tape only).
 
-  SegdWriter* = object ## Writer state; create with `openSegdWriter`.
+  SegdWriter* = object
+    ## Writer state; create with `openSegdWriter`. Writes raise `ValueError`
+    ## after close and `IOError` after a sink write failure.
     sink: RecordSink
+    state: SinkState
     opts: SegdWriteOptions
     fixedBlock: int ## FIXREC block size, 0 for RECORD.
     pending: seq[byte] ## FIXREC: bytes not yet forming a whole block.
@@ -50,32 +54,46 @@ type
     log: DiagLog
 
 func log*(w: SegdWriter): lent DiagLog {.inline.} =
-  ## The problems logged so far (all of them warnings unless a write was refused).
+  ## The warnings logged so far.
   w.log
 
 proc problem(w: var SegdWriter, msg: string, field = "", trace = -1) =
-  let loc = Location(file: w.sink.name, record: w.records, trace: trace, field: field)
   if w.opts.lenient:
+    let loc = Location(file: w.sink.name, record: w.records, trace: trace, field: field)
     w.log.report(sevWarning, dcValidation, msg, loc = loc)
   else:
-    w.log.report(sevError, dcValidation, msg, loc = loc)
     raiseFormat("refusing to write SEG-D the reader would misread: " & msg)
 
 proc misuse(msg: string) {.noinline, noreturn.} =
   # A call out of order: the caller's error.
   raise newException(ValueError, msg)
 
+proc requireOpen(w: SegdWriter) {.inline.} =
+  if w.state != ssOpen:
+    if w.state == ssClosed:
+      misuse("the writer is closed")
+    w.state.requireOpen(w.sink.name)
+
+template writeToSink(w: SegdWriter, body: untyped) =
+  try:
+    body
+  except CatchableError:
+    w.state = ssFailed
+    raise
+
 proc padToBlock(w: var SegdWriter) =
   # FIXREC: zero-fill the rest of the current block.
   if w.fixedBlock > 0 and w.pending.len > 0:
     w.pending.setLen w.fixedBlock
-    w.sink.writeRecord(w.pending)
+    w.writeToSink:
+      w.sink.writeRecord(w.pending)
     w.pending.setLen 0
 
 proc emit(w: var SegdWriter, data: openArray[byte]) =
   # One logical block: a record of its own (RECORD) or part of fixed blocks.
   if w.fixedBlock == 0:
-    w.sink.writeRecord(data)
+    w.writeToSink:
+      w.sink.writeRecord(data)
   else:
     let old = w.pending.len
     w.pending.setLen old + data.len
@@ -83,7 +101,8 @@ proc emit(w: var SegdWriter, data: openArray[byte]) =
       copyMem(addr w.pending[old], addr data[0], data.len)
     var i = 0
     while w.pending.len - i >= w.fixedBlock:
-      w.sink.writeRecord(w.pending.toOpenArray(i, i + w.fixedBlock - 1))
+      w.writeToSink:
+        w.sink.writeRecord(w.pending.toOpenArray(i, i + w.fixedBlock - 1))
       i += w.fixedBlock
     if i > 0:
       # Keep the rest at the front, in the same buffer.
@@ -99,7 +118,7 @@ proc openSegdWriter*(
   ## Starts a SEG-D stream; with a `label`, writes the storage unit label
   ## first (its own block; padded to the block size for FIXREC). Raises
   ## `SegFormatError` for a label readers would not recognize.
-  result = SegdWriter(sink: sink, opts: opts)
+  result = SegdWriter(sink: sink, state: ssOpen, opts: opts)
   if label.isSome:
     let raw = label.get.encoded # from the fields, so FIXREC padding and the label agree
     let written = decodeLabel(raw)
@@ -280,6 +299,7 @@ proc writeRecordHeaders*(w: var SegdWriter, rec: SegdRecord) =
   ## `endRecord`. Raises `ValueError` while a record is in progress, and
   ## `SegFormatError` for a validation failure unless `lenient` (also for a
   ## record read with parts too large to hold, always).
+  w.requireOpen()
   if w.inRecord:
     misuse("call endRecord before starting another record")
   w.checkRecord(rec)
@@ -412,6 +432,7 @@ proc writeTrace*(w: var SegdWriter, t: SegdTrace) =
   ## Validates and writes one trace of the current record. Raises
   ## `ValueError` without a record in progress, and `SegFormatError` for a
   ## validation failure unless `lenient`.
+  w.requireOpen()
   if not w.inRecord:
     misuse("call writeRecordHeaders first")
   w.checkTrace(t)
@@ -457,6 +478,7 @@ proc setRev3Trailer*(w: var SegdWriter, trailer: sink seq[byte]) =
   ## written with the record headers, so it must have the size they announce
   ## (`endRecord` checks). Raises `ValueError` without a Rev 3 record in
   ## progress.
+  w.requireOpen()
   if not (w.inRecord and w.record.isRev3):
     misuse("setRev3Trailer needs a Rev 3 record in progress")
   w.record.trailerRev3 = trailer
@@ -511,6 +533,7 @@ proc endRecord*(w: var SegdWriter, trailer: openArray[SegdTrailerBlock] = []) =
   ## `trailer` is ignored), pads a FIXREC block and writes a tape mark if
   ## `tapeMarkPerRecord`. Raises `ValueError` without a record in progress,
   ## and `SegFormatError` for a validation failure unless `lenient`.
+  w.requireOpen()
   if not w.inRecord:
     misuse("no record in progress")
   if w.tracesWritten != w.record.traceCount:
@@ -526,7 +549,8 @@ proc endRecord*(w: var SegdWriter, trailer: openArray[SegdTrailerBlock] = []) =
     w.endRev3Record()
   w.padToBlock()
   if w.opts.tapeMarkPerRecord:
-    w.sink.writeTapeMark()
+    w.writeToSink:
+      w.sink.writeTapeMark()
     w.lastWasMark = true
   w.inRecord = false
   inc w.records
@@ -551,10 +575,21 @@ proc computeRev3Sizes*(rec: var SegdRecord, traces: openArray[SegdTrace]) =
 proc close*(w: var SegdWriter) =
   ## Marks the end of data: two tape marks (one if a record just ended with
   ## one). Disk sinks ignore tape marks. The sink stays open. Raises
-  ## `ValueError` while a record is in progress.
-  if w.inRecord:
-    misuse("call endRecord before close")
-  w.sink.writeTapeMark(if w.lastWasMark: 1 else: 2)
+  ## `ValueError` while a record is in progress. After a sink write failure,
+  ## closes the writer and raises `IOError` without writing. Repeated calls
+  ## after the writer is closed do nothing.
+  case w.state
+  of ssClosed:
+    discard
+  of ssFailed:
+    w.state = ssClosed
+    ssFailed.requireOpen(w.sink.name)
+  of ssOpen:
+    if w.inRecord:
+      misuse("call endRecord before close")
+    w.writeToSink:
+      w.sink.writeTapeMark(if w.lastWasMark: 1 else: 2)
+    w.state = ssClosed
 
 proc writeSegd*(sink: RecordSink, d: SegdData, opts = SegdWriteOptions()): DiagLog =
   ## Writes a whole in-memory stream (see `readSegd`); returns the writer log.

@@ -1085,5 +1085,13 @@ proc testWindowsLossBetweenTraces*(open: proc(sink: RecordSink): proc(closing: b
   discard tape.status()
   expectRefusal(tape, "next trace"):
     next(closing = false)
-  expectRefusal(tape, "closing"):
+  let (calls, items, head) = (callCount, medium.len, medium.pos)
+  try:
     next(closing = true)
+    doAssert false, "closing accepted a failed writer"
+  except IOError as err:
+    doAssert err.msg == "an earlier write failed: " & tape.name & " is incomplete",
+      err.msg
+  next(closing = true)
+  doAssert (callCount, medium.len, medium.pos) == (calls, items, head),
+    "closing a failed writer reached the drive"

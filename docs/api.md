@@ -6724,7 +6724,7 @@ Nothing of a record is written before it ends. A first trace that `writeTrace` r
 
 Raises `ValueError` for a closed writer, a writer or file of another standard, a SEG-D file from keys, an empty list, an index outside `src` or in different records, indexes that do not ascend strictly, a record in Rev 3 extended recording mode (it keeps the record length at 0), a subset listed before whose first trace was not written, or the record in progress being incomplete. A count one channel set's traces do not share, or one the revision cannot hold (Rev 2 end times are multiples of 2 ms), is `ValueError` from `writeTrace`.
 
-Raises: ValueError, Exception, SegTruncatedError, SegFormatError, CatchableError.
+Raises: ValueError, Exception, SegTruncatedError, SegFormatError, IOError, CatchableError.
 
 ### `useVendorMaps`
 
@@ -7879,7 +7879,7 @@ proc demultiplexSegd(src: RecordSource; sink: RecordSink;
 
 Copies the SEG-D stream at the current position of `src` to `sink`, demultiplexing its multiplexed records (see the module docs); demultiplexed records are copied unchanged. A multiplexed record is held in memory while it is copied. Returns the reader's diagnostics, then the copy's: a record the writer refuses (as it would refuse to write it from memory) ends the copy with a fatal entry, and the copy lacks every record from there on. `twosComplement8015` reads 0015 words as two's complement (the copy then needs the same option for 8015).
 
-Raises: ValueError, SegFormatError, CatchableError.
+Raises: ValueError, SegFormatError, CatchableError, IOError.
 
 ### `demultiplexSegd`
 
@@ -7889,7 +7889,7 @@ proc demultiplexSegd(srcPath, dstPath: string; twosComplement8015 = false): Diag
 
 Writes a demultiplexed copy of the SEG-D disk file `srcPath` to `dstPath` (see above). Raises `IOError`/`OSError` if either file cannot be opened.
 
-Raises: IOError, IOError, ValueError, SegFormatError, CatchableError.
+Raises:  IOError, IOError, ValueError, SegFormatError, CatchableError, IOError.
 
 ## parseSEG/segd/headers
 
@@ -10420,7 +10420,7 @@ Options of `openSegdWriter`.
 SegdWriter = object
 ```
 
-Writer state; create with `openSegdWriter`.
+Writer state; create with `openSegdWriter`. Writes raise `ValueError` after close and `IOError` after a sink write failure.
 
 ### `log`
 
@@ -10428,7 +10428,7 @@ Writer state; create with `openSegdWriter`.
 func log(w: SegdWriter): lent DiagLog
 ```
 
-The problems logged so far (all of them warnings unless a write was refused).
+The warnings logged so far.
 
 Raises nothing.
 
@@ -10451,7 +10451,7 @@ proc writeRecordHeaders(w: var SegdWriter; rec: SegdRecord)
 
 Validates `rec` and writes its general headers, scan type headers, extended and external headers. Then write its traces and call `endRecord`. Raises `ValueError` while a record is in progress, and `SegFormatError` for a validation failure unless `lenient` (also for a record read with parts too large to hold, always).
 
-Raises: ValueError, SegFormatError, SegTruncatedError, CatchableError.
+Raises:  ValueError, IOError, SegFormatError, SegTruncatedError, CatchableError.
 
 ### `writeTrace`
 
@@ -10461,7 +10461,7 @@ proc writeTrace(w: var SegdWriter; t: SegdTrace)
 
 Validates and writes one trace of the current record. Raises `ValueError` without a record in progress, and `SegFormatError` for a validation failure unless `lenient`.
 
-Raises: ValueError, SegFormatError, SegTruncatedError, CatchableError.
+Raises: ValueError, IOError, SegFormatError, SegTruncatedError, CatchableError.
 
 ### `setRev3Trailer`
 
@@ -10471,7 +10471,7 @@ proc setRev3Trailer(w: var SegdWriter; trailer: sink seq[byte])
 
 Rev 3: replaces the general trailer (`trailerRev3`) of the record in progress, for a trailer known only after its traces. GH#2 and GH#3 were written with the record headers, so it must have the size they announce (`endRecord` checks). Raises `ValueError` without a Rev 3 record in progress.
 
-Raises: ValueError.
+Raises: ValueError, IOError.
 
 ### `endRecord`
 
@@ -10481,7 +10481,7 @@ proc endRecord(w: var SegdWriter; trailer: openArray[SegdTrailerBlock] = [])
 
 Finishes the record: checks the trace count (and, for Rev 3, the GH#3 sizes), writes the general trailer (Rev 0-2: `trailer`, or the record's own when empty; Rev 3: `trailerRev3`, set with `setRev3Trailer`; `trailer` is ignored), pads a FIXREC block and writes a tape mark if `tapeMarkPerRecord`. Raises `ValueError` without a record in progress, and `SegFormatError` for a validation failure unless `lenient`.
 
-Raises: ValueError, SegFormatError, SegTruncatedError, CatchableError.
+Raises:  ValueError, IOError, SegFormatError, SegTruncatedError, CatchableError, CatchableError.
 
 ### `computeRev3Sizes`
 
@@ -10499,9 +10499,9 @@ Raises: ValueError.
 proc close(w: var SegdWriter)
 ```
 
-Marks the end of data: two tape marks (one if a record just ended with one). Disk sinks ignore tape marks. The sink stays open. Raises `ValueError` while a record is in progress.
+Marks the end of data: two tape marks (one if a record just ended with one). Disk sinks ignore tape marks. The sink stays open. Raises `ValueError` while a record is in progress. After a sink write failure, closes the writer and raises `IOError` without writing. Repeated calls after the writer is closed do nothing.
 
-Raises: ValueError, CatchableError.
+Raises: IOError, ValueError, CatchableError.
 
 ### `writeSegd`
 
@@ -10511,7 +10511,7 @@ proc writeSegd(sink: RecordSink; d: SegdData; opts = SegdWriteOptions()): DiagLo
 
 Writes a whole in-memory stream (see `readSegd`); returns the writer log. Raises as the `SegdWriter` calls do; I/O errors propagate.
 
-Raises: ValueError, SegFormatError, CatchableError, SegTruncatedError.
+Raises:  ValueError, SegFormatError, CatchableError, IOError, SegTruncatedError.
 
 ## parseSEG/segy/binheader
 
@@ -12658,7 +12658,7 @@ Writer state; create with `openSegyWriter`.
 func log(w: SegyWriter): lent DiagLog
 ```
 
-Every diagnostic of the write so far.
+The warnings logged so far.
 
 Raises nothing.
 
@@ -12688,9 +12688,9 @@ Raises: SegFormatError, CatchableError.
 proc writeTrace(w: var SegyWriter; t: SegyTrace)
 ```
 
-Validates and writes one trace record. Raises `SegFormatError` if the trace is inconsistent with the file headers (unless lenient) or cannot be expressed in the output byte order.
+Validates and writes one trace record. Raises `SegFormatError` if the trace is inconsistent with the file headers (unless lenient) or cannot be expressed in the output byte order. Raises `ValueError` after close and `IOError` after a sink write failure.
 
-Raises: SegFormatError, CatchableError.
+Raises: ValueError, IOError, SegFormatError, CatchableError.
 
 ### `close`
 
@@ -12698,9 +12698,9 @@ Raises: SegFormatError, CatchableError.
 proc close(w: var SegyWriter; endOfData = true)
 ```
 
-Writes the data trailer records, then a tape mark (two when `endOfData`, marking the end of recorded data). Disk sinks ignore tape marks. The sink stays open. Raises `SegFormatError` (unless lenient) when the number of traces written differs from a declared Rev 2 trace count.
+Writes the data trailer records, then a tape mark (two when `endOfData`, marking the end of recorded data). Disk sinks ignore tape marks. The sink stays open. Raises `SegFormatError` (unless lenient) when the number of traces written differs from a declared Rev 2 trace count. After a sink write failure, closes the writer and raises `IOError` without writing. Repeated calls after the writer is closed do nothing.
 
-Raises: SegFormatError, CatchableError.
+Raises: IOError, SegFormatError, CatchableError.
 
 ### `tracesWritten`
 

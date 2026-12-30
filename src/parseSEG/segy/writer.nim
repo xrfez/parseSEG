@@ -22,6 +22,7 @@
 
 import ../common/[endians, errors, diagnostics]
 import ../io/records
+import ../private/recordstate
 import ./[textheader, binheader, traceheader, samples, exttext, reader]
 
 type
@@ -34,6 +35,7 @@ type
 
   SegyWriter* = object ## Writer state; create with `openSegyWriter`.
     sink: RecordSink
+    state: SinkState
     file: SegyFile
     rev: SegyRevision
     order: ByteOrder
@@ -46,7 +48,7 @@ type
     rec: seq[byte] ## Reused trace record buffer.
 
 func log*(w: SegyWriter): lent DiagLog {.inline.} =
-  ## Every diagnostic of the write so far.
+  ## The warnings logged so far.
   w.log
 
 func initSegyWriteOptions*(file: SegyFile, lenient = false): SegyWriteOptions =
@@ -237,6 +239,7 @@ proc openSegyWriter*(
   ## `opts.lenient` is false; I/O errors propagate.
   result = SegyWriter(
     sink: sink,
+    state: ssOpen,
     file: file,
     order: opts.byteOrder,
     lenient: opts.lenient,
@@ -274,15 +277,9 @@ func reorderSamples(
     of 8:
       putNum(result, i, getNum[uint64](src, i, srcOrder), dstOrder)
     else:
-      # 3-byte samples: big <-> little only (pair-swapping is undefined).
-      if srcOrder == dstOrder or srcOrder == boPairSwapped or dstOrder == boPairSwapped:
-        if srcOrder != dstOrder:
-          raiseFormat("3-byte samples cannot be pair-swapped")
-        for j in 0 .. 2:
-          result[i + j] = src[i + j]
-      else:
-        for j in 0 .. 2:
-          result[i + j] = src[i + 2 - j]
+      # 3-byte samples: the caller has checked for big <-> little conversion.
+      for j in 0 .. 2:
+        result[i + j] = src[i + 2 - j]
 
 proc checkTrace(w: var SegyWriter, t: SegyTrace) =
   # The reader must recover exactly this trace from what is written.
@@ -372,39 +369,56 @@ proc checkTrace(w: var SegyWriter, t: SegyTrace) =
       t.index,
     )
 
-proc writeTrace*(w: var SegyWriter, t: SegyTrace) =
-  ## Validates and writes one trace record. Raises `SegFormatError` if the
-  ## trace is inconsistent with the file headers (unless lenient) or cannot be
-  ## expressed in the output byte order.
-  w.checkTrace(t)
-  if w.lastFlagged:
-    w.problem(
-      "a trace follows one flagged last in file (Ext1 bytes 159-160); readers " &
-        "stop at the flag",
-      "ext1.lastTraceFlag",
-      t.index,
-    )
-  if t.hasExt1 and (t.ext1.lastTraceFlag and LastInFile) != 0:
-    w.lastFlagged = true
+proc requireOpen(w: SegyWriter) {.inline.} =
+  if w.state != ssOpen:
+    if w.state == ssClosed:
+      raise newException(ValueError, "the writer is closed")
+    w.state.requireOpen(w.sink.name)
+
+template validate(w: SegyWriter, body: untyped) =
+  let logLen = w.log.len
+  try:
+    body
+  except SegFormatError:
+    # A warning can precede a refusal, even in strict mode for as-read headers.
+    var previous: DiagLog
+    for i in 0 ..< logLen:
+      previous.add w.log[i]
+    w.log = move(previous)
+    raise
+
+proc encodeTrace(w: var SegyWriter, t: SegyTrace) {.inline.} =
   let headers = TraceHeaderSize * (if t.hasExt1: 2 else: 1) + t.proprietary.len
-  w.rec.setLen headers + t.samples.len
-  t.header.encode(w.rec, w.order)
-  if t.hasExt1:
-    t.ext1.encode(w.rec.toOpenArray(TraceHeaderSize, 2 * TraceHeaderSize - 1), w.order)
-  if t.proprietary.len > 0:
-    copyMem(
-      addr w.rec[headers - t.proprietary.len], addr t.proprietary[0], t.proprietary.len
-    )
+  template encodeHeaders() =
+    w.rec.setLen headers + t.samples.len
+    t.header.encode(w.rec, w.order)
+    if t.hasExt1:
+      t.ext1.encode(
+        w.rec.toOpenArray(TraceHeaderSize, 2 * TraceHeaderSize - 1), w.order
+      )
+    if t.proprietary.len > 0:
+      copyMem(
+        addr w.rec[headers - t.proprietary.len],
+        addr t.proprietary[0],
+        t.proprietary.len,
+      )
+
   if t.samples.len == 0:
-    discard
+    encodeHeaders()
   elif w.order == w.file.byteOrder:
+    encodeHeaders()
     copyMem(addr w.rec[headers], addr t.samples[0], t.samples.len)
-  elif w.file.format.isNone:
-    raiseFormat(
-      "samples of an undefined format cannot be converted to " & $w.order & " byte order"
-    )
   else:
+    if w.file.format.isNone:
+      raiseFormat(
+        "samples of an undefined format cannot be converted to " & $w.order &
+          " byte order"
+      )
     let width = sampleSize(w.file.format.get)
+    if width == 3 and t.samples.len >= width and
+        (w.order == boPairSwapped or w.file.byteOrder == boPairSwapped):
+      raiseFormat("3-byte samples cannot be pair-swapped")
+    encodeHeaders()
     reorderSamples(
       t.samples,
       width,
@@ -417,7 +431,30 @@ proc writeTrace*(w: var SegyWriter, t: SegyTrace) =
     let tail = t.samples.len mod width
     if tail > 0:
       zeroMem(addr w.rec[w.rec.len - tail], tail)
-  w.sink.writeRecord(w.rec)
+
+proc writeTrace*(w: var SegyWriter, t: SegyTrace) =
+  ## Validates and writes one trace record. Raises `SegFormatError` if the
+  ## trace is inconsistent with the file headers (unless lenient) or cannot be
+  ## expressed in the output byte order. Raises `ValueError` after close and
+  ## `IOError` after a sink write failure.
+  w.requireOpen()
+  w.validate:
+    w.checkTrace(t)
+    if w.lastFlagged:
+      w.problem(
+        "a trace follows one flagged last in file (Ext1 bytes 159-160); readers " &
+          "stop at the flag",
+        "ext1.lastTraceFlag",
+        t.index,
+      )
+    w.encodeTrace(t)
+  try:
+    w.sink.writeRecord(w.rec)
+  except CatchableError:
+    w.state = ssFailed
+    raise
+  if t.hasExt1 and (t.ext1.lastTraceFlag and LastInFile) != 0:
+    w.lastFlagged = true
   inc w.tracesWritten
 
 proc close*(w: var SegyWriter, endOfData = true) =
@@ -425,17 +462,32 @@ proc close*(w: var SegyWriter, endOfData = true) =
   ## marking the end of recorded data). Disk sinks ignore tape marks. The sink
   ## stays open. Raises `SegFormatError` (unless lenient) when the number of
   ## traces written differs from a declared Rev 2 trace count.
-  let declared = w.file.binary.numTraces
-  if w.rev.major >= 2 and declared != 0 and declared != uint64(w.tracesWritten):
-    w.problem(
-      "the binary header declares " & $declared & " traces, " & $w.tracesWritten &
-        " were written",
-      "binary.numTraces",
-      asRead = w.unchanged([RevisionBytes, (3513, 8)]),
-    )
-  for i in countup(0, w.file.trailer.data.len - 1, TextHeaderSize):
-    w.sink.writeRecord(w.file.trailer.data.toOpenArray(i, i + TextHeaderSize - 1))
-  w.sink.writeTapeMark(if endOfData: 2 else: 1)
+  ## After a sink write failure, closes the writer and raises `IOError`
+  ## without writing. Repeated calls after the writer is closed do nothing.
+  case w.state
+  of ssClosed:
+    discard
+  of ssFailed:
+    w.state = ssClosed
+    ssFailed.requireOpen(w.sink.name)
+  of ssOpen:
+    w.validate:
+      let declared = w.file.binary.numTraces
+      if w.rev.major >= 2 and declared != 0 and declared != uint64(w.tracesWritten):
+        w.problem(
+          "the binary header declares " & $declared & " traces, " & $w.tracesWritten &
+            " were written",
+          "binary.numTraces",
+          asRead = w.unchanged([RevisionBytes, (3513, 8)]),
+        )
+    try:
+      for i in countup(0, w.file.trailer.data.len - 1, TextHeaderSize):
+        w.sink.writeRecord(w.file.trailer.data.toOpenArray(i, i + TextHeaderSize - 1))
+      w.sink.writeTapeMark(if endOfData: 2 else: 1)
+    except CatchableError:
+      w.state = ssFailed
+      raise
+    w.state = ssClosed
 
 func tracesWritten*(w: SegyWriter): int {.inline.} =
   ## Traces written so far.

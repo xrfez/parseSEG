@@ -732,11 +732,14 @@ proc main*() =
     try:
       var w = openSegdWriter(sink)
       w.writeRecordHeaders(rec)
-      doAssertRaises SegFormatError:
+      try:
         w.writeTrace(
           SegdTrace(layout: slRev3, header: t.header, numSamples: t.numSamples)
         )
-      doAssert w.log.len == 1 and "layout" in w.log[0].msg
+        doAssert false, "the writer accepted a trace with a different layout"
+      except SegFormatError as e:
+        doAssert "layout" in e.msg, e.msg
+      doAssert w.log.len == 0
     finally:
       sink.close()
 
