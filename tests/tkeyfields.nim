@@ -481,9 +481,9 @@ proc main*() =
     g.close()
     # The same cache labelled with the previous format version.
     var s = readFile(cache)
-    let v = s.find("(version 5)")
+    let v = s.find("(version 6)")
     doAssert v >= 0
-    s[v + len("(version ")] = '4'
+    s[v + len("(version ")] = '5'
     writeFile(cache, s)
     var h = openSeismic(p, keys = true, opts = OpenOptions(cache: cache))
     doAssert not h.fromCache and h.len == segyCases.len and h.traceKeys(1).t0Ms == 250

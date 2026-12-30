@@ -387,6 +387,7 @@ proc convertSegy*(
       result.reportCancelled(sink.name)
       return
     let tl = Location(file: sink.name, trace: t.index)
+    t.sampleInterval = readSampleInterval(r.file, t)
     let ok = rewriteTrace(rw, t, fixedOut, result, loc, tl)
     if ok and t.proprietary.len > 0 and opts.byteOrder != f.byteOrder:
       if reorderProprietary(f.layoutOf, t.proprietary, f.byteOrder, opts.byteOrder):

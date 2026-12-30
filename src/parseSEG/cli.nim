@@ -455,7 +455,7 @@ proc info(a: Args): int =
   var intervals: seq[float64]
   for i in 0 ..< f.len:
     let dt = f.sampleIntervalUs(i)
-    if dt notin intervals:
+    if not intervals.anyIt(dt == it or (dt.isNaN and it.isNaN)):
       intervals.add dt
     if intervals.len > 4:
       break

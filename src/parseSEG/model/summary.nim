@@ -71,7 +71,7 @@ type
       ## numbers of the first and last record; -1 when there are none.
     sampleIntervalUs*: float64
       ## The interval every trace shares (µs; SEG-Y non-time data: Hz or
-      ## m/ft); NaN when they differ (SEG-D: see `channelSets`).
+      ## m/ft); NaN when unknown or when traces differ (SEG-D: see `channelSets`).
     samplesPerTrace*: int ## Samples every trace has; -1 when they differ.
     recordLengthMs*: float64
       ## SEG-Y: samples × interval when both are uniform (a length is N × dt: 4000

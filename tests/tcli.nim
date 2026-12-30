@@ -4,7 +4,8 @@
 ## present), checking the output, the files written and the exit status (0
 ## ok, 1 errors, 2 usage).
 ## The stack count failed when sorting code 4 split the demo line by ensemble.
-## Rev 1 info failed with the channel set extension count checked before Rev 2.
+## Rev 1 info failed with the channel set extension count checked for Rev 1.
+## Comparing intervals with == alone listed a missing interval repeatedly.
 
 import std/[assertions, os, osproc, strutils]
 
@@ -94,6 +95,15 @@ proc main*() =
       let loaded = ok(command, record, "--sps=" & path)
       doAssert "0 X + 1 O relation runs" in loaded,
         command & " must read .o01 as receiver-domain"
+
+  block unknown_segy_interval:
+    let path = tmp / "unknown-interval.sgy"
+    copyFile(demoDir() / "survey.sgy", path)
+    discard ok(
+      "edit", path, "file:binary.sampleInterval=0", "file:binary.extSampleInterval=0"
+    )
+    let info = ok("info", path)
+    doAssert info.count("nan µs") == 1, info
 
   block demo_files:
     let demo = demoDir()

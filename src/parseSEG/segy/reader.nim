@@ -25,10 +25,12 @@
 ## - byte order from the Rev 2 marker, else inferred (logged as info);
 ## - Rev 0 ignores bytes 3503-3506; Rev 2 `firstTraceOffset` overrides the
 ##   extended header count;
-## - fixed-length flag 1: every trace has the file's sample count;
+## - fixed-length flag 1 gives every trace the file's sample count and interval;
 ## - a trace whose own sample count is 0 has the binary header's (a warning);
 ## - Rev 2 additional trace headers (count from Ext1 bytes 157-158, else
 ##   binary 3507), Ext1 sample count and interval overrides;
+## - a trace with no interval uses the binary header's, independently of
+##   how its sample count is determined.
 ## - traces end at the declared trace count, at an Ext1 "last trace in file"
 ##   flag, at a trailer record, at a tape mark or at the end of data.
 
@@ -37,7 +39,7 @@ import ../common/[endians, errors, diagnostics, ebcdic]
 import ../io/[records, diskio, pushback]
 import ../common/tensors
 import ../private/sharedfile
-import ../private/textlabel
+import ../private/[textlabel, segyinterval]
 import ./[textheader, binheader, traceheader, samples, exttext, layout]
 export textheader, binheader, traceheader, exttext, layout
 export samples except decodeSamplesRaw
@@ -91,7 +93,8 @@ type
       ## Raw proprietary 240-byte headers after Ext1, in the file's byte order
       ## (their layout is user-defined; see `headerBlockName`).
     numSamples*: int ## Samples in `samples`.
-    sampleInterval*: float64 ## Effective sample interval (µs for time data).
+    sampleInterval*: float64
+      ## Effective sample interval (µs for time data), or 0 when unspecified.
     samples*: seq[byte] ## Raw sample bytes in the file's byte order.
     index*: int ## 0-based trace index in the file.
     offset*: int64 ## Medium offset of the trace header.
@@ -659,14 +662,13 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
       int(extNs)
     else:
       int(t.header.numSamples)
-  let traceDt =
-    if usableExtInterval(extDt):
-      extDt
-    else:
-      float64(t.header.sampleInterval)
-  if f.revision.major >= 1 and f.binary.fixedLengthTraces == 1:
+  let fixed = usesBinaryInterval(f.revision.major, f.binary)
+  t.sampleInterval = resolveTraceInterval(
+    fixed, f.binary.effectiveSampleInterval, extDt, t.header.sampleInterval
+  )
+  if fixed:
     t.numSamples = int(f.binary.effectiveSamplesPerTrace)
-    t.sampleInterval = f.binary.effectiveSampleInterval
+    let traceDt = resolveTraceInterval(false, 0.0, extDt, t.header.sampleInterval)
     let mismatch =
       f.revision.major < 2 and (traceNs != t.numSamples or traceDt != t.sampleInterval)
     if mismatch:
@@ -686,7 +688,6 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
     # §9.2): use the binary header's count. Taken as a trace without
     # samples, the trace's samples would be read as the next headers.
     t.numSamples = int(f.binary.effectiveSamplesPerTrace)
-    t.sampleInterval = if traceDt != 0: traceDt else: f.binary.effectiveSampleInterval
     inc r.zeroSampleTraces
     if r.zeroSampleTraces <= MaxRepeats:
       r.log.report(
@@ -699,7 +700,6 @@ proc readTraceBody(r: var SegyReader, t: var SegyTrace) =
       )
   else:
     t.numSamples = traceNs
-    t.sampleInterval = traceDt
   let nbytes = int64(t.numSamples) * sampleSize(f.format.get)
     # known: else the read is fatal
   if r.headersOnly:

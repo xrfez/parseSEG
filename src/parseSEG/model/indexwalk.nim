@@ -18,7 +18,8 @@ import ../vendor/[maps, apply]
 import ../segd/[reader as segdreader, mux]
 import ../seg2/[reader as seg2reader]
 import ./[keys, indextypes]
-import ../private/[progressticker, segykeys, segywalk, segyfixed, readcache]
+import
+  ../private/[progressticker, segykeys, segywalk, segyfixed, segyinterval, readcache]
 import ../seg2/headers as seg2headers
 
 # ------------------------------------------------------------- detection --
@@ -159,7 +160,7 @@ proc indexFixed(ix: var TraceIndex, r: var SegyReader, src: RecordSource): bool 
       r.file.binary
 
     ix.maxSamples = int(b.effectiveSamplesPerTrace)
-    ix.segyIntervalUs = b.effectiveSampleInterval
+    ix.segyIntervalUs = knownInterval(b.effectiveSampleInterval)
     ix.segy = r.file
     ix.log = r.takeLog()
     ix.log.report(
@@ -231,7 +232,7 @@ proc indexSegy(
     if not tk.tick(t.offset):
       raiseCancelled()
     if result.entries.len == 0:
-      result.segyIntervalUs = t.sampleInterval
+      result.segyIntervalUs = knownInterval(t.sampleInterval)
     elif t.sampleInterval != result.segyIntervalUs:
       result.segyIntervalUs = NaN
     let hb =

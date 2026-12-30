@@ -14,8 +14,14 @@ import ../common/[endians, ibmfloat, years]
 import ../segy/[traceheader, layout, reader]
 import ../segd/rev3
 import ../model/keytypes
+import ./segyinterval
 
 type
+  SegyInterval* = object
+    ## Binary header settings used to resolve each SEG-Y trace's sample interval.
+    fixed*: bool ## Fixed-length files take the binary interval for every trace.
+    binaryUs*: float64 ## Effective binary interval, with NaN for an unspecified value.
+
   GeometryField* = enum
     ## The layout names `geometry` and the SEG-Y keys read.
     gfFfid = "ffid"
@@ -102,8 +108,7 @@ type
     plans: array[GeometryField, seq[Resolved]]
     scalars: Scalars
     timeBasis: int16 ## Binary 3511-3512 (Rev 2 and later; else 0).
-    fixedUs: float64
-      ## The binary header's interval of a fixed-length file (Rev 1+), else NaN.
+    interval: SegyInterval ## Sample interval settings from the binary header.
     major: int ## The revision whose rules apply.
     keyPlans: array[KeyField, seq[Resolved]]
     layoutEntries: int ## Entries of the layout the plan was resolved from (`planFits`),
@@ -170,14 +175,12 @@ func resolveEntries(lay: TraceLayout, name: string): seq[Resolved] =
   for e in lay.entriesFor(name):
     result.add Resolved(entry: rawEntry(e), scalar: scalarOf(e.kind))
 
-func fixedIntervalUs*(f: SegyFile): float64 =
-  ## The sample interval every trace of a fixed-length file (Rev 1 and
-  ## later, binary bytes 3503-3504 = 1) has: the binary header's. NaN for
-  ## other files, whose traces give their own.
-  if f.revision.major >= 1 and f.binary.fixedLengthTraces == 1:
-    f.binary.effectiveSampleInterval
-  else:
-    NaN
+func segyInterval*(f: SegyFile): SegyInterval {.inline.} =
+  ## The interval settings of the current binary header.
+  SegyInterval(
+    fixed: usesBinaryInterval(f.revision.major, f.binary),
+    binaryUs: knownInterval(f.binary.effectiveSampleInterval),
+  )
 
 func isAt(e: RawEntry, pos: int, kind: LayoutType, sel = hsStd): bool =
   e.sel == sel and e.pos == pos and e.kind == kind and not e.ifNonZero and
@@ -269,7 +272,7 @@ func initGeometryPlan*(f: SegyFile): GeometryPlan =
     result.plans[g] = resolveEntries(lay, $g)
   result.scalars = resolveScalars(lay)
   result.timeBasis = timeBasisOf(f)
-  result.fixedUs = fixedIntervalUs(f)
+  result.interval = segyInterval(f)
   result.major = int(f.revision.major)
   for k in KeyField:
     result.keyPlans[k] = resolveEntries(lay, $k)
@@ -647,23 +650,19 @@ proc noteSegyTime(
   )
 
 proc intervalIn(
-    h: RawHeaders, o: static ByteOrder, fixedUs: float64
+    h: RawHeaders, o: static ByteOrder, interval: SegyInterval
 ): float64 {.inline.} =
-  if not fixedUs.isNaN:
-    return fixedUs
-  if h.ext1 != nil:
-    let x = loadNum[float64](h.ext1, 144, o) # Ext1 bytes 145-152
-    if usableExtInterval(x):
-      return x
-  float64(loadNum[uint16](h.std, 116, o)) # bytes 117-118
+  resolveTraceInterval(
+    interval.fixed,
+    interval.binaryUs,
+    (if h.ext1 != nil: loadNum[float64](h.ext1, 144, o) else: 0.0),
+    loadNum[uint16](h.std, 116, o),
+  )
 
-proc segyIntervalUs*(h: RawHeaders, order: ByteOrder, fixedUs: float64): float64 =
-  ## The sample interval of the SEG-Y trace with headers `h`, in µs:
-  ## `fixedUs` when it is not NaN (`fixedIntervalUs`), else Ext1 bytes
-  ## 145-152 when non-zero, else trace bytes 117-118. `sampleIntervalUs`
-  ## and `TraceKeys.intervalUs` both use it.
+proc segyIntervalUs*(h: RawHeaders, order: ByteOrder, interval: SegyInterval): float64 =
+  ## Effective interval of the SEG-Y trace with headers `h`, as in its keys.
   eachOrder(order, o):
-    result = intervalIn(h, o, fixedUs)
+    result = intervalIn(h, o, interval)
 
 proc t0In(h: RawHeaders, o: static ByteOrder, major: int): float64 {.inline.} =
   # Delay recording time (bytes 109-110) in ms; the time scalar (215-216)
@@ -771,7 +770,7 @@ proc keysIn(
     h: RawHeaders,
     o: static ByteOrder,
     timeBasis: int16,
-    fixedUs: float64,
+    interval: SegyInterval,
 ): TraceKeys =
   var cache: ScalarCache
   let g =
@@ -831,31 +830,28 @@ proc keysIn(
     else: tcrRev2
   noteSegyTime(p, h, o, cache, timeBasis, result)
   result.t0Ms = startTimeIn(p, h, o, cache)
-  # The sample interval is not a layout value: with the sample count it is
-  # what the reader walks the file by, at bytes 115-118 (and Extension 1's),
-  # whatever a stanza calls them (Inglewood retypes them as signed). The
-  # sampled index, `sampleIntervalUs` and the writers read the same bytes,
-  # and the key equals `sampleIntervalUs`.
-  result.intervalUs = intervalIn(h, o, fixedUs)
+  # A layout can retype these bytes. The interval follows the standard
+  # headers, as in `sampleIntervalUs` and the reader.
+  result.intervalUs = intervalIn(h, o, interval)
   if not unset(g[gfIline]):
     result.inline = g[gfIline]
   if not unset(g[gfXline]):
     result.crossline = g[gfXline]
 
 proc segyKeys*(
-    p: GeometryPlan, h: RawHeaders, timeBasis: int16, fixedUs: float64
+    p: GeometryPlan, h: RawHeaders, timeBasis: int16, interval: SegyInterval
 ): TraceKeys =
   ## The keys of the SEG-Y trace with headers `h`, with the binary header's
-  ## time basis (`timeBasisOf`) and fixed interval (`fixedIntervalUs`) as
+  ## time basis (`timeBasisOf`) and interval settings (`segyInterval`) as
   ## they are now: for a plan that is kept while the binary header may be
   ## edited (`SeismicFile`).
   eachOrder(p.order, o):
-    result = keysIn(p, h, o, timeBasis, fixedUs)
+    result = keysIn(p, h, o, timeBasis, interval)
 
 proc segyKeys*(p: GeometryPlan, h: RawHeaders): TraceKeys =
   ## The keys of the SEG-Y trace with headers `h` (`keys.traceKeys`), with
-  ## the time basis and fixed interval the plan was made with.
-  segyKeys(p, h, p.timeBasis, p.fixedUs)
+  ## the binary header settings the plan was made with.
+  segyKeys(p, h, p.timeBasis, p.interval)
 
 {.pop.}
 

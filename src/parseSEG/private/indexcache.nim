@@ -5,7 +5,7 @@
 ##   (.nif27)
 ##   (.vendor "parseSEG")
 ##   (indexcache
-##    (version 5) (library "0.7.0") (schema "<hex>") (endian littleEndian)
+##    (version 6) (library "0.7.0") (schema "<hex>") (endian littleEndian)
 ##    (path "<absolute path>") (size <bytes>) (mtime <s> <ns>)
 ##    (head "<hex>") (tail "<hex>") (twosComplement8015 0) (keys 1))
 ##   NUL, zero bytes to an 8-byte boundary,
@@ -71,8 +71,8 @@ type
     twos*: bool ## `twosComplement8015`.
 
 const
-  IndexCacheVersion = 5
-    # 5: SEG-D FIXREC files can have a 128-byte label before the first block.
+  IndexCacheVersion = 6
+    # 6: SEG-Y keys and summaries resolve missing intervals from the binary header.
   StampSpan* = 64 shl 10 ## Bytes hashed at each end of the file.
   HeaderLimit = 64 shl 10 ## Longest cache header read.
 

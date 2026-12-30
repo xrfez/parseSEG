@@ -166,15 +166,14 @@ proc seg2Strings*(f: SeismicFile, trace: int): seq[Seg2String] =
 
 proc sampleIntervalUs*(f: SeismicFile, trace = 0): float64 =
   ## The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time
-  ## data), resolved as the readers do. SEG-Y: Ext1 bytes 145-152 when
-  ## non-zero, else trace bytes 117-118; fixed-length Rev 1+ files use the
-  ## binary header's. SEG-D: the trace's channel set (Rev 3 CSD sampling
-  ## interval; Rev 1/2 base scan interval / 2^subscan), else the base scan
-  ## interval. SEG-2: the trace's SAMPLE_INTERVAL (seconds) in µs. NaN when
-  ## the headers cannot give it (a SEG-Y trace header cut off by the end of
-  ## the file, a SEG-2 trace without SAMPLE_INTERVAL): unknown data, not a
-  ## caller error. Raises `ValueError` for a trace out of range or a closed
-  ## file (the headers are read from the map, as `traceField` does).
+  ## data). SEG-Y fixed-length Rev 1+ files use the binary interval. Other
+  ## SEG-Y traces use a usable Ext1 interval, then bytes 117-118, then the
+  ## binary interval if the trace interval is zero. SEG-D uses the trace's
+  ## channel set (Rev 3 CSD sampling interval or Rev 1/2 base scan interval
+  ## / 2^subscan), else the base scan interval. SEG-2 uses SAMPLE_INTERVAL
+  ## (seconds), converted to µs. Returns NaN when the interval is unknown.
+  ## Raises `ValueError` for a trace out of range or a closed file (the
+  ## headers are read from the map, as `traceField` does).
   template ix(): untyped =
     f.index
 

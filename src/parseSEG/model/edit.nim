@@ -504,6 +504,7 @@ proc flushBatch(ed: var HeaderEditor): bool =
   if ed.intervalStale:
     ed.intervalStale = false
     ed.file.refreshSegyInterval()
+    discard ed.refreshStopped()
 
 const PageShift = 12
 
@@ -1337,6 +1338,9 @@ proc setTraceField*(
     ed: var HeaderEditor, trace: int, name: string, value: FieldValue
 ): bool =
   ## Sets field `name` (`trace.<field>` or `ext1.<field>`) of trace `trace`.
+  ## Setting an interval updates the stored keys and the shared interval
+  ## once the edit reaches the file. Zero in bytes 117-118 leaves the
+  ## interval to the binary header when there is no usable extension value.
   ## False, with a diagnostic in `log`, if the edit is refused (an unknown
   ## name or a value the field cannot hold included).
   var loc = Location(file: ed.file.path, trace: trace)
@@ -1351,6 +1355,7 @@ proc setTraceField*(
         ed.intervalStale = true # once the batch is on the map
       else:
         ed.file.refreshSegyInterval()
+        discard ed.refreshStopped()
 
 const keyedBinaryFields =
   ["binary.sampleInterval", "binary.extSampleInterval", "binary.timeBasisCode"]
@@ -1366,7 +1371,9 @@ proc refreshAllKeys(ed: var HeaderEditor) =
 
 proc setFileField*(ed: var HeaderEditor, name: string, value: FieldValue): bool =
   ## Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of
-  ## the binary header is refreshed. False, with a diagnostic in `log`, if
+  ## the binary header is refreshed. An interval edit also updates the
+  ## shared interval and any stored keys that take their interval from
+  ## the binary header. False, with a diagnostic in `log`, if
   ## the edit is refused.
   var b: BlockRef
   result =

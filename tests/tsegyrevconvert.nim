@@ -417,7 +417,7 @@ proc main*() =
         for i in 114 ..< last:
           b[3600 + t * (240 + 400) + i] = '\0'
       writeFile(src, b)
-      var want = keysOf(src)
+      let want = keysOf(src)
       doAssert want.len == 3
       for r in [rev(0), rev(1), rev(2, 0), rev(2, 1)]:
         let (dst, log) = convertTo(src, r)
@@ -430,7 +430,6 @@ proc main*() =
         for i in 0 ..< 3:
           doAssert g.traceField(i, "trace.numSamples").toFloat == 100
           doAssert g.traceField(i, "trace.sampleInterval").toFloat == 2000
-          want[i].intervalUs = 2000 # the keys of the input give the header's 0
           doAssert differences(want[i], g.traceKeys(i)).len == 0,
             differences(want[i], g.traceKeys(i))
         g.close()

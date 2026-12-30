@@ -1040,7 +1040,7 @@ type KeyReader = object
     ## The file's plan (`gr`) does not fit its SEG-Y description any more
     ## (code replaced `index.segy` or the whole index): resolve it again.
   timeBasis: int16 ## SEG-Y: the binary header's values now (an editor may change them).
-  fixedUs: float64
+  interval: SegyInterval
   segd: array[SegdLayout, SegdTrace]
 
 proc initKeyReader(f: SeismicFile): KeyReader =
@@ -1050,7 +1050,7 @@ proc initKeyReader(f: SeismicFile): KeyReader =
     if result.useOwn:
       result.own = initGeometryReader(f.idx.segy)
     result.timeBasis = timeBasisOf(f.idx.segy)
-    result.fixedUs = fixedIntervalUs(f.idx.segy)
+    result.interval = segyInterval(f.idx.segy)
   of skSegd:
     result.segd = [SegdTrace(layout: slRev2), SegdTrace(layout: slRev3)]
   else:
@@ -1094,13 +1094,18 @@ func mappedSegyHeaders(
   )
   true
 
-proc segyIntervalOf*(f: SeismicFile, trace: int): float64 =
-  ## **Internal** (`headerfields.sampleIntervalUs`). The interval of SEG-Y
-  ## trace `trace` from its mapped headers (as `TraceKeys.intervalUs`); NaN
-  ## when they lie outside the file. The caller checks the trace and the map.
-  let fixed = fixedIntervalUs(f.idx.segy)
-  if not fixed.isNaN:
-    return fixed
+proc segyIntervalOf*(
+    f: SeismicFile, trace: int, binaryFallback: static bool = true
+): float64 =
+  ## **Internal.** Resolves the effective interval from the mapped headers.
+  ## SEG-2 conversion passes false to retain its original output values.
+  ## The caller checks the trace and the map.
+  var interval = segyInterval(f.idx.segy)
+  when not binaryFallback:
+    interval.binaryUs =
+      if interval.fixed: f.idx.segy.binary.effectiveSampleInterval else: 0.0
+  if interval.fixed:
+    return interval.binaryUs
   f.requireUncutFirst()
   var cur: Cursor
   f.coverHeaders(cur, trace)
@@ -1109,7 +1114,7 @@ proc segyIntervalOf*(f: SeismicFile, trace: int): float64 =
     if not mappedSegyHeaders(f.unsafeMemory, f.mappedSize, f.idx.entries[trace], h):
       NaN
     else:
-      segyIntervalUs(h, f.idx.segy.byteOrder, NaN)
+      segyIntervalUs(h, f.idx.segy.byteOrder, interval)
   f.requireUncut()
 
 proc keysOf(
@@ -1132,7 +1137,7 @@ proc keysOf(
     if not mappedSegyHeaders(mem, size, e, h):
       raiseOutside(trace)
     # Straight from the mapped bytes: nothing decoded or copied.
-    segyKeys(segyPlan(f, r)[], h, r.timeBasis, r.fixedUs)
+    segyKeys(segyPlan(f, r)[], h, r.timeBasis, r.interval)
   of skSegd:
     if e.offset < 0 or e.offset + hb > size or hb < SegdTraceHeaderSize:
       raiseOutside(trace)
@@ -1199,7 +1204,7 @@ template decodeKeysLoop(
       # SEG-Y with the file's own plan: no per-call reader to set up (100 ns
       # of a 400 ns call for one trace).
       let timeBasis = timeBasisOf(f.idx.segy)
-      let fixedUs = fixedIntervalUs(f.idx.segy)
+      let interval = segyInterval(f.idx.segy)
       let unmapped = f.unsafeCache != nil # asked once: the loop tests a register
       var cur: Cursor
       for k in 0 ..< count:
@@ -1209,7 +1214,7 @@ template decodeKeysLoop(
         var h: RawHeaders
         if not mappedSegyHeaders(mem, size, f.idx.entries[trace], h):
           raiseOutside(trace)
-        dst[k] = segyKeys(f.gr, h, timeBasis, fixedUs)
+        dst[k] = segyKeys(f.gr, h, timeBasis, interval)
     else:
       var r = initKeyReader(f)
       let unmapped = f.unsafeCache != nil
@@ -1414,23 +1419,32 @@ proc refreshKeys*(f: var SeismicFile, traces: openArray[int]): bool =
     inc f.idx.keysRevision
 
 proc refreshSegyInterval*(f: var SeismicFile) =
-  ## **Internal** (`HeaderEditor`). `index.segyIntervalUs` after an edit of
-  ## an interval field: the binary header's for a fixed-length file, else the
-  ## one every stored key agrees on (NaN when they differ); kept as it was
-  ## for a file without stored keys whose traces give their own. Kept as it
-  ## was once a stop is recorded (`stopSeen`), as the copies it comes from are.
+  ## **Internal** (`HeaderEditor`). Recomputes the shared SEG-Y interval after
+  ## an interval edit, from stored keys or the mapped headers. Keeps the last
+  ## value if header readback stops.
   if f.idx.kind != skSegy or f.stopSeen:
     return
-  let fixed = fixedIntervalUs(f.idx.segy)
-  if not fixed.isNaN:
-    f.idx.segyIntervalUs = fixed
-  elif f.hasKeys and f.len > 0:
-    let dt = f.idx.keys[0].intervalUs
-    var same = true
-    for k in f.idx.keys:
-      if k.intervalUs != dt:
-        same = false
-    f.idx.segyIntervalUs = if same: dt else: NaN
+  if f.len > 0:
+    let interval = segyInterval(f.idx.segy)
+    if interval.fixed:
+      f.idx.segyIntervalUs = interval.binaryUs
+    else:
+      template at(i: int): float64 =
+        if f.hasKeys:
+          f.idx.keys[i].intervalUs
+        else:
+          f.segyIntervalOf(i)
+
+      try:
+        let dt = at(0)
+        var shared = dt
+        for i in 1 ..< f.len:
+          if at(i) != dt:
+            shared = NaN
+            break
+        f.idx.segyIntervalUs = shared
+      except IOError, SegTruncatedError:
+        discard # The editor reports a stopped readback.
 
 func keysRevision*(f: SeismicFile): int {.inline.} =
   ## 0 as opened; goes up whenever the stored keys change (`ensureKeys`,

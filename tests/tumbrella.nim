@@ -53,9 +53,9 @@ proc main*() =
     const privateMods = [
       "bytestore", "checks", "coordscalar", "decodeentry", "fieldaccess", "filemap",
       "indexcache", "mapguard", "netfs", "pagehints", "progressticker", "readcache",
-      "recordstate", "sampleconv", "seg2conv", "segyencode", "segyfixed", "segykeys",
-      "segyrev", "segywalk", "sharedfile", "tapewritestate", "tensorrows", "textlabel",
-      "writestate",
+      "recordstate", "sampleconv", "seg2conv", "segyencode", "segyfixed",
+      "segyinterval", "segykeys", "segyrev", "segywalk", "sharedfile", "tapewritestate",
+      "tensorrows", "textlabel", "writestate",
     ]
     doAssert sorted(privateModules()) == @privateMods,
       "update privateMods (and the hidden-name check below) for " & $privateModules()

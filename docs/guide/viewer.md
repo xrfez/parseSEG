@@ -147,6 +147,12 @@ Things worth knowing for the overview:
 - `summary` fields that differ between traces are NaN or -1 (`sampleIntervalUs`,
   `samplesPerTrace`). For SEG-D, take intervals and windows per channel set
   (`channelSets`) or per trace (`f.sampleIntervalUs(i)`).
+- For SEG-Y, fixed-length Rev 1 and later use the binary sample interval.
+  Other traces use a usable Extension 1 interval, then bytes 117–118, then the
+  binary interval if those bytes are zero. When neither header gives an effective
+  interval, keys, `sampleIntervalUs` and the summary report NaN.
+  `traceField(i, "trace.sampleInterval")` still reports the value stored in bytes
+  117–118.
 - SEG-D traces are in file order, which is not necessarily channel set order: in the example
   above, trace 1 is in channel set index 2 and trace 2 in index 1. Use
   `traceEntry(i).channelSetIndex` instead of assuming.

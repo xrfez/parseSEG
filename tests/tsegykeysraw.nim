@@ -248,14 +248,17 @@ proc refKeys(f: SegyFile, t: SegyTrace): TraceKeys =
     else:
       tsAuxiliary
   result.t0Ms = g("delay")
-  result.intervalUs =
+  let dt =
     if rev >= 1 and f.binary.fixedLengthTraces == 1:
       f.binary.effectiveSampleInterval
     elif t.hasExt1 and t.ext1.extSampleInterval != 0 and
       not t.ext1.extSampleInterval.isNaN:
       t.ext1.extSampleInterval
-    else:
+    elif h.sampleInterval != 0:
       float64(h.sampleInterval)
+    else:
+      f.binary.effectiveSampleInterval
+  result.intervalUs = if dt == 0: NaN else: dt
   if not unset(g("iline")):
     result.inline = g("iline")
   if not unset(g("xline")):
@@ -469,7 +472,7 @@ proc main*() =
     )
     doAssert gone.traceCode == 0 and gone.status == tsUnknown and gone.t0Ms.isNaN
     doAssert gone.time.isNaN and gone.channel.isNaN and gone.inline == 9
-    doAssert gone.intervalUs == standard.intervalUs # read where the reader reads it
+    doAssert gone.intervalUs.isNaN and standard.intervalUs.isNaN
 
   block direct_loads_equal_the_layout_walk:
     # A standard layout is read with direct loads from fixed bytes instead of

@@ -7,7 +7,7 @@
 ## missing keys, another version or schema) or a damaged one (truncated,
 ## flipped byte, not a cache) is never used: the file is indexed again
 ## with an info diagnostic. Demultiplexed copies are not cached (tsegdmux).
-## The cache version assertion fails when FIXREC walks keep the previous version.
+## The cache version assertion fails when the previous interval semantics are accepted.
 ## Seen failing with the comparison of the records' `deadTraceEdits` removed: a cache made
 ## without a vendor map's `(deadTraceEdit)` gave its live traces to an open with the map.
 ## The replacement regression fails when `saveIndex` reads the stamp from the path again.
@@ -294,8 +294,8 @@ proc main*() =
   block stale_version_or_schema:
     let (p, cache) = fresh("version.sgy")
     let s = readFile(cache)
-    doAssert "(version 5)" in s, "FIXREC block offsets require a new cache version"
-    writeFile(cache, s.replace("(version 5)", "(version 4)"))
+    doAssert "(version 6)" in s, "SEG-Y sample intervals require a new cache version"
+    writeFile(cache, s.replace("(version 6)", "(version 5)"))
     rebuiltBecause(p, cache, "another version")
     let i = s.find("(schema \"") + 9
     var t = s

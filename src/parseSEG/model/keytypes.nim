@@ -115,7 +115,8 @@ type
     intervalUs*: float64
       ## The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time
       ## data), exactly as `sampleIntervalUs(f, trace)` resolves it; NaN when
-      ## the headers cannot give it.
+      ## the headers cannot give it. SEG-Y traces with no interval of their
+      ## own use the binary header's interval.
     inline*, crossline*: float64
       ## SEG-Y: the layout's `iline` and `xline` (Rev 1 and later: bytes 189 and
       ## 193, unless a Layout stanza or vendor map moves them); 0 counts as

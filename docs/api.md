@@ -1355,7 +1355,8 @@ Conversion to SEG-2. `convertFile` (`convert.nim`) dispatches here for `target =
 | `SOURCE_` / RECEIVER_STATION_NUMBER, LINE_ID | `TraceKeys` source / receiver point, receiver (else source) line |
 | `SOURCE_` / RECEIVER_LOCATION | `TraceKeys` x y (z when known) |
 | RECEIVER | component 11 HYDROPHONE, 12 VERTICAL_GEOPHONE, 13 `SH_`, 14 SV_HORIZONTAL_GEOPHONE |
-| SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
+| SAMPLE_INTERVAL | SEG-Y fixed-length binary or trace interval, or SEG-D `sampleIntervalUs` |
+| DELAY | SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
 | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (dead by the trace edit code, `segdStatus`: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
@@ -3603,7 +3604,7 @@ proc setTraceField(ed: var HeaderEditor; trace: int; name: string;
                    value: FieldValue): bool
 ```
 
-Sets field `name` (`trace.<field>` or `ext1.<field>`) of trace `trace`. False, with a diagnostic in `log`, if the edit is refused (an unknown name or a value the field cannot hold included).
+Sets field `name` (`trace.<field>` or `ext1.<field>`) of trace `trace`. Setting an interval updates the stored keys and the shared interval once the edit reaches the file. Zero in bytes 117-118 leaves the interval to the binary header when there is no usable extension value. False, with a diagnostic in `log`, if the edit is refused (an unknown name or a value the field cannot hold included).
 
 Raises: ValueError, SegTruncatedError.
 
@@ -3613,7 +3614,7 @@ Raises: ValueError, SegTruncatedError.
 proc setFileField(ed: var HeaderEditor; name: string; value: FieldValue): bool
 ```
 
-Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of the binary header is refreshed. False, with a diagnostic in `log`, if the edit is refused.
+Sets a SEG-Y binary header field (`binary.<field>`); the index's copy of the binary header is refreshed. An interval edit also updates the shared interval and any stored keys that take their interval from the binary header. False, with a diagnostic in `log`, if the edit is refused.
 
 Raises: ValueError, SegTruncatedError, SegTruncatedError.
 
@@ -4089,7 +4090,7 @@ Raises: ValueError, IOError, SegTruncatedError.
 proc sampleIntervalUs(f: SeismicFile; trace = 0): float64
 ```
 
-The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time data), resolved as the readers do. SEG-Y: Ext1 bytes 145-152 when non-zero, else trace bytes 117-118; fixed-length Rev 1+ files use the binary header's. SEG-D: the trace's channel set (Rev 3 CSD sampling interval; Rev 1/2 base scan interval / 2^subscan), else the base scan interval. SEG-2: the trace's SAMPLE_INTERVAL (seconds) in µs. NaN when the headers cannot give it (a SEG-Y trace header cut off by the end of the file, a SEG-2 trace without SAMPLE_INTERVAL): unknown data, not a caller error. Raises `ValueError` for a trace out of range or a closed file (the headers are read from the map, as `traceField` does).
+The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time data). SEG-Y fixed-length Rev 1+ files use the binary interval. Other SEG-Y traces use a usable Ext1 interval, then bytes 117-118, then the binary interval if the trace interval is zero. SEG-D uses the trace's channel set (Rev 3 CSD sampling interval or Rev 1/2 base scan interval / 2^subscan), else the base scan interval. SEG-2 uses SAMPLE_INTERVAL (seconds), converted to µs. Returns NaN when the interval is unknown. Raises `ValueError` for a trace out of range or a closed file (the headers are read from the map, as `traceField` does).
 
 Raises: ValueError, IOError, SegTruncatedError.
 
@@ -4446,8 +4447,8 @@ TraceIndex = object
   keys*: seq[TraceKeys] ## Per-trace geometry, parallel to `entries`; empty unless the index was
                         ## built with `keys = true` (184 bytes per trace).
   segyIntervalUs*: float64 ## SEG-Y: the effective sample interval every trace shares (µs for time
-                           ## data), NaN when traces differ or there are none; 0 for SEG-D (see
-                           ## `summary`).
+                           ## data), NaN when unknown, when traces differ or when there are none. For
+                           ## SEG-D this field is 0 (see `summary`).
   joined*: bool ## `keys` were changed by `applyGeometry` or `applySurvey`, so they are
                 ## no longer the file's own (`saveIndex` refuses such an index).
   joinedTraces*: seq[set[JoinGroup]] ## Per trace, the groups of keys a join (`applyGeometry`, `applySurvey`)
@@ -4937,7 +4938,8 @@ TraceKeys = object
                  ## SEG-2 uses DELAY × 1000. NaN when the headers cannot give a delay.
   intervalUs*: float64 ## The trace's sample interval in µs (Hz or m/ft for SEG-Y non-time
                        ## data), exactly as `sampleIntervalUs(f, trace)` resolves it; NaN when
-                       ## the headers cannot give it.
+                       ## the headers cannot give it. SEG-Y traces with no interval of their
+                       ## own use the binary header's interval.
   inline*, crossline*: float64 ## SEG-Y: the layout's `iline` and `xline` (Rev 1 and later: bytes 189 and
                                ## 193, unless a Layout stanza or vendor map moves them); 0 counts as
                                ## unset. NaN when unset, and for SEG-D and SEG-2.
@@ -5572,7 +5574,7 @@ FileSummary = object
   firstFieldRecord*, lastFieldRecord*: int64 ## SEG-Y: field record numbers of the first and last trace; SEG-D: file
                                              ## numbers of the first and last record; -1 when there are none.
   sampleIntervalUs*: float64 ## The interval every trace shares (µs; SEG-Y non-time data: Hz or
-                             ## m/ft); NaN when they differ (SEG-D: see `channelSets`).
+                             ## m/ft); NaN when unknown or when traces differ (SEG-D: see `channelSets`).
   samplesPerTrace*: int      ## Samples every trace has; -1 when they differ.
   recordLengthMs*: float64 ## SEG-Y: samples × interval when both are uniform (a length is N × dt: 4000
                            ## samples at 1 ms are 4000 ms, the last sample at 3999 ms). SEG-D: the
@@ -11518,11 +11520,13 @@ Spec rules applied (notes `segy_rev1.md` §6, `segy_rev2_1.md` §6):
 
 - Rev 0 ignores bytes 3503-3506; Rev 2 `firstTraceOffset` overrides the extended header count;
 
-- fixed-length flag 1: every trace has the file's sample count;
+- fixed-length flag 1 gives every trace the file's sample count and interval;
 
 - a trace whose own sample count is 0 has the binary header's (a warning);
 
 - Rev 2 additional trace headers (count from Ext1 bytes 157-158, else binary 3507), Ext1 sample count and interval overrides;
+
+- a trace with no interval uses the binary header's, independently of how its sample count is determined.
 
 - traces end at the declared trace count, at an Ext1 "last trace in file" flag, at a trailer record, at a tape mark or at the end of data.
 
@@ -11584,7 +11588,7 @@ SegyTrace = object
   proprietary*: seq[byte] ## Raw proprietary 240-byte headers after Ext1, in the file's byte order
                           ## (their layout is user-defined; see `headerBlockName`).
   numSamples*: int           ## Samples in `samples`.
-  sampleInterval*: float64   ## Effective sample interval (µs for time data).
+  sampleInterval*: float64   ## Effective sample interval (µs for time data), or 0 when unspecified.
   samples*: seq[byte]        ## Raw sample bytes in the file's byte order.
   index*: int                ## 0-based trace index in the file.
   offset*: int64             ## Medium offset of the trace header.

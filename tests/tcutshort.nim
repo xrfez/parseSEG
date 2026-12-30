@@ -634,6 +634,24 @@ when defined(linux):
       doAssertRaises(IOError):
         ed.close()
 
+  proc aSummaryRefreshThatMeetsTheStop() =
+    ## With no stored keys, summary refresh reads the trace headers. Without
+    ## the exception handler in `refreshSegyInterval`, the read raises at the editor.
+    let p = tmp / "summaryrefresh.sgy"
+    manyTraces(p, 300)
+    var f = openSeismic(p, opts = OpenOptions(access: faMapped))
+    var ed = openEditor(move f)
+    let interval = ed.file.index.segyIntervalUs
+    blindSize(p, handlerSees = false)
+    cut(p, 65536)
+    doAssert ed.setFileField("binary.sampleInterval", 4000), $ed.log
+    unblind()
+    doAssert ed.file.index.segyIntervalUs == interval, "interval stored after the stop"
+    doAssert ed.log.len == 1 and "were not refreshed" in ed.log[0].msg,
+      "summary readback did not report the stop: " & $ed.log
+    doAssertRaises(IOError):
+      ed.close()
+
   proc aReplayThatMeetsTheStop() =
     ## A rollback whose last read meets a cut no size check saw ends there:
     ## the zeros are not taken for the file's bytes (no conflict, nothing
@@ -1871,6 +1889,7 @@ proc main*() =
 
     block a_key_refresh_that_meets_the_stop:
       aKeyRefreshThatMeetsTheStop()
+      aSummaryRefreshThatMeetsTheStop()
 
     block a_replay_that_meets_the_stop:
       aReplayThatMeetsTheStop()

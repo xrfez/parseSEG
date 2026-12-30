@@ -5,7 +5,7 @@
 import std/[math, strutils]
 import ../common/[diagnostics, endians]
 import ../segy/[reader, binheader, traceheader, textheader, exttext, samples]
-import ./segyencode
+import ./[segyencode, segyinterval]
 
 type
   RevLoss = enum
@@ -408,27 +408,22 @@ proc prepareRevision*(
     f.text.setCard(40, endCardText())
 
 func readSampleInterval*(f: SegyFile, t: SegyTrace): float64 =
-  ## The interval `openSegy` stores on a trace: fixed-length files take the
-  ## binary header's; a trace whose own count is 0 takes it when the header
-  ## interval is 0; otherwise Extension 1 when that interval is usable, else
-  ## trace bytes 117-118. `rewriteTrace` reads `t.sampleInterval`.
-  let extDt = if t.hasExt1: t.ext1.extSampleInterval else: 0.0
-  let traceDt =
-    if usableExtInterval(extDt):
-      extDt
+  ## The interval used when rewriting a SEG-Y revision. Variable-length
+  ## traces inherit the binary interval only when they also inherit its
+  ## sample count, preserving the written trace headers.
+  let fixed = usesBinaryInterval(f.revision.major, f.binary)
+  template binaryUs(): float64 =
+    if fixed or (declaredSamples(t) == 0 and f.binary.effectiveSamplesPerTrace != 0):
+      f.binary.effectiveSampleInterval
     else:
-      float64(t.header.sampleInterval)
-  let traceNs =
-    if t.hasExt1 and t.ext1.extNumSamples != 0:
-      int(t.ext1.extNumSamples)
-    else:
-      int(t.header.numSamples)
-  if f.revision.major >= 1 and f.binary.fixedLengthTraces == 1:
-    f.binary.effectiveSampleInterval
-  elif traceNs == 0 and f.binary.effectiveSamplesPerTrace != 0:
-    if traceDt != 0: traceDt else: f.binary.effectiveSampleInterval
-  else:
-    traceDt
+      0.0
+
+  resolveTraceInterval(
+    fixed,
+    binaryUs(),
+    (if t.hasExt1: t.ext1.extSampleInterval else: 0.0),
+    t.header.sampleInterval,
+  )
 
 proc rewriteTrace*(
     rw: var RevRewrite,

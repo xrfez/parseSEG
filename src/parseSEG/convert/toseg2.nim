@@ -14,7 +14,8 @@
 ## | `SOURCE_` / RECEIVER_STATION_NUMBER, LINE_ID | `TraceKeys` source / receiver point, receiver (else source) line |
 ## | `SOURCE_` / RECEIVER_LOCATION | `TraceKeys` x y (z when known) |
 ## | RECEIVER | component 11 HYDROPHONE, 12 VERTICAL_GEOPHONE, 13 `SH_`, 14 SV_HORIZONTAL_GEOPHONE |
-## | SAMPLE_INTERVAL, DELAY | `sampleIntervalUs`; SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
+## | SAMPLE_INTERVAL | SEG-Y fixed-length binary or trace interval, or SEG-D `sampleIntervalUs` |
+## | DELAY | SEG-Y scaled delay or SEG-D `TraceKeys.t0Ms` |
 ## | TRACE_TYPE | SEG-Y trace id 2 DEAD, 5 UPHOLE, seismic codes SEISMIC_DATA, other auxiliary codes TEST_DATA; SEG-D seismic / EM SEISMIC_DATA (dead by the trace edit code, `segdStatus`: DEAD), uphole UPHOLE, other channel types TEST_DATA |
 ## | STACK, FIXED_GAIN, `ALIAS_` / `LOW_CUT_` / HIGH_CUT_FILTER, NOTCH_FREQUENCY, STATIC_CORRECTIONS | SEG-Y trace header (vertical sum, gain constant, filters, statics with the time scalar) |
 ## | STACK, DESCALING_FACTOR, `ALIAS_` / LOW_CUT_FILTER, NOTCH_FREQUENCY | SEG-D channel set (Rev 3 filters; MP factor or descale multiplier × STACK: SEG-D descales to the mV of one shot, SEG-2 gives it as sample × DESCALING_FACTOR / STACK) |
@@ -309,7 +310,11 @@ proc traceStrings(c: var Seg2Conv, f: SeismicFile, i: int, t: var Seg2Trace) =
     t["RECEIVER"] = "SV_HORIZONTAL_GEOPHONE"
   else:
     discard
-  let dt = f.sampleIntervalUs(i)
+  let dt =
+    if f.kind == skSegy:
+      f.segyIntervalOf(i, false)
+    else:
+      f.sampleIntervalUs(i)
   put("SAMPLE_INTERVAL", dt / 1e6)
   let e = f.index.entries[i]
   case f.kind

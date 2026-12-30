@@ -122,8 +122,8 @@ type
       ## built with `keys = true` (184 bytes per trace).
     segyIntervalUs*: float64
       ## SEG-Y: the effective sample interval every trace shares (µs for time
-      ## data), NaN when traces differ or there are none; 0 for SEG-D (see
-      ## `summary`).
+      ## data), NaN when unknown, when traces differ or when there are none. For
+      ## SEG-D this field is 0 (see `summary`).
     joined*: bool
       ## `keys` were changed by `applyGeometry` or `applySurvey`, so they are
       ## no longer the file's own (`saveIndex` refuses such an index).
