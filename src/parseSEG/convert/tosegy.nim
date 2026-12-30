@@ -896,8 +896,8 @@ proc convertSegdToSegyJoined*(
         c.log.reportCancelled(sink.name)
         stop()
       inc inRecord
-      if not opened:
-        # The file headers come from the first trace.
+      if not opened and t.numSamples != 0:
+        # The file headers come from the first nonempty trace.
         c.outFmt = segyFormatFor(opts, r.record, recordFormats)
         try:
           w = openSegyWriter(
@@ -913,6 +913,14 @@ proc convertSegdToSegyJoined*(
         opened = true
       if r.record.format.isNone:
         discard # reported by `noteRecord`
+      elif t.numSamples == 0:
+        c.log.report(
+          sevError,
+          dcValidation,
+          "skipped an empty trace because a SEG-Y trace needs at least one sample",
+          t.offset,
+          Location(file: src.name, trace: t.index),
+        )
       elif t.numSamples > 65535 and opts.revision.major < 2:
         c.log.report(
           sevError,
@@ -1035,8 +1043,9 @@ proc convertSegdToSegy*(
   ## the clock after subtracting its known delay. An unknown delay is written
   ## as zero and noted once per file. `recordFormats`, the formats of all
   ## records (from a header scan; `convertFile` does one), lets the default
-  ## format choice hold every record exactly; without it the first record
-  ## decides. Either way every trace is checked after encoding, and traces
+  ## format choice hold every record exactly. Without it, the first nonempty
+  ## trace's record decides. Traces with zero samples are skipped with an error.
+  ## Either way every written trace is checked after encoding, and traces
   ## not written exactly are counted in a warning. The reader's, the writer's
   ## and the conversion's diagnostics are all in the result; a fatal one
   ## means the output is incomplete. `progress` as for `convertSegy`.
@@ -1275,6 +1284,14 @@ proc seg2ToSegy(
           e.offset,
           tl,
         )
+      elif e.numSamples == 0:
+        c.log.report(
+          sevError,
+          dcValidation,
+          "skipped an empty trace because a SEG-Y trace needs at least one sample",
+          e.offset,
+          Location(file: f.path, trace: i),
+        )
       elif int(e.numSamples) > 65535 and opts.revision.major < 2:
         c.log.report(
           sevError,
@@ -1419,9 +1436,9 @@ proc convertSeg2ToSegy*(
     f: SeismicFile, sink: RecordSink, opts = ConvertOptions(), progress: Progress = nil
 ): DiagLog =
   ## Converts the SEG-2 file `f` (opened with `keys = true`) to one SEG-Y
-  ## file (see the module doc for the mapping). Undecodable traces are
-  ## skipped with an error. The index's, the writer's and the conversion's
-  ## diagnostics are all in the result; a fatal one means the output is
+  ## file (see the module doc for the mapping). Undecodable traces and traces
+  ## with zero samples are skipped with an error. The index's, the writer's
+  ## and the conversion's diagnostics are all in the result; a fatal one means the output is
   ## incomplete, and the caller removes the sink. However the conversion
   ## ended, the source's live stop is asked once after it: a cut or a failed
   ## read (`cutShort`, `readFailed`), including one the reads did not meet

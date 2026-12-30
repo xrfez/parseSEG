@@ -7,10 +7,13 @@
 ## in the message (the checked quote replaced with spaces, then trimmed).
 ## Seen failing before the written-count patch: `convertSegy` bytes differed
 ## from the `like:` writer (the source trace count was left in place).
+## Seen failing with the positive maximum check in `writtenCountBytes`
+## omitted: it cleared the source's nonzero binary sample count.
 
 import std/[assertions, math, options, os, strutils]
 
 import parseSEG
+from parseSEG/private/segyrev import writtenCountBytes
 
 import ./utils/testutils
 
@@ -406,6 +409,22 @@ proc main*() =
     var g = openSeismic(dst)
     doAssert g.len == 0
     g.close()
+
+  block a_zero_maximum_keeps_the_binary_sample_count:
+    for count in [0'u16, 4'u16]:
+      var b = SegyBinaryHeader(samplesPerTrace: count, numTraces: 2)
+      discard b.writtenCountBytes(1, 0, true, b.numTraces, boBig)
+      doAssert b.samplesPerTrace == count,
+        "a zero maximum changed the binary sample count"
+      doAssert b.numTraces == 1
+    let src = rev2File("zero_samples.sgy", 0, false, 0, 0, 2000)
+    let input = openSeismic(src)
+    doAssert input.len == 3 and input.maxSamples == 0
+    let (dst, log) = convertTo(src, rev(2, 0))
+    doAssert not log.isFatal, $log
+    let output = openSeismic(dst)
+    doAssert output.len == input.len and output.maxSamples == 0
+    doAssert output.fileField("binary.samplesPerTrace").toFloat == 0
 
   block rev0_traces_that_leave_their_count_to_the_binary_header:
     # Some Rev 0 writers left trace bytes 115-116 at 0 (and some 117-118

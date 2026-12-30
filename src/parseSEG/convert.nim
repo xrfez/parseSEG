@@ -175,6 +175,8 @@ proc convertFile*(
   ## the open instead: one fatal `dcIo` line with the open's words ("... was
   ## cut short while it was opened"), and nothing is written. For survey
   ## geometry in the output use `convertWithGeometry`.
+  ## SEG-D and SEG-2 traces with zero samples are skipped with an error
+  ## when converting to SEG-Y.
   ##
   ## `progress` is called about every MiB of input with the bytes read and
   ## the input's size, and once at the end. Conversions that read the input

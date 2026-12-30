@@ -65,17 +65,17 @@ proc writtenCountBytes*(
   ## The binary-header bytes to patch once the traces are known, or empty when
   ## `b` already holds them. `declaredTraces` is the count the rewritten header
   ## declared (0 when the revision has no such field, or the input declared
-  ## none): it becomes `written`. When any trace was written, the sample count
-  ## becomes the largest of those traces.
+  ## none): it becomes `written`. When a trace with samples was written, the
+  ## sample count becomes the largest of those traces.
   ##
-  ## When every trace was skipped, the sample-count field is left as the source
-  ## wrote it. A variable file (`fixedLengthTraces == 0`) does not require 0:
-  ## the flag says each trace carries its own count, so the binary field is not
-  ## a declaration of traces that were not written, and 0 makes a reader warn
-  ## that samples per trace is 0. A fixed-length count the target cannot hold
-  ## is refused before any trace, so this path does not clear that field either.
+  ## When every trace was skipped or had zero samples, the sample-count field
+  ## is left as the source wrote it. A variable file (`fixedLengthTraces == 0`)
+  ## does not require 0: the flag says each trace carries its own count, so the
+  ## binary field is not a declaration of traces that were not written, and 0
+  ## makes a reader warn that samples per trace is 0. A fixed-length count the
+  ## target cannot hold is refused before any trace.
   let before = b
-  if anyWritten and uint32(maxSamples) != b.effectiveSamplesPerTrace:
+  if anyWritten and maxSamples > 0 and uint32(maxSamples) != b.effectiveSamplesPerTrace:
     discard b.setBinarySampleCount(maxSamples)
   if declaredTraces != 0:
     b.numTraces = uint64(written)

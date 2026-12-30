@@ -43,6 +43,10 @@
 
 # test-separate: interposes statfs(2) to read a source unmapped; a second definition cannot link
 
+## Seen failing with either converter's empty-trace check omitted: it wrote
+## the zero-sample trace as SEG-Y, where zero leaves the count unstated.
+## With the SEG-D header opened on an empty first trace, its count stayed 0.
+
 import std/[assertions, options, os, math, strutils]
 
 import parseSEG/common/[diagnostics, endians, outputfile]
@@ -471,6 +475,53 @@ when defined(linux):
 
 proc main*() =
   let tmp = scratchDir("parseseg_tconvert")
+
+  block zero_sample_traces_are_skipped_in_segy_output:
+    for emptyAt in [1, 0]:
+      let sgd = tmp / ("empty" & $emptyAt & ".sgd")
+      var d = readSegd(demoDir() / "shot.sgd")
+      let cs = d.records[0].traces[emptyAt].header.channelSetNumber
+      d.records[0].record.scanTypes[0].descriptorsRev3[cs - 1].numSamples = 0
+      d.records[0].traces[emptyAt].ext1Rev3.get.numSamples = 0
+      d.records[0].traces[emptyAt].numSamples = 0
+      d.records[0].traces[emptyAt].samples.setLen 0
+      computeRev3Sizes(d.records[0].record, d.records[0].traces)
+      writeSegdFile(d, sgd)
+
+      let sg2 = tmp / ("empty" & $emptyAt & ".sg2")
+      var fdb = initSeg2File()
+      fdb.traceCount = 3
+      var w = openSeg2Writer(sg2, fdb)
+      var t = Seg2Trace(formatCode: 4)
+      t["SAMPLE_INTERVAL"] = "0.001"
+      for i in 0 ..< 3:
+        if i == emptyAt:
+          w.writeTrace(t, newSeq[float32]())
+        else:
+          w.writeTrace(t, [float32(i), 2, 3, 4])
+      w.close()
+
+      for src in [sgd, sg2]:
+        let f = openSeismic(src)
+        doAssert f.len > 2 and f.traceEntry(emptyAt).numSamples == 0
+        let dst = src & ".sgy"
+        let log = convertFile(src, dst)
+        doAssert not log.isFatal, $log
+        let y = readSegy(dst)
+        doAssert y.traces.len == f.len - 1, "an empty trace corrupted " & src
+        doAssert y.file.binary.effectiveSamplesPerTrace == uint32(f.maxSamples),
+          "the binary header did not use the first nonempty trace"
+        doAssert y.log.errorsAndWorse == 0, $y.log
+        doAssert log.noted("a SEG-Y trace needs at least one sample"), $log
+        var j = 0
+        for i in 0 ..< f.len:
+          if i != emptyAt:
+            let want = f.readTraces(i .. i)
+            let got = y.decoded(j)
+            doAssert got.len == int(f.traceEntry(i).numSamples)
+            for k, sample in got:
+              doAssert sample == float64(want[0, k])
+            inc j
 
   sampleBlock segd_rev2_to_segy_rev21:
     let src = exampleDir / "63.sgd"
