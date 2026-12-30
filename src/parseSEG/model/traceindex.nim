@@ -48,8 +48,8 @@ import
     readcache, sharedfile,
   ]
 
-export
-  memsource, diagnostics, keys, seismickind, progress, tensors, indextypes, indexwalk
+export memsource, diagnostics, seismickind, progress, tensors, indextypes, indexwalk
+export keys except segdComponent
 
 # ---------------------------------------------------------- seismic file --
 
@@ -1133,8 +1133,9 @@ proc keysOf(
     mem: ptr UncheckedArray[byte],
     size: int64,
     trace: int,
-): TraceKeys =
-  # The keys of `trace` from its mapped headers, as the index walk makes them.
+    source: static bool = false,
+): auto =
+  # Read the keys, or the component origin, from the same trace headers.
   template ix(): untyped =
     f.idx
 
@@ -1147,7 +1148,11 @@ proc keysOf(
     if not mappedSegyHeaders(mem, size, e, h):
       raiseOutside(trace)
     # Straight from the mapped bytes: nothing decoded or copied.
-    segyKeys(segyPlan(f, r)[], h, r.timeBasis, r.interval)
+    let k = segyKeys(segyPlan(f, r)[], h, r.timeBasis, r.interval)
+    when source:
+      if k.component == 0: csNone else: csSegyTraceCode
+    else:
+      k
   of skSegd:
     if e.offset < 0 or e.offset + hb > size or hb < SegdTraceHeaderSize:
       raiseOutside(trace)
@@ -1157,8 +1162,6 @@ proc keysOf(
     template t(): untyped =
       r.segd[rec.layout]
 
-    t.header =
-      decodeBlock[SegdTraceHeader](mem.toOpenArray(a, a + SegdTraceHeaderSize - 1))
     let b1 = a + SegdTraceHeaderSize
     let extra = hb - SegdTraceHeaderSize - SegdBlockSize
     case t.layout
@@ -1182,21 +1185,59 @@ proc keysOf(
           )
         else:
           none(SegdTraceHeaderExt1Rev3)
-    t.extensions.setLen max(extra, 0)
-    if extra > 0:
-      copyMem(addr t.extensions[0], addr mem[b1 + SegdBlockSize], extra)
-    t.offset = e.offset
-    t.scanType = int(e.scanType)
-    t.channelSet = e.channelSetIndex
-    t.numSamples = int(e.numSamples)
-    traceKeys(rec, t)
+    when source:
+      case t.layout
+      of slRev2:
+        if t.ext1.isSome:
+          segdComponent(t.ext1.get, true)
+        else:
+          csNone
+      of slRev3:
+        if t.ext1Rev3.isSome:
+          segdComponent(t.ext1Rev3.get, true)
+        else:
+          csNone
+    else:
+      t.header =
+        decodeBlock[SegdTraceHeader](mem.toOpenArray(a, a + SegdTraceHeaderSize - 1))
+      t.extensions.setLen max(extra, 0)
+      if extra > 0:
+        copyMem(addr t.extensions[0], addr mem[b1 + SegdBlockSize], extra)
+      t.offset = e.offset
+      t.scanType = int(e.scanType)
+      t.channelSet = e.channelSetIndex
+      t.numSamples = int(e.numSamples)
+      traceKeys(rec, t)
   of skSeg2:
     var log: DiagLog # already reported by the index walk
     let t =
       readSeg2Trace(mem.toOpenArray(0, int(size) - 1), ix.seg2, trace, log, f.path)
-    traceKeys(ix.seg2, t)
+    let k = traceKeys(ix.seg2, t)
+    when source:
+      if k.component == 0: csNone else: csSeg2Receiver
+    else:
+      k
   of skUnknown:
-    initTraceKeys() # no traces
+    when source:
+      csNone
+    else:
+      initTraceKeys() # no traces
+
+proc componentSource*(f: SeismicFile, trace: int): ComponentSource =
+  ## The header field that supplies `TraceKeys.component` for trace `trace`.
+  ## Reads the trace's headers even when `joinStations` filled its component
+  ## from a survey. Returns `csNone` when the headers gave no known component.
+  ## Works without stored keys. Raises `ValueError` for a trace out of range,
+  ## a closed file or headers outside the file, and `SegTruncatedError` for
+  ## a file cut short while open (`cutShort`).
+  f.requireTrace(trace)
+  f.requireOpen()
+  f.requireUncutFirst()
+  var r = initKeyReader(f)
+  var cur: Cursor
+  f.coverHeaders(cur, trace)
+  result = f.keysOf(r, f.unsafeMemory, f.mappedSize, trace, source = true)
+  f.requireUncut()
 
 proc checkKeysLength(count, dstLen: int) {.inline.} =
   if dstLen != count:

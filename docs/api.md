@@ -4687,6 +4687,19 @@ Auxiliary for a channel set that is not seismic (Rev 1/2 channel type 1, Rev 3 0
 
 Raises nothing.
 
+### `ComponentSource`
+
+```nim fragment
+ComponentSource = enum
+  csNone,                   ## The headers gave no known component.
+  csSegyTraceCode,          ## SEG-Y trace identification code.
+  csSegdGroupIndex,         ## SEG-D Rev 3 group index in Trace Header Extension #1.
+  csSegdSensorType,         ## SEG-D sensor type in Trace Header Extension #1.
+  csSeg2Receiver             ## SEG-2 RECEIVER keyword.
+```
+
+The header field that supplied a trace's component code.
+
 ### `traceKeys`
 
 ```nim fragment
@@ -5973,6 +5986,16 @@ proc copyBytes(f: SeismicFile; offset: int64; n: Natural): seq[byte]
 ```
 
 A copy of `n` raw bytes at `offset` in the file (e.g. a header for a hex view). Raises `ValueError` if the file is closed or the range lies outside it, and `SegTruncatedError` for a file found cut short (`cutShort`). Changing the copy never changes the file.
+
+Raises: ValueError, IOError, SegTruncatedError.
+
+### `componentSource`
+
+```nim fragment
+proc componentSource(f: SeismicFile; trace: int): ComponentSource
+```
+
+The header field that supplies `TraceKeys.component` for trace `trace`. Reads the trace's headers even when `joinStations` filled its component from a survey. Returns `csNone` when the headers gave no known component. Works without stored keys. Raises `ValueError` for a trace out of range, a closed file or headers outside the file, and `SegTruncatedError` for a file cut short while open (`cutShort`).
 
 Raises: ValueError, IOError, SegTruncatedError.
 

@@ -1272,6 +1272,12 @@ doAssert abs(k.offset - 10000) < 0.01 and f.sampleIntervalUs(3) == 1000
 For a SEG-Y trace identification code, `segyStatus(code, major)` gives the same status as
 `TraceKeys.status` for that revision. Rev 2 interprets an interpolated trace by its base code.
 
+`componentSource(i)` identifies the header field behind `TraceKeys.component`. In SEG-D Rev 3,
+Trace Header Extension #1 supplies the group index when it is nonzero and the sensor type
+otherwise. A code of 2 can mean Y for a group index or a vertical sensor for a sensor type.
+The lookup reads the headers even after a survey join fills the component and gives `csNone`
+when the headers have no known component.
+
 A node's attitude, when the file carries a SEG-D Rev 3 Orientation header (0x60), is
 `traceOrientation(i)`: an `Option[SegdOrientation]`, none when that trace has no block. It
 does not need stored keys, and it finds the block wherever another writer put it in the

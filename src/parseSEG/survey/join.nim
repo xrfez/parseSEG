@@ -63,7 +63,7 @@ import ../model/[keys, traceindex]
 import ./[textrec, cards, sps, p1]
 import ../private/checks
 
-export keys
+export keys except segdComponent
 export sps.GridUnit, sps.known, sps.measurementSystem # `SurveyGeometry.gridUnit`
 
 privateAccess(Coordinates) # `codeId`: a receiver row's point code

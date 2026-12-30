@@ -73,7 +73,8 @@ import
     statics, sections,
   ]
 import parseSEG/common/[seismickind, progress, tensors]
-export seismickind, progress, keys, keytypes, indextypes, tensors, fieldvalues
+export seismickind, progress, keytypes, indextypes, tensors, fieldvalues
+export keys except segdComponent
 export indexwalk.detectKind, indexwalk.buildIndex
 export
   sections.SectionKind, sections.SectionContent, sections.sectionContent,
@@ -91,7 +92,7 @@ export
   traceindex.traceEntry, traceindex.hasKeys, traceindex.traceKeys,
   traceindex.traceKeysInto, traceindex.headerKeysInto, traceindex.startTimeMs,
   traceindex.startTimeMsInto, traceindex.recordTimeZeroUs, traceindex.traceOrientation,
-  traceindex.traceTimeDrift, traceindex.deadByVendorMap,
+  traceindex.componentSource, traceindex.traceTimeDrift, traceindex.deadByVendorMap,
   traceindex.readUnderOtherDeadCodes, traceindex.recordOrientation,
   traceindex.unitSerial, traceindex.recordSensorSerial, traceindex.ensureKeys,
   traceindex.keysRevision, traceindex.seg2Trace, traceindex.textHeader,

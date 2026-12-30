@@ -4,6 +4,7 @@
 ## rewritten with a start time and a trace edit code) and SEG-2; stored keys,
 ## keys on demand, `startTimeMs` and `sampleIntervalUs` agree; an index cache
 ## of the old format is rebuilt.
+## Seen failing when every SEG-Y trace reported a trace-code component source.
 
 # test-separate: needs -d:nimAllocStats from tkeyfields.nims
 
@@ -181,6 +182,8 @@ proc main*() =
     doAssert f.traceKeys(6).status == tsAuxiliary # near-field gun signature
     doAssert f.traceKeys(7).status == tsUnknown # optional use
     doAssert not f.index.isSeismic(2) and f.index.isSeismic(1) and f.index.isSeismic(4)
+    doAssert f.componentSource(0) == csNone
+    doAssert f.componentSource(5) == csSegyTraceCode
     f.close()
     checkAgree(p)
 
@@ -192,6 +195,8 @@ proc main*() =
     doAssert f.traceKeys(6).status == tsUnknown # Rev 0 defines codes 1-8 only
     doAssert f.traceKeys(2).status == tsAuxiliary
     doAssert f.traceKeys(0).inline.isNaN # bytes 189-196 unassigned in Rev 0
+    doAssert f.componentSource(0) == csNone
+    doAssert f.componentSource(5) == csSegyTraceCode
     f.close()
     checkAgree(p)
 
@@ -203,6 +208,8 @@ proc main*() =
       doAssert f.traceKeys(i).intervalUs == 4000
     doAssert f.traceKeys(5).status == tsLive
       # Rev 2: interpolated multicomponent vertical
+    doAssert f.componentSource(0) == csNone
+    doAssert f.componentSource(5) == csSegyTraceCode
     f.close()
     checkAgree(p)
 

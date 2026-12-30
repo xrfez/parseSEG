@@ -7,7 +7,11 @@
 ## demo file with `truncate` and reads it the way a viewer does: samples
 ## (ranges, lists, the prefetcher, also while it runs), headers, keys,
 ## fields and bytes, the open walk, the editor, the record reader, SEG-D
-## and SEG-2. Without the guard (`private/mapguard`) every block dies with
+## and SEG-2. Removing the cut check after reading `componentSource` let it
+## return without raising `SegTruncatedError`.
+## Removing its check before reading ended the child with SIGBUS in an
+## unguarded build after `cutShort` had already found the cut.
+## Without the guard (`private/mapguard`) every block dies with
 ## "Bus error"; seen failing with the guard off (`guardMap` returning nil),
 ## without the re-check of rows read before a cut was found
 ## (`cut_inside_the_last_page`), without the check after a header read
@@ -1352,6 +1356,11 @@ proc main*() =
         discard f.traceHeaders(last)
       of "keys":
         discard f.traceKeys(last - 3 .. last)
+      of "component":
+        doAssert f.cutShort
+        doAssertRaises(SegTruncatedError):
+          discard f.componentSource(last)
+        quit 0
       of "field":
         discard f.traceField(last, "trace.sourceX")
       of "bytes":
@@ -1757,6 +1766,8 @@ proc main*() =
         doAssert failedRows == gone and sameRow(t, 0, whole, 0)
         doAssertRaises(SegTruncatedError):
           discard f.traceHeaders(f.len - 1)
+        doAssertRaises(SegTruncatedError):
+          discard f.componentSource(f.len - 1)
         if f.kind == skSeg2:
           doAssertRaises(SegTruncatedError):
             discard f.seg2Trace(0)
@@ -1932,6 +1943,15 @@ proc main*() =
         child.close()
         doAssert "survived" notin output and endedBySigbus(code, output),
           what & ": " & $code & ": " & output
+
+    block without_the_guard_component_source_refuses_a_known_cut:
+      let child = startProcess(
+        getAppFilename(), args = ["past:component"], options = {poStdErrToStdOut}
+      )
+      let output = child.outputStream.readAll()
+      let code = child.waitForExit()
+      child.close()
+      doAssert code == 0, $code & ": " & output
 
     block without_the_guard_the_editor_refuses_a_cut_file:
       # Without the guard the editor's size check (`stopped`, model/edit.nim)

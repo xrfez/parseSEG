@@ -1,5 +1,8 @@
 ## SEG-D Rev 3 Time Drift lookup and Sensor Info serial.
 ##
+## Seen to fail first for component origin with the group index branch, the
+## zero sensor check, either THE#1 presence check, or the trace and open
+## checks removed one at a time.
 ## Seen to fail first for drift with 0x60 selected, with the last 0x44 selected,
 ## and with the revision, header bounds or missing-block check removed.
 ##
@@ -54,7 +57,12 @@ proc padded(s: string): seq[byte] =
   text(s & ' '.repeat(18 - s.len))
 
 proc sensorFile(
-    path: string, general, trace: seq[byte], manufacturerSerial = 0, minor = 0
+    path: string,
+    general, trace: seq[byte],
+    manufacturerSerial = 0,
+    minor = 0,
+    groupIndex = 0'u8,
+    sensorType = 1'u8,
 ) =
   # One Rev 3 trace; `general` is appended to the general header blocks and
   # `trace` to the trace header extensions (either may be empty).
@@ -93,7 +101,11 @@ proc sensorFile(
   var t = SegdTrace(layout: slRev3, index: 0, numSamples: 1)
   t.ext1Rev3 = some(
     SegdTraceHeaderExt1Rev3(
-      numSamples: 1, sensorType: 1, depthIndex: 1, blockType: BlockTypeTraceHeaderExt1
+      numSamples: 1,
+      groupIndex: groupIndex,
+      sensorType: sensorType,
+      depthIndex: 1,
+      blockType: BlockTypeTraceHeaderExt1,
     )
   )
   t.extensions = trace
@@ -136,7 +148,7 @@ proc sensorFile(
   w.close()
   sink.close()
 
-proc rev2File(path: string, trace: seq[byte]) =
+proc rev2File(path: string, trace: seq[byte], sensorType = 0'u8) =
   # A Rev 2 file whose trace extensions carry a 0x41 block: not a serial there.
   var r = SegdRecord(
     layout: slRev2, format: some(sd8058), revision: SegdRevision(major: 2, minor: 0)
@@ -177,7 +189,7 @@ proc rev2File(path: string, trace: seq[byte]) =
   r.scanTypes = @[SegdScanType(layout: slRev2, descriptors: @[c])]
   r.traceCount = 1
   var t = SegdTrace(layout: slRev2, index: 0, numSamples: 1)
-  t.ext1 = some(SegdTraceHeaderExt1())
+  t.ext1 = some(SegdTraceHeaderExt1(sensorType: sensorType))
   t.header = SegdTraceHeader(
     fileNumber: 1,
     scanTypeNumber: 1,
@@ -259,6 +271,42 @@ proc main*() =
     var r = openSeismic(rev2)
     doAssert r.traceTimeDrift(0).isNone
     r.close()
+
+  block component_source:
+    for minor in [0, 1]:
+      for (group, sensor, expected, code) in [
+        (2'u8, 2'u8, csSegdGroupIndex, 2'u8),
+        (3'u8, 2'u8, csSegdGroupIndex, 3'u8),
+        (0'u8, 2'u8, csSegdSensorType, 2'u8),
+        (0'u8, 0'u8, csNone, 0'u8),
+      ]:
+        let path = tmp / ("component" & $minor & $group & $sensor & ".sgd")
+        sensorFile(
+          path, none32, none32, minor = minor, groupIndex = group, sensorType = sensor
+        )
+        for access in [faMapped, faUnmapped]:
+          var f = openSeismic(path, opts = OpenOptions(access: access))
+          doAssert f.componentSource(0) == expected, "expected " & $expected
+          f.ensureKeys()
+          doAssert f.traceKeys(0).component == code
+          expect("no trace"):
+            discard f.componentSource(f.len)
+          f.mindex.entries[0].headerBytes = uint32(SegdTraceHeaderSize)
+          doAssert f.componentSource(0) == csNone
+          f.mindex.entries[0].headerBytes = uint32(SegdTraceHeaderSize - 1)
+          expect("outside the file"):
+            discard f.componentSource(0)
+          f.close()
+          expect("closed"):
+            discard f.componentSource(0)
+    let path = tmp / "r2-component.sgd"
+    rev2File(path, none32, sensorType = 2)
+    var f = openSeismic(path, keys = true)
+    doAssert f.componentSource(0) == csSegdSensorType
+    doAssert f.traceKeys(0).component == 2
+    f.mindex.entries[0].headerBytes = uint32(SegdTraceHeaderSize)
+    doAssert f.componentSource(0) == csNone
+    f.close()
 
   block trace_round_trip:
     # The serial is trimmed of its blank padding; the block sits after another.

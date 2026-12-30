@@ -310,6 +310,32 @@ func segdStatus*(rec: SegdRecord, t: SegdTrace): TraceStatus =
   else:
     tsUnknown
 
+type ComponentSource* = enum
+  ## The header field that supplied a trace's component code.
+  csNone ## The headers gave no known component.
+  csSegyTraceCode ## SEG-Y trace identification code.
+  csSegdGroupIndex ## SEG-D Rev 3 group index in Trace Header Extension #1.
+  csSegdSensorType ## SEG-D sensor type in Trace Header Extension #1.
+  csSeg2Receiver ## SEG-2 RECEIVER keyword.
+
+template segdComponent*(
+    e: SegdTraceHeaderExt1 | SegdTraceHeaderExt1Rev3, source: static bool
+): untyped =
+  ## **Internal.** Selects the component code or its origin from THE#1.
+  template sensor(): untyped =
+    when source:
+      (if e.sensorType == 0: csNone else: csSegdSensorType)
+    else:
+      e.sensorType
+
+  when e is SegdTraceHeaderExt1Rev3:
+    if e.groupIndex != 0:
+      when source: csSegdGroupIndex else: e.groupIndex
+    else:
+      sensor()
+  else:
+    sensor()
+
 proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
   ## The keys of a SEG-D trace in record `rec`. The delay is the channel
   ## set's start when the trace has no Timestamp or that start is not zero.
@@ -343,7 +369,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
       result.reshootIndex = e.reshootIndex
       result.channel = float64(traceNumber(t.header, e))
       result.sensorType = e.sensorType
-      result.component = if e.groupIndex != 0: e.groupIndex else: e.sensorType
+      result.component = segdComponent(e, false)
     positionsFrom(
       t.extensions,
       result,
@@ -372,7 +398,7 @@ proc traceKeys*(rec: SegdRecord, t: SegdTrace): TraceKeys =
         result.rcvPoint = e.receiverPoint
         result.rcvIndex = int16(e.receiverPointIndex)
       result.sensorType = e.sensorType
-      result.component = e.sensorType
+      result.component = segdComponent(e, false)
 
 proc traceKeys*(f: Seg2File, t: Seg2Trace): TraceKeys =
   ## The keys of a SEG-2 trace, from its keyword strings (`seg2.md` §7.2):

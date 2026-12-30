@@ -391,6 +391,18 @@ proc main*() =
     doAssert rel.receiver.point == 534600 and rel.component == 2
     rel = g.relation(7, 9).get
     doAssert rel.receiver.point == 534550 and rel.component == 3
+    var w = openSeismicWriterBytes(SegyOutputOptions(), "joined.sgy")
+    var k = initTraceKeys()
+    k.record = 7
+    k.channel = 2
+    k.intervalUs = 2000
+    w.writeTrace(k, [1'f32, 2, 3, 4])
+    var sf = openSeismicBytes(w.finishBytes(), "joined.sgy", keys = true)
+    doAssert sf.traceKeys(0).component == 0
+    doAssert sf.applySurvey(g) == 1
+    doAssert sf.traceKeys(0).component == 2
+    doAssert sf.componentSource(0) == csNone
+    sf.close()
 
   block join_index_fallback_and_rounding:
     var t: GeometryTable

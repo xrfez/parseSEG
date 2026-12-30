@@ -3,6 +3,7 @@
 ## No SEG-2 sample file exists, so every file here is built by the test.
 ## Removing either ownership hook lets a live `Seg2Writer` be copied.
 ## Closing the SEG-D disk sink in the write's finally hid the write error.
+## Seen failing when every trace reported RECEIVER as its component source.
 
 import std/[assertions, os, math, strutils, options, times, sequtils]
 
@@ -442,6 +443,8 @@ proc main*() =
       var f = openSeismic(path, keys = true)
       doAssert f.kind == skSeg2 and f.len == 5 and f.recordCount == 1,
         f.index.log.messages
+      doAssert f.componentSource(0) == csSeg2Receiver
+      doAssert f.componentSource(1) == csNone
       doAssert f.index.log.len == 0, f.index.log.messages
       doAssert f.index.seg2.order == o and f.index.seg2.revision == 1
       doAssert f.index.codecs.len == 5 and f.index.prefersFloat64
